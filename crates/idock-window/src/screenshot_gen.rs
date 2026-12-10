@@ -501,9 +501,11 @@ fn capture_readme_screenshots() {
 
     let doctor = HubDoctorSummary {
         report: DiagnosticReport {
+            schema_version: idock_diagnostics::REPORT_SCHEMA_V2.into(),
             generated_at: Utc::now(),
             os: "windows".into(),
             arch: "x86_64".into(),
+            capabilities: None,
             redacted: true,
             checks: vec![
                 DiagnosticCheck {

@@ -82,15 +82,9 @@ impl Default for IdockConfig {
 }
 
 impl IdockConfig {
-    /// Returns `%LOCALAPPDATA%\iDock\config.json` (or `~/.idock/config.json`).
+    /// Returns `%LOCALAPPDATA%\iDock\config.json` (or `~/.idock/config.json`) via CWD-independent policy (F27).
     pub fn config_path() -> PathBuf {
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            PathBuf::from(local).join("iDock").join("config.json")
-        } else if let Ok(home) = std::env::var("HOME") {
-            PathBuf::from(home).join(".idock").join("config.json")
-        } else {
-            PathBuf::from(".idock").join("config.json")
-        }
+        crate::platform_paths::app_data_dir().join("config.json")
     }
 
     pub fn load_or_default() -> Self {
@@ -103,11 +97,8 @@ impl IdockConfig {
 
     pub fn save(&self) -> std::io::Result<()> {
         let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-        std::fs::write(path, json)
+        crate::platform_paths::atomic_write_file(&path, json.as_bytes())
     }
 }

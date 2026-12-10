@@ -3,44 +3,85 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+fn parse_pe_version(pkg_ver: &str) -> (u16, u16, u16) {
+    let core = pkg_ver
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() != 3 {
+        panic!(
+            "Invalid CARGO_PKG_VERSION '{pkg_ver}': expected SemVer MAJOR.MINOR.PATCH for Windows VERSIONINFO"
+        );
+    }
+    let parse_part = |s: &str, label: &str| -> u16 {
+        s.parse::<u16>().unwrap_or_else(|e| {
+            panic!(
+                "Invalid {label} component '{s}' in CARGO_PKG_VERSION '{pkg_ver}' (must fit u16): {e}"
+            )
+        })
+    };
+    (
+        parse_part(parts[0], "MAJOR"),
+        parse_part(parts[1], "MINOR"),
+        parse_part(parts[2], "PATCH"),
+    )
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
+    println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_ENV");
     println!("cargo:rerun-if-env-changed=IDOCK_EXPORT_ICO_PATH");
+    println!("cargo:rerun-if-env-changed=IDOCK_WINDRES");
+    println!("cargo:rerun-if-env-changed=IDOCK_RC");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
 
-    let pkg_ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".to_string());
-    let mut parts = pkg_ver.split('.').map(|s| s.parse::<u16>().unwrap_or(0));
-    let v_maj = parts.next().unwrap_or(0);
-    let v_min = parts.next().unwrap_or(1);
-    let v_pat = parts.next().unwrap_or(0);
+    let pkg_ver = env::var("CARGO_PKG_VERSION")
+        .expect("CARGO_PKG_VERSION must be set by Cargo");
+    let (v_maj, v_min, v_pat) = parse_pe_version(&pkg_ver);
     let file_ver_comma = format!("{v_maj},{v_min},{v_pat},0");
     let file_ver_dot = format!("{v_maj}.{v_min}.{v_pat}.0");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let ico_path = out_dir.join("idock.ico");
     let rc_path = out_dir.join("idock.rc");
-    let res_obj = out_dir.join("idock_res.o");
 
     // Generate crisp 32x32 + 64x64 + 128x128 32-bit RGBA BMP-encoded Windows ICO (zero external crates)
     let ico_bytes = build_windows_ico(&[32, 64, 128]);
-    if fs::write(&ico_path, &ico_bytes).is_err() {
-        return;
-    }
+    fs::write(&ico_path, &ico_bytes).unwrap_or_else(|e| {
+        panic!("Failed to write Windows icon to {}: {e}", ico_path.display())
+    });
+
     if let Ok(export_ico) = env::var("IDOCK_EXPORT_ICO_PATH") {
-        let p = PathBuf::from(export_ico);
-        if let Some(parent) = p.parent() {
-            let _ = fs::create_dir_all(parent);
+        let trimmed = export_ico.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if let Some(parent) = p.parent() {
+                fs::create_dir_all(parent).unwrap_or_else(|e| {
+                    panic!(
+                        "Failed to create parent directory for IDOCK_EXPORT_ICO_PATH ({}): {e}",
+                        parent.display()
+                    )
+                });
+            }
+            fs::write(&p, &ico_bytes).unwrap_or_else(|e| {
+                panic!(
+                    "Failed to export Windows icon to IDOCK_EXPORT_ICO_PATH ({}): {e}",
+                    p.display()
+                )
+            });
         }
-        let _ = fs::write(&p, &ico_bytes);
     }
 
-    let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
+    // Use relative filename "idock.ico" and execute the resource compiler with current_dir = OUT_DIR
+    // so accented Unicode characters and spaces in workspace/target paths never corrupt RC parsing.
     let rc_content = format!(
-        r#"1 ICON "{ico_escaped}"
+        r#"1 ICON "idock.ico"
 
 1 VERSIONINFO
 FILEVERSION {file_ver_comma}
@@ -69,22 +110,89 @@ BEGIN
 END
 "#
     );
-    if fs::write(&rc_path, rc_content).is_err() {
-        return;
-    }
+    fs::write(&rc_path, rc_content)
+        .unwrap_or_else(|e| panic!("Failed to write RC script to {}: {e}", rc_path.display()));
 
-    // Compile resource object with MinGW windres (present in Scoop MinGW on Windows GNU)
-    let status = Command::new("windres")
-        .arg(&rc_path)
-        .arg("-O")
-        .arg("coff")
-        .arg("-o")
-        .arg(&res_obj)
-        .status();
-
-    if let Ok(st) = status {
-        if st.success() {
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    match target_env.as_str() {
+        "gnu" => {
+            let windres = env::var_os("IDOCK_WINDRES")
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "windres".into());
+            let res_obj = out_dir.join("idock_res.o");
+            let output = Command::new(&windres)
+                .current_dir(&out_dir)
+                .args(["idock.rc", "-O", "coff", "-o", "idock_res.o"])
+                .output()
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "Failed to execute GNU resource compiler {:?} (set IDOCK_WINDRES or install MinGW binutils): {e}",
+                        windres
+                    )
+                });
+            if !output.status.success() {
+                panic!(
+                    "GNU windres failed with status {}:\nstdout: {}\nstderr: {}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            let meta = fs::metadata(&res_obj).unwrap_or_else(|e| {
+                panic!(
+                    "GNU windres succeeded but output object {} is missing: {e}",
+                    res_obj.display()
+                )
+            });
+            if meta.len() == 0 {
+                panic!(
+                    "GNU windres produced an empty resource object at {}",
+                    res_obj.display()
+                );
+            }
             println!("cargo:rustc-link-arg={}", res_obj.display());
+        }
+        "msvc" => {
+            let rc_tool = env::var_os("IDOCK_RC")
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "rc.exe".into());
+            let res_file = out_dir.join("idock_res.res");
+            let output = Command::new(&rc_tool)
+                .current_dir(&out_dir)
+                .args(["/nologo", "/fo", "idock_res.res", "idock.rc"])
+                .output()
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "Failed to execute MSVC resource compiler {:?} (set IDOCK_RC or install Windows SDK): {e}",
+                        rc_tool
+                    )
+                });
+            if !output.status.success() {
+                panic!(
+                    "MSVC rc.exe failed with status {}:\nstdout: {}\nstderr: {}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            let meta = fs::metadata(&res_file).unwrap_or_else(|e| {
+                panic!(
+                    "MSVC rc.exe succeeded but output resource {} is missing: {e}",
+                    res_file.display()
+                )
+            });
+            if meta.len() == 0 {
+                panic!(
+                    "MSVC rc.exe produced an empty resource file at {}",
+                    res_file.display()
+                );
+            }
+            println!("cargo:rustc-link-arg={}", res_file.display());
+        }
+        other => {
+            panic!(
+                "Unsupported Windows CARGO_CFG_TARGET_ENV '{other}' for Windows resource compilation (expected 'gnu' or 'msvc')"
+            );
         }
     }
 }

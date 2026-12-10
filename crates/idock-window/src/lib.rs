@@ -297,10 +297,16 @@ impl PhoneWindow {
             warn!("No frame available to save screenshot");
             return None;
         };
-        let filename = format!(
+        let out_dir = idock_core::platform_paths::screenshots_dir();
+        if let Err(e) = std::fs::create_dir_all(&out_dir) {
+            warn!("Failed to create screenshots directory {}: {e}", out_dir.display());
+            return None;
+        }
+        let out_path = out_dir.join(format!(
             "idock-screenshot-{}.png",
             Local::now().format("%Y%m%d-%H%M%S")
-        );
+        ));
+        let filename = out_path.display().to_string();
         let rgba_owned;
         let rgba_slice: &[u8] = match frame.format {
             idock_core::PixelFormat::Rgba8 => &frame.data,
@@ -310,7 +316,7 @@ impl PhoneWindow {
             }
         };
         match image::save_buffer(
-            &filename,
+            &out_path,
             rgba_slice,
             frame.width,
             frame.height,
@@ -723,18 +729,22 @@ impl PhoneWindow {
 
                 if ctrl && !shift && self.options.enable_clipboard_sync {
                     if let Key::Character(c) = &event.logical_key {
-                        if c.eq_ignore_ascii_case("c") {
+                        if c.eq_ignore_ascii_case("c") && input.supports_clipboard() {
                             self.rt_handle.spawn(async move {
                                 if let Ok(text) = input.get_clipboard().await {
-                                    let _ = DesktopClipboard::set_text(&text);
-                                    info!("Synced clipboard iPhone -> PC ({} chars)", text.len());
+                                    if !text.is_empty() {
+                                        let _ = DesktopClipboard::set_text(&text);
+                                        info!("Synced clipboard iPhone -> PC ({} chars)", text.len());
+                                    }
                                 }
                             });
                             return false;
                         } else if c.eq_ignore_ascii_case("v") {
                             if let Ok(text) = DesktopClipboard::get_text() {
                                 self.rt_handle.spawn(async move {
-                                    let _ = input.set_clipboard(&text).await;
+                                    if input.supports_clipboard() {
+                                        let _ = input.set_clipboard(&text).await;
+                                    }
                                     let _ = input.type_text(&text).await;
                                     info!("Pasted clipboard PC -> iPhone ({} chars)", text.len());
                                 });
@@ -779,14 +789,21 @@ impl PhoneWindow {
                 self.poll_latest_frame();
                 self.refresh_title();
 
-                if let Err(e) = self.gpu.render(
+                let present_t0 = Instant::now();
+                match self.gpu.render(
                     self.layout,
                     self.orientation,
                     self.hover_close,
                     self.hover_button,
                     self.pressed_button,
                 ) {
-                    warn!("GPU render warning: {e}");
+                    Ok(()) => {
+                        self.telemetry
+                            .record_present(present_t0.elapsed().as_secs_f32() * 1000.0);
+                    }
+                    Err(e) => {
+                        warn!("GPU render warning: {e}");
+                    }
                 }
             }
             _ => {}

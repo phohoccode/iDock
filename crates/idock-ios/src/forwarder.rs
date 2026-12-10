@@ -36,11 +36,17 @@ impl UsbPortForwarder {
                             Ok((mut inbound, peer)) => {
                                 let _ = inbound.set_nodelay(true);
                                 let client = usbmuxd.clone();
+                                let mut child_shutdown = shutdown_rx.clone();
                                 tokio::spawn(async move {
                                     match client.connect_device_port(device_id, device_port).await {
                                         Ok(mut outbound) => {
                                             debug!("USB forward {peer} -> device {device_id}:{device_port}");
-                                            let _ = copy_bidirectional(&mut inbound, &mut outbound).await;
+                                            tokio::select! {
+                                                _ = copy_bidirectional(&mut inbound, &mut outbound) => {}
+                                                _ = child_shutdown.changed() => {
+                                                    debug!("USB forward {peer} cancelled by shutdown");
+                                                }
+                                            }
                                         }
                                         Err(e) => {
                                             warn!("USB forward failed for port {device_port}: {e}");

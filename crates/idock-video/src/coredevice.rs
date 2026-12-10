@@ -50,21 +50,37 @@ impl VideoSource for CoreDeviceHevcVideoSource {
         let seq_counter = self.seq_counter;
 
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut decoder = WmfVideoDecoder::new_codec(WmfCodec::Hevc, 1179, 2556)?;
+            let (mut decoder, init_info) =
+                WmfVideoDecoder::new_codec_detailed(WmfCodec::Hevc, 1179, 2556).map_err(|e| {
+                    let msg = format!("[CAPABILITY:{}] {e}", e.reason_code());
+                    telemetry.record_error(msg.clone());
+                    if e.is_permanent_capability_error() {
+                        telemetry.set_state(SessionState::Error);
+                    }
+                    IdockError::Video(msg)
+                })?;
             let started = Instant::now();
+            let mut got_first_frame = false;
 
-            info!("CoreDevice HEVC -> WMF NV12 dedicated decoder thread started");
-            telemetry.set_state(SessionState::Streaming);
+            info!(
+                "CoreDevice HEVC -> WMF NV12 dedicated decoder thread started (candidate #{}/{})",
+                init_info.selected_index, init_info.candidate_count
+            );
 
             while let Some(annex_b) = hevc_rx.blocking_recv() {
                 if *shutdown.borrow() {
                     break;
                 }
                 let raw_len = annex_b.len();
+                telemetry.record_ingress();
                 let t0 = Instant::now();
                 let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
-                match decoder.decode_annex_b(&annex_b, pts_100ns) {
+                match decoder.decode_annex_b_typed(&annex_b, pts_100ns) {
                     Ok(Some(decoded)) => {
+                        if !got_first_frame {
+                            got_first_frame = true;
+                            telemetry.set_state(SessionState::Streaming);
+                        }
                         let dec_ms = t0.elapsed().as_secs_f32() * 1000.0;
                         let seq = seq_counter.fetch_add(1, Ordering::Relaxed) + 1;
                         telemetry.record_frame(decoded.width, decoded.height, raw_len, dec_ms);

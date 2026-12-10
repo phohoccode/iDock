@@ -55,6 +55,14 @@ impl InputBackend for MockInputBackend {
         "Mock Input Simulator"
     }
 
+    fn supports_clipboard(&self) -> bool {
+        true
+    }
+
+    fn supports_unicode_text(&self) -> bool {
+        true
+    }
+
     async fn connect(&self) -> Result<()> {
         Ok(())
     }
@@ -99,7 +107,7 @@ impl InputBackend for MockInputBackend {
     }
 
     async fn type_text(&self, text: &str) -> Result<()> {
-        info!("[Mock] Type text: {:?}", text);
+        info!("[Mock] Type text ({} chars)", text.chars().count());
         self.record(MockInputEvent::TypeText(text.to_string()));
         Ok(())
     }

@@ -398,6 +398,7 @@ impl GpuRenderer {
         let backend_attempts: &[wgpu::Backends] = &[wgpu::Backends::all()];
 
         let mut selected = None;
+        let mut last_gpu_err: Option<String> = None;
         for &backends in backend_attempts {
             let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
                 backends,
@@ -405,35 +406,51 @@ impl GpuRenderer {
                 ..Default::default()
             });
             let Ok(surface) = instance.create_surface(Arc::clone(&window)) else {
+                last_gpu_err = Some(format!("create_surface failed on {backends:?}"));
                 continue;
             };
-            if let Some(adapter) = instance
+            let Some(adapter) = instance
                 .request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: wgpu::PowerPreference::LowPower,
                     compatible_surface: Some(&surface),
                     force_fallback_adapter: false,
                 })
                 .await
+            else {
+                last_gpu_err = Some(format!("no compatible adapter on {backends:?}"));
+                continue;
+            };
+            let caps = surface.get_capabilities(&adapter);
+            if caps.formats.is_empty() || caps.alpha_modes.is_empty() {
+                last_gpu_err = Some(format!("empty surface capabilities on {backends:?}"));
+                continue;
+            }
+            match adapter
+                .request_device(&wgpu::DeviceDescriptor::default(), None)
+                .await
             {
-                selected = Some((surface, adapter));
-                break;
+                Ok((device, queue)) => {
+                    selected = Some((surface, adapter, device, queue, caps));
+                    break;
+                }
+                Err(e) => {
+                    tracing::warn!("GPU request_device failed on {backends:?}: {e}; trying next backend");
+                    last_gpu_err = Some(format!("request_device on {backends:?}: {e}"));
+                }
             }
         }
-        let (surface, adapter) =
-            selected.ok_or_else(|| IdockError::Window("No suitable GPU adapter found".into()))?;
+        let (surface, adapter, device, queue, caps) = selected.ok_or_else(|| {
+            IdockError::Window(format!(
+                "No suitable GPU adapter/device available ({})",
+                last_gpu_err.unwrap_or_else(|| "all backends failed".into())
+            ))
+        })?;
         let info = adapter.get_info();
         tracing::info!(
             "GPU adapter: {} ({:?})",
             info.name,
             info.backend
         );
-
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default(), None)
-            .await
-            .map_err(|e| IdockError::Window(format!("wgpu request_device: {e}")))?;
-
-        let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats
             .iter()

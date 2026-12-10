@@ -1,0 +1,16 @@
+# Implementation Decisions & ADR Tracking
+
+Đối chiếu từng quyết định kiến trúc (ADR-01..ADR-10) sau quá trình thực thi và PoC.
+
+| ADR | Title | Audit Status | Implementation Status | Decision / PoC Evidence |
+|---|---|---|---|---|
+| **ADR-01** | Ưu tiên decoder native đã kiểm tra | Recommended (Async DXVA Pending) | **IMPLEMENTED (Sync path)** | Triển khai `DecoderProbe` + duyệt hết ứng viên MFT sync trước, giữ HRESULT từng ứng viên, không gán nhãn hardware khi chưa có bằng chứng D3D11/DXVA. Nhánh Async DXVA giữ **Pending** theo đúng ràng buộc. |
+| **ADR-02** | Thiếu HEVC dùng feature fallback, bundled HEVC Pending | Recommended / Bundle Pending | **IMPLEMENTED (Planner)** | Triển khai `evaluate_feature_decisions` & `session_plan.rs`; chỉ gợi ý WDA/MJPEG khi `WdaRunner` sẵn sàng; **không** thêm FFmpeg/libde265 (T09 giữ `DEFERRED`). |
+| **ADR-03** | Mở rộng Doctor thành projection của capability registry | Recommended | **IMPLEMENTED** | `CapabilityRegistry` làm nguồn chung cho Doctor (`idock.diagnostic_report.v2`, giữ tương thích ngược JSON cũ) và Session Planner. `Unknown` tách biệt khỏi `Unavailable`/`RequiresSetup`. |
+| **ADR-04** | System-managed setup và licensed distribution | Recommended / Legal Pending | **IMPLEMENTED (Fail-Closed Gate)** | Không bundle OS/Apple/codec DLL; tạo `generate-sbom-and-compliance.ps1` + `distribution-approval.json` fail-closed trên F25 & F14. |
+| **ADR-05** | Native checks tách suite với strict lab | Recommended | **IMPLEMENTED & VERIFIED** | Tách khỏi `--workspace --lib`; dựng `tests/native_media.rs`, synthetic H.264/HEVC fixtures + `manifest.json`, và `scripts/test-native-media.ps1` strict/advisory không che giấu lỗi. |
+| **ADR-06** | Hosted build, trusted lab, manual publication | Recommended | **IMPLEMENTED** | Tách `ci.yml` (read-only) và `release.yml` (chỉ `workflow_dispatch`, read-only build, `environment: production-release` publish, pinned commit SHAs). |
+| **ADR-07** | Installer per-user với prerequisites theo tính năng | Recommended / PE isolation Pending | **PoC SUCCEEDED & IMPLEMENTED** | **T04 PoC thành công:** `WmfPlatform` dùng `LoadLibraryExW("mfplat.dll", LOAD_LIBRARY_SEARCH_SYSTEM32)` loại bỏ hoàn toàn direct import `mfplat.dll` khỏi `idock.exe` trên GNU (giữ kiến trúc 1 file EXE, không cần companion helper process). `idock.iss` cố định per-user + owned PATH. Cần xác minh cuối trên clean Windows 11 N VM (V03). |
+| **ADR-08** | Session modes typed recovery theo generation | Recommended | **IMPLEMENTED** | `PumpExit`/`FaultClass`, exact-UDID guard, `RecoveryBudget` (4 lần / 20s), generation counter, video-only watchdog, single frame producer per mirror window. |
+| **ADR-09** | Redaction structurally by allowlist | Recommended | **IMPLEMENTED & VERIFIED** | Mở rộng `DiagnosticReport::redacted()` và `redact_sensitive()` chặn IPv4/IPv6, UDID, user path, email, URL creds/query, PEM/key/alt_irk markers; kiểm thử bằng privacy gauntlet; bỏ log plaintext trong `MockInputBackend`. |
+| **ADR-10** | GNU release target trước MSVC | Recommended tạm thời | **IMPLEMENTED & VERIFIED** | Pin GNU `1.100.1` (`rust-toolchain.toml`, `rust-version = "1.94"`), `build.rs` tách nhánh `gnu` (`windres`) và `msvc` (`rc.exe`), xác minh PE imports không kéo MinGW/MSVC runtime DLL. |

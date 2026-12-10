@@ -1,6 +1,9 @@
 use chrono::{DateTime, Utc};
+use idock_core::CapabilitySnapshot;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+
+pub const REPORT_SCHEMA_V2: &str = "idock.diagnostic_report.v2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -73,11 +76,19 @@ pub struct DiagnosticCheck {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiagnosticReport {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: String,
     pub generated_at: DateTime<Utc>,
     pub os: String,
     pub arch: String,
     pub checks: Vec<DiagnosticCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<CapabilitySnapshot>,
     pub redacted: bool,
+}
+
+fn default_schema_version() -> String {
+    REPORT_SCHEMA_V2.to_string()
 }
 
 impl DiagnosticReport {
@@ -96,7 +107,8 @@ impl DiagnosticReport {
             .collect()
     }
 
-    /// Returns a privacy-safe copy with UDIDs and private IPv4 addresses masked for bug reports.
+    /// Returns a privacy-safe copy with UDIDs, private IPv4/IPv6, user paths, emails, tokens,
+    /// and device names redacted for bug reports (ADR-09 / F16).
     pub fn redacted(&self) -> Self {
         let mut clone = self.clone();
         clone.redacted = true;
@@ -105,23 +117,65 @@ impl DiagnosticReport {
             if let Some(d) = &check.details {
                 check.details = Some(redact_sensitive(d));
             }
+            if let Some(r) = &check.remediation {
+                check.remediation = Some(redact_sensitive(r));
+            }
+        }
+        if let Some(caps) = &mut clone.capabilities {
+            for res in &mut caps.results {
+                res.summary = redact_sensitive(&res.summary);
+                if let Some(d) = &res.detail {
+                    res.detail = Some(redact_sensitive(d));
+                }
+            }
+            for dec in &mut caps.decisions {
+                dec.user_message = redact_sensitive(&dec.user_message);
+            }
         }
         clone
     }
 }
 
 pub fn redact_sensitive(input: &str) -> String {
+    // Strip PEM / private key / pairing secret blocks immediately before tokenizing
+    if input.contains("BEGIN PRIVATE KEY")
+        || input.contains("BEGIN RSA PRIVATE KEY")
+        || input.contains("BEGIN EC PRIVATE KEY")
+        || input.contains("alt_irk")
+        || input.contains("HostPrivateKey")
+        || input.contains("RootPrivateKey")
+    {
+        return "<REDACTED-SECRET-MATERIAL>".to_string();
+    }
+
     let mut out = String::with_capacity(input.len());
-    for token in input.split_inclusive(|c: char| c.is_whitespace() || c == ',' || c == ';') {
-        let trimmed = token.trim_end_matches(|c: char| c.is_whitespace() || c == ',' || c == ';');
+    for token in input.split_inclusive(|c: char| {
+        c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\'')
+    }) {
+        let trimmed = token.trim_end_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\'')
+        });
         let suffix = &token[trimmed.len()..];
 
         if is_private_ipv4(trimmed) {
             out.push_str("<LAN-IP>");
             out.push_str(suffix);
+        } else if is_sensitive_ipv6(trimmed) {
+            out.push_str("<IPV6-ADDR>");
+            out.push_str(suffix);
         } else if looks_like_udid(trimmed) {
-            let tail = &trimmed[trimmed.len().saturating_sub(4)..];
+            let clean = trimmed.trim_matches(|c| matches!(c, '(' | ')' | '\'' | '"'));
+            let tail = &clean[clean.len().saturating_sub(4)..];
             out.push_str(&format!("<UDID-****{tail}>"));
+            out.push_str(suffix);
+        } else if looks_like_email(trimmed) {
+            out.push_str("<EMAIL>");
+            out.push_str(suffix);
+        } else if looks_like_user_path(trimmed) {
+            out.push_str("<USER-PATH>");
+            out.push_str(suffix);
+        } else if looks_like_url_with_query_or_creds(trimmed) {
+            out.push_str(&redact_url(trimmed));
             out.push_str(suffix);
         } else {
             out.push_str(token);
@@ -131,12 +185,63 @@ pub fn redact_sensitive(input: &str) -> String {
 }
 
 fn is_private_ipv4(s: &str) -> bool {
-    let clean = s.split(':').next().unwrap_or(s);
+    let clean = s
+        .trim_end_matches('.')
+        .split(':')
+        .next()
+        .unwrap_or(s);
     if let Ok(ip) = clean.parse::<std::net::Ipv4Addr>() {
-        ip.is_private()
+        ip.is_private() || ip.is_link_local()
     } else {
         false
     }
+}
+
+fn is_sensitive_ipv6(s: &str) -> bool {
+    let clean = s
+        .trim_matches(|c| c == '[' || c == ']')
+        .split('%')
+        .next()
+        .unwrap_or(s);
+    if !clean.contains(':') {
+        return false;
+    }
+    if let Ok(ip) = clean.parse::<std::net::Ipv6Addr>() {
+        !ip.is_loopback() && !ip.is_unspecified()
+    } else {
+        false
+    }
+}
+
+fn looks_like_email(s: &str) -> bool {
+    if let Some((local, domain)) = s.split_once('@') {
+        !local.is_empty() && domain.contains('.') && !domain.contains('/') && domain.len() >= 3
+    } else {
+        false
+    }
+}
+
+fn looks_like_user_path(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    lower.contains(":\\users\\")
+        || lower.starts_with("/users/")
+        || lower.starts_with("/home/")
+        || lower.contains("\\appdata\\")
+}
+
+fn looks_like_url_with_query_or_creds(s: &str) -> bool {
+    (s.starts_with("http://") || s.starts_with("https://"))
+        && (s.contains('?') || s.contains('@'))
+}
+
+fn redact_url(s: &str) -> String {
+    let without_query = s.split('?').next().unwrap_or(s);
+    if let Some((scheme, rest)) = without_query.split_once("://") {
+        if let Some((_, host_and_path)) = rest.split_once('@') {
+            return format!("{scheme}://<REDACTED-CREDS>@{host_and_path}");
+        }
+    }
+    format!("{without_query}?<REDACTED-QUERY>")
 }
 
 fn looks_like_udid(s: &str) -> bool {
@@ -163,5 +268,29 @@ mod tests {
         assert!(masked.contains("<UDID-****6F7A>"));
         assert!(masked.contains("<LAN-IP>"));
         assert!(masked.contains("127.0.0.1:27015"));
+    }
+
+    #[test]
+    fn privacy_gauntlet_redacts_ipv6_paths_emails_urls_and_keys() {
+        let cases = [
+            ("Device IP fe80::1a2b:3c4d:5e6f:7890%12 online", "fe80::", "<IPV6-ADDR>"),
+            ("Saved at C:\\Users\\Alice\\AppData\\Local\\iDock\\config.json", "Alice", "<USER-PATH>"),
+            ("Apple ID user.name@icloud.com detected", "icloud.com", "<EMAIL>"),
+            ("Endpoint https://admin:s3cr3t@192.168.1.9:8100/status?token=abc123", "s3cr3t", "<REDACTED-CREDS>"),
+            ("-----BEGIN PRIVATE KEY----- MIIEvA...", "MIIEvA", "<REDACTED-SECRET-MATERIAL>"),
+            ("Pairing contains alt_irk=deadbeef", "deadbeef", "<REDACTED-SECRET-MATERIAL>"),
+            ("Peer (10.0.0.55) paired with (00008110-001A2B3C4D5E6F7A).", "10.0.0.55", "<LAN-IP>"),
+        ];
+        for (input, forbidden, expected_marker) in cases {
+            let masked = redact_sensitive(input);
+            assert!(
+                !masked.contains(forbidden),
+                "leaked '{forbidden}' in masked output: {masked}"
+            );
+            assert!(
+                masked.contains(expected_marker),
+                "expected marker '{expected_marker}' in masked output: {masked}"
+            );
+        }
     }
 }

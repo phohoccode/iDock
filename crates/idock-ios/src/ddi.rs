@@ -23,19 +23,32 @@ pub struct DdiMountOutcome {
     pub cache_dir: PathBuf,
 }
 
+/// Maximum permitted size for any single downloaded DDI asset (128 MiB guard against OOM/corrupt streams, F14).
+const MAX_DDI_ASSET_BYTES: usize = 128 * 1024 * 1024;
+
 fn ddi_cache_root() -> PathBuf {
-    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        PathBuf::from(local_app_data).join("iDock").join("ddi")
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home).join(".cache").join("idock").join("ddi")
-    } else {
-        PathBuf::from(".idock-ddi-cache")
-    }
+    idock_core::platform_paths::app_data_dir().join("ddi")
 }
 
 async fn ensure_cached_file(client: &reqwest::Client, url: &str, dest: &Path) -> Result<Vec<u8>> {
+    // Allow air-gapped / enterprise verified local DDI directory via IDOCK_DDI_LOCAL_DIR (T10 / F14)
+    if let Some(local_root) = std::env::var_os("IDOCK_DDI_LOCAL_DIR").filter(|v| !v.is_empty()) {
+        if let Some(file_name) = dest.file_name() {
+            let local_candidate = PathBuf::from(&local_root).join(file_name);
+            if let Ok(bytes) = tokio::fs::read(&local_candidate).await {
+                if !bytes.is_empty() && bytes.len() <= MAX_DDI_ASSET_BYTES {
+                    info!(
+                        "Loaded verified offline DDI asset from {}",
+                        local_candidate.display()
+                    );
+                    return Ok(bytes);
+                }
+            }
+        }
+    }
+
     if let Ok(bytes) = tokio::fs::read(dest).await {
-        if !bytes.is_empty() {
+        if !bytes.is_empty() && bytes.len() <= MAX_DDI_ASSET_BYTES {
             return Ok(bytes);
         }
     }
@@ -43,9 +56,9 @@ async fn ensure_cached_file(client: &reqwest::Client, url: &str, dest: &Path) ->
         tokio::fs::create_dir_all(parent).await?;
     }
     info!("Downloading DDI asset: {url}");
-    let resp = client
+    let mut resp = client
         .get(url)
-        .header("User-Agent", "iDock/0.1")
+        .header("User-Agent", concat!("iDock/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .map_err(|e| IdockError::Protocol {
@@ -60,12 +73,42 @@ async fn ensure_cached_file(client: &reqwest::Client, url: &str, dest: &Path) ->
         });
     }
 
-    let bytes = resp.bytes().await.map_err(|e| IdockError::Protocol {
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_DDI_ASSET_BYTES {
+            return Err(IdockError::Protocol {
+                stage: "ddi::size_limit".into(),
+                message: format!(
+                    "DDI asset {url} content-length {len} exceeds safety cap {MAX_DDI_ASSET_BYTES}"
+                ),
+            });
+        }
+    }
+
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| IdockError::Protocol {
         stage: "ddi::download".into(),
         message: e.to_string(),
-    })?;
-    tokio::fs::write(dest, &bytes).await?;
-    Ok(bytes.to_vec())
+    })? {
+        if buf.len().saturating_add(chunk.len()) > MAX_DDI_ASSET_BYTES {
+            return Err(IdockError::Protocol {
+                stage: "ddi::size_limit".into(),
+                message: format!(
+                    "DDI asset {url} exceeded streaming size limit ({MAX_DDI_ASSET_BYTES} bytes)"
+                ),
+            });
+        }
+        buf.extend_from_slice(&chunk);
+    }
+
+    if buf.is_empty() {
+        return Err(IdockError::Protocol {
+            stage: "ddi::empty".into(),
+            message: format!("Downloaded DDI asset {url} was empty"),
+        });
+    }
+
+    idock_core::platform_paths::atomic_write_file(dest, &buf)?;
+    Ok(buf)
 }
 
 /// Automatically downloads (with local cache), personalizes via Apple TSS, and mounts the
@@ -136,12 +179,14 @@ pub async fn mount_ddi_auto(
     }
 
     let http = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| IdockError::Other(e.to_string()))?;
 
     // On iOS 26+ try Cryptex1 DDI over CoreDevice RSD first if cryptexd is advertised
     if ios_major >= 26 {
-        match try_mount_cryptex1_ddi(provider.as_ref(), &http, &cache_root).await {
+        match try_mount_cryptex1_ddi(provider.as_ref(), &http, &cache_root, ios_major).await {
             Ok(outcome) => return Ok(outcome),
             Err(e) => {
                 warn!("Cryptex1 DDI attempt did not succeed ({e}); falling back to Personalized ImageMounter");
@@ -149,8 +194,8 @@ pub async fn mount_ddi_auto(
         }
     }
 
-    // Standard iOS 17+ Personalized DDI via ImageMounter + Apple TSS
-    let dir = cache_root.join("personalized");
+    // Standard iOS 17+ Personalized DDI via ImageMounter + Apple TSS (keyed by iOS major, F14)
+    let dir = cache_root.join(format!("personalized-ios{ios_major}"));
     let build_manifest = ensure_cached_file(
         &http,
         &format!("{PERSONALIZED_BASE_URL}/BuildManifest.plist"),
@@ -204,6 +249,7 @@ async fn try_mount_cryptex1_ddi(
     provider: &dyn IdeviceProvider,
     http: &reqwest::Client,
     cache_root: &Path,
+    ios_major: u32,
 ) -> Result<DdiMountOutcome> {
     let cdp = CoreDeviceProxy::connect(provider)
         .await
@@ -259,7 +305,7 @@ async fn try_mount_cryptex1_ddi(
         }
     }
 
-    let dir = cache_root.join("cryptex");
+    let dir = cache_root.join(format!("cryptex-ios{ios_major}"));
     let manifest_bytes = ensure_cached_file(
         http,
         &format!("{CRYPTEX_BASE_URL}/BuildManifest.plist"),

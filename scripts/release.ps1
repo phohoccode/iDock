@@ -1,170 +1,153 @@
 ﻿<#
 .SYNOPSIS
-    Automated Windows x64 Build, Packaging, Versioning & Release script for iDock.
+    Deterministic Windows x64 Build, Compliance, Staging & Artifact Packaging script for iDock (T13 / F20 / F24).
 .DESCRIPTION
-    Supports both local dry-run packaging (-PackageOnly) and full version bump +
-    CHANGELOG update + git tag + push (-Bump patch|minor|major -Push) to trigger
-    the GitHub Actions Release Pipeline.
+    Production Readiness Blueprint contract:
+    - Does NOT kill running processes (no wildcard Stop-Process).
+    - Uses a fresh unique staging directory per run (no stale stage contamination).
+    - Resolves exact built binary path from Cargo JSON output (never falls back to stale binaries).
+    - Runs portable locked unit & media harness tests before packaging.
+    - Generates CycloneDX SBOM, THIRD-PARTY-NOTICES.txt, artifact-manifest.json, SHA256SUMS.txt, and RELEASE_NOTES.md.
+    - Enforces PE metadata + zero eager mfplat.dll import + ZIP/SHA validation via validate-release-artifacts.ps1.
+    - Never pushes tags or mutates git history by default (manual CI release workflow handles gated publishing).
 .EXAMPLE
-    # Dry-run local build, ZIP, Installer (if Inno Setup installed), SHA256 & Release Notes:
-    .\scripts\release.ps1 -PackageOnly
-
-    # Bump minor version (e.g. 0.1.0 -> 0.2.0), update CHANGELOG, commit, tag & push:
-    .\scripts\release.ps1 -Bump minor -Push
+    .\scripts\release.ps1 -Target x86_64-pc-windows-gnu -PackageOnly
+    .\scripts\release.ps1 -Target x86_64-pc-windows-gnu -PackageOnly -RequireInstaller -RequireComplianceGate
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("none", "patch", "minor", "major")]
-    [string]$Bump = "none",
-
-    [string]$Version = "",
-    [string]$Target = "",
+    [string]$Target = "x86_64-pc-windows-gnu",
+    [string]$OutDir = "",
     [switch]$PackageOnly,
-    [switch]$Push,
-    [switch]$SkipTests
+    [switch]$RequireInstaller,
+    [switch]$RequireComplianceGate,
+    [switch]$RequireSignature,
+    [switch]$SkipBuild
 )
 
 $ErrorActionPreference = "Stop"
 
-# Ensure Cargo & MinGW (for windres .ico/VERSIONINFO) are in PATH on Windows
-$cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
-$mingwBin = Join-Path $env:USERPROFILE "scoop\apps\mingw\current\bin"
-foreach ($dir in @($cargoBin, $mingwBin)) {
-    if ((Test-Path $dir) -and ($env:PATH -notlike "*$dir*")) {
-        $env:PATH = "$dir;$env:PATH"
-    }
-}
-
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Push-Location $repoRoot
+
+$runId = [guid]::NewGuid().ToString("N").Substring(0, 10)
+$distDir = if ($OutDir) { $OutDir } else { Join-Path $repoRoot "dist" }
+$stageDir = Join-Path $distDir "stage-$runId"
 
 try {
     $cargoTomlPath = Join-Path $repoRoot "Cargo.toml"
     $cargoToml = [System.IO.File]::ReadAllText($cargoTomlPath, [System.Text.UTF8Encoding]::new($false))
-
     if ($cargoToml -notmatch '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"') {
-        throw "Could not parse workspace version from Cargo.toml"
+        throw "Could not parse workspace SemVer from Cargo.toml"
     }
-    $curMajor = [int]$Matches[1]
-    $curMinor = [int]$Matches[2]
-    $curPatch = [int]$Matches[3]
-    $currentVer = "$curMajor.$curMinor.$curPatch"
+    $ver = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+    $tag = "v$ver"
 
-    # Resolve target version
-    if ($Version) {
-        $newVer = $Version.TrimStart("v")
-        if ($newVer -notmatch '^\d+\.\d+\.\d+$') {
-            throw "Invalid semantic version '$Version'. Expected X.Y.Z"
-        }
-    } elseif ($Bump -eq "major") {
-        $newVer = "$($curMajor + 1).0.0"
-    } elseif ($Bump -eq "minor") {
-        $newVer = "$curMajor.$($curMinor + 1).0"
-    } elseif ($Bump -eq "patch") {
-        $newVer = "$curMajor.$curMinor.$($curPatch + 1)"
-    } else {
-        $newVer = $currentVer
-    }
+    $sourceSha = "unknown"
+    try {
+        $shaOut = & git rev-parse HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and $shaOut) { $sourceSha = $shaOut.Trim() }
+    } catch {}
 
-    $tag = "v$newVer"
-    Write-Host "==> iDock Release Pipeline: $currentVer -> $tag" -ForegroundColor Cyan
+    Write-Host "==> iDock Deterministic Candidate Packaging: $tag (sha=$sourceSha, target=$Target)" -ForegroundColor Cyan
 
-    # 1. Update Cargo.toml version if changed (and not -PackageOnly)
-    if ($newVer -ne $currentVer) {
-        if ($PackageOnly) {
-            Write-Host "[INFO] -PackageOnly set: skipping Cargo.toml mutation (building $currentVer)" -ForegroundColor Yellow
-            $newVer = $currentVer
-            $tag = "v$newVer"
-        } else {
-            $updatedToml = [regex]::Replace(
-                $cargoToml,
-                '(?m)^version\s*=\s*"\d+\.\d+\.\d+"',
-                "version = `"$newVer`"",
-                1
-            )
-            [System.IO.File]::WriteAllText($cargoTomlPath, $updatedToml, [System.Text.UTF8Encoding]::new($false))
-            Write-Host "[OK] Updated Cargo.toml workspace version to $newVer" -ForegroundColor Green
-        }
-    }
+    # 1. Verify build environment & lockfile
+    & (Join-Path $PSScriptRoot "verify-build-env.ps1") -ExpectedTarget $Target -RequireIscc:$RequireInstaller
+    if ($LASTEXITCODE -ne 0) { throw "Build environment verification failed." }
 
-    # Stop any running idock.exe so Windows doesn't lock target binary
-    Get-Process -Name "*idock*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 250
+    # 2. Generate SBOM, THIRD-PARTY-NOTICES, and evaluate T03 compliance gate
+    $complianceDir = Join-Path $distDir "compliance-$runId"
+    & (Join-Path $PSScriptRoot "generate-sbom-and-compliance.ps1") `
+        -Target $Target `
+        -OutDir $complianceDir `
+        -EnforceReleaseGate:$RequireComplianceGate
+    if ($LASTEXITCODE -ne 0) { throw "Compliance / SBOM gate failed." }
 
-    $targetArgs = @()
-    if ($Target) {
-        $targetArgs = @("--target", $Target)
-    }
-
-    # 2. Run library unit tests
-    if (-not $SkipTests) {
-        Write-Host "==> Running workspace unit tests..." -ForegroundColor Cyan
-        & cargo test --release --workspace --lib @targetArgs
-        if ($LASTEXITCODE -ne 0) {
-            throw "Unit tests failed with exit code $LASTEXITCODE"
-        }
-    }
-
-    # 3. Build optimized Windows x64 Release binary & export multi-size ICO for Inno Setup
-    $distDir = Join-Path $repoRoot "dist"
-    $stageDir = Join-Path $distDir "stage"
-    $icoExport = Join-Path $distDir "idock.ico"
     New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+    $icoExport = Join-Path $stageDir "idock.ico"
+    $targetArgs = if ($Target) { @("--target", $Target) } else { @() }
 
+    # 3. Run portable unit + integration tests (never skipped on candidate packaging)
+    Write-Host "==> Running locked portable workspace unit & media harness tests..." -ForegroundColor Cyan
+    & cargo test --locked --workspace --lib @targetArgs
+    if ($LASTEXITCODE -ne 0) { throw "Portable workspace unit tests failed (exit $LASTEXITCODE)" }
+
+    & cargo test --locked -p idock-video --test native_media @targetArgs
+    if ($LASTEXITCODE -ne 0) { throw "Portable media harness tests failed (exit $LASTEXITCODE)" }
+
+    # 4. Build optimized release binary & discover exact executable path from Cargo JSON output
     $env:IDOCK_EXPORT_ICO_PATH = $icoExport
-    Write-Host "==> Building optimized release binary (idock.exe)..." -ForegroundColor Cyan
-    & cargo build --release --bin idock @targetArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "Cargo release build failed with exit code $LASTEXITCODE"
-    }
+    $exeSrc = ""
+    if (-not $SkipBuild) {
+        Write-Host "==> Building locked release binary (idock.exe)..." -ForegroundColor Cyan
+        $cargoJson = & cargo build --locked --release --bin idock --message-format=json @targetArgs
+        if ($LASTEXITCODE -ne 0) { throw "Cargo release build failed (exit $LASTEXITCODE)" }
 
-    $exeSrc = if ($Target) {
-        Join-Path $repoRoot "target\$Target\release\idock.exe"
+        foreach ($line in $cargoJson) {
+            if ($line -and $line.StartsWith("{")) {
+                $msg = $line | ConvertFrom-Json
+                if ($msg.reason -eq "compiler-artifact" -and $msg.target.name -eq "idock" -and $msg.executable) {
+                    $exeSrc = $msg.executable
+                }
+            }
+        }
     } else {
-        Join-Path $repoRoot "target\release\idock.exe"
-    }
-    if (-not (Test-Path $exeSrc)) {
-        throw "Built binary not found at $exeSrc"
+        $exeSrc = if ($Target) {
+            Join-Path $repoRoot "target\$Target\release\idock.exe"
+        } else {
+            Join-Path $repoRoot "target\release\idock.exe"
+        }
     }
 
-    # 4. Stage Portable ZIP & Standalone EXE
-    Write-Host "==> Packaging Portable ZIP & standalone EXE..." -ForegroundColor Cyan
-    Remove-Item (Join-Path $stageDir "*") -Force -Recurse -ErrorAction SilentlyContinue
-    Copy-Item $exeSrc (Join-Path $stageDir "idock.exe") -Force
-    Copy-Item (Join-Path $repoRoot "README.md") (Join-Path $stageDir "README.md") -Force
-    Copy-Item (Join-Path $repoRoot "LICENSE-MIT") (Join-Path $stageDir "LICENSE-MIT") -Force
-    Copy-Item (Join-Path $repoRoot "LICENSE-APACHE") (Join-Path $stageDir "LICENSE-APACHE") -Force
+    if (-not $exeSrc -or -not (Test-Path $exeSrc)) {
+        throw "Could not resolve freshly built idock.exe from Cargo output (resolved='$exeSrc')."
+    }
+    Write-Host "  [OK] Resolved exact built binary: $exeSrc" -ForegroundColor Green
 
-    $portableZipName = "iDock-$tag-windows-x64-portable.zip"
+    # Verify PE metadata & zero eager mfplat.dll import BEFORE staging
+    & (Join-Path $PSScriptRoot "verify-build-env.ps1") -ExpectedTarget $Target -BinaryPath $exeSrc -ForbidImports "mfplat.dll"
+    if ($LASTEXITCODE -ne 0) { throw "Built PE validation failed." }
+
+    # 5. Stage immutable files into unique staging folder
+    Write-Host "==> Staging immutable candidate payload..." -ForegroundColor Cyan
+    $stagePayloadDir = Join-Path $stageDir "payload"
+    New-Item -ItemType Directory -Force -Path $stagePayloadDir | Out-Null
+
+    Copy-Item $exeSrc (Join-Path $stagePayloadDir "idock.exe") -Force
+    Copy-Item (Join-Path $repoRoot "README.md") (Join-Path $stagePayloadDir "README.md") -Force
+    Copy-Item (Join-Path $repoRoot "COMPATIBILITY.md") (Join-Path $stagePayloadDir "COMPATIBILITY.md") -Force
+    Copy-Item (Join-Path $repoRoot "LICENSE-MIT") (Join-Path $stagePayloadDir "LICENSE-MIT") -Force
+    Copy-Item (Join-Path $repoRoot "LICENSE-APACHE") (Join-Path $stagePayloadDir "LICENSE-APACHE") -Force
+    Copy-Item (Join-Path $complianceDir "THIRD-PARTY-NOTICES.txt") (Join-Path $stagePayloadDir "THIRD-PARTY-NOTICES.txt") -Force
+
+    $portableZipName   = "iDock-$tag-windows-x64-portable.zip"
     $standaloneExeName = "idock-$tag-windows-x64.exe"
-    $setupExeName = "iDock-$tag-windows-x64-setup.exe"
+    $setupExeName      = "iDock-$tag-windows-x64-setup.exe"
 
-    $portableZipPath = Join-Path $distDir $portableZipName
+    $portableZipPath   = Join-Path $distDir $portableZipName
     $standaloneExePath = Join-Path $distDir $standaloneExeName
-    $setupExePath = Join-Path $distDir $setupExeName
+    $setupExePath      = Join-Path $distDir $setupExeName
 
     if (Test-Path $portableZipPath) { Remove-Item $portableZipPath -Force }
-    Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $portableZipPath -CompressionLevel Optimal -Force
+    Compress-Archive -Path (Join-Path $stagePayloadDir "*") -DestinationPath $portableZipPath -CompressionLevel Optimal -Force
     Copy-Item $exeSrc $standaloneExePath -Force
 
-    # 5. Build Windows Installer (.exe) via Inno Setup if available
+    # 6. Build Windows per-user Setup Installer via Inno Setup
     $isccCmd = Get-Command "iscc" -ErrorAction SilentlyContinue
     $isccPath = if ($isccCmd) { $isccCmd.Source } else {
         @(
             "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-            "C:\Program Files\Inno Setup 6\ISCC.exe",
-            (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
-            (Join-Path $env:USERPROFILE "scoop\apps\innosetup\current\ISCC.exe")
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
         ) | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
 
     $hasInstaller = $false
     if ($isccPath) {
-        Write-Host "==> Building Windows Setup Installer via Inno Setup ($isccPath)..." -ForegroundColor Cyan
+        Write-Host "==> Building Windows per-user Setup Installer via Inno Setup ($isccPath)..." -ForegroundColor Cyan
         $issPath = Join-Path $repoRoot "packaging\windows\idock.iss"
         $isccArgs = @(
-            "/DAppVersion=$newVer",
-            "/DSourceDir=$stageDir",
+            "/DAppVersion=$ver",
+            "/DSourceDir=$stagePayloadDir",
             "/DOutputDir=$distDir",
             "/DOutputBaseFilename=iDock-$tag-windows-x64-setup"
         )
@@ -177,67 +160,82 @@ try {
             throw "Inno Setup compiler failed with exit code $LASTEXITCODE"
         }
         $hasInstaller = Test-Path $setupExePath
+        if (-not $hasInstaller) {
+            throw "ISCC exited 0 but expected setup installer not found at $setupExePath"
+        }
+    } elseif ($RequireInstaller) {
+        throw "ISCC.exe is required (-RequireInstaller) but was not found."
     } else {
-        Write-Host "[INFO] Inno Setup (ISCC.exe) not found locally — skipping Setup Installer (GitHub Actions builds it automatically)." -ForegroundColor Yellow
+        Write-Host "[INFO] Inno Setup (ISCC.exe) not found locally; skipping Setup Installer (use -RequireInstaller in release CI)." -ForegroundColor Yellow
     }
 
-    # 6. Generate SHA256SUMS.txt
-    Write-Host "==> Generating SHA256 checksums..." -ForegroundColor Cyan
-    $shaLines = New-Object System.Collections.Generic.List[string]
+    # 7. Copy SBOM & compliance report into distDir and generate SHA256SUMS.txt
+    $sbomDistPath = Join-Path $distDir "sbom.cdx.json"
+    Copy-Item (Join-Path $complianceDir "sbom.cdx.json") $sbomDistPath -Force
+    Copy-Item (Join-Path $complianceDir "compliance-report.json") (Join-Path $distDir "compliance-report.json") -Force
+
     $artifacts = @($portableZipPath, $standaloneExePath)
     if ($hasInstaller) { $artifacts += $setupExePath }
 
+    $shaLines = New-Object System.Collections.Generic.List[string]
+    $manifestArtifacts = New-Object System.Collections.Generic.List[object]
     foreach ($art in $artifacts) {
-        $hash = (Get-FileHash $art -Algorithm SHA256).Hash.ToLower()
+        $hash = (Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant()
         $name = Split-Path -Leaf $art
+        $size = (Get-Item $art).Length
         $shaLines.Add("$hash  $name")
+        $manifestArtifacts.Add([ordered]@{
+            name   = $name
+            bytes  = $size
+            sha256 = $hash
+        })
     }
     $shaPath = Join-Path $distDir "SHA256SUMS.txt"
     [System.IO.File]::WriteAllText($shaPath, ($shaLines -join "`n") + "`n", [System.Text.ASCIIEncoding]::new())
 
-    # 7. Generate Release Notes (+ update CHANGELOG.md if not -PackageOnly)
+    # 8. Write immutable Release Candidate Manifest
+    $rustcVer = (& rustc -V).Trim()
+    $manifest = [ordered]@{
+        schema          = "idock.release_candidate_manifest.v1"
+        generated_at_utc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        version         = $ver
+        tag             = $tag
+        source_sha      = $sourceSha
+        target          = $Target
+        rustc           = $rustcVer
+        image_version   = if ($env:ImageVersion) { $env:ImageVersion } else { "local-host" }
+        signed          = [bool]$RequireSignature
+        artifacts       = $manifestArtifacts
+    }
+    $manifestPath = Join-Path $distDir "artifact-manifest.json"
+    [System.IO.File]::WriteAllText(
+        $manifestPath,
+        ($manifest | ConvertTo-Json -Depth 6) + "`n",
+        [System.Text.UTF8Encoding]::new($false)
+    )
+
+    # 9. Generate Release Notes
     $notesPath = Join-Path $distDir "RELEASE_NOTES.md"
-    $notesScript = Join-Path $PSScriptRoot "generate-release-notes.ps1"
-    $notesArgs = @{
-        Tag        = $tag
-        Sha256File = $shaPath
-        OutFile    = $notesPath
-    }
-    if (-not $PackageOnly -and $newVer -ne $currentVer) {
-        $notesArgs["UpdateChangelog"] = $true
-    }
-    & $notesScript @notesArgs
+    & (Join-Path $PSScriptRoot "generate-release-notes.ps1") -Tag $tag -Sha256File $shaPath -OutFile $notesPath
+    if ($LASTEXITCODE -ne 0) { throw "Release notes generation failed." }
+
+    # 10. Validate final staged artifacts
+    & (Join-Path $PSScriptRoot "validate-release-artifacts.ps1") `
+        -DistDir $distDir `
+        -ExpectedVersion $ver `
+        -RequireInstaller:$RequireInstaller `
+        -RequireSignature:$RequireSignature
+    if ($LASTEXITCODE -ne 0) { throw "Artifact validation gate failed." }
 
     Write-Host ""
     Write-Host "========================================" -ForegroundColor Green
-    Write-Host " iDock $tag artifacts ready in dist\" -ForegroundColor Green
+    Write-Host " iDock $tag candidate verified in $distDir" -ForegroundColor Green
     Write-Host "========================================" -ForegroundColor Green
-    foreach ($art in ($artifacts + @($shaPath, $notesPath))) {
-        $sizeMb = [math]::Round((Get-Item $art).Length / 1MB, 2)
-        Write-Host ("  - {0,-44} ({1} MB)" -f (Split-Path -Leaf $art), $sizeMb)
-    }
-
-    # 8. Optional commit + tag + push to trigger GitHub Releases CI
-    if ($Push) {
-        if ($PackageOnly) {
-            throw "Cannot combine -Push with -PackageOnly."
-        }
-        Write-Host "==> Committing release metadata, creating tag $tag, and pushing to origin..." -ForegroundColor Cyan
-        & git add Cargo.toml Cargo.lock CHANGELOG.md
-        & git commit -m "chore(release): $tag"
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "[INFO] Nothing new to commit for version metadata; proceeding to tag." -ForegroundColor Yellow
-        }
-        & git tag -a $tag -m "Release $tag"
-        if ($LASTEXITCODE -ne 0) {
-            throw "Failed to create tag $tag (does it already exist?)"
-        }
-        & git push origin main
-        if ($LASTEXITCODE -ne 0) { throw "git push origin main failed" }
-        & git push origin $tag
-        if ($LASTEXITCODE -ne 0) { throw "git push origin $tag failed" }
-        Write-Host "[OK] Pushed $tag — GitHub Actions is now building & publishing the Release!" -ForegroundColor Green
-    }
 } finally {
+    Remove-Item Env:IDOCK_EXPORT_ICO_PATH -ErrorAction SilentlyContinue
+    if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path (Join-Path $distDir "compliance-$runId")) {
+        Remove-Item (Join-Path $distDir "compliance-$runId") -Recurse -Force -ErrorAction SilentlyContinue
+    }
     Pop-Location
 }

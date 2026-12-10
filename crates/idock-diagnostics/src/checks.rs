@@ -1,17 +1,32 @@
-use crate::model::{CheckLayer, CheckStatus, DiagnosticCheck, DiagnosticReport, FixAction};
+use crate::model::{
+    CheckLayer, CheckStatus, DiagnosticCheck, DiagnosticReport, FixAction, REPORT_SCHEMA_V2,
+};
+use crate::registry::CapabilityRegistry;
 use chrono::Utc;
-use idock_core::IdockConfig;
+use idock_core::{
+    CapabilityEvidence, CapabilityKey, CapabilityKind, CapabilityResult, CapabilitySnapshot,
+    CapabilityState, IdockConfig,
+};
 use idock_ios::{discover_wifi_devices, inspect_usb_device, LiveDeviceProfile, UsbmuxdClient};
 use std::net::{SocketAddr, UdpSocket};
-use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub async fn run_diagnostics(config: &IdockConfig) -> DiagnosticReport {
+    let registry = CapabilityRegistry::default();
+    run_diagnostics_with_registry(config, &registry, true).await
+}
+
+pub async fn run_diagnostics_with_registry(
+    config: &IdockConfig,
+    registry: &CapabilityRegistry,
+    force_recheck: bool,
+) -> DiagnosticReport {
     let mut checks = Vec::with_capacity(10);
 
     // L1: Apple Mobile Device Service & usbmuxd socket
     let amds_check = check_apple_mobile_device_service();
+    let amds_ok = amds_check.status == CheckStatus::Pass;
     checks.push(amds_check);
 
     let (usbmuxd_check, usbmuxd_ok) = check_usbmuxd_socket(&config.usbmuxd_addr).await;
@@ -23,48 +38,139 @@ pub async fn run_diagnostics(config: &IdockConfig) -> DiagnosticReport {
     checks.push(l2_check);
 
     // L3: Real AMFI Developer Mode check
-    checks.push(check_developer_mode(
-        device_count,
-        paired_count,
-        first_profile.as_ref(),
-    ));
+    let dev_mode_check = check_developer_mode(device_count, paired_count, first_profile.as_ref());
+    let dev_mode_status = dev_mode_check.status;
+    checks.push(dev_mode_check);
 
     // L4: Real iOS 17+ CoreDevice / DDI tunnel check
-    checks.push(check_coredevice_tunnel_readiness(
-        usbmuxd_ok,
-        device_count,
+    let tunnel_check =
+        check_coredevice_tunnel_readiness(usbmuxd_ok, device_count, first_profile.as_ref());
+    let tunnel_status = tunnel_check.status;
+    checks.push(tunnel_check);
+
+    // L5: WebDriverAgent installed bundles + live HTTP reachability (F12: installed != running)
+    let (wda_check, wda_live_ok) = check_wda_endpoint(
+        &format!("http://127.0.0.1:{}", config.wda_local_port),
+        config.wda_mjpeg_local_port,
         first_profile.as_ref(),
-    ));
+    )
+    .await;
+    checks.push(wda_check);
 
-    // L5: WebDriverAgent installed bundles + live HTTP reachability
-    checks.push(
-        check_wda_endpoint(
-            &format!("http://127.0.0.1:{}", config.wda_local_port),
-            config.wda_mjpeg_local_port,
-            first_profile.as_ref(),
-        )
-        .await,
-    );
-
-    // L6: Windows Firewall & mDNS UDP 5353
-    checks.push(check_mdns_and_firewall(
-        config.airplay_rtsp_port,
-        config.airplay_mirror_port,
-    ));
+    // L6: Windows Firewall & mDNS UDP 5353 (F13: exact scope & configured port)
+    let fw_check = check_mdns_and_firewall(config.airplay_rtsp_port);
+    let fw_ok = fw_check.status == CheckStatus::Pass;
+    checks.push(fw_check);
 
     // L7: Local LAN / Wi-Fi readiness
-    checks.push(check_local_network().await);
+    let lan_check = check_local_network().await;
+    let lan_ok = lan_check.status == CheckStatus::Pass;
+    checks.push(lan_check);
 
-    // L8: GPU Adapter (wgpu) + Windows Media Foundation H.264/HEVC MFT
-    checks.push(check_gpu_adapter());
-    checks.push(check_media_foundation_hw_decode());
+    // L8: Shared Capability Registry projection for GPU (E801) & WMF H.264/HEVC (E802) (F05 / F09 / ADR-03)
+    let host_snap = registry.get_host_snapshot(force_recheck);
+    checks.push(project_gpu_check(&host_snap));
+    checks.push(project_media_foundation_check(&host_snap));
+
+    // Combine host + live device/service capabilities into one unified CapabilitySnapshot
+    let mut all_caps = host_snap.results;
+    let gen = host_snap.generation;
+    all_caps.push(simple_cap(
+        gen,
+        CapabilityKey::host(CapabilityKind::AppleMobileDeviceRuntime),
+        if amds_ok { CapabilityState::Available } else { CapabilityState::RequiresSetup },
+        "amds_probe",
+        if amds_ok { "AMDS_RUNNING" } else { "AMDS_MISSING" },
+    ));
+    all_caps.push(simple_cap(
+        gen,
+        CapabilityKey::host(CapabilityKind::UsbmuxdEndpoint),
+        if usbmuxd_ok { CapabilityState::Available } else { CapabilityState::Unavailable },
+        "usbmuxd_ping",
+        if usbmuxd_ok { "USBMUXD_OK" } else { "USBMUXD_UNREACHABLE" },
+    ));
+    all_caps.push(simple_cap(
+        gen,
+        CapabilityKey::device(CapabilityKind::DeveloperMode),
+        match dev_mode_status {
+            CheckStatus::Pass => CapabilityState::Available,
+            CheckStatus::Fail => CapabilityState::RequiresSetup,
+            _ => CapabilityState::Unknown,
+        },
+        "amfi_live",
+        "DEV_MODE",
+    ));
+    all_caps.push(simple_cap(
+        gen,
+        CapabilityKey::device(CapabilityKind::CoreDeviceTunnel),
+        match tunnel_status {
+            CheckStatus::Pass => CapabilityState::Available,
+            CheckStatus::Warn => CapabilityState::RequiresSetup,
+            _ => CapabilityState::Unknown,
+        },
+        "coredevice_rsd",
+        "COREDEVICE_TUNNEL",
+    ));
+    all_caps.push(simple_cap(
+        gen,
+        CapabilityKey::device(CapabilityKind::WdaRunner),
+        if wda_live_ok {
+            CapabilityState::Available
+        } else {
+            CapabilityState::RequiresSetup
+        },
+        "wda_http_probe",
+        if wda_live_ok { "WDA_HTTP_READY" } else { "WDA_NOT_RUNNING" },
+    ));
+    all_caps.push(simple_cap(
+        gen,
+        CapabilityKey::host(CapabilityKind::FirewallMdns),
+        if fw_ok { CapabilityState::Available } else { CapabilityState::RequiresSetup },
+        "firewall_probe",
+        if fw_ok { "FIREWALL_RULE_OK" } else { "FIREWALL_RULE_MISSING" },
+    ));
+    all_caps.push(simple_cap(
+        gen,
+        CapabilityKey::host(CapabilityKind::LocalNetwork),
+        if lan_ok { CapabilityState::Available } else { CapabilityState::Unavailable },
+        "lan_probe",
+        if lan_ok { "LAN_OK" } else { "LAN_UNAVAILABLE" },
+    ));
+
+    let full_snapshot = CapabilitySnapshot::from_results(gen, all_caps);
 
     DiagnosticReport {
+        schema_version: REPORT_SCHEMA_V2.to_string(),
         generated_at: Utc::now(),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         checks,
+        capabilities: Some(full_snapshot),
         redacted: false,
+    }
+}
+
+fn simple_cap(
+    generation: u64,
+    key: CapabilityKey,
+    state: CapabilityState,
+    provider: &str,
+    code: &str,
+) -> CapabilityResult {
+    CapabilityResult {
+        key,
+        generation,
+        state,
+        summary: format!("{:?}: {:?}", key.kind, state),
+        detail: None,
+        evidence: vec![CapabilityEvidence {
+            stage: "probe".to_string(),
+            provider: provider.to_string(),
+            outcome_code: code.to_string(),
+            os_hresult: None,
+            elapsed_ms: 0,
+        }],
+        action_ids: vec![],
     }
 }
 
@@ -496,7 +602,7 @@ async fn check_wda_endpoint(
     wda_url: &str,
     mjpeg_port: u16,
     profile: Option<&LiveDeviceProfile>,
-) -> DiagnosticCheck {
+) -> (DiagnosticCheck, bool) {
     let start = Instant::now();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(800))
@@ -510,64 +616,79 @@ async fn check_wda_endpoint(
         let status_url = format!("{wda_url}/status");
         if let Ok(resp) = client.get(&status_url).send().await {
             if resp.status().is_success() {
-                return DiagnosticCheck {
-                    code: "E501".into(),
-                    layer: CheckLayer::L5WdaRunner,
-                    title: "WebDriverAgent (WDA) Runner".into(),
-                    status: CheckStatus::Pass,
-                    summary: format!(
-                        "WDA active & healthy at {status_url} (MJPEG port {mjpeg_port})."
-                    ),
-                    details: if installed_bundles.is_empty() {
-                        None
-                    } else {
-                        Some(format!("Installed runner(s): {}", installed_bundles.join(", ")))
+                return (
+                    DiagnosticCheck {
+                        code: "E501".into(),
+                        layer: CheckLayer::L5WdaRunner,
+                        title: "WebDriverAgent (WDA) Runner".into(),
+                        status: CheckStatus::Pass,
+                        summary: format!(
+                            "WDA HTTP endpoint reachable at {status_url} (MJPEG port {mjpeg_port}; frame readiness verified on connect)."
+                        ),
+                        details: if installed_bundles.is_empty() {
+                            None
+                        } else {
+                            Some(format!("Installed runner(s): {}", installed_bundles.join(", ")))
+                        },
+                        remediation: None,
+                        fix_action: None,
+                        duration_ms: start.elapsed().as_millis() as u64,
                     },
-                    remediation: None,
-                    fix_action: None,
-                    duration_ms: start.elapsed().as_millis() as u64,
-                };
+                    true,
+                );
             }
         }
     }
 
     if !installed_bundles.is_empty() {
-        return DiagnosticCheck {
+        return (
+            DiagnosticCheck {
+                code: "E501".into(),
+                layer: CheckLayer::L5WdaRunner,
+                title: "WebDriverAgent (WDA) Runner".into(),
+                status: CheckStatus::Warn,
+                summary: format!(
+                    "Found installed WDA bundle on iPhone ({}), but WDA HTTP endpoint is NOT active yet (signing/provisioning validity unverified until launch).",
+                    installed_bundles.join(", ")
+                ),
+                details: Some(
+                    "Installed bundle alone does not prove active WDA session or valid signing certificate (F12)."
+                        .into(),
+                ),
+                remediation: Some(
+                    "CoreDevice Zero-WDA does not require WDA. If you want WDA/MJPEG compatibility mode, launch WDA or run `idock connect --backend mjpeg`."
+                        .into(),
+                ),
+                fix_action: None,
+                duration_ms: start.elapsed().as_millis() as u64,
+            },
+            false,
+        );
+    }
+
+    (
+        DiagnosticCheck {
             code: "E501".into(),
             layer: CheckLayer::L5WdaRunner,
             title: "WebDriverAgent (WDA) Runner".into(),
-            status: CheckStatus::Pass,
-            summary: format!(
-                "Found installed WDA runner on iPhone: {} (ready for auto-launch via `idock connect`).",
-                installed_bundles.join(", ")
+            status: CheckStatus::Warn,
+            summary: "No active or installed WebDriverAgentRunner (.xctrunner) found on iPhone (optional if using Zero-WDA CoreDevice).".into(),
+            details: Some(
+                "Scanned iPhone installed User apps via installation_proxy; 0 WDA runner bundles detected."
+                    .into(),
             ),
-            details: None,
-            remediation: None,
+            remediation: Some(
+                "Only needed for WDA/MJPEG compatibility mode: sideload signed WebDriverAgent.ipa, trust Developer App profile, then run `idock connect --backend mjpeg`."
+                    .into(),
+            ),
             fix_action: None,
             duration_ms: start.elapsed().as_millis() as u64,
-        };
-    }
-
-    DiagnosticCheck {
-        code: "E501".into(),
-        layer: CheckLayer::L5WdaRunner,
-        title: "WebDriverAgent (WDA) Runner".into(),
-        status: CheckStatus::Warn,
-        summary: "No installed WebDriverAgentRunner (.xctrunner) found on iPhone yet.".into(),
-        details: Some(
-            "Scanned iPhone installed User apps via installation_proxy; 0 WDA runner bundles detected."
-                .into(),
-        ),
-        remediation: Some(
-            "Sideload WebDriverAgent.ipa via Sideloadly / AltStore / SideStore, trust the Developer App profile in Settings -> General -> VPN & Device Management, then run `idock connect` (iDock will auto-launch WDA)."
-                .into(),
-        ),
-        fix_action: None,
-        duration_ms: start.elapsed().as_millis() as u64,
-    }
+        },
+        false,
+    )
 }
 
-fn check_mdns_and_firewall(rtsp_port: u16, mirror_port: u16) -> DiagnosticCheck {
+fn check_mdns_and_firewall(rtsp_port: u16) -> DiagnosticCheck {
     let start = Instant::now();
     let mdns_bind_ok = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], 0))).is_ok();
 
@@ -577,7 +698,12 @@ fn check_mdns_and_firewall(rtsp_port: u16, mirror_port: u16) -> DiagnosticCheck 
             .args(["advfirewall", "firewall", "show", "rule", "name=iDock AirPlay"])
             .output();
         let has_rule = fw_out
-            .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("iDock AirPlay"))
+            .map(|o| {
+                let txt = String::from_utf8_lossy(&o.stdout);
+                o.status.success()
+                    && txt.contains("iDock AirPlay")
+                    && txt.contains(&rtsp_port.to_string())
+            })
             .unwrap_or(false);
 
         if has_rule && mdns_bind_ok {
@@ -586,35 +712,38 @@ fn check_mdns_and_firewall(rtsp_port: u16, mirror_port: u16) -> DiagnosticCheck 
                 layer: CheckLayer::L6FirewallAndMdns,
                 title: "Windows Firewall & mDNS (AirPlay/Wi-Fi)".into(),
                 status: CheckStatus::Pass,
-                summary: format!("Firewall rule 'iDock AirPlay' present; UDP socket ready (RTSP {rtsp_port} / Mirror {mirror_port})."),
+                summary: format!(
+                    "Firewall rule 'iDock AirPlay' present for TCP {rtsp_port} (Private/LocalSubnet); UDP socket available."
+                ),
                 details: None,
                 remediation: None,
                 fix_action: None,
                 duration_ms: start.elapsed().as_millis() as u64,
             }
         } else {
+            let preview = crate::fix::build_firewall_netsh_preview(rtsp_port);
             DiagnosticCheck {
                 code: "E601".into(),
                 layer: CheckLayer::L6FirewallAndMdns,
                 title: "Windows Firewall & mDNS (AirPlay/Wi-Fi)".into(),
                 status: CheckStatus::Warn,
-                summary: "No dedicated Windows Firewall inbound rule found for iDock AirPlay ports.".into(),
+                summary: format!(
+                    "No scoped Windows Firewall inbound rule found for iDock AirPlay TCP {rtsp_port} (only required for AirPlay mode)."
+                ),
                 details: Some(format!(
-                    "Inbound TCP {rtsp_port},{mirror_port} and mDNS UDP 5353 on Private LAN may be blocked by Windows Defender Firewall."
+                    "Inbound TCP {rtsp_port} on Private LocalSubnet may be blocked by Windows Defender Firewall when AirPlay receiver is active."
                 )),
                 remediation: Some(
-                    "Allow iDock on Private networks when prompted by Windows Firewall, or run `idock doctor --fix`."
+                    "Allow iDock on Private networks when prompted by Windows Firewall, or run `idock doctor --fix` as Administrator."
                         .into(),
                 ),
                 fix_action: Some(FixAction {
-                    id: "add_firewall_rule".into(),
+                    id: format!("add_firewall_rule:{rtsp_port}"),
                     description: format!(
-                        "Add Windows Firewall Private-profile allow rule for iDock AirPlay TCP {rtsp_port},{mirror_port}"
+                        "Add scoped Windows Firewall Private/LocalSubnet allow rule for iDock AirPlay TCP {rtsp_port}"
                     ),
                     requires_admin: true,
-                    command_preview: format!(
-                        "netsh advfirewall firewall add rule name=\"iDock AirPlay\" dir=in action=allow protocol=TCP localport={rtsp_port},{mirror_port} profile=private"
-                    ),
+                    command_preview: preview,
                 }),
                 duration_ms: start.elapsed().as_millis() as u64,
             }
@@ -628,7 +757,7 @@ fn check_mdns_and_firewall(rtsp_port: u16, mirror_port: u16) -> DiagnosticCheck 
             layer: CheckLayer::L6FirewallAndMdns,
             title: "Firewall & mDNS (AirPlay/Wi-Fi)".into(),
             status: if mdns_bind_ok { CheckStatus::Pass } else { CheckStatus::Warn },
-            summary: format!("UDP networking ready for AirPlay ({rtsp_port}/{mirror_port})."),
+            summary: format!("UDP networking ready for AirPlay (RTSP {rtsp_port})."),
             details: None,
             remediation: None,
             fix_action: None,
@@ -684,89 +813,147 @@ async fn check_local_network() -> DiagnosticCheck {
     }
 }
 
-fn check_gpu_adapter() -> DiagnosticCheck {
-    let start = Instant::now();
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let adapters = instance.enumerate_adapters(wgpu::Backends::all());
-
-    if let Some(best) = adapters.first() {
-        let info = best.get_info();
-        DiagnosticCheck {
+fn project_gpu_check(snap: &CapabilitySnapshot) -> DiagnosticCheck {
+    let Some(cap) = snap.get(CapabilityKind::GpuRenderer) else {
+        return DiagnosticCheck {
             code: "E801".into(),
             layer: CheckLayer::L8GpuAndMediaDecoder,
-            title: "GPU Hardware Renderer (wgpu)".into(),
-            status: CheckStatus::Pass,
-            summary: format!("GPU ready: {} ({:?}, {:?}).", info.name, info.backend, info.device_type),
-            details: Some(format!("{} GPU adapter(s) enumerated.", adapters.len())),
+            title: "GPU Renderer (wgpu Vulkan/DX12)".into(),
+            status: CheckStatus::Warn,
+            summary: "GPU capability status unknown.".into(),
+            details: None,
             remediation: None,
             fix_action: None,
-            duration_ms: start.elapsed().as_millis() as u64,
-        }
+            duration_ms: 0,
+        };
+    };
+    let elapsed = cap.evidence.first().map(|e| e.elapsed_ms).unwrap_or(0);
+    let status = if cap.state.is_usable() {
+        CheckStatus::Pass
     } else {
-        DiagnosticCheck {
-            code: "E801".into(),
-            layer: CheckLayer::L8GpuAndMediaDecoder,
-            title: "GPU Hardware Renderer (wgpu)".into(),
-            status: CheckStatus::Fail,
-            summary: "No compatible DX12/Vulkan/GL GPU adapter found.".into(),
-            details: None,
-            remediation: Some("Update your Windows GPU drivers or install DirectX 12 runtime.".into()),
-            fix_action: None,
-            duration_ms: start.elapsed().as_millis() as u64,
-        }
+        CheckStatus::Fail
+    };
+    DiagnosticCheck {
+        code: "E801".into(),
+        layer: CheckLayer::L8GpuAndMediaDecoder,
+        title: "GPU Renderer (wgpu Vulkan/DX12)".into(),
+        status,
+        summary: cap.summary.clone(),
+        details: cap.detail.clone(),
+        remediation: if status == CheckStatus::Fail {
+            Some("Update your Windows GPU drivers (Vulkan / DirectX 12) and re-run `idock doctor`.".into())
+        } else {
+            None
+        },
+        fix_action: None,
+        duration_ms: elapsed,
     }
 }
 
-fn check_media_foundation_hw_decode() -> DiagnosticCheck {
-    let start = Instant::now();
-    #[cfg(target_os = "windows")]
-    {
-        let sys_dir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-        let mfplat = Path::new(&sys_dir).join("System32").join("mfplat.dll");
-        let h264_mft = Path::new(&sys_dir).join("System32").join("msmpeg2vdec.dll");
+fn project_media_foundation_check(snap: &CapabilitySnapshot) -> DiagnosticCheck {
+    let mf = snap.get(CapabilityKind::MediaFoundationPlatform);
+    let h264 = snap.get(CapabilityKind::DecoderH264);
+    let hevc = snap.get(CapabilityKind::DecoderHevc);
 
-        if mfplat.exists() && h264_mft.exists() {
-            DiagnosticCheck {
-                code: "E802".into(),
-                layer: CheckLayer::L8GpuAndMediaDecoder,
-                title: "Windows Media Foundation H.264/D3D11VA".into(),
-                status: CheckStatus::Pass,
-                summary: "Windows Media Foundation platform & H.264 MFT decoder libraries detected.".into(),
-                details: Some(format!("Found {} and {}", mfplat.display(), h264_mft.display())),
-                remediation: None,
-                fix_action: None,
-                duration_ms: start.elapsed().as_millis() as u64,
-            }
-        } else {
-            DiagnosticCheck {
-                code: "E802".into(),
-                layer: CheckLayer::L8GpuAndMediaDecoder,
-                title: "Windows Media Foundation H.264/D3D11VA".into(),
-                status: CheckStatus::Warn,
-                summary: "Windows Media Feature Pack (mfplat.dll) missing; software fallback will be used.".into(),
-                details: None,
-                remediation: Some("On Windows N editions, install 'Media Feature Pack' via Optional Features.".into()),
-                fix_action: None,
-                duration_ms: start.elapsed().as_millis() as u64,
-            }
-        }
-    }
+    let elapsed = h264
+        .and_then(|c| c.evidence.first().map(|e| e.elapsed_ms))
+        .unwrap_or(0)
+        + hevc
+            .and_then(|c| c.evidence.first().map(|e| e.elapsed_ms))
+            .unwrap_or(0);
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        DiagnosticCheck {
+    let mf_state = mf.map(|c| c.state).unwrap_or(CapabilityState::Unknown);
+    let h264_state = h264.map(|c| c.state).unwrap_or(CapabilityState::Unknown);
+    let hevc_state = hevc.map(|c| c.state).unwrap_or(CapabilityState::Unknown);
+
+    let h264_code = h264
+        .and_then(|c| c.evidence.first().map(|e| e.outcome_code.as_str()))
+        .unwrap_or("UNKNOWN");
+    let hevc_code = hevc
+        .and_then(|c| c.evidence.first().map(|e| e.outcome_code.as_str()))
+        .unwrap_or("UNKNOWN");
+
+    if mf_state == CapabilityState::Unsupported {
+        return DiagnosticCheck {
             code: "E802".into(),
             layer: CheckLayer::L8GpuAndMediaDecoder,
-            title: "Hardware Video Decode".into(),
-            status: CheckStatus::Pass,
-            summary: "Non-Windows host; using cross-platform software/GPU decode path.".into(),
-            details: None,
-            remediation: None,
+            title: "Windows Media Foundation (H.264 / HEVC MFT)".into(),
+            status: CheckStatus::Warn,
+            summary: "Windows Media Foundation is only available on Windows hosts.".into(),
+            details: Some(format!("H.264={h264_code}, HEVC={hevc_code}")),
+            remediation: Some("Use WDA/MJPEG or Demo mode on non-Windows hosts.".into()),
             fix_action: None,
-            duration_ms: start.elapsed().as_millis() as u64,
+            duration_ms: elapsed,
+        };
+    }
+
+    if !mf_state.is_usable() {
+        return DiagnosticCheck {
+            code: "E802".into(),
+            layer: CheckLayer::L8GpuAndMediaDecoder,
+            title: "Windows Media Foundation (H.264 / HEVC MFT)".into(),
+            status: CheckStatus::Fail,
+            summary: "Windows Media Foundation (mfplat.dll) is unavailable; CoreDevice HEVC and AirPlay video require Media Feature Pack (no bundled HEVC software fallback).".into(),
+            details: mf.and_then(|c| c.detail.clone()),
+            remediation: Some(
+                "On Windows N editions, install 'Media Feature Pack' via Settings -> Optional Features, then restart Windows. Demo & WDA/MJPEG modes remain available without Media Foundation.".into(),
+            ),
+            fix_action: None,
+            duration_ms: elapsed,
+        };
+    }
+
+    let (status, summary, remediation) = match (h264_state.is_usable(), hevc_state.is_usable()) {
+        (true, true) => (
+            CheckStatus::Pass,
+            format!("WMF platform loaded (System32); H.264 MFT ({h264_code}) & HEVC MFT ({hevc_code}) verified."),
+            None,
+        ),
+        (true, false) => {
+            let reason_msg = match hevc_state {
+                CapabilityState::RequiresSetup => {
+                    "WMF H.264 MFT ready, but HEVC MFT is NOT installed (CoreDevice Zero-WDA requires HEVC; no bundled HEVC decoder)."
+                }
+                CapabilityState::Unknown => {
+                    "WMF H.264 MFT ready, but HEVC MFT probe was inconclusive (Unknown)."
+                }
+                _ => "WMF H.264 MFT ready, but HEVC MFT initialization failed.",
+            };
+            (
+                CheckStatus::Warn,
+                format!("{reason_msg} [H.264={h264_code}, HEVC={hevc_code}]"),
+                Some(
+                    "Install 'HEVC Video Extensions' from Microsoft Store and re-run Doctor, or use AirPlay View-Only (H.264) / WDA MJPEG if WDA is ready.".into(),
+                ),
+            )
         }
+        (false, true) => (
+            CheckStatus::Warn,
+            format!("WMF HEVC MFT ready ({hevc_code}), but H.264 MFT unavailable ({h264_code})."),
+            Some("CoreDevice HEVC is ready; AirPlay H.264 sessions may fail until H.264 MFT is restored.".into()),
+        ),
+        (false, false) => (
+            CheckStatus::Fail,
+            format!("WMF platform loaded, but neither H.264 ({h264_code}) nor HEVC ({hevc_code}) decoder MFT is usable."),
+            Some("Install Windows Media Feature Pack / HEVC Video Extensions and re-run `idock doctor`.".into()),
+        ),
+    };
+
+    let detail = format!(
+        "H.264: {} | HEVC: {}",
+        h264.and_then(|c| c.detail.as_deref()).unwrap_or("n/a"),
+        hevc.and_then(|c| c.detail.as_deref()).unwrap_or("n/a"),
+    );
+
+    DiagnosticCheck {
+        code: "E802".into(),
+        layer: CheckLayer::L8GpuAndMediaDecoder,
+        title: "Windows Media Foundation (H.264 / HEVC MFT)".into(),
+        status,
+        summary,
+        details: Some(detail),
+        remediation,
+        fix_action: None,
+        duration_ms: elapsed,
     }
 }

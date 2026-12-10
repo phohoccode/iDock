@@ -1,9 +1,12 @@
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
+use crate::session_plan::ensure_host_preflight;
 use idock_core::{
-    ConnectionType, IdockConfig, IdockError, InputBackend, Point, Result, ScreenSize,
+    ConnectionType, IdockConfig, IdockError, InputBackend, Point, Result, ScreenSize, SessionMode,
     TelemetryTracker,
 };
-use idock_diagnostics::{apply_fix, run_diagnostics, FixAction};
+use idock_diagnostics::{
+    apply_fix, run_diagnostics_with_registry, CapabilityRegistry, FixAction,
+};
 use idock_input::MockInputBackend;
 use idock_ios::{
     discover_wireless_coredevices, inspect_usb_device, list_saved_wireless_meta, mount_ddi_auto,
@@ -23,11 +26,15 @@ use tracing::{info, warn};
 
 pub struct CliHubCallbacks {
     rt_handle: tokio::runtime::Handle,
+    registry: Arc<CapabilityRegistry>,
 }
 
 impl CliHubCallbacks {
     pub fn new(rt_handle: tokio::runtime::Handle) -> Self {
-        Self { rt_handle }
+        Self {
+            rt_handle,
+            registry: Arc::new(CapabilityRegistry::default()),
+        }
     }
 }
 
@@ -215,7 +222,9 @@ impl HubBackendCallbacks for CliHubCallbacks {
     }
 
     fn run_doctor(&self, config: &IdockConfig) -> HubDoctorSummary {
-        let report = self.rt_handle.block_on(run_diagnostics(config));
+        let report = self
+            .rt_handle
+            .block_on(run_diagnostics_with_registry(config, &self.registry, true));
         HubDoctorSummary { report }
     }
 
@@ -236,6 +245,7 @@ impl CliHubCallbacks {
         device_id: u32,
         config: &IdockConfig,
     ) -> Result<HubMirrorLaunch> {
+        ensure_host_preflight(&self.registry, SessionMode::CoreDeviceUsb)?;
         let telemetry = TelemetryTracker::new();
         let profile = self
             .rt_handle
@@ -305,6 +315,7 @@ impl CliHubCallbacks {
         udid: Option<&str>,
         config: &IdockConfig,
     ) -> Result<HubMirrorLaunch> {
+        ensure_host_preflight(&self.registry, SessionMode::CoreDeviceWifi)?;
         let telemetry = TelemetryTracker::new();
         let w = self
             .rt_handle
@@ -349,6 +360,7 @@ impl CliHubCallbacks {
     }
 
     fn start_airplay_mirror(&self, config: &IdockConfig) -> Result<HubMirrorLaunch> {
+        ensure_host_preflight(&self.registry, SessionMode::AirPlayViewOnly)?;
         let telemetry = TelemetryTracker::new();
         let last_touch: Arc<Mutex<Option<Point>>> = Arc::new(Mutex::new(None));
         let logical_size = ScreenSize::new(393, 852);
@@ -362,7 +374,13 @@ impl CliHubCallbacks {
         let (frame_tx, frame_rx) = watch::channel(None);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
-        let receiver = AirPlayReceiver::new(AirPlayConfig::default())
+        let airplay_cfg = AirPlayConfig {
+            display_name: config.airplay_name.clone(),
+            rtsp_port: config.airplay_rtsp_port,
+            mirror_port: config.airplay_mirror_port,
+            ..Default::default()
+        };
+        let receiver = AirPlayReceiver::new(airplay_cfg)
             .with_video_sink(frame_tx, telemetry.clone());
         self.rt_handle.spawn(async move {
             if let Err(e) = receiver.run(shutdown_rx).await {

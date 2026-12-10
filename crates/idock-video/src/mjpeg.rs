@@ -59,6 +59,9 @@ impl VideoSource for MjpegVideoSource {
 
         let mut seq: u64 = 0;
         let mut backoff_ms: u64 = 250;
+        let mut consecutive_failures: u32 = 0;
+        const MAX_CONSECUTIVE_FAILURES: u32 = 6;
+        const CHUNK_READ_TIMEOUT: Duration = Duration::from_secs(10);
         let started = Instant::now();
 
         loop {
@@ -70,7 +73,8 @@ impl VideoSource for MjpegVideoSource {
             match client.get(&self.stream_url).send().await {
                 Ok(resp) if resp.status().is_success() => {
                     backoff_ms = 250;
-                    self.telemetry.set_state(SessionState::Streaming);
+                    consecutive_failures = 0;
+                    let mut got_first_frame = false;
                     let mut byte_stream = resp.bytes_stream();
                     let mut buf: Vec<u8> = Vec::with_capacity(256 * 1024);
 
@@ -81,7 +85,16 @@ impl VideoSource for MjpegVideoSource {
                                     return Ok(());
                                 }
                             }
-                            chunk = byte_stream.next() => {
+                            chunk_res = tokio::time::timeout(CHUNK_READ_TIMEOUT, byte_stream.next()) => {
+                                let chunk = match chunk_res {
+                                    Ok(c) => c,
+                                    Err(_) => {
+                                        let msg = format!("MJPEG stream stalled (no frame data for {}s)", CHUNK_READ_TIMEOUT.as_secs());
+                                        warn!("{msg}");
+                                        self.telemetry.record_error(msg);
+                                        break;
+                                    }
+                                };
                                 match chunk {
                                     Some(Ok(bytes)) => {
                                         buf.extend_from_slice(&bytes);
@@ -100,9 +113,14 @@ impl VideoSource for MjpegVideoSource {
 
                                         if let Some(jpeg) = latest_frame {
                                             let encoded_len = jpeg.len();
+                                            self.telemetry.record_ingress();
                                             let t0 = Instant::now();
                                             match decode_jpeg_to_rgba(&jpeg) {
                                                 Ok((w, h, rgba)) => {
+                                                    if !got_first_frame {
+                                                        got_first_frame = true;
+                                                        self.telemetry.set_state(SessionState::Streaming);
+                                                    }
                                                     let decode_ms = t0.elapsed().as_secs_f32() * 1000.0;
                                                     seq += 1;
                                                     self.telemetry.record_frame(w, h, encoded_len, decode_ms);
@@ -148,6 +166,17 @@ impl VideoSource for MjpegVideoSource {
                 }
             }
 
+            consecutive_failures += 1;
+            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
+                let msg = format!(
+                    "WDA MJPEG reconnect budget exhausted after {consecutive_failures} consecutive failures"
+                );
+                warn!("{msg}");
+                self.telemetry.record_error(msg.clone());
+                self.telemetry.set_state(SessionState::Error);
+                return Err(IdockError::Video(msg));
+            }
+            self.telemetry.record_reconnect();
             self.telemetry.set_state(SessionState::Recovering);
             tokio::select! {
                 _ = shutdown.changed() => {

@@ -21,11 +21,27 @@ pub struct AirPlayConfig {
     pub mirror_port: u16,
 }
 
+fn default_host_airplay_mac() -> String {
+    let host = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "idock-host".to_string());
+    let mut h = Sha512::new();
+    h.update(b"iDock-AirPlay-Local-MAC-v1:");
+    h.update(host.as_bytes());
+    let digest = h.finalize();
+    // Locally administered unicast MAC (bit 1 = 1, bit 0 = 0)
+    let b0 = (digest[0] & 0xFC) | 0x02;
+    format!(
+        "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+        b0, digest[1], digest[2], digest[3], digest[4], digest[5]
+    )
+}
+
 impl Default for AirPlayConfig {
     fn default() -> Self {
         Self {
             display_name: "iDock Desktop".to_string(),
-            device_id: "58:55:CA:1A:E2:88".to_string(),
+            device_id: default_host_airplay_mac(),
             rtsp_port: 7000,
             mirror_port: 7100,
         }
@@ -320,14 +336,21 @@ fn run_airplay_decoder_loop(
                 if !sps_pps.is_empty() {
                     param_sets = sps_pps;
                 }
-                match WmfVideoDecoder::new_codec(WmfCodec::H264, 1170, 2532) {
-                    Ok(mut d) => {
+                match WmfVideoDecoder::new_codec_detailed(WmfCodec::H264, 1170, 2532) {
+                    Ok((mut d, _)) => {
                         if !param_sets.is_empty() {
                             let _ = d.decode_annex_b(&param_sets, pts_100ns);
                         }
                         decoder = Some(ActiveDecoder::H264(d));
                     }
-                    Err(e) => warn!("Failed to create WMF H.264 decoder for AirPlay: {e}"),
+                    Err(e) => {
+                        let msg = format!("[CAPABILITY:{}] AirPlay H.264 decoder init failed: {e}", e.reason_code());
+                        warn!("{msg}");
+                        if let Some(tel) = &telemetry {
+                            tel.record_error(msg);
+                            tel.set_state(SessionState::Error);
+                        }
+                    }
                 }
             }
             DecodeMsg::HvcC(cfg) => {
@@ -336,24 +359,27 @@ fn run_airplay_decoder_loop(
                 if !vps_sps_pps.is_empty() {
                     param_sets = vps_sps_pps;
                 }
-                match WmfVideoDecoder::new_codec(WmfCodec::Hevc, 1170, 2532) {
-                    Ok(mut d) => {
+                match WmfVideoDecoder::new_codec_detailed(WmfCodec::Hevc, 1170, 2532) {
+                    Ok((mut d, _)) => {
                         if !param_sets.is_empty() {
                             let _ = d.decode_annex_b(&param_sets, pts_100ns);
                         }
                         decoder = Some(ActiveDecoder::Hevc(d));
                     }
-                    Err(e) => warn!("Failed to create WMF HEVC decoder for AirPlay: {e}"),
+                    Err(e) => {
+                        let msg = format!("[CAPABILITY:{}] AirPlay HEVC decoder init failed: {e}", e.reason_code());
+                        warn!("{msg}");
+                        if let Some(tel) = &telemetry {
+                            tel.record_error(msg);
+                            tel.set_state(SessionState::Error);
+                        }
+                    }
                 }
             }
             DecodeMsg::Payload(raw) => {
-                // Lazy-init H.264 decoder if a payload arrives before AvcC
-                if decoder.is_none() {
-                    if let Ok(d) = WmfVideoDecoder::new_codec(WmfCodec::H264, 1170, 2532) {
-                        decoder = Some(ActiveDecoder::H264(d));
-                    }
-                }
+                // Only decode once codec config (AvcC/HvcC) has established the active decoder (ADR-02 / F10)
                 let Some(active) = decoder.as_mut() else {
+                    debug!("AirPlay payload received before AvcC/HvcC codec config; waiting for parameter sets");
                     continue;
                 };
 

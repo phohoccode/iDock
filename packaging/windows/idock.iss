@@ -1,12 +1,13 @@
 ; iDock Windows x64 Installer Script (Inno Setup 6)
-; Builds a self-contained per-user installer (no Admin UAC required) with:
-;   - Desktop & Start Menu shortcuts
-;   - Optional "Add iDock CLI to User PATH" (cleanly removed on uninstall)
-;   - Standard Windows Add/Remove Programs uninstaller
-;   - LZMA2 ultra-compact compression (~7 MB)
+; Production Readiness Contract (T13 / F23 / ADR-07):
+;   - Canonical per-user installation (PrivilegesRequired=lowest, no admin override mismatch)
+;   - Opt-in User PATH entry with explicit ownership tracking (only removes entries added by installer)
+;   - Preserves %LOCALAPPDATA%\iDock user configuration & pairings across upgrade/uninstall
+;   - Native CloseApplications file-in-use handling (no wildcard process kill)
+;   - Stages full LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES.txt, and COMPATIBILITY.md
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\dist\stage"
@@ -27,7 +28,7 @@ AppPublisher=phohoccode
 AppPublisherURL=https://github.com/phohoccode/iDock
 AppSupportURL=https://github.com/phohoccode/iDock/issues
 AppUpdatesURL=https://github.com/phohoccode/iDock/releases
-DefaultDirName={autopf}\iDock
+DefaultDirName={userpf}\iDock
 DefaultGroupName=iDock
 AllowNoIcons=yes
 LicenseFile={#SourceDir}\LICENSE-MIT
@@ -39,31 +40,38 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+CloseApplications=yes
+RestartApplications=yes
 ChangesEnvironment=yes
 UninstallDisplayIcon={app}\idock.exe
 UninstallDisplayName=iDock v{#AppVersion}
 #ifdef IconFile
 SetupIconFile={#IconFile}
 #endif
+#ifdef SignToolCommand
+SignTool=idocksign
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional shortcuts:"
-Name: "addtopath"; Description: "Add &iDock CLI (idock.exe) to User PATH"; GroupDescription: "Developer tools:"
+Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
+Name: "addtopath"; Description: "Add &iDock CLI (idock.exe) to current user PATH"; GroupDescription: "Developer tools:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\idock.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\COMPATIBILITY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\iDock"; Filename: "{app}\idock.exe"; Comment: "iDock - iPhone Desktop Controller by phohoccode"
 Name: "{group}\Uninstall iDock"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\iDock"; Filename: "{app}\idock.exe"; Tasks: desktopicon; Comment: "iDock - iPhone Desktop Controller by phohoccode"
+Name: "{userdesktop}\iDock"; Filename: "{app}\idock.exe"; Tasks: desktopicon; Comment: "iDock - iPhone Desktop Controller by phohoccode"
 
 [Run]
 Filename: "{app}\idock.exe"; Description: "Launch iDock Control Hub now"; Flags: nowait postinstall skipifsilent
@@ -71,50 +79,113 @@ Filename: "{app}\idock.exe"; Description: "Launch iDock Control Hub now"; Flags:
 [Code]
 const
   EnvKey = 'Environment';
+  OwnershipKey = 'Software\phohoccode\iDock';
+  OwnedPathValue = 'OwnedPathEntry';
 
-procedure AddToUserPath(Dir: string);
-var
-  Paths: string;
+function NormalizeDir(Dir: string): string;
 begin
-  if not RegQueryStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths) then
-    Paths := '';
-  if Pos(';' + UpperCase(Dir) + ';', ';' + UpperCase(Paths) + ';') > 0 then
-    exit;
-  if (Paths <> '') and (Paths[Length(Paths)] <> ';') then
-    Paths := Paths + ';';
-  Paths := Paths + Dir;
-  RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths);
+  Result := Trim(Dir);
+  while (Length(Result) > 3) and (Result[Length(Result)] = '\') do
+    Delete(Result, Length(Result), 1);
 end;
 
-procedure RemoveFromUserPath(Dir: string);
+function PathContainsDir(Paths, Dir: string): Boolean;
 var
-  Paths, UpperPaths, UpperDir: string;
-  P: Integer;
+  NormDir, Remaining, Entry: string;
+  SepPos: Integer;
 begin
+  Result := False;
+  NormDir := UpperCase(NormalizeDir(Dir));
+  Remaining := Paths;
+  while Remaining <> '' do
+  begin
+    SepPos := Pos(';', Remaining);
+    if SepPos > 0 then
+    begin
+      Entry := Copy(Remaining, 1, SepPos - 1);
+      Delete(Remaining, 1, SepPos);
+    end else
+    begin
+      Entry := Remaining;
+      Remaining := '';
+    end;
+    if UpperCase(NormalizeDir(Entry)) = NormDir then
+    begin
+      Result := True;
+      exit;
+    end;
+  end;
+end;
+
+procedure AddToUserPathOwned(Dir: string);
+var
+  Paths, NormDir: string;
+begin
+  NormDir := NormalizeDir(Dir);
   if not RegQueryStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths) then
+    Paths := '';
+
+  // Do not claim ownership if the user already had this directory on PATH beforehand (F23)
+  if PathContainsDir(Paths, NormDir) then
     exit;
-  UpperPaths := ';' + UpperCase(Paths) + ';';
-  UpperDir := ';' + UpperCase(Dir) + ';';
-  P := Pos(UpperDir, UpperPaths);
-  if P = 0 then
+
+  if (Paths <> '') and (Paths[Length(Paths)] <> ';') then
+    Paths := Paths + ';';
+  Paths := Paths + NormDir;
+
+  if RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths) then
+    RegWriteStringValue(HKEY_CURRENT_USER, OwnershipKey, OwnedPathValue, NormDir);
+end;
+
+procedure RemoveOwnedUserPath(Dir: string);
+var
+  Paths, OwnedDir, NormDir, Remaining, Entry, Rebuilt: string;
+  SepPos: Integer;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, OwnershipKey, OwnedPathValue, OwnedDir) then
     exit;
-  Delete(Paths, P, Length(Dir));
-  StringChangeEx(Paths, ';;', ';', True);
-  if (Length(Paths) > 0) and (Paths[1] = ';') then
-    Delete(Paths, 1, 1);
-  if (Length(Paths) > 0) and (Paths[Length(Paths)] = ';') then
-    Delete(Paths, Length(Paths), 1);
-  RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths);
+
+  NormDir := NormalizeDir(Dir);
+  if UpperCase(NormalizeDir(OwnedDir)) <> UpperCase(NormDir) then
+    exit;
+
+  if RegQueryStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths) then
+  begin
+    Rebuilt := '';
+    Remaining := Paths;
+    while Remaining <> '' do
+    begin
+      SepPos := Pos(';', Remaining);
+      if SepPos > 0 then
+      begin
+        Entry := Copy(Remaining, 1, SepPos - 1);
+        Delete(Remaining, 1, SepPos);
+      end else
+      begin
+        Entry := Remaining;
+        Remaining := '';
+      end;
+      if (Trim(Entry) <> '') and (UpperCase(NormalizeDir(Entry)) <> UpperCase(NormDir)) then
+      begin
+        if Rebuilt <> '' then
+          Rebuilt := Rebuilt + ';';
+        Rebuilt := Rebuilt + Entry;
+      end;
+    end;
+    RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Rebuilt);
+  end;
+
+  RegDeleteValue(HKEY_CURRENT_USER, OwnershipKey, OwnedPathValue);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
-    AddToUserPath(ExpandConstant('{app}'));
+    AddToUserPathOwned(ExpandConstant('{app}'));
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
-    RemoveFromUserPath(ExpandConstant('{app}'));
+    RemoveOwnedUserPath(ExpandConstant('{app}'));
 end;

@@ -1,3 +1,6 @@
+use crate::session_recovery::{
+    classify_pump_error, select_matching_usb_device, PumpExit, RecoveryBudget, SessionFault,
+};
 use async_trait::async_trait;
 use idock_core::{
     ConnectionType, HardwareButton, InputBackend, Point, Result, ScreenSize, SessionState,
@@ -67,6 +70,14 @@ impl InputBackend for SwappableInputBackend {
         self.current().supports_live_touch()
     }
 
+    fn supports_clipboard(&self) -> bool {
+        self.current().supports_clipboard()
+    }
+
+    fn supports_unicode_text(&self) -> bool {
+        self.current().supports_unicode_text()
+    }
+
     async fn touch_down(&self, point: Point) -> Result<()> {
         self.current().touch_down(point).await
     }
@@ -113,7 +124,7 @@ pub enum ActiveTransport {
 struct RunningPump {
     session_stop_tx: watch::Sender<bool>,
     decoder_stop_tx: watch::Sender<bool>,
-    ended_rx: oneshot::Receiver<()>,
+    ended_rx: oneshot::Receiver<PumpExit>,
     ended: bool,
 }
 
@@ -123,6 +134,7 @@ impl RunningPump {
         frame_tx: watch::Sender<Option<VideoFrame>>,
         seq_counter: Arc<AtomicU64>,
         telemetry: TelemetryTracker,
+        generation: u64,
     ) -> Self {
         let session_stop_tx = session.stop_tx;
         let (decoder_stop_tx, decoder_stop_rx) = watch::channel(false);
@@ -133,10 +145,24 @@ impl RunningPump {
         );
 
         tokio::spawn(async move {
-            if let Err(e) = source.run(frame_tx, decoder_stop_rx).await {
-                warn!("CoreDevice HEVC decoder pump exited: {e}");
-            }
-            let _ = ended_tx.send(());
+            let exit = match source.run(frame_tx, decoder_stop_rx).await {
+                Ok(()) => PumpExit::Stopped,
+                Err(e) => {
+                    let detail = e.to_string();
+                    let class = classify_pump_error(&detail);
+                    warn!(
+                        "CoreDevice HEVC decoder pump exited (gen={}, class={:?}): {}",
+                        generation, class, detail
+                    );
+                    PumpExit::Fault(SessionFault {
+                        class,
+                        stage: "decoder_pump".to_string(),
+                        generation,
+                        detail,
+                    })
+                }
+            };
+            let _ = ended_tx.send(exit);
         });
 
         Self {
@@ -183,6 +209,8 @@ pub fn spawn_hotswap_supervisor(
         let mux = UsbmuxdClient::new(&usbmuxd_addr);
 
         let mut transport = initial_transport;
+        let mut generation: u64 = 1;
+        let mut recovery_budget = RecoveryBudget::default();
         update_telemetry_label(&telemetry, &transport);
 
         // Remember whether USB was already physically connected at startup so an explicit
@@ -197,6 +225,7 @@ pub fn spawn_hotswap_supervisor(
             frame_tx.clone(),
             Arc::clone(&seq_counter),
             telemetry.clone(),
+            generation,
         ));
 
         let mut poll_tick = tokio::time::interval(Duration::from_millis(850));
@@ -210,6 +239,7 @@ pub fn spawn_hotswap_supervisor(
             }
 
             let mut need_reconnect = false;
+            let mut terminal_error: Option<String> = None;
             let mut want_usb_upgrade: Option<(String, u32)> = None;
 
             if let Some(active_pump) = pump.as_mut() {
@@ -219,10 +249,31 @@ pub fn spawn_hotswap_supervisor(
                             break;
                         }
                     }
-                    _ = &mut active_pump.ended_rx => {
-                        warn!("Active {:?} CoreDevice stream ended unexpectedly -> initiating hot-swap reconnect", transport);
+                    exit_res = &mut active_pump.ended_rx => {
                         active_pump.ended = true;
-                        need_reconnect = true;
+                        match exit_res {
+                            Ok(PumpExit::Fault(fault)) if !fault.class.is_retryable() => {
+                                warn!(
+                                    "Permanent {:?} fault in gen {} -> stopping recovery immediately (F06): {}",
+                                    fault.class, fault.generation, fault.detail
+                                );
+                                terminal_error = Some(fault.detail);
+                            }
+                            Ok(PumpExit::Fault(fault)) => {
+                                warn!(
+                                    "Active {:?} CoreDevice stream fault ({:?}, gen={}) -> initiating bounded hot-swap recovery",
+                                    transport, fault.class, fault.generation
+                                );
+                                need_reconnect = true;
+                            }
+                            Ok(PumpExit::Stopped) | Err(_) => {
+                                warn!(
+                                    "Active {:?} CoreDevice stream ended unexpectedly -> initiating bounded hot-swap recovery",
+                                    transport
+                                );
+                                need_reconnect = true;
+                            }
+                        }
                     }
                     _ = poll_tick.tick() => {
                         match &transport {
@@ -252,6 +303,21 @@ pub fn spawn_hotswap_supervisor(
                 }
             } else {
                 need_reconnect = true;
+            }
+
+            if let Some(err_msg) = terminal_error {
+                telemetry.record_error(err_msg);
+                telemetry.set_state(SessionState::Error);
+                if let Some(old_pump) = pump.take() {
+                    old_pump.stop_cleanly().await;
+                }
+                // Wait cleanly until the user closes the mirror window
+                while !*window_shutdown.borrow() {
+                    if window_shutdown.changed().await.is_err() {
+                        break;
+                    }
+                }
+                break;
             }
 
             if *window_shutdown.borrow() {
@@ -288,6 +354,8 @@ pub fn spawn_hotswap_supervisor(
                     .await
                     {
                         Ok(usb_session) => {
+                            generation = generation.saturating_add(1);
+                            recovery_budget.reset();
                             swappable_input.swap(usb_session.input.clone());
                             transport = ActiveTransport::Usb { udid: usb_udid };
                             update_telemetry_label(&telemetry, &transport);
@@ -296,8 +364,9 @@ pub fn spawn_hotswap_supervisor(
                                 frame_tx.clone(),
                                 Arc::clone(&seq_counter),
                                 telemetry.clone(),
+                                generation,
                             ));
-                            info!("HOT-SWAP COMPLETE: Now streaming & controlling over USB Zero-WDA!");
+                            info!("HOT-SWAP COMPLETE (gen={generation}): Now streaming & controlling over USB Zero-WDA!");
                             continue;
                         }
                         Err(e) => {
@@ -308,7 +377,7 @@ pub fn spawn_hotswap_supervisor(
                 }
             }
 
-            // 2. Seamless USB -> Wi-Fi Failover (or automatic reconnect if either link drops)
+            // 2. Seamless USB -> Wi-Fi Failover (bounded retry budget, exact device identity — F06/F07/ADR-08)
             if need_reconnect {
                 telemetry.set_state(SessionState::Recovering);
                 telemetry.set_backends("Reconnecting (USB/Wi-Fi)...", "CoreDevice HID 120Hz");
@@ -319,13 +388,17 @@ pub fn spawn_hotswap_supervisor(
                 let target_udid = match &transport {
                     ActiveTransport::Usb { udid } | ActiveTransport::Wifi { udid } => udid.clone(),
                 };
+                recovery_budget.reset();
+                let mut recovered = false;
 
                 loop {
                     if *window_shutdown.borrow() {
                         break;
                     }
 
-                    // Always prefer USB if cable is present & ready
+                    telemetry.record_reconnect();
+
+                    // Always prefer USB if the EXACT bound device is present & ready (F07)
                     if let Some((usb_udid, dev_id)) = find_usb_device(mux.clone(), target_udid.clone()).await {
                         if let Ok(p) = inspect_usb_device(&usbmuxd_addr, &usb_udid, dev_id).await {
                             if p.coredevice_has_display_stream && p.coredevice_has_hid {
@@ -337,6 +410,7 @@ pub fn spawn_hotswap_supervisor(
                                 )
                                 .await
                                 {
+                                    generation = generation.saturating_add(1);
                                     usb_was_present = true;
                                     swappable_input.swap(usb_session.input.clone());
                                     transport = ActiveTransport::Usb { udid: usb_udid };
@@ -346,15 +420,17 @@ pub fn spawn_hotswap_supervisor(
                                         frame_tx.clone(),
                                         Arc::clone(&seq_counter),
                                         telemetry.clone(),
+                                        generation,
                                     ));
-                                    info!("HOT-SWAP COMPLETE: Reconnected over USB Zero-WDA!");
+                                    info!("HOT-SWAP COMPLETE (gen={generation}): Reconnected over USB Zero-WDA!");
+                                    recovered = true;
                                     break;
                                 }
                             }
                         }
                     }
 
-                    // Otherwise seamlessly fail over to Wireless Zero-WDA if paired
+                    // Otherwise seamlessly fail over to Wireless Zero-WDA for the EXACT same paired UDID
                     if !list_saved_wireless_meta().is_empty() {
                         let udid_opt = if target_udid.is_empty() {
                             None
@@ -369,6 +445,7 @@ pub fn spawn_hotswap_supervisor(
                         .await
                         {
                             Ok(w) => {
+                                generation = generation.saturating_add(1);
                                 usb_was_present = false;
                                 swappable_input.swap(w.session.input.clone());
                                 transport = ActiveTransport::Wifi { udid: w.udid };
@@ -378,20 +455,38 @@ pub fn spawn_hotswap_supervisor(
                                     frame_tx.clone(),
                                     Arc::clone(&seq_counter),
                                     telemetry.clone(),
+                                    generation,
                                 ));
                                 info!(
-                                    "HOT-SWAP COMPLETE: Seamlessly switched to Wi-Fi Zero-WDA ({} @ {})!",
+                                    "HOT-SWAP COMPLETE (gen={generation}): Seamlessly switched to Wi-Fi Zero-WDA ({} @ {})!",
                                     w.device_name, w.ip
                                 );
+                                recovered = true;
                                 break;
                             }
                             Err(e) => {
-                                warn!("Wi-Fi failover attempt pending ({e}); retrying in 1.2s...");
+                                warn!("Wi-Fi failover attempt failed ({e})");
                             }
                         }
-                    } else {
-                        warn!("No saved Wi-Fi pairing found (run `idock wifi-pair` once via USB for automatic Wi-Fi failover). Waiting for USB...");
                     }
+
+                    let Some(delay) = recovery_budget.next_delay() else {
+                        let msg = format!(
+                            "Không thể kết nối lại thiết bị đã gắn ({} lần thử). Kiểm tra cáp USB/Wi-Fi rồi mở lại kết nối.",
+                            recovery_budget.max_attempts
+                        );
+                        warn!("{msg}");
+                        telemetry.record_error(msg);
+                        telemetry.set_state(SessionState::Error);
+                        break;
+                    };
+
+                    warn!(
+                        "Recovery attempt {}/{} pending; retrying in {}ms...",
+                        recovery_budget.attempts,
+                        recovery_budget.max_attempts,
+                        delay.as_millis()
+                    );
 
                     tokio::select! {
                         res = window_shutdown.changed() => {
@@ -399,8 +494,18 @@ pub fn spawn_hotswap_supervisor(
                                 break;
                             }
                         }
-                        _ = tokio::time::sleep(Duration::from_millis(1200)) => {}
+                        _ = tokio::time::sleep(delay) => {}
                     }
+                }
+
+                if !recovered {
+                    // Park in terminal Error state until the user closes the window (never spin forever)
+                    while !*window_shutdown.borrow() {
+                        if window_shutdown.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                    break;
                 }
             }
         }
@@ -412,18 +517,14 @@ pub fn spawn_hotswap_supervisor(
         });
 }
 
-async fn find_usb_device(mux: UsbmuxdClient, preferred_udid: String) -> Option<(String, u32)> {
+async fn find_usb_device(mux: UsbmuxdClient, bound_udid: String) -> Option<(String, u32)> {
     let devs = mux.list_devices().await.ok()?;
-    let usb_devs: Vec<_> = devs
+    let usb_devs: Vec<(String, u32)> = devs
         .into_iter()
         .filter(|d| d.connection_type == ConnectionType::Usb)
+        .map(|d| (d.udid, d.device_id))
         .collect();
-    if !preferred_udid.is_empty() {
-        if let Some(m) = usb_devs.iter().find(|d| d.udid == preferred_udid) {
-            return Some((m.udid.clone(), m.device_id));
-        }
-    }
-    usb_devs.first().map(|d| (d.udid.clone(), d.device_id))
+    select_matching_usb_device(&usb_devs, &bound_udid).map(|(u, id)| (u.to_string(), id))
 }
 
 fn update_telemetry_label(telemetry: &TelemetryTracker, transport: &ActiveTransport) {

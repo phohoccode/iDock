@@ -260,6 +260,7 @@ impl HubGpuSurface {
         let backend_attempts: &[wgpu::Backends] = &[wgpu::Backends::all()];
 
         let mut selected = None;
+        let mut last_gpu_err: Option<String> = None;
         for &backends in backend_attempts {
             let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
                 backends,
@@ -267,27 +268,42 @@ impl HubGpuSurface {
                 ..Default::default()
             });
             let Ok(surface) = instance.create_surface(Arc::clone(&window)) else {
+                last_gpu_err = Some(format!("create_surface failed on {backends:?}"));
                 continue;
             };
-            if let Some(adapter) =
+            let Some(adapter) =
                 pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: wgpu::PowerPreference::LowPower,
                     compatible_surface: Some(&surface),
                     force_fallback_adapter: false,
                 }))
+            else {
+                last_gpu_err = Some(format!("no adapter on {backends:?}"));
+                continue;
+            };
+            let caps = surface.get_capabilities(&adapter);
+            if caps.formats.is_empty() || caps.alpha_modes.is_empty() {
+                last_gpu_err = Some(format!("empty surface capabilities on {backends:?}"));
+                continue;
+            }
+            match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
             {
-                selected = Some((surface, adapter));
-                break;
+                Ok((device, queue)) => {
+                    selected = Some((surface, adapter, device, queue, caps));
+                    break;
+                }
+                Err(e) => {
+                    warn!("Hub request_device failed on {backends:?}: {e}; trying next backend");
+                    last_gpu_err = Some(format!("request_device on {backends:?}: {e}"));
+                }
             }
         }
-        let (surface, adapter) = selected
-            .ok_or_else(|| IdockError::Window("No GPU adapter available for Control Hub".into()))?;
-
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
-                .map_err(|e| IdockError::Window(format!("hub request_device: {e}")))?;
-
-        let caps = surface.get_capabilities(&adapter);
+        let (surface, _adapter, device, queue, caps) = selected.ok_or_else(|| {
+            IdockError::Window(format!(
+                "No GPU adapter/device available for Control Hub ({})",
+                last_gpu_err.unwrap_or_else(|| "all backends failed".into())
+            ))
+        })?;
         let format = caps
             .formats
             .iter()
@@ -2235,14 +2251,15 @@ pub(crate) fn configure_vietnamese_fonts(ctx: &egui::Context) {
         .or_default()
         .insert(0, "lucide_icons".to_owned());
 
+    let fonts_dir = idock_core::platform_paths::system_fonts_dir();
     let candidates = [
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-        r"C:\Windows\Fonts\tahoma.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        fonts_dir.join("segoeui.ttf"),
+        fonts_dir.join("arial.ttf"),
+        fonts_dir.join("tahoma.ttf"),
+        fonts_dir.join("DejaVuSans.ttf"),
     ];
     for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
+        if let Ok(bytes) = std::fs::read(&path) {
             fonts.font_data.insert(
                 "vietnamese_ui".to_owned(),
                 Arc::new(FontData::from_owned(bytes)),
@@ -2257,7 +2274,7 @@ pub(crate) fn configure_vietnamese_fonts(ctx: &egui::Context) {
                 .entry(FontFamily::Monospace)
                 .or_default()
                 .push("vietnamese_ui".to_owned());
-            info!("Loaded native Vietnamese UI font from {path} + bundled Lucide Icons TTF");
+            info!("Loaded native Vietnamese UI font from {} + bundled Lucide Icons TTF", path.display());
             break;
         }
     }

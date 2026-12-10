@@ -1,0 +1,19 @@
+# 12 · Compatibility matrix và thứ tự hardware lab
+
+Compatible profile phải gắn `model + iOS build + DDI build/variant + device authorization + backend + transport + provider build + Windows decode/render environment`. Không chạy iPhone trong audit, chưa xác nhận support cho bất kỳ profile Physical Display-Off nào. Apple model features được ghi nhận riêng với behavior iDock.
+
+| Case | Prerequisite và thiết bị | Mục cần kiểm | Acceptance / trạng thái |
+|---|---|---|---|
+| M01 · iPhone 14 Pro USB | OLED, AOD, ProMotion, Lightning data, Trust/Dev Mode/DDI và native HEVC Windows | P1 capability; nếu được phép, normal panel On, manual Lock/AOD control, P2–P6 | Apple model spec VERIFIED. Session Off **BLOCKED**. Device exact iOS build chưa đo. [Apple](https://support.apple.com/en-us/111849) |
+| M02 · iPhone 14 Pro Wi-Fi | Cùng M01, paired Wi-Fi hợp lệ, LAN và operator | P3–P8, no-cable recovery, explicit USB/Wi-Fi transition | **NOT TESTED** Wi-Fi trên thiết bị audit. Không inherit PASS USB. |
+| M03 · OLED thế hệ khác | Thiết bị không AOD và thiết bị AOD, USB-C nếu khả dụng | Panel power state evidence, local overrides, portrait/landscape capture, screen refresh và HEVC profile changes | **NOT TESTED**. Hoạt động trên một OLED không chứng nhận nhóm. |
+| M04 · LCD iPhone | iPhone SE 3rd gen nếu iOS build/DDI/service support. Thiết bị LCD khác optional. | Phân biệt backlight off, panel On và panel Off thật; experiment thiết bị quang | Apple LCD spec VERIFIED, iDock eligibility và Off **NOT TESTED**. [Apple](https://support.apple.com/en-us/111866) |
+| M05 · iOS minor/build khác | Test latest supported và oldest thực sự có services trong scope release | Driver/HEVC output, RSD/DDI/auth changes, no stale capability cache sau upgrade | **NOT TESTED**. Không dùng claim iOS range trong README làm proof. |
+| M06 · Có auth restriction | Device mới khởi động, lock, Trust revoked, Developer Mode off, DDI missing, managed Auto-Lock | Correct authorization behavior, no capture/input outside policy. Recovery manual | **NOT TESTED** trên lab, mục tiêu chạy negative phù hợp stock iOS. |
+| M07 · WDA fallback | Signed runner authorized và MJPEG| Lock/input baseline tại WDA, optional user dim, UI không có Off runtime | **UNSUPPORTED** feature Off trong route current source. Ordinary WDA runtime **NOT TESTED** trong audit. |
+| M08 · AirPlay fallback | Device AirPlay stock, same LAN receiver đủ codec | View-only, app/lock behavior tự do iOS policy, no screen-off CTA | **UNSUPPORTED** native control và Off qua iDock AirPlay. Runtime **NOT TESTED**. |
+| M09 · Apple iPhone Mirroring compare | Mac có Apple silicon/T2, macOS và Account/iPhone đúng điều kiện | Public product session và local lock/user takeover, optional optical study không trộn với iDock | Hành vi Apple VERIFIED docs, thực nghiệm **NOT TESTED**. Không suy panel điện từ lock/standby. |
+| M10 · Windows fallback | No HEVC/failed decode, GPU lost, sleep/resume, software decoder profile | Render readiness trước phép tắt, no indefinite pending, no global Hide mode | **NOT TESTED** cho screen-off. [Production readiness](../production-readiness/12-windows-compatibility-matrix.md). |
+| M11 · Hai iPhone và hai tuyến | Matching same peer, second device ready USB, alias lab riêng | Reproduce selection bằng fake enumeration trước physical; no input/control to wrong peer | Native existing fallback risk VERIFIED static. Proposed policy **NOT TESTED**. |
+
+Trust và Developer Mode/DDI là prerequisite cho **normal CoreDevice theo profile**, không cấp quyền bổ sung. WDA fallback chỉ được cung cấp sau quyết định có/không đổi session và setup. Không hạ iOS, thay profile bảo mật, persist nonce, cài codec/driver hoặc đổi cấu hình thiết bị trong audit. Nếu model hoặc exact provider không được xác minh, trả Unknown hoặc Unsupported trong scope đã được định rõ.

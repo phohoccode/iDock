@@ -1,0 +1,22 @@
+# 04 · Build độc lập môi trường phát triển
+
+| Vai trò | Nhu cầu đã quan sát | Hợp đồng đề xuất |
+|---|---|---|
+| Developer GNU | Rust host x86_64-pc-windows-gnu, MinGW toolchain/linker và windres từ PATH, Cargo registry/cache. ISO Windows sạch không cần HEVC để compile. | Pin Rust, target và toolchain native. Probe lệnh thực tế trước build, không dựa vào Scoop profile. Manifest shairplay đặt lower bound 1.94 cho đồ thị GNU khóa hiện tại. Chưa kiểm thử build tại lower bound, còn 1.100.1 là bản đã chạy local. |
+| Developer MSVC | Chưa xác minh. `build.rs` gọi windres cho mọi Windows target. `ring` có C toolchain. | PoC VS Build Tools C++ + Windows SDK, native .res qua rc hoặc công cụ đã review, chọn file resource đúng linker. So PE imports/UCRT/VC runtime, OS floor và build parity trước khi đổi target phát hành. |
+| Hosted CI GNU | Current workflow thêm GNU target bằng action, assume runner tools, Inno Setup hoặc Chocolatey. Rust host được action chọn, target Rust không tự bảo đảm windres đúng phiên bản. | `rustc -vV`, `cargo -V`, GCC/ld/windres/ISCC version, import allowlist. Pin image label có version cụ thể, log image revision. Cache theo target/toolchain/profile/lock, clean lane định kỳ. |
+| QA native | Windows desktop với MFT/driver/user baseline và fixtures. | Máy chuyên biệt có strict contract. Runtime không do compiler hình thành. Ghi installed component scope và kết quả probe riêng. |
+| End user | EXE GUI/TUI/CLI, user desktop, OS imports. Codec, Apple, GPU hoặc LAN theo mode. | Không Rust, Visual Studio, PowerShell script, pkg manager, source tree hay môi trường dev. VC/UCRT chỉ theo target import kiểm chứng, không kéo redist để sửa vấn đề chưa xác định. |
+
+## Các giả định cần sửa
+
+- Build script viết dưới `OUT_DIR`, optional icon export theo `IDOCK_EXPORT_ICO_PATH`, dùng absolute icon path trong RC và chuyển qua lossy UTF-8. Có quoting cơ bản cho space nhưng chưa có chứng cứ UTF-16/Unicode cho GCC/RC. `windres` fail bị bỏ, không tương đương không có lỗi. Release kiểm resource version 16-bit component và handle SemVer trước build. [F19](22-risk-register.md#f19).
+- Release PS script tìm `%USERPROFILE%\.cargo\bin`, Scoop MinGW/ISCC, Program Files paths, assume `target\<target>\release` và stage chung. Không dùng hardcoded máy dev làm contract. PowerShell 7 cho CI. Nếu giữ hỗ trợ Windows PowerShell 5.1, xác minh scripts/UTF-8 stdout, BOM và args arrays. [F20](22-risk-register.md#f20).
+- `Cargo.lock` pin semver/checksum trong resolution, nhưng không pin compiler, upstream action, package installer, host linker hoặc platform. Dùng `--locked` cho build/test/tree, `--frozen` chỉ khi cache policy đã chuẩn bị, fail nếu drift. `cargo update --workspace --offline` hiện chỉ ở version phase và cần fail/verify phạm vi diff. Dùng build dirs riêng, nguồn artifact thực từ Cargo JSON, lưu source SHA/profile/target/tool versions. Hai build độc lập so unsigned PE section/resources/imports và hash. Timestamp/signature và path embeddings có thể làm byte khác; ghi kết quả từng lớp thay vì tuyên bố reproducible bit-for-bit.
+- Khuyến nghị path Windows từ Known Folder API và `PathBuf`/`OsStr`, không dùng CWD làm default có nguy cơ. Giữ config/pairing/DDI migration, fallback hiện tại cho user cũ. Ghi JSON nguyên tử trong cùng volume, giữ last-good, không trộn config với secret. PNG chọn Pictures hoặc path rõ và báo permission. Dùng Fonts directory hệ thống cho font fallback, verify glyph khi thiếu Segoe.
+- PE local có API-set UCRT, `d3dcompiler_47.dll` và `mfplat.dll`, không thấy VC runtime DLL hay MinGW libgcc DLL trong **direct import**. Đồ thị loader động và runtime MSVC chưa đo. Không ship DLL hệ thống, không suy ra DX12 runtime có thể sửa bằng cách copy thư viện. [E05](23-evidence-and-references.md#e05).
+- Kiểm clone đường dẫn có dấu, space, dài hợp lệ và profile user non-admin. Kiểm debug và release riêng, `cargo test --lib`, bin và packaging không lẫn profile. Không lấy EXE trong `dist` tồn tại trước làm chứng cứ source hiện tại.
+
+## Thứ tự triển khai
+
+T01 tách contract test → T02 pin/minimum tool và resources → T04 xác minh PE imports/Windows N → T05 tách APPDATA/safe cache khỏi CWD → T13 build once, stage/signed manifest → T14 clean host matrix. MSVC là lane đánh giá riêng. Tiêu chí ổn định là build mới có nguồn gốc, metadata và target đúng từ template, host thiếu dev tool vẫn mở bản phát hành. [Roadmap](19-implementation-roadmap.md).

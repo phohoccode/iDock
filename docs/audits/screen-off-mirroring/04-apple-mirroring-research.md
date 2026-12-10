@@ -1,0 +1,17 @@
+# 04 · Apple iPhone Mirroring và đối chiếu scrcpy
+
+## Apple công bố
+
+| Hạng mục | Bằng chứng chính thức | Điều có thể mang sang thiết kế iDock |
+|---|---|---|
+| Hệ điều hành và hardware | Apple iPhone Mirroring dùng macOS Sequoia 15+ trên Apple silicon hoặc Mac Intel có T2, và iOS 18+ có passcode. Yêu cầu hai máy ở gần, cùng Apple Account bật 2FA, Wi-Fi và Bluetooth bật, các điều kiện khác trong tài liệu. [R01](17-evidence-and-references.md#r01) | Áp dụng tư duy compatibility gate và scope exact mode. Không coi kết nối Apple Devices Windows, Trust USB hay ghép CoreDevice là cấp quyền Continuity. |
+| Authorization | Setup có thể yêu cầu nhập mật mã trên **iPhone**. Mac có policy yêu cầu xác thực mỗi lần hoặc authenticate automatically theo cấu hình của Apple. iPhone vẫn khóa khi tương tác từ Mac. [R01](17-evidence-and-references.md#r01) | User hiện diện ở setup. Duy trì quyền theo phiên và phạm vi, không đưa mật mã qua host. Hỗ trợ kết thúc phiên tại thiết bị. |
+| Remote lifecycle | Apple công bố ngừng khi quit app hoặc mở khóa iPhone, có pause khi không hoạt động. IPhone hiển thị đang được sử dụng/truy cập gần đây, người dùng có quản lý Mac liên kết. StandBy cũng có thể xuất hiện khi đang sạc. [R01](17-evidence-and-references.md#r01) | Explicit stop, user override, visible status và expiry. Local takeover thắng yêu cầu remote. Trạng thái panel không suy ra từ khóa. |
+| Privacy | Apple mô tả trạng thái và lịch sử phiên, thông báo được lựa chọn theo thiết lập. Camera/mic và protected content có giới hạn theo hỗ trợ của Apple. [R01/R02](17-evidence-and-references.md#r01) | Thiết kế phân quyền input/video riêng và consent. Tránh lưu frame, key, nội dung riêng hoặc hứa bypass protected content. |
+| Network, media và input | Công bố wireless và tương tác chuột/phím với iPhone. Điều kiện bật Wi-Fi/Bluetooth không công bố framing/codec/hardware power/OS-level input service, không xác nhận dùng DisplayService hoặc HID của iDock. [R01](17-evidence-and-references.md#r01) | Dùng user-facing behavior làm chuẩn. Không trích suy bitstream HEVC, pin rails hay hardcode Apple private endpoints. |
+
+Apple hỗ trợ sản phẩm trong hệ sinh thái Mac/iPhone. Tài liệu công khai được kiểm tra không cung cấp API Windows hoặc entitlement cho host bên thứ ba để mở phiên tương đương. Không đủ bằng chứng nêu tên entitlement cụ thể, gán quyền cho T2 hoặc diễn giải cách 2FA xuất hiện trên wire. Có thể nghiên cứu hành vi được công bố và dùng API công khai trong phạm vi hợp lệ. Khả năng tích hợp độc quyền/phân phối phải xuất phát từ interface do chủ sở hữu công bố hoặc cấp quyền và review tương ứng. Không giả lập Apple identity, đụng chuỗi xác thực, chặn chỉ báo phiên của iOS hoặc tìm cách khôi phục input sau lock ngoài cơ chế thông thường. [ADR-02](06-architecture-decisions.md#adr-02).
+
+## scrcpy
+
+Tài liệu upstream tách `Turn screen off`, `Stay awake`, `Screen off timeout` và `Power off on close`. Android cho điều khiển display trên Android side và có đường phía máy dùng nút vật lý để bật lại. Chính sách power/timer/permissions riêng của Android không xuất hiện trong iOS. Điều đáng tham chiếu là UX tách rõ tắt panel, awake, restore và manual override. iDock không áp dụng Android API, không khôi phục bằng cách phát lệnh nguồn dạng toggle, và không cưỡng bức đưa màn hình về Off sau người dùng chủ động đánh thức. [scrcpy upstream](https://github.com/Genymobile/scrcpy/blob/master/doc/device.md#turn-screen-off).

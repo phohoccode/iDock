@@ -58,6 +58,16 @@ pub trait InputBackend: Send + Sync {
         false
     }
 
+    /// Returns true if this backend supports real iOS pasteboard synchronization (`get_clipboard` / `set_clipboard`).
+    fn supports_clipboard(&self) -> bool {
+        false
+    }
+
+    /// Returns true if this backend supports full Unicode / IME text entry (vs ASCII-only HID keycodes).
+    fn supports_unicode_text(&self) -> bool {
+        false
+    }
+
     async fn touch_down(&self, _point: Point) -> Result<()> {
         Ok(())
     }

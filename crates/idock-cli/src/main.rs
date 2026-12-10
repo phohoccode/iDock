@@ -2,22 +2,28 @@
 
 mod gui_backend;
 mod hotswap;
+mod session_plan;
+mod session_recovery;
 
 use crate::gui_backend::CliHubCallbacks;
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
+use crate::session_plan::ensure_host_preflight;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use idock_core::{
-    ConnectionType, DeviceInfo, IdockConfig, InputBackend, Point, ScreenSize, SessionState,
-    TelemetryTracker, VideoBackendPreference, VideoSource,
+    ConnectionType, DeviceInfo, IdockConfig, InputBackend, Point, ScreenSize, SessionMode,
+    SessionState, TelemetryTracker, VideoBackendPreference, VideoSource,
 };
-use idock_diagnostics::{apply_fix, run_diagnostics, CheckStatus, DiagnosticReport};
+use idock_diagnostics::{
+    apply_fix, run_diagnostics, CapabilityRegistry, CheckStatus, DiagnosticReport,
+};
 use idock_input::{MockInputBackend, WdaInputBackend};
 use idock_ios::{
-    discover_all_devices, discover_wireless_coredevices, inspect_usb_device, launch_wda_session,
-    list_saved_wireless_meta, mount_ddi_auto, pair_wireless_over_usb,
-    start_coredevice_mirror_session, start_wireless_coredevice_mirror_session, wireless_store_dir,
-    CoreDeviceMirrorSession, LaunchedWdaSession, UsbPortForwarder, UsbmuxdClient,
+    discover_all_devices, discover_wireless_coredevices, forget_wireless_pairing,
+    inspect_usb_device, launch_wda_session, list_saved_wireless_meta, mount_ddi_auto,
+    pair_wireless_over_usb, start_coredevice_mirror_session,
+    start_wireless_coredevice_mirror_session, wireless_store_dir, CoreDeviceMirrorSession,
+    LaunchedWdaSession, UsbPortForwarder, UsbmuxdClient,
 };
 use idock_tui::{run_tui_dashboard, TuiAction};
 use idock_video::{
@@ -112,6 +118,12 @@ enum Commands {
 
     /// One-time USB-assisted Wireless RemotePairing so you can unplug USB and mirror/control over Wi-Fi (Zero-WDA)
     WifiPair,
+
+    /// Revoke and delete locally stored Wireless RemotePairing keys & metadata for a device UDID
+    WifiForget {
+        /// Device UDID to remove from local wireless pairing storage
+        udid: String,
+    },
 
     /// Verify Zero-WDA CoreDevice HEVC stream + WMF hardware decode live for a few seconds
     ProbeStream {
@@ -212,12 +224,19 @@ fn main() -> Result<()> {
         .build()
         .context("failed to initialize Tokio runtime")?;
 
+    let launched_from_cli = std::env::args_os().len() > 1;
     let config = IdockConfig::load_or_default();
 
     match cli.command.unwrap_or(Commands::Gui) {
         Commands::Gui => {
             let callbacks = Arc::new(CliHubCallbacks::new(rt.handle().clone()));
-            run_control_hub_app(config, callbacks, rt.handle().clone())?;
+            if let Err(e) = run_control_hub_app(config, callbacks, rt.handle().clone()) {
+                let sanitized = idock_diagnostics::redact_sensitive(&e.to_string());
+                if !launched_from_cli {
+                    show_windows_startup_error_dialog(&sanitized);
+                }
+                return Err(e.into());
+            }
             Ok(())
         }
         Commands::Tui => {
@@ -462,7 +481,24 @@ fn main() -> Result<()> {
             println!("  idock connect --wifi");
             Ok(())
         }
+        Commands::WifiForget { udid } => {
+            if forget_wireless_pairing(&udid)? {
+                println!("Removed saved wireless pairing record for UDID {udid}.");
+            } else {
+                println!("No saved wireless pairing record found for UDID {udid}.");
+            }
+            Ok(())
+        }
         Commands::ProbeStream { seconds, wifi } => {
+            let registry = CapabilityRegistry::default();
+            ensure_host_preflight(
+                &registry,
+                if wifi {
+                    SessionMode::CoreDeviceWifi
+                } else {
+                    SessionMode::CoreDeviceUsb
+                },
+            )?;
             let telemetry = TelemetryTracker::new();
             let (session, transport_desc) = if wifi {
                 let w = rt.block_on(start_wireless_coredevice_mirror_session(
@@ -499,7 +535,7 @@ fn main() -> Result<()> {
                 }
             });
 
-            rt.block_on(async {
+            let decoded_frames = rt.block_on(async {
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
                 let mut decoded_frames = 0u64;
                 let mut last_dims = (0u32, 0u32);
@@ -522,10 +558,18 @@ fn main() -> Result<()> {
                 println!("  Logical Screen : {}x{}", session.screen_size.width, session.screen_size.height);
                 println!("  Decoded Frames : {decoded_frames} (NV12 {}x{})", last_dims.0, last_dims.1);
                 println!("  Measured FPS   : {:.1} fps", snap.fps);
-                println!("  Decode Latency : {:.2} ms", snap.decode_ms);
+                println!("  Decode Latency : {:.2} ms (p95 {:.2} ms)", snap.decode_ms, snap.decode_p95_ms);
                 println!("  Bitrate        : {} kbps", snap.bitrate_kbps);
+                println!("  Acceleration   : {}", snap.acceleration_mode);
                 println!("  Input Backend  : {}", session.input.backend_name());
+                decoded_frames
             });
+            if decoded_frames == 0 {
+                anyhow::bail!(
+                    "ProbeStream decoded 0 valid NV12 frames within {seconds}s (last_error={:?})",
+                    telemetry.snapshot().last_error
+                );
+            }
             Ok(())
         }
         Commands::Connect {
@@ -677,7 +721,62 @@ fn run_device_mirror(
     video_pref: VideoBackendPreference,
 ) -> Result<()> {
     let telemetry = TelemetryTracker::new();
+    let registry = CapabilityRegistry::default();
     telemetry.set_state(SessionState::Probing);
+
+    // Dedicated single-producer AirPlay View-Only route (T08 / F10: never co-produce with MJPEG)
+    if matches!(video_pref, VideoBackendPreference::Airplay) {
+        ensure_host_preflight(&registry, SessionMode::AirPlayViewOnly)?;
+        let last_touch: Arc<Mutex<Option<Point>>> = Arc::new(Mutex::new(None));
+        let logical_size = ScreenSize::new(393, 852);
+        let input: Arc<dyn InputBackend> = if let Some(ref wda_url) = wda_url_override {
+            let wda = Arc::new(WdaInputBackend::new(wda_url, telemetry.clone())?);
+            let _ = rt.block_on(wda.connect());
+            wda
+        } else {
+            Arc::new(MockInputBackend::new(
+                logical_size,
+                Arc::clone(&last_touch),
+                telemetry.clone(),
+            ))
+        };
+        telemetry.set_backends("AirPlay (View-Only)", input.backend_name());
+
+        let (frame_tx, frame_rx) = watch::channel(None);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let airplay_cfg = AirPlayConfig {
+            display_name: config.airplay_name.clone(),
+            rtsp_port: config.airplay_rtsp_port,
+            mirror_port: config.airplay_mirror_port,
+            ..Default::default()
+        };
+        let airplay_tel = telemetry.clone();
+        rt.spawn(async move {
+            if let Err(e) = AirPlayReceiver::new(airplay_cfg)
+                .with_video_sink(frame_tx, airplay_tel)
+                .run(shutdown_rx)
+                .await
+            {
+                warn!("AirPlay receiver exited: {e}");
+            }
+        });
+        run_mirror_window(
+            MirrorWindowOptions {
+                title: format!("iDock — AirPlay ({})", config.airplay_name),
+                ios_logical_size: logical_size,
+                right_click_action: config.right_click_action,
+                enable_clipboard_sync: false,
+                default_height: config.default_phone_height,
+                always_on_top: config.default_always_on_top,
+            },
+            frame_rx,
+            shutdown_tx,
+            input,
+            telemetry,
+            rt.handle().clone(),
+        )?;
+        return Ok(());
+    }
 
     // Keep USB port forwarders / auto-launched WDA XCUITest handle alive for the session
     let mut _forwarders: Vec<UsbPortForwarder> = Vec::new();
@@ -696,6 +795,7 @@ fn run_device_mirror(
             Some(wifi_arg.as_str())
         };
         if zero_wda_allowed && (explicit_ip.is_none() || !list_saved_wireless_meta().is_empty()) {
+            ensure_host_preflight(&registry, SessionMode::CoreDeviceWifi)?;
             match rt.block_on(start_wireless_coredevice_mirror_session(
                 explicit_ip,
                 None,
@@ -749,33 +849,44 @@ fn run_device_mirror(
                         rt.block_on(inspect_usb_device(&config.usbmuxd_addr, &dev.udid, dev_id))
                     {
                         if profile.coredevice_has_display_stream && profile.coredevice_has_hid {
-                            info!(
-                                "Zero-WDA Native CoreDevice Display + HID detected on {} (iOS {})! Launching native HEVC + HID mirror...",
-                                profile.device_name, profile.ios_version
-                            );
-                            match rt.block_on(start_coredevice_mirror_session(
-                                &config.usbmuxd_addr,
-                                &dev.udid,
-                                dev_id,
-                                telemetry.clone(),
-                            )) {
-                                Ok(session) => {
-                                    return launch_coredevice_window(
-                                        rt,
-                                        config,
-                                        session,
-                                        ActiveTransport::Usb {
-                                            udid: dev.udid.clone(),
-                                        },
-                                        format!(
-                                            "iDock — {} [Auto USB/Wi-Fi]",
-                                            profile.device_name
-                                        ),
-                                        telemetry,
-                                    );
+                            if let Err(preflight_err) =
+                                ensure_host_preflight(&registry, SessionMode::CoreDeviceUsb)
+                            {
+                                warn!(
+                                    "Zero-WDA CoreDevice preflight blocked ({preflight_err}); checking WDA fallback only if configured"
+                                );
+                                if profile.installed_wda_bundles.is_empty() {
+                                    return Err(preflight_err.into());
                                 }
-                                Err(e) => {
-                                    warn!("Zero-WDA CoreDevice startup failed ({e}); falling back to WDA");
+                            } else {
+                                info!(
+                                    "Zero-WDA Native CoreDevice Display + HID detected on {} (iOS {})! Launching native HEVC + HID mirror...",
+                                    profile.device_name, profile.ios_version
+                                );
+                                match rt.block_on(start_coredevice_mirror_session(
+                                    &config.usbmuxd_addr,
+                                    &dev.udid,
+                                    dev_id,
+                                    telemetry.clone(),
+                                )) {
+                                    Ok(session) => {
+                                        return launch_coredevice_window(
+                                            rt,
+                                            config,
+                                            session,
+                                            ActiveTransport::Usb {
+                                                udid: dev.udid.clone(),
+                                            },
+                                            format!(
+                                                "iDock — {} [Auto USB/Wi-Fi]",
+                                                profile.device_name
+                                            ),
+                                            telemetry,
+                                        );
+                                    }
+                                    Err(e) => {
+                                        warn!("Zero-WDA CoreDevice startup failed ({e}); falling back to WDA");
+                                    }
                                 }
                             }
                         }
@@ -907,31 +1018,7 @@ fn run_device_mirror(
     let (frame_tx, frame_rx) = watch::channel(None);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
-    // Run local AirPlay Mirroring Receiver wired directly to the GPU frame channel (NV12 via WMF H.264)
-    if matches!(
-        video_pref,
-        VideoBackendPreference::Auto | VideoBackendPreference::Airplay
-    ) {
-        let airplay_shutdown = shutdown_rx.clone();
-        let airplay_tx = frame_tx.clone();
-        let airplay_tel = telemetry.clone();
-        let airplay_cfg = AirPlayConfig {
-            display_name: config.airplay_name.clone(),
-            rtsp_port: config.airplay_rtsp_port,
-            mirror_port: config.airplay_mirror_port,
-            ..Default::default()
-        };
-        rt.spawn(async move {
-            if let Err(e) = AirPlayReceiver::new(airplay_cfg)
-                .with_video_sink(airplay_tx, airplay_tel)
-                .run(airplay_shutdown)
-                .await
-            {
-                warn!("AirPlay receiver background warning: {e}");
-            }
-        });
-    }
-
+    // Single frame producer invariant (T08 / F10 / ADR-08): this WDA route runs ONLY MjpegVideoSource.
     let video: Box<dyn VideoSource> = Box::new(MjpegVideoSource::new(mjpeg_url, telemetry.clone()));
     telemetry.set_backends(video.backend_name(), wda.backend_name());
 
@@ -1007,4 +1094,34 @@ fn launch_coredevice_window(
     // Brief grace period so DisplayService::stop_media_stream() flushes cleanly on exit
     rt.block_on(tokio::time::sleep(Duration::from_millis(120)));
     Ok(())
+}
+
+/// Minimal Win32 native startup error dialog when double-clicking `idock.exe` fails before Control Hub
+/// can paint a GPU window (F32 / T11).
+fn show_windows_startup_error_dialog(sanitized_err: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let title = "iDock — Không thể mở giao diện đồ họa\0"
+            .encode_utf16()
+            .collect::<Vec<u16>>();
+        let body = format!(
+            "iDock không thể khởi tạo giao diện Control Hub trên máy này.\n\nChi tiết: {sanitized_err}\n\nHãy mở PowerShell và chạy `idock doctor` để kiểm tra GPU/driver hoặc dùng chế độ dòng lệnh.\0"
+        )
+        .encode_utf16()
+        .collect::<Vec<u16>>();
+        unsafe {
+            let _ = MessageBoxW(
+                None,
+                PCWSTR::from_raw(body.as_ptr()),
+                PCWSTR::from_raw(title.as_ptr()),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = sanitized_err;
+    }
 }

@@ -50,15 +50,26 @@ pub struct WirelessMirrorSession {
     pub session: CoreDeviceMirrorSession,
 }
 
-/// Returns `%LOCALAPPDATA%\iDock\wireless` (or fallback `.idock/wireless`).
+/// Returns `%LOCALAPPDATA%\iDock\wireless` (CWD-independent via `platform_paths`, F27).
 pub fn wireless_store_dir() -> PathBuf {
-    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        PathBuf::from(local_app_data).join("iDock").join("wireless")
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home).join(".idock").join("wireless")
-    } else {
-        PathBuf::from(".idock").join("wireless")
+    idock_core::platform_paths::app_data_dir().join("wireless")
+}
+
+/// Explicitly revokes and removes locally stored wireless RemotePairing keys and metadata for `udid` (F15).
+pub fn forget_wireless_pairing(udid: &str) -> Result<bool> {
+    let dir = wireless_store_dir();
+    let rp_path = pairing_file_path(&dir, udid);
+    let meta_path = meta_file_path(&dir, udid);
+    let mut removed = false;
+    if rp_path.exists() {
+        std::fs::remove_file(&rp_path)?;
+        removed = true;
     }
+    if meta_path.exists() {
+        std::fs::remove_file(&meta_path)?;
+        removed = true;
+    }
+    Ok(removed)
 }
 
 fn default_host_name() -> String {
@@ -210,8 +221,7 @@ pub async fn pair_wireless_over_usb(
         stage: "wireless::serialize_meta".into(),
         message: e.to_string(),
     })?;
-    tokio::fs::write(meta_file_path(&dir, udid), meta_json)
-        .await
+    idock_core::platform_paths::atomic_write_file(&meta_file_path(&dir, udid), meta_json.as_bytes())
         .map_err(|e| IdockError::Protocol {
             stage: "wireless::save_meta".into(),
             message: e.to_string(),
@@ -428,11 +438,14 @@ pub async fn start_wireless_coredevice_mirror_session(
             .await
         {
             Ok(session) => {
-                // Persist last known IP for diagnostics
+                // Persist last known IP atomically for diagnostics
                 meta.last_known_ip = Some(endpoint.ip.to_string());
                 let dir = wireless_store_dir();
                 if let Ok(json) = serde_json::to_string_pretty(&meta) {
-                    let _ = tokio::fs::write(meta_file_path(&dir, &meta.udid), json).await;
+                    let _ = idock_core::platform_paths::atomic_write_file(
+                        &meta_file_path(&dir, &meta.udid),
+                        json.as_bytes(),
+                    );
                 }
                 return Ok(WirelessMirrorSession {
                     udid: meta.udid,

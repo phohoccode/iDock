@@ -53,10 +53,14 @@ Tải phiên bản mới nhất tại **[GitHub Releases](https://github.com/pho
   - **Chuyển nóng tự động (Auto Hot-Swap USB ↔ Wi-Fi)**: Rút cáp khi đang chạy → tự động chuyển mượt sang Wi-Fi mà không tắt cửa sổ; cắm cáp lại → tự động nâng cấp lên USB.
 - **Kiến trúc Pluggable đa tầng (USB + Wi-Fi)**:
   - **Tầng điều khiển (`idock-input`)**: Hỗ trợ **CoreDevice Native HID 120Hz (Zero-WDA)**, **WebDriverAgent / XCUITest** (iOS 15–27+ qua USB & Wi-Fi), và **Mock Simulator** để test CLI.
-  - **Tầng hình ảnh & giải mã phần cứng (`idock-video` + `idock-window`)**:
-    - Giải mã phần cứng **Windows Media Foundation H.264 & HEVC MFT** (`MF_LOW_LATENCY`, đầu ra NV12, tự cắt phần đệm macroblock qua `MF_MT_MINIMUM_DISPLAY_APERTURE`, độ trễ giải mã ~6ms) trên OS thread riêng.
-    - Shader GPU chuyển đổi **BT.709 Full-Range NV12 → sRGB/Linear chuẩn màu**.
-    - Hỗ trợ đồng thời **CoreDevice HEVC**, **AirPlay Mirroring (`shairplay`)**, và **WDA MJPEG** (`zune-jpeg` SIMD).
+  - **Tầng hình ảnh & giải mã (`idock-video` + `idock-window`)**:
+    - Giải mã **Windows Media Foundation H.264 & HEVC MFT** (`MF_LOW_LATENCY`, nạp động `mfplat.dll` từ `System32`, đầu ra NV12, tự cắt phần đệm macroblock qua `MF_MT_MINIMUM_DISPLAY_APERTURE`) trên OS thread riêng.
+    - Shader GPU chuyển đổi **BT.709 Full-Range NV12 → sRGB/Linear**.
+    - Hỗ trợ chọn độc lập từng nguồn (1 producer / cửa sổ): **CoreDevice HEVC**, **AirPlay Chỉ xem (`shairplay`)**, hoặc **WDA MJPEG** (`zune-jpeg` SIMD).
+- **Giới hạn hiện tại (xem chi tiết tại [COMPATIBILITY.md](COMPATIBILITY.md))**:
+    - Chưa phát âm thanh (audio playback chưa nối).
+    - Gõ bàn phím ở chế độ CoreDevice Zero-WDA hỗ trợ phím ASCII HID; nhập Unicode/IME và đồng bộ Clipboard 2 chiều khả dụng ở chế độ **WDA**.
+    - Luồng CoreDevice Zero-WDA yêu cầu **Microsoft HEVC Video Extensions** trên Windows (chưa đóng gói bộ giải mã HEVC nội bộ).
 - **Tự động chẩn đoán lỗi kết nối 8 tầng (`idock doctor`)**:
   - Tự kiểm tra toàn chuỗi: `Apple Devices / AMDS` (`E101`), `usbmuxd` (`E102`), Pairing (`E202`), Developer Mode thật qua `AMFI` (`E301`), CoreDevice RSD & DDI (`E401`), WDA Runner (`E501`), Windows Firewall & mDNS (`E601`), mạng LAN (`E701`), GPU `wgpu` & Windows Media Foundation (`E801–E802`).
   - Hỗ trợ nút **Sửa ngay** trong GUI (`--fix` trong CLI) và xuất `--json` tự động ẩn UDID/IP cục bộ.
@@ -75,17 +79,24 @@ Tải phiên bản mới nhất tại **[GitHub Releases](https://github.com/pho
 
 ## Build từ mã nguồn
 
-Yêu cầu [Rust toolchain](https://rustup.rs/) (`stable` 1.82+):
+Yêu cầu [Rust toolchain](https://rustup.rs/) (`rust-version = 1.94+`, phát hành và kiểm chứng trên bản pin `1.100.1` target `x86_64-pc-windows-gnu` kèm MinGW `gcc`/`windres`):
 
 ```powershell
 git clone https://github.com/phohoccode/iDock.git
 cd iDock
 
-# Build bản tối ưu (1 file thực thi duy nhất tại target\release\idock.exe)
-cargo build --release --bin idock
+# Kiểm tra toolchain & khóa phụ thuộc
+.\scripts\verify-build-env.ps1
 
-# Hoặc chạy kiểm thử toàn workspace (bao gồm test thật WMF H.264 & HEVC MFT)
-cargo test --release --workspace --lib
+# Build bản tối ưu (1 file thực thi duy nhất tại target\release\idock.exe)
+cargo build --locked --release --bin idock
+
+# Chạy kiểm thử portable toàn workspace (không phụ thuộc HEVC MFT)
+cargo test --locked --workspace --lib
+cargo test --locked -p idock-video --test native_media
+
+# Chạy kiểm thử native Windows Media Foundation thật (H.264 + HEVC fixtures) trên máy Windows có codec
+.\scripts\test-native-media.ps1 -Policy strict -Codecs h264,hevc
 ```
 
 ---
@@ -148,8 +159,8 @@ idock probe-stream --wifi --seconds 5
 | **`Ctrl+Shift+R`** | Xoay khung iPhone 90° (Dọc ↔ Ngang Trái ↔ Ngang Phải) |
 | **`Ctrl+Shift+T`** | Bật/tắt ghim luôn nổi trên cùng (Always on Top) |
 | **`Ctrl+Shift+S`** | Lưu ảnh chụp màn hình PNG tại máy tính |
-| **Gõ phím / Windows IME** | Nhập văn bản trực tiếp vào iPhone |
-| **`Ctrl+C` / `Ctrl+V`** | Đồng bộ Clipboard 2 chiều (chế độ WDA) |
+| **Gõ phím / Windows IME** | Nhập văn bản (ASCII HID ở CoreDevice; Unicode/IME đầy đủ ở chế độ WDA) |
+| **`Ctrl+C` / `Ctrl+V`** | Đồng bộ Clipboard 2 chiều (chế độ WDA; không ghi đè clipboard PC khi dùng CoreDevice) |
 | **`Ctrl+Q` / nút `×` góc trên-phải** | Đóng cửa sổ |
 
 ---

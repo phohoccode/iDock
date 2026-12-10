@@ -20,6 +20,16 @@ pub struct WdaInputBackend {
 
 impl WdaInputBackend {
     pub fn new(base_url: impl Into<String>, telemetry: TelemetryTracker) -> Result<Self> {
+        let normalized = base_url.into().trim_end_matches('/').to_string();
+        if normalized.starts_with("http://")
+            && !normalized.starts_with("http://127.0.0.1")
+            && !normalized.starts_with("http://localhost")
+            && !normalized.starts_with("http://[::1]")
+        {
+            tracing::warn!(
+                "WDA endpoint uses plaintext HTTP over LAN ({normalized}); prefer USB loopback forwarding on untrusted networks (F17)"
+            );
+        }
         let client = reqwest::Client::builder()
             .tcp_nodelay(true)
             .pool_max_idle_per_host(4)
@@ -28,7 +38,7 @@ impl WdaInputBackend {
             .map_err(|e| IdockError::Wda(e.to_string()))?;
 
         Ok(Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            base_url: normalized,
             client,
             session_id: RwLock::new(None),
             cached_size: RwLock::new(None),
@@ -116,6 +126,14 @@ impl WdaInputBackend {
 impl InputBackend for WdaInputBackend {
     fn backend_name(&self) -> &'static str {
         "WebDriverAgent (XCUITest)"
+    }
+
+    fn supports_clipboard(&self) -> bool {
+        true
+    }
+
+    fn supports_unicode_text(&self) -> bool {
+        true
     }
 
     async fn connect(&self) -> Result<()> {

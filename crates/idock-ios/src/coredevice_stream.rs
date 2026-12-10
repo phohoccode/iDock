@@ -717,7 +717,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
         let mut requested_initial_keyframe = false;
         let mut pending_au: Vec<u8> = Vec::with_capacity(64 * 1024);
         let session_start = Instant::now();
-        let mut last_rx_at = Instant::now();
+        let mut last_video_rx_at = Instant::now();
         let mut last_fir_at = Instant::now() - Duration::from_secs(5);
 
         let mut rctl_tick = tokio::time::interval(Duration::from_millis(50));
@@ -748,11 +748,12 @@ pub async fn start_coredevice_mirror_over_tunnel(
                     }
                 }
                 _ = liveness_tick.tick() => {
-                    let silent_for = last_rx_at.elapsed();
-                    if silent_for >= Duration::from_secs(7) {
+                    // F08: Watchdog tracks usable VIDEO RTP progress only (audio RTCP packets must NOT mask video stalls)
+                    let video_silent_for = last_video_rx_at.elapsed();
+                    if video_silent_for >= Duration::from_secs(8) {
                         warn!(
-                            "CoreDevice RTP/RTCP silent for {:.1}s (stalled Wi-Fi/USB tunnel) -> triggering auto-reconnect",
-                            silent_for.as_secs_f32()
+                            "CoreDevice video RTP silent for {:.1}s (stalled Wi-Fi/USB stream) -> triggering bounded recovery",
+                            video_silent_for.as_secs_f32()
                         );
                         break;
                     }
@@ -768,7 +769,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                             vec![]
                         };
                         let need_refresh = (!depacketizer.has_parameter_sets()
-                            || silent_for >= Duration::from_secs(2))
+                            || video_silent_for >= Duration::from_secs(2))
                             && media_ssrc != 0;
                         let pkt = if need_refresh {
                             let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &blocks, fir_seq);
@@ -786,7 +787,6 @@ pub async fn start_coredevice_mirror_over_tunnel(
                 }
                 audio_res = audio_udp.recv() => {
                     if let Ok(dg) = audio_res {
-                        last_rx_at = Instant::now();
                         if audio_peer_port.is_none() && dg.source_port != 0 {
                             audio_peer_port = Some(dg.source_port);
                         }
@@ -804,7 +804,6 @@ pub async fn start_coredevice_mirror_over_tunnel(
                 }
                 res = video_udp.recv() => {
                     let Ok(dg) = res else { break };
-                    last_rx_at = Instant::now();
                     if peer_port.is_none() && dg.source_port != 0 {
                         peer_port = Some(dg.source_port);
                     }
@@ -873,6 +872,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
 
                         // Marker bit marks end of a video frame: send per-frame ACK & flush complete AU to WMF
                         if pkt.marker {
+                            last_video_rx_at = Instant::now();
                             frame_count = frame_count.wrapping_add(1);
                             if let Some(pp) = peer_port {
                                 let ack = build_frame_ack(our_ssrc, pkt.timestamp);
