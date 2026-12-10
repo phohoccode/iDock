@@ -18,7 +18,7 @@ mod imp {
     use super::{DecodedNv12Frame, WmfCodec};
     use idock_core::{IdockError, Result};
     use std::mem::ManuallyDrop;
-    use tracing::debug;
+    use tracing::{debug, info};
     use windows::core::GUID;
     use windows::Win32::Media::MediaFoundation::{
         IMFActivate, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MFCreateMediaType,
@@ -29,7 +29,8 @@ mod imp {
         MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
         MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_INFO, MFT_REGISTER_TYPE_INFO,
         MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
-        MF_LOW_LATENCY, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC,
+        MF_LOW_LATENCY, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_GEOMETRIC_APERTURE,
+        MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC,
         MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
     };
     use windows::Win32::System::Com::{
@@ -123,6 +124,11 @@ mod imp {
     pub struct WmfVideoDecoder {
         codec: WmfCodec,
         mft: Option<IMFTransform>,
+        coded_width: u32,
+        coded_height: u32,
+        stride: u32,
+        crop_x: u32,
+        crop_y: u32,
         width: u32,
         height: u32,
         com_initialized: bool,
@@ -162,11 +168,18 @@ mod imp {
                     let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
                 }
 
+                let init_w = initial_width.max(16);
+                let init_h = initial_height.max(16);
                 let mut decoder = Self {
                     codec,
                     mft: Some(mft),
-                    width: initial_width.max(16),
-                    height: initial_height.max(16),
+                    coded_width: init_w,
+                    coded_height: init_h,
+                    stride: init_w,
+                    crop_x: 0,
+                    crop_y: 0,
+                    width: init_w,
+                    height: init_h,
                     com_initialized,
                     mf_started: true,
                 };
@@ -220,6 +233,83 @@ mod imp {
             }
         }
 
+        fn update_output_geometry(&mut self, mt: &IMFMediaType) {
+            unsafe {
+                if let Ok(packed) = mt.GetUINT64(&MF_MT_FRAME_SIZE) {
+                    let w = (packed >> 32) as u32;
+                    let h = (packed & 0xFFFF_FFFF) as u32;
+                    if w > 0 && h > 0 {
+                        self.coded_width = w;
+                        self.coded_height = h;
+                    }
+                }
+
+                // Read actual NV12 row stride (signed i32 stored as u32)
+                self.stride = mt
+                    .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+                    .ok()
+                    .map(|raw| (raw as i32).unsigned_abs())
+                    .filter(|&s| s >= self.coded_width)
+                    .unwrap_or(self.coded_width);
+
+                // Read H.264/HEVC visible crop rectangle (strips 16x16 macroblock padding green edges)
+                let mut vis_x = 0u32;
+                let mut vis_y = 0u32;
+                let mut vis_w = self.coded_width;
+                let mut vis_h = self.coded_height;
+
+                let mut area_blob = [0u8; 16];
+                let has_aperture = mt
+                    .GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area_blob, None)
+                    .is_ok()
+                    || mt
+                        .GetBlob(&MF_MT_GEOMETRIC_APERTURE, &mut area_blob, None)
+                        .is_ok();
+                if has_aperture {
+                    let off_x = i16::from_le_bytes([area_blob[2], area_blob[3]]).max(0) as u32;
+                    let off_y = i16::from_le_bytes([area_blob[6], area_blob[7]]).max(0) as u32;
+                    let cx = i32::from_le_bytes([
+                        area_blob[8],
+                        area_blob[9],
+                        area_blob[10],
+                        area_blob[11],
+                    ]);
+                    let cy = i32::from_le_bytes([
+                        area_blob[12],
+                        area_blob[13],
+                        area_blob[14],
+                        area_blob[15],
+                    ]);
+                    if cx >= 16 && cy >= 16 {
+                        let cw = (cx as u32).min(self.coded_width.saturating_sub(off_x));
+                        let ch = (cy as u32).min(self.coded_height.saturating_sub(off_y));
+                        // Align to even pixel bounds for NV12 4:2:0 chroma subsampling
+                        vis_x = off_x & !1;
+                        vis_y = off_y & !1;
+                        vis_w = (cw & !1).max(2);
+                        vis_h = (ch & !1).max(2);
+                    }
+                }
+
+                self.crop_x = vis_x;
+                self.crop_y = vis_y;
+                self.width = vis_w;
+                self.height = vis_h;
+
+                info!(
+                    "WMF {:?} NV12 geometry: coded {}x{} (stride {}) -> visible {}x{} @ ({},{})",
+                    self.codec,
+                    self.coded_width,
+                    self.coded_height,
+                    self.stride,
+                    self.width,
+                    self.height,
+                    self.crop_x,
+                    self.crop_y
+                );
+            }
+        }
+
         fn select_nv12_output_type(&mut self) -> Result<()> {
             unsafe {
                 let mft = self.mft()?.clone();
@@ -229,17 +319,13 @@ mod imp {
                         Ok(out_type) => {
                             if let Ok(subtype) = out_type.GetGUID(&MF_MT_SUBTYPE) {
                                 if subtype == MFVideoFormat_NV12 {
-                                    if let Ok(packed) = out_type.GetUINT64(&MF_MT_FRAME_SIZE) {
-                                        let w = (packed >> 32) as u32;
-                                        let h = (packed & 0xFFFF_FFFF) as u32;
-                                        if w > 0 && h > 0 {
-                                            self.width = w;
-                                            self.height = h;
-                                        }
-                                    }
+                                    self.update_output_geometry(&out_type);
                                     mft.SetOutputType(0, &out_type, 0).map_err(|e| {
                                         IdockError::Video(format!("SetOutputType(NV12): {e}"))
                                     })?;
+                                    if let Ok(cur_type) = mft.GetOutputCurrentType(0) {
+                                        self.update_output_geometry(&cur_type);
+                                    }
                                     return Ok(());
                                 }
                             }
@@ -322,7 +408,7 @@ mod imp {
             } else {
                 let min_bytes = stream_info
                     .cbSize
-                    .max(self.width * self.height * 3 / 2);
+                    .max(self.stride.max(self.coded_width) * self.coded_height * 3 / 2);
                 let out_buf: IMFMediaBuffer = MFCreateMemoryBuffer(min_bytes)
                     .map_err(|e| IdockError::Video(format!("out MFCreateMemoryBuffer: {e}")))?;
                 let out_sample: IMFSample = MFCreateSample()
@@ -354,7 +440,17 @@ mod imp {
                         contig
                             .Lock(&mut ptr, None, Some(&mut cur_len))
                             .map_err(|e| IdockError::Video(format!("out Lock: {e}")))?;
-                        let bytes = std::slice::from_raw_parts(ptr, cur_len as usize).to_vec();
+                        let raw_slice = std::slice::from_raw_parts(ptr, cur_len as usize);
+                        let bytes = super::crop_nv12_planes(
+                            raw_slice,
+                            self.coded_width,
+                            self.coded_height,
+                            self.stride,
+                            self.crop_x,
+                            self.crop_y,
+                            self.width,
+                            self.height,
+                        );
                         let _ = contig.Unlock();
                         return Ok(Some(DecodedNv12Frame {
                             width: self.width,
@@ -448,9 +544,94 @@ mod imp {
 pub use imp::WmfVideoDecoder;
 pub type WmfH264Decoder = WmfVideoDecoder;
 
+/// Extracts a tightly-packed visible NV12 buffer (`vis_w * vis_h * 3 / 2`) from a coded/strided
+/// Windows Media Foundation NV12 surface, stripping 16×16 macroblock padding edges (which otherwise
+/// appear as dark green right/bottom stripes when Y=0, U=0, V=0).
+pub(crate) fn crop_nv12_planes(
+    src: &[u8],
+    coded_w: u32,
+    coded_h: u32,
+    stride: u32,
+    crop_x: u32,
+    crop_y: u32,
+    vis_w: u32,
+    vis_h: u32,
+) -> Vec<u8> {
+    let cw = coded_w as usize;
+    let ch = coded_h as usize;
+    let vw = vis_w as usize;
+    let vh = vis_h as usize;
+    let cx = crop_x as usize;
+    let cy = crop_y as usize;
+
+    // Pick actual stride that fits within the contiguous MFT output buffer
+    let st = if (stride as usize) >= cw && (stride as usize) * ch * 3 / 2 <= src.len() {
+        stride as usize
+    } else if cw * ch * 3 / 2 <= src.len() {
+        cw
+    } else {
+        return src.to_vec();
+    };
+
+    // Fast path: no crop and tight stride
+    if cx == 0 && cy == 0 && vw == cw && vh == ch && st == cw {
+        let need = vw * vh * 3 / 2;
+        return src[..need.min(src.len())].to_vec();
+    }
+
+    let y_plane_size = st * ch;
+    let uv_rows = vh / 2;
+    let mut out = vec![0u8; vw * vh + vw * uv_rows];
+
+    // Copy visible Y rows
+    for row in 0..vh {
+        let src_off = (cy + row) * st + cx;
+        let dst_off = row * vw;
+        if src_off + vw <= y_plane_size && y_plane_size <= src.len() {
+            out[dst_off..dst_off + vw].copy_from_slice(&src[src_off..src_off + vw]);
+        }
+    }
+
+    // Copy visible interleaved UV rows (4:2:0 -> half vertical resolution, same byte width)
+    let out_uv_base = vw * vh;
+    let uv_cy = cy / 2;
+    for row in 0..uv_rows {
+        let src_off = y_plane_size + (uv_cy + row) * st + cx;
+        let dst_off = out_uv_base + row * vw;
+        if src_off + vw <= src.len() {
+            out[dst_off..dst_off + vw].copy_from_slice(&src[src_off..src_off + vw]);
+        }
+    }
+
+    out
+}
+
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crops_padded_nv12_macroblock_stripes_cleanly() {
+        // Coded 16x16 with green zero-padding in columns 12..16 and rows 12..16 -> visible 12x12
+        let (cw, ch, vw, vh) = (16usize, 16usize, 12usize, 12usize);
+        let mut src = vec![0u8; cw * ch * 3 / 2];
+        // Fill visible Y=200, UV=128; leave padded region as 0 (which would render green)
+        for y in 0..vh {
+            for x in 0..vw {
+                src[y * cw + x] = 200;
+            }
+        }
+        let uv_base = cw * ch;
+        for y in 0..(vh / 2) {
+            for x in 0..vw {
+                src[uv_base + y * cw + x] = 128;
+            }
+        }
+        let cropped = crop_nv12_planes(&src, 16, 16, 16, 0, 0, 12, 12);
+        assert_eq!(cropped.len(), vw * vh * 3 / 2);
+        assert!(cropped[..vw * vh].iter().all(|&b| b == 200));
+        assert!(cropped[vw * vh..].iter().all(|&b| b == 128));
+    }
 
     #[test]
     fn initializes_real_windows_media_foundation_h264_mft() {

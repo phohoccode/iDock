@@ -1,8 +1,9 @@
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Margin, Painter, Pos2, Rect, Response, RichText,
-    Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Painter, Pos2, Rect,
+    Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 use idock_core::config::UiThemeMode;
+use lucide_icons::Icon as LucideIcon;
 use std::f32::consts::PI;
 
 /// iOS 26/27 design tokens supporting crisp opaque Dark OLED & iOS Light Mode
@@ -95,7 +96,55 @@ pub enum IosIcon {
     Usb,
     Minimize,
     Expand,
+    Collapse,
     Close,
+    DeveloperMode,
+    AirPlay,
+    DiskImage,
+}
+
+impl IosIcon {
+    /// Maps each iDock semantic icon to its official Lucide Icons glyph.
+    pub const fn to_lucide(self) -> LucideIcon {
+        match self {
+            Self::Home => LucideIcon::House,
+            Self::AppSwitcher => LucideIcon::Layers,
+            Self::Lock => LucideIcon::Lock,
+            Self::Camera => LucideIcon::Camera,
+            Self::Pin => LucideIcon::Pin,
+            Self::ZoomOut => LucideIcon::ZoomOut,
+            Self::ZoomIn => LucideIcon::ZoomIn,
+            Self::Rotate => LucideIcon::RotateCw,
+            Self::Disconnect => LucideIcon::Power,
+            Self::Phone => LucideIcon::Smartphone,
+            Self::ShieldCheck => LucideIcon::ShieldCheck,
+            Self::Sliders => LucideIcon::SlidersHorizontal,
+            Self::Refresh => LucideIcon::RefreshCw,
+            Self::Wifi => LucideIcon::Wifi,
+            Self::Usb => LucideIcon::Usb,
+            Self::Minimize => LucideIcon::Minus,
+            Self::Expand => LucideIcon::Maximize2,
+            Self::Collapse => LucideIcon::Minimize2,
+            Self::Close => LucideIcon::X,
+            Self::DeveloperMode => LucideIcon::CodeXml,
+            Self::AirPlay => LucideIcon::Airplay,
+            Self::DiskImage => LucideIcon::HardDrive,
+        }
+    }
+}
+
+/// Authentic iOS Settings 28×28 colored squircle icon badge with a crisp white Lucide glyph inside.
+pub fn paint_ios_settings_icon(ui: &mut Ui, icon: IosIcon, bg: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(7), bg);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(7),
+        Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
+        StrokeKind::Inside,
+    );
+    paint_icon(p, rect.shrink(6.0), icon, Color32::WHITE);
 }
 
 /// Applies iOS-calibrated visuals to the `egui::Context`.
@@ -269,7 +318,7 @@ pub fn ios_circle_icon_button(
     let p = ui.painter();
     p.circle_filled(rect.center(), size * 0.5, bg);
     p.circle_stroke(rect.center(), size * 0.5, Stroke::new(0.8_f32, pal.card_border));
-    paint_icon(p, rect.shrink(size * 0.27), icon, icon_col);
+    paint_icon(p, rect.shrink(size * 0.24), icon, icon_col);
     resp.on_hover_text(tooltip)
 }
 
@@ -681,271 +730,17 @@ pub fn paint_floating_tab_bar<T: Copy + PartialEq>(
     changed
 }
 
-/// Crisp custom anti-aliased vector icon renderer using `egui::Painter`.
+/// Official Lucide Icons v1.89 vector glyph renderer (bundled `lucide.ttf` font family).
 pub fn paint_icon(p: &Painter, r: Rect, kind: IosIcon, color: Color32) {
-    let c = r.center();
-    let w = r.width();
-    let h = r.height();
-    let sw = (w * 0.11).clamp(1.3_f32, 2.2_f32);
-    let st = Stroke::new(sw, color);
-
-    match kind {
-        IosIcon::Home => {
-            let top = Pos2::new(c.x, r.top() + h * 0.10);
-            let left_eave = Pos2::new(r.left() + w * 0.10, c.y - h * 0.02);
-            let right_eave = Pos2::new(r.right() - w * 0.10, c.y - h * 0.02);
-            p.add(Shape::line(vec![left_eave, top, right_eave], st));
-            let base = Rect::from_min_max(
-                Pos2::new(r.left() + w * 0.22, c.y - h * 0.04),
-                Pos2::new(r.right() - w * 0.22, r.bottom() - h * 0.12),
-            );
-            p.rect_stroke(base, CornerRadius::same(2), st, StrokeKind::Inside);
-        }
-        IosIcon::AppSwitcher => {
-            let back = Rect::from_min_max(
-                Pos2::new(r.left() + w * 0.08, r.top() + h * 0.14),
-                Pos2::new(r.right() - w * 0.30, r.bottom() - h * 0.24),
-            );
-            let front = Rect::from_min_max(
-                Pos2::new(r.left() + w * 0.30, r.top() + h * 0.26),
-                Pos2::new(r.right() - w * 0.08, r.bottom() - h * 0.10),
-            );
-            p.rect_stroke(
-                back,
-                CornerRadius::same(3),
-                Stroke::new(
-                    sw * 0.9,
-                    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 150),
-                ),
-                StrokeKind::Inside,
-            );
-            p.rect_stroke(front, CornerRadius::same(3), st, StrokeKind::Inside);
-        }
-        IosIcon::Lock => {
-            let body = Rect::from_min_max(
-                Pos2::new(r.left() + w * 0.18, c.y - h * 0.02),
-                Pos2::new(r.right() - w * 0.18, r.bottom() - h * 0.10),
-            );
-            p.rect_stroke(body, CornerRadius::same(3), st, StrokeKind::Inside);
-            let shackle_r = w * 0.20;
-            let sc = Pos2::new(c.x, body.top());
-            let pts: Vec<Pos2> = (0..=10)
-                .map(|i| {
-                    let a = PI + (i as f32 / 10.0) * PI;
-                    Pos2::new(sc.x + a.cos() * shackle_r, sc.y + a.sin() * shackle_r)
-                })
-                .collect();
-            p.add(Shape::line(pts, st));
-        }
-        IosIcon::Camera => {
-            let body = Rect::from_min_max(
-                Pos2::new(r.left() + w * 0.10, r.top() + h * 0.24),
-                Pos2::new(r.right() - w * 0.10, r.bottom() - h * 0.14),
-            );
-            p.rect_stroke(body, CornerRadius::same(3), st, StrokeKind::Inside);
-            let top_bump = Rect::from_center_size(
-                Pos2::new(c.x, body.top() - h * 0.04),
-                Vec2::new(w * 0.30, h * 0.12),
-            );
-            p.rect_filled(top_bump, CornerRadius::same(2), color);
-            p.circle_stroke(body.center(), h * 0.17, st);
-        }
-        IosIcon::Pin => {
-            let head = Rect::from_center_size(
-                Pos2::new(c.x, r.top() + h * 0.26),
-                Vec2::new(w * 0.44, h * 0.28),
-            );
-            p.rect_stroke(head, CornerRadius::same(3), st, StrokeKind::Inside);
-            p.line_segment(
-                [
-                    Pos2::new(r.left() + w * 0.20, c.y + h * 0.08),
-                    Pos2::new(r.right() - w * 0.20, c.y + h * 0.08),
-                ],
-                st,
-            );
-            p.line_segment(
-                [
-                    Pos2::new(c.x, c.y + h * 0.08),
-                    Pos2::new(c.x, r.bottom() - h * 0.08),
-                ],
-                st,
-            );
-        }
-        IosIcon::ZoomOut => {
-            p.circle_stroke(c, w * 0.42, st);
-            p.line_segment(
-                [Pos2::new(c.x - w * 0.20, c.y), Pos2::new(c.x + w * 0.20, c.y)],
-                st,
-            );
-        }
-        IosIcon::ZoomIn => {
-            p.circle_stroke(c, w * 0.42, st);
-            p.line_segment(
-                [Pos2::new(c.x - w * 0.20, c.y), Pos2::new(c.x + w * 0.20, c.y)],
-                st,
-            );
-            p.line_segment(
-                [Pos2::new(c.x, c.y - h * 0.20), Pos2::new(c.x, c.y + h * 0.20)],
-                st,
-            );
-        }
-        IosIcon::Rotate => {
-            // Crisp 90° phone-rotation arc with arrowhead
-            let rad = w * 0.36;
-            let pts: Vec<Pos2> = (0..=16)
-                .map(|i| {
-                    let a = -PI * 0.72 + (i as f32 / 16.0) * (PI * 1.48);
-                    Pos2::new(c.x + a.cos() * rad, c.y + a.sin() * rad)
-                })
-                .collect();
-            p.add(Shape::line(pts, st));
-            let end_a = -PI * 0.72 + PI * 1.48;
-            let tip = Pos2::new(c.x + end_a.cos() * rad, c.y + end_a.sin() * rad);
-            p.add(Shape::line(
-                vec![
-                    Pos2::new(tip.x - w * 0.04, tip.y - h * 0.22),
-                    tip,
-                    Pos2::new(tip.x + w * 0.20, tip.y - h * 0.04),
-                ],
-                st,
-            ));
-            // Inner tiny phone rectangle silhouette
-            let inner = Rect::from_center_size(c, Vec2::new(w * 0.28, h * 0.40));
-            p.rect_stroke(inner, CornerRadius::same(2), Stroke::new(sw * 0.85, color), StrokeKind::Inside);
-        }
-        IosIcon::Disconnect => {
-            let rad = w * 0.36;
-            let pts: Vec<Pos2> = (0..=18)
-                .map(|i| {
-                    let a = -PI * 0.28 + (i as f32 / 18.0) * (PI * 1.56);
-                    Pos2::new(c.x + a.cos() * rad, c.y + h * 0.04 + a.sin() * rad)
-                })
-                .collect();
-            p.add(Shape::line(pts, st));
-            p.line_segment(
-                [
-                    Pos2::new(c.x, r.top() + h * 0.08),
-                    Pos2::new(c.x, c.y + h * 0.02),
-                ],
-                st,
-            );
-        }
-        IosIcon::Phone => {
-            let body = Rect::from_center_size(c, Vec2::new(w * 0.58, h * 0.86));
-            p.rect_stroke(body, CornerRadius::same(3), st, StrokeKind::Inside);
-            p.line_segment(
-                [
-                    Pos2::new(c.x - w * 0.12, body.bottom() - h * 0.12),
-                    Pos2::new(c.x + w * 0.12, body.bottom() - h * 0.12),
-                ],
-                Stroke::new(sw * 0.9, color),
-            );
-        }
-        IosIcon::ShieldCheck => {
-            let pts = vec![
-                Pos2::new(c.x, r.top() + h * 0.08),
-                Pos2::new(r.right() - w * 0.16, r.top() + h * 0.22),
-                Pos2::new(r.right() - w * 0.18, c.y + h * 0.12),
-                Pos2::new(c.x, r.bottom() - h * 0.08),
-                Pos2::new(r.left() + w * 0.18, c.y + h * 0.12),
-                Pos2::new(r.left() + w * 0.16, r.top() + h * 0.22),
-                Pos2::new(c.x, r.top() + h * 0.08),
-            ];
-            p.add(Shape::line(pts, st));
-            p.add(Shape::line(
-                vec![
-                    Pos2::new(c.x - w * 0.14, c.y + h * 0.02),
-                    Pos2::new(c.x - w * 0.02, c.y + h * 0.14),
-                    Pos2::new(c.x + w * 0.18, c.y - h * 0.10),
-                ],
-                st,
-            ));
-        }
-        IosIcon::Sliders => {
-            for (idx, knob_x) in [(0.24_f32, 0.35_f32), (0.50, 0.68), (0.76, 0.42)] {
-                let y = r.top() + h * idx;
-                p.line_segment(
-                    [
-                        Pos2::new(r.left() + w * 0.12, y),
-                        Pos2::new(r.right() - w * 0.12, y),
-                    ],
-                    st,
-                );
-                p.circle_filled(Pos2::new(r.left() + w * knob_x, y), sw * 1.45, color);
-            }
-        }
-        IosIcon::Refresh => {
-            let rad = w * 0.35;
-            let pts: Vec<Pos2> = (0..=16)
-                .map(|i| {
-                    let a = -PI * 0.15 + (i as f32 / 16.0) * (PI * 1.65);
-                    Pos2::new(c.x + a.cos() * rad, c.y + a.sin() * rad)
-                })
-                .collect();
-            p.add(Shape::line(pts, st));
-            let tip = Pos2::new(
-                c.x + rad * (-0.15_f32 * PI).cos(),
-                c.y + rad * (-0.15_f32 * PI).sin(),
-            );
-            p.add(Shape::line(
-                vec![
-                    Pos2::new(tip.x - w * 0.18, tip.y - h * 0.04),
-                    tip,
-                    Pos2::new(tip.x + w * 0.02, tip.y - h * 0.20),
-                ],
-                st,
-            ));
-        }
-        IosIcon::Wifi => {
-            let base = Pos2::new(c.x, r.bottom() - h * 0.18);
-            p.circle_filled(base, sw * 0.9, color);
-            for frac in [0.30_f32, 0.56_f32] {
-                let rad = w * frac;
-                let pts: Vec<Pos2> = (0..=10)
-                    .map(|i| {
-                        let a = -PI * 0.76 + (i as f32 / 10.0) * (PI * 0.52);
-                        Pos2::new(base.x + a.cos() * rad, base.y + a.sin() * rad)
-                    })
-                    .collect();
-                p.add(Shape::line(pts, Stroke::new(sw * 0.9, color)));
-            }
-        }
-        IosIcon::Usb => {
-            p.add(Shape::line(
-                vec![
-                    Pos2::new(c.x + w * 0.06, r.top() + h * 0.10),
-                    Pos2::new(c.x - w * 0.18, c.y + h * 0.02),
-                    Pos2::new(c.x + w * 0.04, c.y + h * 0.02),
-                    Pos2::new(c.x - w * 0.06, r.bottom() - h * 0.10),
-                ],
-                st,
-            ));
-        }
-        IosIcon::Minimize => {
-            p.line_segment(
-                [
-                    Pos2::new(r.left() + w * 0.16, c.y),
-                    Pos2::new(r.right() - w * 0.16, c.y),
-                ],
-                st,
-            );
-        }
-        IosIcon::Expand => {
-            let b = r.shrink(w * 0.18);
-            p.rect_stroke(b, CornerRadius::same(2), st, StrokeKind::Inside);
-        }
-        IosIcon::Close => {
-            let d = w * 0.28;
-            p.line_segment(
-                [Pos2::new(c.x - d, c.y - d), Pos2::new(c.x + d, c.y + d)],
-                st,
-            );
-            p.line_segment(
-                [Pos2::new(c.x + d, c.y - d), Pos2::new(c.x - d, c.y + d)],
-                st,
-            );
-        }
-    }
+    let glyph = char::from(kind.to_lucide()).to_string();
+    let size = r.width().min(r.height()).max(10.0);
+    p.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::new(size, FontFamily::Name("lucide".into())),
+        color,
+    );
 }
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {

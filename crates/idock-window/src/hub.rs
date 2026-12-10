@@ -2,7 +2,8 @@ use crate::icon::create_winit_icon;
 use crate::ios_ui::{
     apply_ios_visuals, glass_card_full, ios_badge, ios_circle_icon_button, ios_control_tile,
     ios_hairline, ios_pill_button, ios_split_row, ios_switch, paint_dynamic_island_centered,
-    paint_floating_tab_bar, paint_ios_battery, paint_iphone_hero_widget, IosIcon, IosPalette,
+    paint_floating_tab_bar, paint_ios_battery, paint_ios_settings_icon, paint_iphone_hero_widget,
+    IosIcon, IosPalette,
 };
 use crate::{spawn_frame_wakeup, wake_proxy, MirrorWindowOptions, PhoneWindow};
 use egui::{
@@ -207,6 +208,7 @@ pub fn run_control_hub_app(
         toast: None,
         doctor: None,
         doctor_running: false,
+        last_live_backend: None,
     };
 
     event_loop
@@ -477,6 +479,7 @@ struct ControlHubApp {
     toast: Option<DynamicToast>,
     doctor: Option<HubDoctorSummary>,
     doctor_running: bool,
+    last_live_backend: Option<String>,
 }
 
 impl ControlHubApp {
@@ -486,7 +489,7 @@ impl ControlHubApp {
             LogicalSize::new(446.0, 146.0)
         } else {
             match self.tab {
-                HubTab::Devices if self.phone.is_some() => LogicalSize::new(456.0, 725.0),
+                HubTab::Devices if self.phone.is_some() => LogicalSize::new(456.0, 742.0),
                 HubTab::Devices => LogicalSize::new(456.0, 566.0),
                 HubTab::Doctor => LogicalSize::new(456.0, 640.0),
                 HubTab::Settings => LogicalSize::new(456.0, 680.0),
@@ -727,6 +730,16 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 }
             }
             HubEvent::HubRepaint => {
+                // Auto-rescan device list whenever active transport switches (e.g. Wi-Fi <-> USB Hot-Swap)
+                let cur_backend = self
+                    .phone
+                    .as_ref()
+                    .map(|p| p.telemetry.snapshot().active_video_backend);
+                if cur_backend != self.last_live_backend {
+                    self.last_live_backend = cur_backend;
+                    self.trigger_scan();
+                }
+
                 // Auto-expire Dynamic Island toast cleanly
                 let mut expired = false;
                 if let Some(t) = &self.toast {
@@ -1025,7 +1038,11 @@ pub(crate) fn draw_ios_control_hub(
                             ui.spacing_mut().item_spacing.x = 6.0;
                             if ios_circle_icon_button(
                                 ui,
-                                IosIcon::Expand,
+                                if mini_mode {
+                                    IosIcon::Expand
+                                } else {
+                                    IosIcon::Collapse
+                                },
                                 26.0,
                                 pal,
                                 false,
@@ -1319,152 +1336,180 @@ fn draw_ios_devices_tab(
     } else {
         for dev in devices {
             let is_live = phone_live.is_some();
-            glass_card_full(ui, pal, |ui| {
-                let card_w = ui.available_width();
-                let hero_w = 46.0;
-                let right_w = 90.0;
-                let gap = 12.0;
-                let mid_w = (card_w - hero_w - right_w - gap * 2.0).max(120.0);
+            let live_backend = phone_live
+                .map(|(_, _, _, _, backend, _, _)| backend.as_str())
+                .unwrap_or("");
+            let live_is_usb = is_live && live_backend.contains("USB");
+            let live_is_wifi = is_live && live_backend.contains("Wi-Fi");
+            let live_is_airplay = is_live && live_backend.contains("AirPlay");
 
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
+            // Compact 2-row iOS Hero Device Card (~58px content height, live-synced transport badge)
+            let full_w = ui.available_width();
+            Frame::new()
+                .fill(pal.card_bg)
+                .stroke(Stroke::new(1.0_f32, pal.card_border))
+                .corner_radius(CornerRadius::same(20))
+                .inner_margin(Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.set_min_width((full_w - 28.0).max(100.0));
+                    let card_w = ui.available_width();
+                    let hero_w = 34.0;
+                    let card_h = 58.0;
+                    let right_w = 84.0;
+                    let gap = 11.0;
+                    let mid_w = (card_w - hero_w - right_w - gap * 2.0).max(120.0);
 
-                    // Left: Sleek vector Titanium iPhone Pro thumbnail
-                    paint_iphone_hero_widget(ui, Vec2::new(hero_w, 84.0), is_live);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
 
-                    // Middle: Exact-width metadata column so right CTA stays 100% flush-right!
-                    ui.allocate_ui(Vec2::new(mid_w, 84.0), |ui| {
-                        ui.set_min_width(mid_w);
-                        ui.vertical(|ui| {
-                            ui.add_space(3.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(&dev.name)
-                                        .size(19.0)
-                                        .strong()
-                                        .color(pal.text_primary),
-                                );
+                        // Left: Compact Titanium iPhone Pro thumbnail
+                        paint_iphone_hero_widget(ui, Vec2::new(hero_w, card_h), is_live);
+
+                        // Middle: Clean 2-row layout (Row 1: Name + Battery + Live Transport Badge; Row 2: Model · iOS · Hot-Swap)
+                        ui.allocate_ui(Vec2::new(mid_w, card_h), |ui| {
+                            ui.set_min_width(mid_w);
+                            ui.vertical(|ui| {
+                                ui.add_space(5.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.label(
+                                        RichText::new(&dev.name)
+                                            .size(16.8)
+                                            .strong()
+                                            .color(pal.text_primary),
+                                    );
+                                    if let Some(bat) = dev.battery_percent {
+                                        paint_ios_battery(ui, bat, pal);
+                                    }
+                                    // Live-synced active transport badge (always matches Dynamic Island & active stream!)
+                                    if is_live {
+                                        if live_is_usb {
+                                            ios_badge(ui, Some(IosIcon::Usb), "USB", pal.accent);
+                                        } else if live_is_wifi {
+                                            ios_badge(ui, Some(IosIcon::Wifi), "Wi-Fi", pal.green);
+                                        } else if live_is_airplay {
+                                            ios_badge(ui, Some(IosIcon::AirPlay), "AirPlay", pal.accent);
+                                        }
+                                    } else {
+                                        if dev.has_usb {
+                                            ios_badge(ui, Some(IosIcon::Usb), "USB", pal.accent);
+                                        }
+                                        if dev.has_wifi {
+                                            ios_badge(ui, Some(IosIcon::Wifi), "Wi-Fi", pal.green);
+                                        }
+                                    }
+                                });
                                 ui.add_space(4.0);
-                                if let Some(bat) = dev.battery_percent {
-                                    paint_ios_battery(ui, bat, pal);
-                                }
-                            });
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new(format!("{} · iOS {}", dev.model, dev.ios_version))
-                                    .size(12.8)
-                                    .color(pal.text_secondary),
-                            );
-                            ui.add_space(8.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                if dev.has_usb {
-                                    ios_badge(ui, Some(IosIcon::Usb), "USB", pal.accent);
-                                }
-                                if dev.has_wifi {
-                                    ios_badge(ui, Some(IosIcon::Wifi), "Wi-Fi", pal.green);
-                                }
-                                if dev.has_usb && dev.has_wifi {
-                                    ios_badge(ui, None, "Hot-Swap", pal.text_secondary);
-                                }
+                                let subtitle = if (dev.has_usb && dev.has_wifi)
+                                    || (live_is_usb && dev.wifi_paired)
+                                    || (live_is_wifi && dev.has_usb)
+                                {
+                                    format!("{} · iOS {} · Hot-Swap", dev.model, dev.ios_version)
+                                } else {
+                                    format!("{} · iOS {}", dev.model, dev.ios_version)
+                                };
+                                ui.label(
+                                    RichText::new(subtitle)
+                                        .size(12.2)
+                                        .color(pal.text_secondary),
+                                );
                             });
                         });
-                    });
 
-                    // Right: Vertically centered flush-right Apple Blue Connect Pill
-                    ui.allocate_ui(Vec2::new(right_w, 84.0), |ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.add_enabled_ui(!is_busy, |ui| {
-                                if is_live {
-                                    ui.add_space(24.0);
-                                    if ios_pill_button(
-                                        ui,
-                                        "Ngắt",
-                                        Color32::from_rgba_unmultiplied(
-                                            pal.red.r(),
-                                            pal.red.g(),
-                                            pal.red.b(),
-                                            46,
-                                        ),
-                                        pal.red,
-                                        right_w,
-                                        36.0,
-                                    )
-                                    .clicked()
-                                    {
-                                        intents.push(UiIntent::StopMirror);
+                        // Right: Compact vertically centered Connect / Disconnect CTA
+                        ui.allocate_ui(Vec2::new(right_w, card_h), |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.add_enabled_ui(!is_busy, |ui| {
+                                    if is_live {
+                                        ui.add_space(13.0);
+                                        if ios_pill_button(
+                                            ui,
+                                            "Ngắt",
+                                            Color32::from_rgba_unmultiplied(
+                                                pal.red.r(),
+                                                pal.red.g(),
+                                                pal.red.b(),
+                                                46,
+                                            ),
+                                            pal.red,
+                                            right_w,
+                                            32.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            intents.push(UiIntent::StopMirror);
+                                        }
+                                    } else if dev.has_usb && dev.has_wifi {
+                                        ui.add_space(2.0);
+                                        if ios_pill_button(
+                                            ui,
+                                            "Kết nối",
+                                            pal.accent,
+                                            Color32::WHITE,
+                                            right_w,
+                                            28.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            intents.push(UiIntent::StartMirror(
+                                                HubMirrorRequest::Device {
+                                                    udid: dev.udid.clone(),
+                                                    connection: ConnectionType::Usb,
+                                                    ip: dev.wifi_ip.clone(),
+                                                },
+                                            ));
+                                        }
+                                        ui.add_space(4.0);
+                                        if ios_pill_button(
+                                            ui,
+                                            "Qua Wi-Fi",
+                                            pal.tile_bg,
+                                            pal.text_secondary,
+                                            right_w,
+                                            22.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            intents.push(UiIntent::StartMirror(
+                                                HubMirrorRequest::Device {
+                                                    udid: dev.udid.clone(),
+                                                    connection: ConnectionType::Wifi,
+                                                    ip: dev.wifi_ip.clone(),
+                                                },
+                                            ));
+                                        }
+                                    } else {
+                                        ui.add_space(13.0);
+                                        if ios_pill_button(
+                                            ui,
+                                            "Kết nối",
+                                            pal.accent,
+                                            Color32::WHITE,
+                                            right_w,
+                                            32.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            let pref_conn = if dev.has_usb {
+                                                ConnectionType::Usb
+                                            } else {
+                                                ConnectionType::Wifi
+                                            };
+                                            intents.push(UiIntent::StartMirror(
+                                                HubMirrorRequest::Device {
+                                                    udid: dev.udid.clone(),
+                                                    connection: pref_conn,
+                                                    ip: dev.wifi_ip.clone(),
+                                                },
+                                            ));
+                                        }
                                     }
-                                } else if dev.has_usb && dev.has_wifi {
-                                    ui.add_space(9.0);
-                                    if ios_pill_button(
-                                        ui,
-                                        "Kết nối",
-                                        pal.accent,
-                                        Color32::WHITE,
-                                        right_w,
-                                        34.0,
-                                    )
-                                    .clicked()
-                                    {
-                                        intents.push(UiIntent::StartMirror(
-                                            HubMirrorRequest::Device {
-                                                udid: dev.udid.clone(),
-                                                connection: ConnectionType::Usb,
-                                                ip: dev.wifi_ip.clone(),
-                                            },
-                                        ));
-                                    }
-                                    ui.add_space(6.0);
-                                    if ios_pill_button(
-                                        ui,
-                                        "Qua Wi-Fi",
-                                        pal.tile_bg,
-                                        pal.text_secondary,
-                                        right_w,
-                                        26.0,
-                                    )
-                                    .clicked()
-                                    {
-                                        intents.push(UiIntent::StartMirror(
-                                            HubMirrorRequest::Device {
-                                                udid: dev.udid.clone(),
-                                                connection: ConnectionType::Wifi,
-                                                ip: dev.wifi_ip.clone(),
-                                            },
-                                        ));
-                                    }
-                                } else {
-                                    ui.add_space(24.0);
-                                    if ios_pill_button(
-                                        ui,
-                                        "Kết nối",
-                                        pal.accent,
-                                        Color32::WHITE,
-                                        right_w,
-                                        36.0,
-                                    )
-                                    .clicked()
-                                    {
-                                        let pref_conn = if dev.has_usb {
-                                            ConnectionType::Usb
-                                        } else {
-                                            ConnectionType::Wifi
-                                        };
-                                        intents.push(UiIntent::StartMirror(
-                                            HubMirrorRequest::Device {
-                                                udid: dev.udid.clone(),
-                                                connection: pref_conn,
-                                                ip: dev.wifi_ip.clone(),
-                                            },
-                                        ));
-                                    }
-                                }
+                                });
                             });
                         });
                     });
                 });
-            });
-            ui.add_space(12.0);
+            ui.add_space(10.0);
 
             // Contextual Vietnamese guide when Developer Mode is OFF on the connected iPhone
             if dev.developer_mode == Some(false) {
@@ -1530,9 +1575,9 @@ fn draw_ios_devices_tab(
         });
         ui.add_space(6.0);
 
-        let gap = 9.0;
+        let gap = 8.0;
         let tile_w = ((ui.available_width() - gap * 3.0) / 4.0).max(74.0);
-        let tile_h = 68.0;
+        let tile_h = 60.0;
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -1599,16 +1644,29 @@ fn draw_ios_devices_tab(
                 114.0,
                 14.0,
                 |ui| {
-                    ui.label(
-                        RichText::new("Chế độ nhà phát triển")
-                            .size(13.8)
-                            .color(pal.text_primary),
-                    );
-                    let sub = match dev_mode_state {
-                        Some(true) => "Đã bật — sẵn sàng điều khiển chuột & bàn phím từ PC",
-                        _ => "Chỉ cần bật để điều khiển từ PC · Bị ẩn? Cắm USB bấm nút bên phải",
-                    };
-                    ui.label(RichText::new(sub).size(11.6).color(pal.text_secondary));
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.vertical(|ui| {
+                            ui.add_space(2.0);
+                            paint_ios_settings_icon(
+                                ui,
+                                IosIcon::DeveloperMode,
+                                Color32::from_rgb(94, 92, 230),
+                            );
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Chế độ nhà phát triển")
+                                    .size(13.8)
+                                    .color(pal.text_primary),
+                            );
+                            let sub = match dev_mode_state {
+                                Some(true) => "Đã bật — sẵn sàng điều khiển chuột & bàn phím từ PC",
+                                _ => "Chỉ cần bật để điều khiển từ PC · Bị ẩn? Cắm USB bấm nút bên phải",
+                            };
+                            ui.label(RichText::new(sub).size(11.6).color(pal.text_secondary));
+                        });
+                    });
                 },
                 |ui| {
                     ui.add_space(4.0);
@@ -1634,7 +1692,7 @@ fn draw_ios_devices_tab(
                     }
                 },
             );
-            ios_hairline(ui, pal, 0.0);
+            ios_hairline(ui, pal, 38.0);
 
             // Row 2: AirPlay View-Only (No Developer Mode required)
             ios_split_row(
@@ -1642,23 +1700,36 @@ fn draw_ios_devices_tab(
                 114.0,
                 14.0,
                 |ui| {
-                    ui.label(
-                        RichText::new("Chỉ xem màn hình (AirPlay)")
-                            .size(13.8)
-                            .color(pal.text_primary),
-                    );
-                    let (sub, sub_col) = if is_airplay_live {
-                        (
-                            "Đang mở — chọn iDock Desktop trong Phản chiếu màn hình trên iPhone",
-                            pal.green,
-                        )
-                    } else {
-                        (
-                            "Không cần bật Chế độ nhà phát triển · Chọn iDock Desktop trên iPhone",
-                            pal.text_secondary,
-                        )
-                    };
-                    ui.label(RichText::new(sub).size(11.6).color(sub_col));
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.vertical(|ui| {
+                            ui.add_space(2.0);
+                            paint_ios_settings_icon(
+                                ui,
+                                IosIcon::AirPlay,
+                                Color32::from_rgb(10, 132, 255),
+                            );
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Chỉ xem màn hình (AirPlay)")
+                                    .size(13.8)
+                                    .color(pal.text_primary),
+                            );
+                            let (sub, sub_col) = if is_airplay_live {
+                                (
+                                    "Đang mở — chọn iDock Desktop trong Phản chiếu màn hình trên iPhone",
+                                    pal.green,
+                                )
+                            } else {
+                                (
+                                    "Không cần bật Chế độ nhà phát triển · Chọn iDock Desktop trên iPhone",
+                                    pal.text_secondary,
+                                )
+                            };
+                            ui.label(RichText::new(sub).size(11.6).color(sub_col));
+                        });
+                    });
                 },
                 |ui| {
                     ui.add_space(4.0);
@@ -1682,7 +1753,7 @@ fn draw_ios_devices_tab(
                     }
                 },
             );
-            ios_hairline(ui, pal, 0.0);
+            ios_hairline(ui, pal, 38.0);
 
             // Row 3: DDI Mount (synced badge when already mounted)
             ios_split_row(
@@ -1690,17 +1761,30 @@ fn draw_ios_devices_tab(
                 114.0,
                 14.0,
                 |ui| {
-                    ui.label(
-                        RichText::new("Developer Disk Image")
-                            .size(13.8)
-                            .color(pal.text_primary),
-                    );
-                    let sub = if is_ddi_mounted {
-                        "Đã mount — sẵn sàng Zero-WDA 60fps"
-                    } else {
-                        "Cần mount 1 lần sau khi khởi động lại iPhone"
-                    };
-                    ui.label(RichText::new(sub).size(11.8).color(pal.text_secondary));
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.vertical(|ui| {
+                            ui.add_space(2.0);
+                            paint_ios_settings_icon(
+                                ui,
+                                IosIcon::DiskImage,
+                                Color32::from_rgb(255, 159, 10),
+                            );
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Developer Disk Image")
+                                    .size(13.8)
+                                    .color(pal.text_primary),
+                            );
+                            let sub = if is_ddi_mounted {
+                                "Đã mount — sẵn sàng Zero-WDA 60fps"
+                            } else {
+                                "Cần mount 1 lần sau khi khởi động lại iPhone"
+                            };
+                            ui.label(RichText::new(sub).size(11.8).color(pal.text_secondary));
+                        });
+                    });
                 },
                 |ui| {
                     ui.add_space(4.0);
@@ -1713,7 +1797,7 @@ fn draw_ios_devices_tab(
                     }
                 },
             );
-            ios_hairline(ui, pal, 0.0);
+            ios_hairline(ui, pal, 38.0);
 
             // Row 4: Wireless Pairing (synced live/paired badge vs action button)
             ios_split_row(
@@ -1721,19 +1805,32 @@ fn draw_ios_devices_tab(
                 114.0,
                 14.0,
                 |ui| {
-                    ui.label(
-                        RichText::new("Ghép đôi Wi-Fi không dây")
-                            .size(13.8)
-                            .color(pal.text_primary),
-                    );
-                    let sub = if is_wifi_live {
-                        "Đang kết nối & điều khiển trực tiếp qua Wi-Fi 60fps"
-                    } else if is_wifi_paired {
-                        "Đã ghép đôi — rút cáp tự chuyển sang Wi-Fi 60fps"
-                    } else {
-                        "Cắm cáp USB 1 lần để mở khóa Auto Hot-Swap"
-                    };
-                    ui.label(RichText::new(sub).size(11.8).color(pal.text_secondary));
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.vertical(|ui| {
+                            ui.add_space(2.0);
+                            paint_ios_settings_icon(
+                                ui,
+                                IosIcon::Wifi,
+                                Color32::from_rgb(48, 209, 88),
+                            );
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Ghép đôi Wi-Fi không dây")
+                                    .size(13.8)
+                                    .color(pal.text_primary),
+                            );
+                            let sub = if is_wifi_live {
+                                "Đang kết nối & điều khiển trực tiếp qua Wi-Fi 60fps"
+                            } else if is_wifi_paired {
+                                "Đã ghép đôi — rút cáp tự chuyển sang Wi-Fi 60fps"
+                            } else {
+                                "Cắm cáp USB 1 lần để mở khóa Auto Hot-Swap"
+                            };
+                            ui.label(RichText::new(sub).size(11.8).color(pal.text_secondary));
+                        });
+                    });
                 },
                 |ui| {
                     ui.add_space(4.0);
@@ -2122,9 +2219,22 @@ fn draw_ios_settings_tab(
     });
 }
 
-/// Loads native Windows Segoe UI font so Vietnamese glyphs (`Phở`, `Kết nối`, `Chẩn đoán`)
-/// render cleanly with zero missing-character boxes.
+/// Loads native Windows Segoe UI font (for Vietnamese glyphs) AND the bundled official
+/// Lucide Icons v1.89 TTF font into a dedicated `"lucide"` FontFamily.
 pub(crate) fn configure_vietnamese_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+
+    // Register official Lucide Icons font family (always embedded — zero external files)
+    fonts.font_data.insert(
+        "lucide_icons".to_owned(),
+        Arc::new(FontData::from_static(lucide_icons::LUCIDE_FONT_BYTES)),
+    );
+    fonts
+        .families
+        .entry(FontFamily::Name("lucide".into()))
+        .or_default()
+        .insert(0, "lucide_icons".to_owned());
+
     let candidates = [
         r"C:\Windows\Fonts\segoeui.ttf",
         r"C:\Windows\Fonts\arial.ttf",
@@ -2133,7 +2243,6 @@ pub(crate) fn configure_vietnamese_fonts(ctx: &egui::Context) {
     ];
     for path in candidates {
         if let Ok(bytes) = std::fs::read(path) {
-            let mut fonts = FontDefinitions::default();
             fonts.font_data.insert(
                 "vietnamese_ui".to_owned(),
                 Arc::new(FontData::from_owned(bytes)),
@@ -2148,9 +2257,9 @@ pub(crate) fn configure_vietnamese_fonts(ctx: &egui::Context) {
                 .entry(FontFamily::Monospace)
                 .or_default()
                 .push("vietnamese_ui".to_owned());
-            ctx.set_fonts(fonts);
-            info!("Loaded native Vietnamese UI font from {path}");
-            return;
+            info!("Loaded native Vietnamese UI font from {path} + bundled Lucide Icons TTF");
+            break;
         }
     }
+    ctx.set_fonts(fonts);
 }

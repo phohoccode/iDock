@@ -147,6 +147,7 @@ pub(crate) struct PhoneWindow {
     pub(crate) always_on_top: bool,
     pub(crate) orientation: PhoneOrientation,
     last_frame_landscape: bool,
+    frame_portrait_size: ScreenSize,
     long_edge_logical: f64,
     hover_close: f32,
     hover_button: f32,
@@ -199,6 +200,10 @@ impl PhoneWindow {
             always_on_top: options.always_on_top,
             orientation,
             last_frame_landscape: false,
+            frame_portrait_size: ScreenSize::new(
+                options.ios_logical_size.width.min(options.ios_logical_size.height),
+                options.ios_logical_size.width.max(options.ios_logical_size.height),
+            ),
             long_edge_logical: init_long,
             options,
             layout: PhoneFrameLayout::new(),
@@ -257,7 +262,7 @@ impl PhoneWindow {
         }
         self.orientation = new_orient;
         let (w, h) = PhoneFrameLayout::window_size_for_orientation(
-            self.options.ios_logical_size,
+            self.frame_portrait_size,
             self.long_edge_logical,
             new_orient,
         );
@@ -280,7 +285,7 @@ impl PhoneWindow {
     pub(crate) fn apply_phone_scale(&mut self, delta_long: f64) {
         self.long_edge_logical = (self.long_edge_logical + delta_long).clamp(520.0, 1180.0);
         let (w, h) = PhoneFrameLayout::window_size_for_orientation(
-            self.options.ios_logical_size,
+            self.frame_portrait_size,
             self.long_edge_logical,
             self.orientation,
         );
@@ -379,13 +384,41 @@ impl PhoneWindow {
         if let Some(frame) = maybe_new {
             self.last_frame_seq = frame.frame_seq;
             let frame_is_landscape = frame.width > frame.height;
+
+            // Keep chassis aspect ratio locked 1:1 to exact cropped incoming video proportions
+            // so AirPlay / CoreDevice frames fill the OLED cutout with zero stretching or margins.
+            let short_px = frame.width.min(frame.height).max(2);
+            let long_px = frame.width.max(frame.height).max(2);
+            let cur_aspect =
+                self.frame_portrait_size.width as f64 / self.frame_portrait_size.height.max(1) as f64;
+            let new_aspect = short_px as f64 / long_px as f64;
+            let aspect_changed = (new_aspect - cur_aspect).abs() > 0.005;
+            if aspect_changed {
+                self.frame_portrait_size = ScreenSize::new(short_px, long_px);
+            }
+
+            let mut resized_for_orient = false;
             if frame_is_landscape != self.last_frame_landscape {
                 self.last_frame_landscape = frame_is_landscape;
                 if frame_is_landscape && !self.orientation.is_landscape() {
                     self.set_orientation(PhoneOrientation::LandscapeLeft);
+                    resized_for_orient = true;
                 } else if !frame_is_landscape && self.orientation.is_landscape() {
                     self.set_orientation(PhoneOrientation::Portrait);
+                    resized_for_orient = true;
                 }
+            }
+            if aspect_changed && !resized_for_orient {
+                let (w, h) = PhoneFrameLayout::window_size_for_orientation(
+                    self.frame_portrait_size,
+                    self.long_edge_logical,
+                    self.orientation,
+                );
+                info!(
+                    "Auto-fitted floating iPhone chassis to video {}x{} -> window {}x{}",
+                    frame.width, frame.height, w, h
+                );
+                let _ = self.window.request_inner_size(LogicalSize::new(w, h));
             }
             self.gpu.upload_frame(&frame);
             self.last_frame = Some(frame);
