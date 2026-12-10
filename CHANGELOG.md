@@ -2,6 +2,14 @@
 
 Tất cả các thay đổi quan trọng của **iDock** đều được ghi nhận tại đây.
 
+## [v0.2.0] - 2026-12-10
+
+### Tính năng mới
+- feat: add Dev Mode onboarding, auto/manual 90deg landscape rotation & automated Windows release pipeline (`f31d63f`)
+
+### Tài liệu & Hệ thống
+- docs(readme): update HiDPI screenshots of final iOS Control Hub, 3D titanium iPhone Pro & About phohoccode (`4c553bb`)
+
 ## [v0.1.0] - 2026-12-10
 
 ### Tính năng nổi bật
