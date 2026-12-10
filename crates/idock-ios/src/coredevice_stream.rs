@@ -290,7 +290,7 @@ pub struct CoreDeviceMirrorSession {
 }
 
 /// Starts a Zero-WDA Native CoreDevice session (`com.apple.coredevice.displayservice` RTP/HEVC
-/// stream + `dtuhidd` touchscreen/keyboard/button HID) over the userspace `CoreDeviceProxy` tunnel.
+/// stream + `dtuhidd` touchscreen/keyboard/button HID) over the USB `CoreDeviceProxy` tunnel.
 pub async fn start_coredevice_mirror_session(
     usbmuxd_addr: &str,
     udid: &str,
@@ -305,13 +305,25 @@ pub async fn start_coredevice_mirror_session(
             message: e.to_string(),
         })?;
     let rsd_port = cdp.tunnel_info().server_rsd_port;
-    let mut handle = cdp
+    let handle = cdp
         .create_software_tunnel()
         .map_err(|e| IdockError::Protocol {
             stage: "coredevice::tunnel".into(),
             message: e.to_string(),
         })?
         .to_async_handle();
+
+    start_coredevice_mirror_over_tunnel(handle, rsd_port, None, telemetry).await
+}
+
+/// Starts a Zero-WDA Native CoreDevice session over any established userspace `AdapterHandle`
+/// (shared between USB `CoreDeviceProxy` and Wi-Fi `RemotePairing` TLS-PSK `CdTunnel`).
+pub async fn start_coredevice_mirror_over_tunnel(
+    mut handle: idevice::tcp::handle::AdapterHandle,
+    rsd_port: u16,
+    keepalive: Option<Box<dyn std::any::Any + Send>>,
+    telemetry: TelemetryTracker,
+) -> Result<CoreDeviceMirrorSession> {
 
     let rsd_stream = handle
         .connect(rsd_port)
@@ -605,12 +617,14 @@ pub async fn start_coredevice_mirror_session(
         telemetry,
     });
 
-    let (hevc_tx, hevc_rx) = mpsc::channel::<Vec<u8>>(256);
+    // Keep HEVC queue tight (16 frames max) so Wi-Fi bursts never build up multi-second latency
+    let (hevc_tx, hevc_rx) = mpsc::channel::<Vec<u8>>(16);
     let (stop_tx, mut stop_rx) = watch::channel(false);
 
     // Spawn RTP/HEVC depacketizer + Apple DeviceHub RTCP loop (per-frame ACK + 50ms RCTL + 1s Liveness)
     tokio::spawn(async move {
-        let _keep_display_alive = display_client;
+        let _keep_control = keepalive;
+        let mut display_client = display_client;
         let _keep_handle = handle;
 
         let mut depacketizer = HevcDepacketizer::new();
@@ -762,6 +776,13 @@ pub async fn start_coredevice_mirror_session(
                 }
             }
         }
+        // Cleanly notify iOS DisplayService on teardown so USB <-> Wi-Fi hot-swap
+        // can re-acquire the display stream immediately without waiting for timeout.
+        let _ = tokio::time::timeout(
+            Duration::from_millis(350),
+            display_client.stop_media_stream(),
+        )
+        .await;
     });
 
     Ok(CoreDeviceMirrorSession {

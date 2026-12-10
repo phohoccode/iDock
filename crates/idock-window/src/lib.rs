@@ -49,8 +49,35 @@ pub fn run_mirror_window(
     telemetry: TelemetryTracker,
     rt_handle: Handle,
 ) -> Result<()> {
-    let event_loop = EventLoop::new().map_err(|e| IdockError::Window(e.to_string()))?;
-    event_loop.set_control_flow(ControlFlow::Poll);
+    let event_loop = EventLoop::<()>::with_user_event()
+        .build()
+        .map_err(|e| IdockError::Window(e.to_string()))?;
+    event_loop.set_control_flow(ControlFlow::Wait);
+
+    // Push-driven redraw wakeup: wake the window the instant a new decoded video frame arrives
+    // instead of spinning the CPU/GPU at 1000Hz in `ControlFlow::Poll`.
+    let proxy = event_loop.create_proxy();
+    let mut wake_rx = frame_rx.clone();
+    let mut wake_shutdown = shutdown_tx.subscribe();
+    rt_handle.spawn(async move {
+        loop {
+            tokio::select! {
+                res = wake_rx.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    if proxy.send_event(()).is_err() {
+                        break;
+                    }
+                }
+                res = wake_shutdown.changed() => {
+                    if res.is_err() || *wake_shutdown.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
 
     let mut app = MirrorApp {
         options,
@@ -220,7 +247,13 @@ impl MirrorApp {
     }
 }
 
-impl ApplicationHandler for MirrorApp {
+impl ApplicationHandler<()> for MirrorApp {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
+        if let Some(win) = &self.window {
+            win.request_redraw();
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -246,6 +279,7 @@ impl ApplicationHandler for MirrorApp {
                 match pollster::block_on(GpuRenderer::new(Arc::clone(&win))) {
                     Ok(gpu) => {
                         info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+ +/- to resize, Ctrl+Shift+T always-on-top, Ctrl+Q to close)");
+                        win.request_redraw();
                         self.gpu = Some(gpu);
                         self.window = Some(win);
                     }
@@ -277,6 +311,9 @@ impl ApplicationHandler for MirrorApp {
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(new_size.width, new_size.height);
                 }
+                if let Some(win) = &self.window {
+                    win.request_redraw();
+                }
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
@@ -286,14 +323,18 @@ impl ApplicationHandler for MirrorApp {
 
                 // Update hover highlights & cursor icon for chassis buttons / bezel
                 let hit = self.hit_test(position.x, position.y);
-                self.hover_close = if hit == ChassisHit::CloseButton { 1.0 } else { 0.0 };
-                self.hover_button = match hit {
+                let new_hover_close = if hit == ChassisHit::CloseButton { 1.0 } else { 0.0 };
+                let new_hover_button = match hit {
                     ChassisHit::VolumeUp => 1.0,
                     ChassisHit::VolumeDown => 2.0,
                     ChassisHit::PowerLock => 3.0,
                     ChassisHit::MuteSwitch => 4.0,
                     _ => 0.0,
                 };
+                let visual_changed = (new_hover_close - self.hover_close).abs() > 0.01
+                    || (new_hover_button - self.hover_button).abs() > 0.01;
+                self.hover_close = new_hover_close;
+                self.hover_button = new_hover_button;
                 if let Some(win) = &self.window {
                     let cursor = match hit {
                         ChassisHit::CloseButton
@@ -305,6 +346,9 @@ impl ApplicationHandler for MirrorApp {
                         _ => CursorIcon::Default,
                     };
                     win.set_cursor(cursor);
+                    if visual_changed {
+                        win.request_redraw();
+                    }
                 }
 
                 if let Some(press) = self.left_press.as_mut() {
@@ -339,6 +383,9 @@ impl ApplicationHandler for MirrorApp {
                         }
                         ChassisHit::MuteSwitch => {
                             self.pressed_button = 4.0;
+                            if let Some(win) = &self.window {
+                                win.request_redraw();
+                            }
                             let input = Arc::clone(&self.input);
                             self.rt_handle.spawn(async move {
                                 let _ = input.press_button(HardwareButton::Mute).await;
@@ -346,6 +393,9 @@ impl ApplicationHandler for MirrorApp {
                         }
                         ChassisHit::VolumeUp => {
                             self.pressed_button = 1.0;
+                            if let Some(win) = &self.window {
+                                win.request_redraw();
+                            }
                             let input = Arc::clone(&self.input);
                             self.rt_handle.spawn(async move {
                                 let _ = input.press_button(HardwareButton::VolumeUp).await;
@@ -353,6 +403,9 @@ impl ApplicationHandler for MirrorApp {
                         }
                         ChassisHit::VolumeDown => {
                             self.pressed_button = 2.0;
+                            if let Some(win) = &self.window {
+                                win.request_redraw();
+                            }
                             let input = Arc::clone(&self.input);
                             self.rt_handle.spawn(async move {
                                 let _ = input.press_button(HardwareButton::VolumeDown).await;
@@ -360,6 +413,9 @@ impl ApplicationHandler for MirrorApp {
                         }
                         ChassisHit::PowerLock => {
                             self.pressed_button = 3.0;
+                            if let Some(win) = &self.window {
+                                win.request_redraw();
+                            }
                             let input = Arc::clone(&self.input);
                             self.rt_handle.spawn(async move {
                                 let _ = input.press_button(HardwareButton::Lock).await;
@@ -401,7 +457,12 @@ impl ApplicationHandler for MirrorApp {
                     }
                 }
                 (MouseButton::Left, ElementState::Released) => {
-                    self.pressed_button = 0.0;
+                    if self.pressed_button != 0.0 {
+                        self.pressed_button = 0.0;
+                        if let Some(win) = &self.window {
+                            win.request_redraw();
+                        }
+                    }
                     if let Some(press) = self.left_press.take() {
                         let end_pt = self
                             .window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1)
@@ -653,12 +714,6 @@ impl ApplicationHandler for MirrorApp {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(win) = &self.window {
-            win.request_redraw();
         }
     }
 }

@@ -94,6 +94,36 @@ pub async fn discover_all_devices(
         }
     }
 
+    // 2. Wireless Zero-WDA CoreDevices (`_remotepairing._tcp.local.`)
+    let rp_devs = crate::wireless::discover_wireless_coredevices(wifi_scan).await;
+    for rp in rp_devs {
+        let ip_str = rp.ip.to_string();
+        if let Some(meta) = rp.matched_meta {
+            devices.push(DeviceInfo {
+                udid: meta.udid,
+                device_id: None,
+                name: format!("{} [Wi-Fi]", meta.device_name),
+                product_type: Some(meta.model),
+                ios_version: Some(meta.ios_version),
+                connection: ConnectionType::Wifi,
+                ip_address: Some(ip_str),
+                state: DeviceState::Ready,
+            });
+        } else {
+            devices.push(DeviceInfo {
+                udid: rp.instance_name.clone(),
+                device_id: None,
+                name: format!("iPhone Wi-Fi ({})", rp.instance_name),
+                product_type: None,
+                ios_version: None,
+                connection: ConnectionType::Wifi,
+                ip_address: Some(ip_str),
+                state: DeviceState::Discovered,
+            });
+        }
+    }
+
+    // 3. Legacy Wi-Fi mDNS (`_apple-mobdev2._tcp.local.`) — deduplicated by IP
     if let Ok(wifi_devs) = discover_wifi_devices(wifi_scan).await {
         for wdev in wifi_devs {
             let duplicate = devices.iter().any(|existing| {

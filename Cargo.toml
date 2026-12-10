@@ -27,7 +27,7 @@ chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive"] }
 crossterm = "0.28"
 futures-util = "0.3"
-idevice = { version = "0.1", default-features = false, features = ["usbmuxd", "pair", "installation_proxy", "amfi", "mobile_image_mounter", "core_device_proxy", "tunnel_tcp_stack", "rsd", "dvt", "xctest", "wda", "tss", "cryptexd", "core_device", "display_stream", "ring"] }
+idevice = { version = "0.1", default-features = false, features = ["usbmuxd", "pair", "installation_proxy", "amfi", "mobile_image_mounter", "core_device_proxy", "tunnel_tcp_stack", "rsd", "dvt", "xctest", "wda", "tss", "cryptexd", "core_device", "display_stream", "remote_pairing", "ring"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 mdns-sd = "0.13"
 plist = "1.7"

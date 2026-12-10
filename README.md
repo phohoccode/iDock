@@ -9,9 +9,13 @@
 **iDock** giúp bạn dùng chuột và bàn phím máy tính để thao tác trực tiếp lên iPhone ngay trên màn hình desktop (tương tự `scrcpy` cho Android, tối ưu riêng cho hệ sinh thái Apple trên Windows):
 
 - **Không jailbreak · Không cloud · Không cần mua phần cứng phụ**: Mọi dữ liệu hình ảnh và thao tác điều khiển chỉ đi trực tiếp qua cáp USB hoặc mạng LAN/Wi-Fi nội bộ.
-- **Chế độ Zero-WDA Native CoreDevice (iOS 17–27+)**:
+- **Chế độ Zero-WDA Native CoreDevice (iOS 17–27+) qua cả USB & Wi-Fi (Auto Hot-Swap)**:
   - Tự động tải, ký qua Apple TSS và mount **Developer Disk Image (Cryptex1 / Personalized DDI)** bằng 1 lệnh (`idock ddi-mount`).
-  - Mở khóa trực tiếp **`com.apple.coredevice.displayservice`** (luồng hình ảnh **HEVC 60fps Retina** qua đường hầm userspace USB — không cần quyền Admin hay driver WinTun) kết hợp **`dtuhidd` / `IndigoHID`** (cảm ứng đa điểm, bàn phím, nút cứng native) — **không cần sideload WDA hay gia hạn Apple ID mỗi 7 ngày**.
+  - Mở khóa trực tiếp **`com.apple.coredevice.displayservice`** (luồng hình ảnh **HEVC 60fps Retina** qua đường hầm userspace — không cần quyền Admin hay driver WinTun) kết hợp **`dtuhidd` / `IndigoHID`** (cảm ứng theo tay 120Hz, bàn phím, nút cứng native) — **không cần sideload WDA hay gia hạn Apple ID mỗi 7 ngày**.
+  - **Zero-WDA qua Wi-Fi (`idock wifi-pair`)**: Chỉ cần ghép đôi 1 lần qua USB (Apple RemotePairing + TLS-PSK CDTunnel thuần Rust), sau đó rút cáp vẫn chiếu 60fps Retina & điều khiển mượt qua Wi-Fi.
+  - **Chuyển nóng tự động (Auto Hot-Swap USB ↔ Wi-Fi)**: Rút cáp khi đang chạy → tự động chuyển mượt sang Wi-Fi mà không tắt cửa sổ; cắm cáp lại → tự động nâng cấp lên USB.
+- **Giao diện thân máy iPhone Pro nổi trong suốt (`idock-window`)**:
+  - Cửa sổ không viền trong suốt (Vulkan + DWM), viền Titanium 3D, 4 nút cứng bấm được bên hông (Tắt/Bật âm thanh, Tăng/Giảm âm lượng, Nguồn có hiệu ứng bấm lún), kéo viền để di chuyển, `Ctrl+ +/-` thu phóng, `Ctrl+Shift+T` ghim luôn nổi trên cùng.
 - **Kiến trúc Pluggable đa tầng (USB + Wi-Fi)**:
   - **Tầng điều khiển (`idock-input`)**: Hỗ trợ **CoreDevice Native HID (Zero-WDA)**, **WebDriverAgent / XCUITest** (tự động khởi chạy qua `idevice` cho iOS 15–27+ qua USB & Wi-Fi), và **Mock Simulator** để test offline.
   - **Tầng hình ảnh & giải mã phần cứng (`idock-video` + `idock-window`)**:
@@ -63,20 +67,24 @@ idock inspect
 # 3. Tự động tải, ký qua Apple TSS và mount Developer Disk Image (chỉ cần làm 1 lần sau khi khởi động lại iPhone)
 idock ddi-mount
 
-# 4. Kết nối & mở cửa sổ điều khiển 60fps Retina (tự ưu tiên Zero-WDA CoreDevice trên iOS 17–27+, fallback WDA/AirPlay)
+# 4. Ghép đôi Wi-Fi Zero-WDA 1 lần duy nhất qua USB (sau đó rút cáp vẫn chiếu 60fps & điều khiển được)
+idock wifi-pair
+
+# 5. Kết nối & mở iPhone nổi 60fps Retina (tự chọn USB hoặc Wi-Fi, tự chuyển nóng USB <-> Wi-Fi khi cắm/rút cáp)
 idock connect
 
-# 5. Mở giao diện TUI Dashboard tương tác
+# 6. Kết nối trực tiếp qua Wi-Fi Zero-WDA (hoặc truyền IP nếu dùng WDA: idock connect --wifi 192.168.1.50)
+idock connect --wifi
+
+# 7. Mở giao diện TUI Dashboard tương tác
 idock
 
-# 6. Kết nối qua Wi-Fi (khi đã chạy WDA trên iPhone)
-idock connect --wifi 192.168.1.50
-
-# 7. Chạy thử chế độ mô phỏng 60fps không cần cắm iPhone
+# 8. Chạy thử chế độ mô phỏng 60fps không cần cắm iPhone
 idock demo
 
-# 8. Đo hiệu năng thực tế luồng Zero-WDA CoreDevice HEVC + giải mã WMF (FPS / độ trễ / độ phân giải)
+# 9. Đo hiệu năng thực tế luồng Zero-WDA CoreDevice HEVC + giải mã WMF (thêm --wifi để đo qua Wi-Fi)
 idock probe-stream --seconds 5
+idock probe-stream --wifi --seconds 5
 ```
 
 ---
@@ -91,11 +99,17 @@ idock probe-stream --seconds 5
 | **`Ctrl + kéo chuột` / `Ctrl + cuộn`** | Thu phóng 2 ngón (Pinch-to-Zoom) |
 | **Click phải** | Vuốt mép trái để quay lại (Back) |
 | **Click giữa / `Esc` / `Ctrl+Shift+H`** | Nút Home |
+| **`F3` / `Ctrl+Shift+A`** | Mở trình đa nhiệm (App Switcher) |
 | **`Ctrl+Shift+L`** | Khóa / Mở màn hình |
 | **`Ctrl+Shift+↑` / `↓`** | Tăng / Giảm âm lượng |
+| **Bấm trực tiếp nút bên hông khung iPhone** | Tắt/Bật âm thanh, Tăng/Giảm âm lượng, Khóa màn hình |
+| **Kéo viền khung / `Alt + kéo chuột`** | Di chuyển cửa sổ iPhone nổi |
+| **`Ctrl + +` / `Ctrl + -`** | Phóng to / Thu nhỏ kích thước iPhone |
+| **`Ctrl+Shift+T`** | Bật/tắt ghim luôn nổi trên cùng (Always on Top) |
 | **`Ctrl+Shift+S`** | Lưu ảnh chụp màn hình PNG tại máy tính |
 | **Gõ phím / Windows IME** | Nhập văn bản trực tiếp vào iPhone |
 | **`Ctrl+C` / `Ctrl+V`** | Đồng bộ Clipboard 2 chiều (chế độ WDA) |
+| **`Ctrl+Q` / nút `×` góc trên-phải** | Đóng cửa sổ |
 
 ---
 

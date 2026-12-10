@@ -194,12 +194,18 @@ pub fn encode_plist_packet(payload: &Value, tag: u32) -> Result<Vec<u8>> {
     Ok(packet)
 }
 
-async fn send_plist_packet(stream: &mut TcpStream, payload: &Value) -> Result<u32> {
+fn send_plist_packet<'a>(
+    stream: &'a mut TcpStream,
+    payload: &Value,
+) -> impl std::future::Future<Output = Result<u32>> + Send + 'a {
     let tag = NEXT_TAG.fetch_add(1, Ordering::Relaxed);
-    let packet = encode_plist_packet(payload, tag)?;
-    stream.write_all(&packet).await?;
-    stream.flush().await?;
-    Ok(tag)
+    let encoded = encode_plist_packet(payload, tag);
+    async move {
+        let packet = encoded?;
+        stream.write_all(&packet).await?;
+        stream.flush().await?;
+        Ok(tag)
+    }
 }
 
 async fn recv_plist_packet(stream: &mut TcpStream, io_timeout: Duration) -> Result<Value> {

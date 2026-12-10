@@ -1,3 +1,6 @@
+mod hotswap;
+
+use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use idock_core::{
@@ -7,8 +10,10 @@ use idock_core::{
 use idock_diagnostics::{apply_fix, run_diagnostics, CheckStatus, DiagnosticReport};
 use idock_input::{MockInputBackend, WdaInputBackend};
 use idock_ios::{
-    discover_all_devices, inspect_usb_device, launch_wda_session, mount_ddi_auto,
-    start_coredevice_mirror_session, LaunchedWdaSession, UsbPortForwarder, UsbmuxdClient,
+    discover_all_devices, discover_wireless_coredevices, inspect_usb_device, launch_wda_session,
+    list_saved_wireless_meta, mount_ddi_auto, pair_wireless_over_usb,
+    start_coredevice_mirror_session, start_wireless_coredevice_mirror_session, wireless_store_dir,
+    CoreDeviceMirrorSession, LaunchedWdaSession, UsbPortForwarder, UsbmuxdClient,
 };
 use idock_tui::{run_tui_dashboard, TuiAction};
 use idock_video::{
@@ -97,11 +102,18 @@ enum Commands {
     /// Download, sign via Apple TSS, and mount the Developer Disk Image (Personalized / Cryptex1)
     DdiMount,
 
+    /// One-time USB-assisted Wireless RemotePairing so you can unplug USB and mirror/control over Wi-Fi (Zero-WDA)
+    WifiPair,
+
     /// Verify Zero-WDA CoreDevice HEVC stream + WMF hardware decode live for a few seconds
     ProbeStream {
         /// Seconds to capture & decode frames
         #[arg(long, default_value_t = 5)]
         seconds: u64,
+
+        /// Probe over Wi-Fi Zero-WDA CoreDevice instead of USB
+        #[arg(long)]
+        wifi: bool,
     },
 
     /// Connect to an iPhone over USB or Wi-Fi and open the GPU-accelerated control window
@@ -111,8 +123,8 @@ enum Commands {
         #[arg(long)]
         udid: Option<String>,
 
-        /// Connect directly to an iPhone Wi-Fi IP address (e.g., 192.168.1.50)
-        #[arg(long)]
+        /// Connect over Wi-Fi (omit IP to auto-discover paired Zero-WDA iPhone, or pass IP e.g. --wifi 192.168.1.50)
+        #[arg(long, num_args = 0..=1, default_missing_value = "auto")]
         wifi: Option<String>,
 
         /// Custom WebDriverAgent HTTP URL (overrides auto port-forward)
@@ -386,21 +398,70 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        Commands::ProbeStream { seconds } => {
+        Commands::WifiPair => {
             let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
             let devs = rt.block_on(mux.list_devices())?;
             let usb_dev = devs
                 .into_iter()
                 .find(|d| d.connection_type == ConnectionType::Usb)
-                .ok_or_else(|| anyhow::anyhow!("No USB iPhone detected via usbmuxd."))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "No USB iPhone detected via usbmuxd. Plug in the USB cable once to run `idock wifi-pair`."
+                    )
+                })?;
 
-            let telemetry = TelemetryTracker::new();
-            let session = rt.block_on(start_coredevice_mirror_session(
+            println!("Starting one-time Wireless RemotePairing over USB (UDID {})...", usb_dev.udid);
+            println!("-> Unlock your iPhone screen; if prompted to Allow/Trust, tap Allow.");
+            let meta = rt.block_on(pair_wireless_over_usb(
                 &config.usbmuxd_addr,
                 &usb_dev.udid,
                 usb_dev.device_id,
-                telemetry.clone(),
             ))?;
+            println!();
+            println!("Wireless Zero-WDA Pairing Ready!");
+            println!("  Device      : {} ({}, iOS {})", meta.device_name, meta.model, meta.ios_version);
+            println!("  Host ID     : {}", meta.host_name);
+            println!("  Key Storage : {}", wireless_store_dir().display());
+            println!("Scanning Wi-Fi LAN for `_remotepairing._tcp`...");
+            let found = rt.block_on(discover_wireless_coredevices(Duration::from_secs(2)));
+            if let Some(w) = found.iter().find(|d| d.matched_meta.as_ref().map(|m| m.udid == meta.udid).unwrap_or(false)) {
+                println!("  Wi-Fi Status: ONLINE at {}:{} (cryptographic authTag verified!)", w.ip, w.port);
+            } else {
+                println!(
+                    "  Wi-Fi Status: Found {} `_remotepairing._tcp` endpoint(s) on LAN (make sure PC & iPhone are on the same Wi-Fi).",
+                    found.len()
+                );
+            }
+            println!();
+            println!("You can now unplug the USB cable and run:");
+            println!("  idock connect --wifi");
+            Ok(())
+        }
+        Commands::ProbeStream { seconds, wifi } => {
+            let telemetry = TelemetryTracker::new();
+            let (session, transport_desc) = if wifi {
+                let w = rt.block_on(start_wireless_coredevice_mirror_session(
+                    None,
+                    None,
+                    telemetry.clone(),
+                ))?;
+                let desc = format!("Wi-Fi Zero-WDA ({} @ {})", w.device_name, w.ip);
+                (w.session, desc)
+            } else {
+                let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+                let devs = rt.block_on(mux.list_devices())?;
+                let usb_dev = devs
+                    .into_iter()
+                    .find(|d| d.connection_type == ConnectionType::Usb)
+                    .ok_or_else(|| anyhow::anyhow!("No USB iPhone detected via usbmuxd."))?;
+                let s = rt.block_on(start_coredevice_mirror_session(
+                    &config.usbmuxd_addr,
+                    &usb_dev.udid,
+                    usb_dev.device_id,
+                    telemetry.clone(),
+                ))?;
+                (s, "USB Zero-WDA".to_string())
+            };
 
             let (frame_tx, mut frame_rx) = watch::channel(None);
             let (stop_tx, stop_rx) = watch::channel(false);
@@ -432,7 +493,7 @@ fn main() -> Result<()> {
                 let _ = stop_tx.send(true);
                 let _ = session.stop_tx.send(true);
                 let snap = telemetry.snapshot();
-                println!("Zero-WDA CoreDevice Stream Probe ({seconds}s):");
+                println!("Zero-WDA CoreDevice Stream Probe ({seconds}s, {transport_desc}):");
                 println!("  Logical Screen : {}x{}", session.screen_size.width, session.screen_size.height);
                 println!("  Decoded Frames : {decoded_frames} (NV12 {}x{})", last_dims.0, last_dims.1);
                 println!("  Measured FPS   : {:.1} fps", snap.fps);
@@ -462,12 +523,17 @@ fn main() -> Result<()> {
             let selected_device = if wifi.is_none() && wda_url.is_none() {
                 let devices = rt.block_on(discover_all_devices(
                     &cfg.usbmuxd_addr,
-                    Duration::from_millis(500),
+                    Duration::from_millis(900),
                 ));
                 if let Some(target_udid) = udid {
                     devices.into_iter().find(|d| d.udid == target_udid)
                 } else {
-                    devices.into_iter().next()
+                    // Prefer USB if plugged in, otherwise fall back to Ready Wi-Fi device
+                    devices
+                        .iter()
+                        .find(|d| d.connection == ConnectionType::Usb)
+                        .or_else(|| devices.first())
+                        .cloned()
                 }
             } else {
                 None
@@ -590,6 +656,55 @@ fn run_device_mirror(
     let mut _forwarders: Vec<UsbPortForwarder> = Vec::new();
     let mut _launched_wda: Option<LaunchedWdaSession> = None;
 
+    let zero_wda_allowed = wda_url_override.is_none()
+        && mjpeg_url_override.is_none()
+        && wda_bundle.is_none()
+        && matches!(video_pref, VideoBackendPreference::Auto);
+
+    // Explicit `--wifi` (either `--wifi` auto or `--wifi <IP>`)
+    if let Some(ref wifi_arg) = wifi_ip {
+        let explicit_ip = if wifi_arg == "auto" {
+            None
+        } else {
+            Some(wifi_arg.as_str())
+        };
+        if zero_wda_allowed && (explicit_ip.is_none() || !list_saved_wireless_meta().is_empty()) {
+            match rt.block_on(start_wireless_coredevice_mirror_session(
+                explicit_ip,
+                None,
+                telemetry.clone(),
+            )) {
+                Ok(w) => {
+                    info!(
+                        "Wi-Fi Zero-WDA CoreDevice active for {} ({})",
+                        w.device_name, w.ip
+                    );
+                    return launch_coredevice_window(
+                        rt,
+                        config,
+                        w.session,
+                        ActiveTransport::Wifi { udid: w.udid },
+                        format!("iDock — {} [Auto USB/Wi-Fi]", w.device_name),
+                        telemetry,
+                    );
+                }
+                Err(e) => {
+                    if explicit_ip.is_none() {
+                        anyhow::bail!("{e}");
+                    }
+                    warn!(
+                        "Wi-Fi Zero-WDA CoreDevice at {} unavailable ({e}); falling back to WDA HTTP",
+                        wifi_arg
+                    );
+                }
+            }
+        } else if explicit_ip.is_none() {
+            anyhow::bail!(
+                "Chưa có khóa ghép đôi Wi-Fi. Hãy cắm cáp USB 1 lần và chạy `idock wifi-pair`, hoặc truyền `--wifi <IP>` nếu dùng WDA."
+            );
+        }
+    }
+
     let (wda_url, mjpeg_url, display_label) = if let Some(ip) = wifi_ip {
         (
             wda_url_override.unwrap_or_else(|| format!("http://{ip}:{}", config.wda_device_port)),
@@ -600,13 +715,9 @@ fn run_device_mirror(
     } else if let Some(dev) = device {
         match (dev.connection, dev.device_id, dev.ip_address.clone()) {
             (ConnectionType::Usb, Some(dev_id), _) => {
-                // Tier 0 (Zero-WDA): If DDI is mounted and CoreDevice Display + HID are available,
+                // Tier 0 (Zero-WDA USB): If DDI is mounted and CoreDevice Display + HID are available,
                 // launch Native CoreDevice HEVC + dtuhidd HID immediately (no WDA/sideloading needed!)
-                if wda_url_override.is_none()
-                    && mjpeg_url_override.is_none()
-                    && wda_bundle.is_none()
-                    && matches!(video_pref, VideoBackendPreference::Auto)
-                {
+                if zero_wda_allowed {
                     if let Ok(profile) =
                         rt.block_on(inspect_usb_device(&config.usbmuxd_addr, &dev.udid, dev_id))
                     {
@@ -622,43 +733,19 @@ fn run_device_mirror(
                                 telemetry.clone(),
                             )) {
                                 Ok(session) => {
-                                    let _keep_session = session.stop_tx;
-                                    let input: Arc<dyn InputBackend> = session.input.clone();
-                                    let logical_size = session.screen_size;
-                                    let source: Box<dyn VideoSource> = Box::new(
-                                        CoreDeviceHevcVideoSource::new(
-                                            session.hevc_rx,
-                                            telemetry.clone(),
-                                        ),
-                                    );
-                                    telemetry.set_backends(
-                                        source.backend_name(),
-                                        input.backend_name(),
-                                    );
-                                    let (frame_tx, frame_rx) = watch::channel(None);
-                                    let (shutdown_tx, shutdown_rx) = watch::channel(false);
-                                    rt.spawn(async move {
-                                        if let Err(e) = source.run(frame_tx, shutdown_rx).await {
-                                            warn!("CoreDevice HEVC stream exited: {e}");
-                                        }
-                                    });
-                                    run_mirror_window(
-                                        MirrorWindowOptions {
-                                            title: format!(
-                                                "iDock — {} [Zero-WDA CoreDevice]",
-                                                profile.device_name
-                                            ),
-                                            ios_logical_size: logical_size,
-                                            right_click_action: config.right_click_action,
-                                            enable_clipboard_sync: config.enable_clipboard_sync,
+                                    return launch_coredevice_window(
+                                        rt,
+                                        config,
+                                        session,
+                                        ActiveTransport::Usb {
+                                            udid: dev.udid.clone(),
                                         },
-                                        frame_rx,
-                                        shutdown_tx,
-                                        input,
+                                        format!(
+                                            "iDock — {} [Auto USB/Wi-Fi]",
+                                            profile.device_name
+                                        ),
                                         telemetry,
-                                        rt.handle().clone(),
-                                    )?;
-                                    return Ok(());
+                                    );
                                 }
                                 Err(e) => {
                                     warn!("Zero-WDA CoreDevice startup failed ({e}); falling back to WDA");
@@ -722,13 +809,41 @@ fn run_device_mirror(
                     )
                 }
             }
-            (ConnectionType::Wifi, _, Some(ip)) => (
-                wda_url_override
-                    .unwrap_or_else(|| format!("http://{ip}:{}", config.wda_device_port)),
-                mjpeg_url_override
-                    .unwrap_or_else(|| format!("http://{ip}:{}", config.wda_mjpeg_device_port)),
-                format!("{} [Wi-Fi]", dev.name),
-            ),
+            (ConnectionType::Wifi, _, Some(ip)) => {
+                // Tier 0 (Zero-WDA Wi-Fi): automatically use Wireless CoreDevice when paired
+                if zero_wda_allowed && !list_saved_wireless_meta().is_empty() {
+                    match rt.block_on(start_wireless_coredevice_mirror_session(
+                        Some(&ip),
+                        Some(&dev.udid),
+                        telemetry.clone(),
+                    )) {
+                        Ok(w) => {
+                            info!(
+                                "Wi-Fi Zero-WDA CoreDevice active for {} ({})",
+                                w.device_name, w.ip
+                            );
+                            return launch_coredevice_window(
+                                rt,
+                                config,
+                                w.session,
+                                ActiveTransport::Wifi { udid: w.udid },
+                                format!("iDock — {} [Auto USB/Wi-Fi]", w.device_name),
+                                telemetry,
+                            );
+                        }
+                        Err(e) => {
+                            warn!("Wi-Fi Zero-WDA CoreDevice for {ip} failed ({e}); falling back to WDA");
+                        }
+                    }
+                }
+                (
+                    wda_url_override
+                        .unwrap_or_else(|| format!("http://{ip}:{}", config.wda_device_port)),
+                    mjpeg_url_override
+                        .unwrap_or_else(|| format!("http://{ip}:{}", config.wda_mjpeg_device_port)),
+                    format!("{} [Wi-Fi]", dev.name),
+                )
+            }
             _ => (
                 wda_url_override
                     .unwrap_or_else(|| format!("http://127.0.0.1:{}", config.wda_local_port)),
@@ -814,5 +929,51 @@ fn run_device_mirror(
         rt.handle().clone(),
     )?;
 
+    Ok(())
+}
+
+fn launch_coredevice_window(
+    rt: &tokio::runtime::Runtime,
+    config: &IdockConfig,
+    session: CoreDeviceMirrorSession,
+    initial_transport: ActiveTransport,
+    title: String,
+    telemetry: TelemetryTracker,
+) -> Result<()> {
+    let logical_size = session.screen_size;
+    let swappable_input = Arc::new(SwappableInputBackend::new(session.input.clone()));
+    let input: Arc<dyn InputBackend> = swappable_input.clone();
+
+    let (frame_tx, frame_rx) = watch::channel(None);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+    spawn_hotswap_supervisor(
+        rt,
+        config.usbmuxd_addr.clone(),
+        initial_transport,
+        session,
+        swappable_input,
+        frame_tx,
+        shutdown_rx,
+        telemetry.clone(),
+    );
+
+    run_mirror_window(
+        MirrorWindowOptions {
+            title,
+            ios_logical_size: logical_size,
+            right_click_action: config.right_click_action,
+            enable_clipboard_sync: config.enable_clipboard_sync,
+        },
+        frame_rx,
+        shutdown_tx.clone(),
+        input,
+        telemetry,
+        rt.handle().clone(),
+    )?;
+
+    let _ = shutdown_tx.send(true);
+    // Brief grace period so DisplayService::stop_media_stream() flushes cleanly on exit
+    rt.block_on(tokio::time::sleep(Duration::from_millis(120)));
     Ok(())
 }
