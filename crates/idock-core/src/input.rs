@@ -30,6 +30,7 @@ impl ScreenSize {
 #[serde(rename_all = "snake_case")]
 pub enum HardwareButton {
     Home,
+    AppSwitcher,
     VolumeUp,
     VolumeDown,
     Lock,
@@ -49,6 +50,24 @@ pub trait InputBackend: Send + Sync {
     async fn tap(&self, point: Point) -> Result<()>;
 
     async fn drag(&self, from: Point, to: Point, duration_ms: u64) -> Result<()>;
+
+    /// Returns true if this backend supports low-latency real-time touch streaming
+    /// (`touch_down` / `touch_move` / `touch_up`) directly as the mouse moves.
+    fn supports_live_touch(&self) -> bool {
+        false
+    }
+
+    async fn touch_down(&self, _point: Point) -> Result<()> {
+        Ok(())
+    }
+
+    async fn touch_move(&self, _point: Point) -> Result<()> {
+        Ok(())
+    }
+
+    async fn touch_up(&self, _point: Point) -> Result<()> {
+        Ok(())
+    }
 
     async fn pinch(&self, center: Point, scale: f64, velocity: f64) -> Result<()>;
 

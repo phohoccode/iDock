@@ -80,7 +80,9 @@ struct PressState {
     win_start: (f64, f64),
     ios_start: Point,
     started_at: Instant,
+    last_move_sent: Instant,
     ctrl_held: bool,
+    live_touch_active: bool,
 }
 
 struct MirrorApp {
@@ -241,16 +243,47 @@ impl ApplicationHandler for MirrorApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x, position.y);
+                if let Some(press) = self.left_press.as_mut() {
+                    if press.live_touch_active
+                        && press.last_move_sent.elapsed() >= Duration::from_millis(8)
+                    {
+                        press.last_move_sent = Instant::now();
+                        let pos = self.cursor_pos;
+                        if let Some(mapper) = self.mapper() {
+                            if let Some(ios_pt) = mapper.window_to_ios(pos.0, pos.1) {
+                                let input = Arc::clone(&self.input);
+                                self.rt_handle.spawn(async move {
+                                    let _ = input.touch_move(ios_pt).await;
+                                });
+                            }
+                        }
+                    }
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => match (button, state) {
                 (MouseButton::Left, ElementState::Pressed) => {
                     if let Some(mapper) = self.mapper() {
                         if let Some(ios_pt) = mapper.window_to_ios(self.cursor_pos.0, self.cursor_pos.1) {
+                            let ctrl_held = self.modifiers.control_key();
+                            let live_touch_active =
+                                self.input.supports_live_touch() && !ctrl_held;
+
+                            if live_touch_active {
+                                let input = Arc::clone(&self.input);
+                                self.rt_handle.spawn(async move {
+                                    if let Err(e) = input.touch_down(ios_pt).await {
+                                        warn!("Input touch_down failed: {e}");
+                                    }
+                                });
+                            }
+
                             self.left_press = Some(PressState {
                                 win_start: self.cursor_pos,
                                 ios_start: ios_pt,
                                 started_at: Instant::now(),
-                                ctrl_held: self.modifiers.control_key(),
+                                last_move_sent: Instant::now(),
+                                ctrl_held,
+                                live_touch_active,
                             });
                         }
                     }
@@ -267,7 +300,13 @@ impl ApplicationHandler for MirrorApp {
                             let elapsed_ms = press.started_at.elapsed().as_millis() as u64;
                             let input = Arc::clone(&self.input);
 
-                            if press.ctrl_held && dist >= 10.0 {
+                            if press.live_touch_active {
+                                self.rt_handle.spawn(async move {
+                                    if let Err(e) = input.touch_up(end_pt).await {
+                                        warn!("Input touch_up failed: {e}");
+                                    }
+                                });
+                            } else if press.ctrl_held && dist >= 10.0 {
                                 // Ctrl + Drag = Pinch-to-zoom (drag up/right = zoom in, down/left = zoom out)
                                 let scale = if dy < 0.0 {
                                     (1.0 + (dist / 150.0)).min(2.5)
@@ -364,6 +403,12 @@ impl ApplicationHandler for MirrorApp {
                             });
                             return;
                         }
+                        Key::Character(c) if c.eq_ignore_ascii_case("a") => {
+                            self.rt_handle.spawn(async move {
+                                let _ = input.press_button(HardwareButton::AppSwitcher).await;
+                            });
+                            return;
+                        }
                         Key::Character(c) if c.eq_ignore_ascii_case("l") => {
                             self.rt_handle.spawn(async move {
                                 let _ = input.press_button(HardwareButton::Lock).await;
@@ -429,6 +474,11 @@ impl ApplicationHandler for MirrorApp {
                     Key::Named(NamedKey::Escape) => {
                         self.rt_handle.spawn(async move {
                             let _ = input.press_button(HardwareButton::Home).await;
+                        });
+                    }
+                    Key::Named(NamedKey::F3) => {
+                        self.rt_handle.spawn(async move {
+                            let _ = input.press_button(HardwareButton::AppSwitcher).await;
                         });
                     }
                     _ => {

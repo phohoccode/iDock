@@ -280,6 +280,15 @@ impl InputBackend for WdaInputBackend {
             HardwareButton::Home => {
                 self.post_json("/wda/homescreen", json!({})).await?;
             }
+            HardwareButton::AppSwitcher => {
+                let sz = self.screen_size().await.unwrap_or(ScreenSize::new(390, 844));
+                self.drag(
+                    Point::new(sz.width as f64 * 0.5, sz.height as f64 - 2.0),
+                    Point::new(sz.width as f64 * 0.5, sz.height as f64 * 0.55),
+                    500,
+                )
+                .await?;
+            }
             HardwareButton::Lock => {
                 self.post_json("/wda/lock", json!({})).await?;
             }

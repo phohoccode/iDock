@@ -10,7 +10,8 @@ use idevice::services::core_device::display_stream::{
 };
 use idevice::services::core_device::hid::{
     ButtonState, DigitizerEdge, DigitizerEventType, DigitizerTarget, IndigoHidClient,
-    TouchscreenContact, UniversalHidServiceClient,
+    TouchscreenContact, UniversalHidServiceClient, TOUCHSCREEN_STATE_CONTACT,
+    TOUCHSCREEN_STATE_RELEASE,
 };
 use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::rsd::RsdHandshake;
@@ -20,29 +21,41 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch, Mutex};
 use tracing::{debug, info, warn};
 
+#[derive(Debug, Clone, Copy)]
+enum LiveTouchCmd {
+    Down(Point),
+    Move(Point),
+    Up(Point),
+}
+
 /// Zero-WDA Native CoreDevice Input Backend (`dtuhidd` via `UniversalHidServiceClient` +
-/// `IndigoHidClient`). Automatically authenticated by the active `DisplayServiceClient` stream!
+/// `IndigoHidClient`) with a dedicated strict-FIFO 120Hz live-touch worker.
 pub struct CoreDeviceInputBackend {
     screen_size: ScreenSize,
-    uhid: Mutex<UniversalHidServiceClient<Box<dyn ReadWrite>>>,
-    indigo: Mutex<Option<IndigoHidClient<Box<dyn ReadWrite>>>>,
+    uhid: Arc<Mutex<UniversalHidServiceClient<Box<dyn ReadWrite>>>>,
+    indigo: Arc<Mutex<Option<IndigoHidClient<Box<dyn ReadWrite>>>>>,
+    touch_tx: mpsc::UnboundedSender<LiveTouchCmd>,
     telemetry: TelemetryTracker,
 }
 
 impl CoreDeviceInputBackend {
     /// Converts logical screen coordinates `(0..width, 0..height)` into `mainTouchscreen`'s
     /// normalized 16-bit HID digitizer coordinate space `(0..65535, 0..65535)`.
-    fn to_hid_xy(&self, point: Point) -> (u16, u16) {
-        let nx = (point.x / self.screen_size.width.max(1) as f64).clamp(0.0, 1.0);
-        let ny = (point.y / self.screen_size.height.max(1) as f64).clamp(0.0, 1.0);
+    fn to_hid_xy_with_size(screen_size: ScreenSize, point: Point) -> (u16, u16) {
+        let nx = (point.x / screen_size.width.max(1) as f64).clamp(0.0, 1.0);
+        let ny = (point.y / screen_size.height.max(1) as f64).clamp(0.0, 1.0);
         ((nx * 65535.0).round() as u16, (ny * 65535.0).round() as u16)
+    }
+
+    fn to_hid_xy(&self, point: Point) -> (u16, u16) {
+        Self::to_hid_xy_with_size(self.screen_size, point)
     }
 }
 
 #[async_trait]
 impl InputBackend for CoreDeviceInputBackend {
     fn backend_name(&self) -> &'static str {
-        "CoreDevice Native HID (Zero-WDA)"
+        "CoreDevice Native HID 120Hz (Zero-WDA)"
     }
 
     async fn connect(&self) -> Result<()> {
@@ -73,104 +86,52 @@ impl InputBackend for CoreDeviceInputBackend {
         Ok(())
     }
 
+    fn supports_live_touch(&self) -> bool {
+        true
+    }
+
+    async fn touch_down(&self, point: Point) -> Result<()> {
+        self.touch_tx
+            .send(LiveTouchCmd::Down(point))
+            .map_err(|_| IdockError::Input("live touch worker stopped".into()))
+    }
+
+    async fn touch_move(&self, point: Point) -> Result<()> {
+        self.touch_tx
+            .send(LiveTouchCmd::Move(point))
+            .map_err(|_| IdockError::Input("live touch worker stopped".into()))
+    }
+
+    async fn touch_up(&self, point: Point) -> Result<()> {
+        self.touch_tx
+            .send(LiveTouchCmd::Up(point))
+            .map_err(|_| IdockError::Input("live touch worker stopped".into()))
+    }
+
     async fn drag(&self, from: Point, to: Point, duration_ms: u64) -> Result<()> {
         let t0 = Instant::now();
-        let w = self.screen_size.width.max(1) as f64;
         let h = self.screen_size.height.max(1) as f64;
 
-        let dy = to.y - from.y;
-        let dx = to.x - from.x;
-
-        // Detect iOS system edge gestures (Home bar swipe-up, Notification/Control Center pull-down, Back edge-swipe)
-        let detected_edge = if from.y >= h * 0.90 && dy < -30.0 {
-            DigitizerEdge::Bottom
-        } else if from.y <= h * 0.08 && dy > 30.0 {
-            DigitizerEdge::Top
-        } else if from.x <= w * 0.06 && dx > 30.0 {
-            DigitizerEdge::Left
-        } else if from.x >= w * 0.94 && dx < -30.0 {
-            DigitizerEdge::Right
-        } else {
-            DigitizerEdge::None
-        };
-
-        // Snap start coordinate flush to the exact bezel edge for system edge gestures
-        let mut start_pt = from;
-        let mut end_pt = to;
-        match detected_edge {
-            DigitizerEdge::Bottom => {
-                start_pt.y = h;
-                if end_pt.y > h * 0.55 {
-                    end_pt.y = h * 0.45;
-                }
+        // Bottom Home Indicator swipe:
+        // - Fast swipe up (< 320ms)  -> Single Home (exit app to Home Screen)
+        // - Swipe up & hold (>= 320ms) -> Double Home (open App Switcher)
+        if from.y >= h * 0.90 && (from.y - to.y) >= h * 0.10 {
+            if duration_ms >= 320 {
+                info!("Bottom Home-bar swipe-and-hold ({duration_ms}ms) -> opening App Switcher");
+                self.press_button(HardwareButton::AppSwitcher).await?;
+            } else {
+                info!("Bottom Home-bar fast swipe ({duration_ms}ms) -> triggering native iOS Home");
+                self.press_button(HardwareButton::Home).await?;
             }
-            DigitizerEdge::Top => {
-                start_pt.y = 0.0;
-            }
-            DigitizerEdge::Left => {
-                start_pt.x = 0.0;
-            }
-            DigitizerEdge::Right => {
-                start_pt.x = w;
-            }
-            DigitizerEdge::None => {}
+            self.telemetry
+                .record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
+            return Ok(());
         }
 
-        let (x1, y1) = self.to_hid_xy(start_pt);
-        let (x2, y2) = self.to_hid_xy(end_pt);
-
-        // Edge gestures need crisp, consistent velocity (~110-140ms) so SpringBoard triggers Home/Back reliably
-        let (steps, delay) = if detected_edge != DigitizerEdge::None {
-            (12u32, 10u64)
-        } else {
-            let s = ((duration_ms / 16).clamp(6, 30)) as u32;
-            let d = (duration_ms / s as u64).clamp(6, 25);
-            (s, d)
-        };
-
-        debug!(
-            "CoreDevice HID drag edge={:?} hid16=({x1},{y1})->({x2},{y2}) steps={steps} delay={delay}ms",
-            detected_edge
-        );
-
-        // For bottom/top/side edge gestures, also emit IndigoDigitizerEvent with explicit DigitizerEdge
-        if detected_edge != DigitizerEdge::None {
-            if let Some(indigo) = self.indigo.lock().await.as_mut() {
-                let _ = indigo
-                    .send_digitizer(
-                        (start_pt.x, start_pt.y),
-                        None,
-                        DigitizerEventType::Start,
-                        detected_edge,
-                        DigitizerTarget::MainScreen,
-                    )
-                    .await;
-                for i in 1..steps {
-                    let frac = i as f64 / steps as f64;
-                    let px = start_pt.x + (end_pt.x - start_pt.x) * frac;
-                    let py = start_pt.y + (end_pt.y - start_pt.y) * frac;
-                    let _ = indigo
-                        .send_digitizer(
-                            (px, py),
-                            None,
-                            DigitizerEventType::Position,
-                            detected_edge,
-                            DigitizerTarget::MainScreen,
-                        )
-                        .await;
-                    tokio::time::sleep(Duration::from_millis(8)).await;
-                }
-                let _ = indigo
-                    .send_digitizer(
-                        (end_pt.x, end_pt.y),
-                        None,
-                        DigitizerEventType::End,
-                        detected_edge,
-                        DigitizerTarget::MainScreen,
-                    )
-                    .await;
-            }
-        }
+        let (x1, y1) = self.to_hid_xy(from);
+        let (x2, y2) = self.to_hid_xy(to);
+        let steps = ((duration_ms / 16).clamp(6, 30)) as u32;
+        let delay = (duration_ms / steps as u64).clamp(6, 25);
 
         let mut uhid = self.uhid.lock().await;
         uhid.drag(x1, y1, x2, y2, steps, delay)
@@ -263,27 +224,37 @@ impl InputBackend for CoreDeviceInputBackend {
         };
 
         if button == HardwareButton::Home {
-            // 1. Consumer AC Home (0x0C / 0x0223) + Menu (0x0C / 0x40)
-            let _ = indigo.send_button(0x0C, 0x0223, ButtonState::Down).await;
-            tokio::time::sleep(Duration::from_millis(35)).await;
-            let _ = indigo.send_button(0x0C, 0x0223, ButtonState::Up).await;
+            info!("CoreDevice HID Home -> sending Indigo Consumer Menu (0x0C/0x40)");
+            if let Err(e) = indigo.send_button(0x0C, 0x40, ButtonState::Down).await {
+                warn!("Indigo Home Down (0x40) failed: {e}");
+            }
+            tokio::time::sleep(Duration::from_millis(45)).await;
+            if let Err(e) = indigo.send_button(0x0C, 0x40, ButtonState::Up).await {
+                warn!("Indigo Home Up (0x40) failed: {e}");
+            }
+            return Ok(());
+        }
 
-            let _ = indigo.send_button(0x0C, 0x40, ButtonState::Down).await;
-            tokio::time::sleep(Duration::from_millis(35)).await;
-            let _ = indigo.send_button(0x0C, 0x40, ButtonState::Up).await;
-
-            // 2. Native iOS hardware keyboard Home shortcut (Cmd + H = Left GUI 0xE3 + 'h' 0x0B)
-            let _ = indigo.send_keyboard(0xE3, ButtonState::Down).await;
-            let _ = indigo.send_keyboard(0x0B, ButtonState::Down).await;
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            let _ = indigo.send_keyboard(0x0B, ButtonState::Up).await;
-            let _ = indigo.send_keyboard(0xE3, ButtonState::Up).await;
+        if button == HardwareButton::AppSwitcher {
+            info!("CoreDevice HID AppSwitcher -> sending double Indigo Home (0x0C/0x40 x2)");
+            for i in 0..2 {
+                if let Err(e) = indigo.send_button(0x0C, 0x40, ButtonState::Down).await {
+                    warn!("Indigo AppSwitcher Down #{i} failed: {e}");
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                if let Err(e) = indigo.send_button(0x0C, 0x40, ButtonState::Up).await {
+                    warn!("Indigo AppSwitcher Up #{i} failed: {e}");
+                }
+                if i == 0 {
+                    tokio::time::sleep(Duration::from_millis(90)).await;
+                }
+            }
             return Ok(());
         }
 
         // Consumer Page 0x0C: VolUp = 0xE9, VolDown = 0xEA, Power/Lock = 0x30
         let (page, code) = match button {
-            HardwareButton::Home => (0x0Cu64, 0x0223u64),
+            HardwareButton::Home | HardwareButton::AppSwitcher => (0x0Cu64, 0x40u64),
             HardwareButton::VolumeUp => (0x0Cu64, 0xE9u64),
             HardwareButton::VolumeDown => (0x0Cu64, 0xEAu64),
             HardwareButton::Lock => (0x0Cu64, 0x30u64),
@@ -461,10 +432,178 @@ pub async fn start_coredevice_mirror_session(
         indigo.is_some()
     );
 
+    let uhid = Arc::new(Mutex::new(uhid));
+    let indigo = Arc::new(Mutex::new(indigo));
+    let (touch_tx, mut touch_rx) = mpsc::unbounded_channel::<LiveTouchCmd>();
+
+    // Dedicated strict-FIFO 120Hz touch worker so Down -> Move -> Up never reorder
+    {
+        let uhid_w = Arc::clone(&uhid);
+        let indigo_w = Arc::clone(&indigo);
+        let tel_w = telemetry.clone();
+        let sz = screen_size;
+        tokio::spawn(async move {
+            let mut down_pt: Option<Point> = None;
+            let mut down_at: Option<Instant> = None;
+            let mut active_edge = DigitizerEdge::None;
+            let mut last_move_pt: Option<Point> = None;
+            let mut moved_enough_for_edge = false;
+
+            let w = sz.width.max(1) as f64;
+            let h = sz.height.max(1) as f64;
+            // Approximate pixel scale (3x Retina for iPhone Pro) for IndigoDigitizerEvent
+            let px_scale = 3.0_f64;
+
+            while let Some(cmd) = touch_rx.recv().await {
+                match cmd {
+                    LiveTouchCmd::Down(pt) => {
+                        let t0 = Instant::now();
+                        down_pt = Some(pt);
+                        down_at = Some(t0);
+                        last_move_pt = Some(pt);
+                        moved_enough_for_edge = false;
+
+                        active_edge = if pt.y >= h * 0.94 {
+                            DigitizerEdge::Bottom
+                        } else if pt.y <= h * 0.05 {
+                            DigitizerEdge::Top
+                        } else if pt.x <= w * 0.04 {
+                            DigitizerEdge::Left
+                        } else {
+                            DigitizerEdge::None
+                        };
+
+                        let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
+                        {
+                            let mut u = uhid_w.lock().await;
+                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
+                        }
+                        if active_edge != DigitizerEdge::None {
+                            if let Some(ind) = indigo_w.lock().await.as_mut() {
+                                let _ = ind
+                                    .send_digitizer(
+                                        (pt.x * px_scale, pt.y * px_scale),
+                                        None,
+                                        DigitizerEventType::Start,
+                                        active_edge,
+                                        DigitizerTarget::MainScreen,
+                                    )
+                                    .await;
+                            }
+                        }
+                        tel_w.record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
+                    }
+                    LiveTouchCmd::Move(mut pt) => {
+                        // Coalesce backlog so cursor never lags behind if burst arrives
+                        while let Ok(next) = touch_rx.try_recv() {
+                            match next {
+                                LiveTouchCmd::Move(newer) => pt = newer,
+                                other => {
+                                    // Process current move then immediately handle Up/Down
+                                    let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
+                                    {
+                                        let mut u = uhid_w.lock().await;
+                                        let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
+                                    }
+                                    if let LiveTouchCmd::Up(up_pt) = other {
+                                        let (ux, uy) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, up_pt);
+                                        {
+                                            let mut u = uhid_w.lock().await;
+                                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, ux, uy, None).await;
+                                        }
+                                        if active_edge == DigitizerEdge::Bottom {
+                                            if let Some(dpt) = down_pt {
+                                                if dpt.y - up_pt.y >= h * 0.10 {
+                                                    let dur = down_at.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
+                                                    trigger_home_or_switcher(&indigo_w, dur >= 320).await;
+                                                }
+                                            }
+                                        }
+                                        down_pt = None;
+                                        down_at = None;
+                                        active_edge = DigitizerEdge::None;
+                                    }
+                                    pt = last_move_pt.unwrap_or(pt);
+                                    break;
+                                }
+                            }
+                        }
+
+                        if down_pt.is_none() {
+                            continue;
+                        }
+                        last_move_pt = Some(pt);
+                        if let Some(dpt) = down_pt {
+                            if (dpt.y - pt.y).abs() >= h * 0.08 || (pt.x - dpt.x).abs() >= w * 0.08 {
+                                moved_enough_for_edge = true;
+                            }
+                        }
+
+                        let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
+                        {
+                            let mut u = uhid_w.lock().await;
+                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
+                        }
+                        if active_edge != DigitizerEdge::None {
+                            if let Some(ind) = indigo_w.lock().await.as_mut() {
+                                let _ = ind
+                                    .send_digitizer(
+                                        (pt.x * px_scale, pt.y * px_scale),
+                                        None,
+                                        DigitizerEventType::Position,
+                                        active_edge,
+                                        DigitizerTarget::MainScreen,
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                    LiveTouchCmd::Up(pt) => {
+                        let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
+                        {
+                            let mut u = uhid_w.lock().await;
+                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, x, y, None).await;
+                        }
+                        if active_edge != DigitizerEdge::None {
+                            if let Some(ind) = indigo_w.lock().await.as_mut() {
+                                let _ = ind
+                                    .send_digitizer(
+                                        (pt.x * px_scale, pt.y * px_scale),
+                                        None,
+                                        DigitizerEventType::End,
+                                        active_edge,
+                                        DigitizerTarget::MainScreen,
+                                    )
+                                    .await;
+                            }
+                        }
+                        // Ensure Home / App Switcher completes reliably when swiping up from the bottom bar
+                        if active_edge == DigitizerEdge::Bottom && moved_enough_for_edge {
+                            if let Some(dpt) = down_pt {
+                                if dpt.y - pt.y >= h * 0.10 {
+                                    let dur = down_at
+                                        .map(|t| t.elapsed().as_millis() as u64)
+                                        .unwrap_or(0);
+                                    trigger_home_or_switcher(&indigo_w, dur >= 320).await;
+                                }
+                            }
+                        }
+                        down_pt = None;
+                        down_at = None;
+                        last_move_pt = None;
+                        active_edge = DigitizerEdge::None;
+                        moved_enough_for_edge = false;
+                    }
+                }
+            }
+        });
+    }
+
     let input = Arc::new(CoreDeviceInputBackend {
         screen_size,
-        uhid: Mutex::new(uhid),
-        indigo: Mutex::new(indigo),
+        uhid,
+        indigo,
+        touch_tx,
         telemetry,
     });
 
@@ -633,6 +772,25 @@ pub async fn start_coredevice_mirror_session(
         hevc_rx,
         stop_tx,
     })
+}
+
+async fn trigger_home_or_switcher(
+    indigo: &Arc<Mutex<Option<IndigoHidClient<Box<dyn ReadWrite>>>>>,
+    open_switcher: bool,
+) {
+    let mut guard = indigo.lock().await;
+    let Some(ind) = guard.as_mut() else {
+        return;
+    };
+    let presses = if open_switcher { 2 } else { 1 };
+    for i in 0..presses {
+        let _ = ind.send_button(0x0C, 0x40, ButtonState::Down).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let _ = ind.send_button(0x0C, 0x40, ButtonState::Up).await;
+        if i + 1 < presses {
+            tokio::time::sleep(Duration::from_millis(90)).await;
+        }
+    }
 }
 
 fn extract_sender_port(resp: &plist::Value) -> Option<u16> {
