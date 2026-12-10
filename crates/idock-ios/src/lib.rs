@@ -14,7 +14,9 @@ pub use coredevice_stream::{
 pub use ddi::{mount_ddi_auto, DdiMountOutcome};
 pub use discovery::{discover_all_devices, discover_wifi_devices};
 pub use forwarder::UsbPortForwarder;
-pub use inspect::{inspect_usb_device, make_usbmuxd_provider, LiveDeviceProfile};
+pub use inspect::{
+    inspect_usb_device, make_usbmuxd_provider, reveal_developer_mode_ui, LiveDeviceProfile,
+};
 pub use usbmuxd::{UsbmuxdClient, UsbmuxdDevice};
 pub use wda_launcher::{launch_wda_session, LaunchedWdaSession};
 pub use wireless::{

@@ -134,6 +134,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn start_mirror(&self, req: HubMirrorRequest, config: &IdockConfig) -> Result<HubMirrorLaunch>;
     fn mount_ddi(&self, config: &IdockConfig) -> Result<String>;
     fn wifi_pair(&self, config: &IdockConfig) -> Result<String>;
+    fn reveal_developer_mode(&self, config: &IdockConfig) -> Result<String>;
     fn run_doctor(&self, config: &IdockConfig) -> HubDoctorSummary;
     fn apply_doctor_fix(&self, action: &FixAction) -> Result<String>;
 }
@@ -448,11 +449,13 @@ pub(crate) enum UiIntent {
     StopMirror,
     MountDdi,
     WifiPair,
+    RevealDeveloperMode,
     RunDoctor,
     ApplyDoctorFix(FixAction),
     PhoneButton(HardwareButton),
     PhoneScreenshot,
     PhoneToggleTop,
+    PhoneRotate,
     PhoneScale(f64),
     ToggleMiniMode,
     SaveConfig,
@@ -574,6 +577,27 @@ impl ControlHubApp {
         });
     }
 
+    fn trigger_reveal_dev_mode(&mut self) {
+        if self.busy_label.is_some() {
+            return;
+        }
+        self.busy_label = Some("Đang mở mục Developer Mode trên iPhone...".to_string());
+        let cb = Arc::clone(&self.callbacks);
+        let cfg = self.config.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let (ok, message) = match cb.reveal_developer_mode(&cfg) {
+                Ok(msg) => (true, msg),
+                Err(e) => (false, format!("Không mở được mục Developer Mode: {e}")),
+            };
+            let _ = proxy.send_event(HubEvent::ActionFinished {
+                ok,
+                message,
+                rescan: true,
+            });
+        });
+    }
+
     fn trigger_doctor(&mut self) {
         if self.doctor_running {
             return;
@@ -639,6 +663,7 @@ impl ControlHubApp {
                 }
                 UiIntent::MountDdi => self.trigger_mount_ddi(),
                 UiIntent::WifiPair => self.trigger_wifi_pair(),
+                UiIntent::RevealDeveloperMode => self.trigger_reveal_dev_mode(),
                 UiIntent::RunDoctor => self.trigger_doctor(),
                 UiIntent::ApplyDoctorFix(action) => self.trigger_doctor_fix(action),
                 UiIntent::PhoneButton(btn) => {
@@ -659,6 +684,12 @@ impl ControlHubApp {
                     if let Some(phone) = &mut self.phone {
                         let on = phone.toggle_always_on_top();
                         self.show_toast(false, if on { "Đã bật Ghim nổi" } else { "Đã tắt Ghim nổi" });
+                    }
+                }
+                UiIntent::PhoneRotate => {
+                    if let Some(phone) = &mut self.phone {
+                        let orient = phone.rotate_next();
+                        self.show_toast(false, format!("Đã xoay: {}", orient.label_vi()));
                     }
                 }
                 UiIntent::PhoneScale(delta) => {
@@ -856,6 +887,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         snap.bitrate_kbps,
                         snap.active_video_backend.clone(),
                         p.always_on_top,
+                        p.orientation.is_landscape(),
                     )
                 });
                 let merged = merge_devices_by_udid(&self.devices);
@@ -923,7 +955,7 @@ pub(crate) fn draw_ios_control_hub(
     scanning: bool,
     busy_label: Option<&str>,
     toast: Option<(bool, &str)>,
-    phone_live: Option<&(String, f32, f32, u32, String, bool)>,
+    phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
     doctor: Option<&HubDoctorSummary>,
     doctor_running: bool,
     config: &mut IdockConfig,
@@ -1028,7 +1060,7 @@ pub(crate) fn draw_ios_control_hub(
 
                     // Center: Dynamic Island mathematically dead-centered on bar_rect.center()
                     let island_live =
-                        phone_live.map(|(_, fps, _, _, backend, _)| (*fps, backend.as_str()));
+                        phone_live.map(|(_, fps, _, _, backend, _, _)| (*fps, backend.as_str()));
                     paint_dynamic_island_centered(
                         ui.painter(),
                         bar_rect.center(),
@@ -1103,7 +1135,7 @@ pub(crate) fn draw_ios_control_hub(
                         let resp = ui
                             .add(
                                 egui::Label::new(
-                                    RichText::new("iDock v0.1.0 · by phohoccode")
+                                    RichText::new(concat!("iDock v", env!("CARGO_PKG_VERSION"), " · by phohoccode"))
                                         .size(11.0)
                                         .color(pal.text_tertiary),
                                 )
@@ -1123,12 +1155,12 @@ pub(crate) fn draw_ios_control_hub(
 fn draw_ios_mini_bar(
     ui: &mut egui::Ui,
     pal: IosPalette,
-    phone_live: Option<&(String, f32, f32, u32, String, bool)>,
+    phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
     intents: &mut Vec<UiIntent>,
 ) {
-    if let Some((_, _fps, _dec, _kbps, _backend, on_top)) = phone_live {
-        let gap = 8.0;
-        let tile_w = ((ui.available_width() - gap * 5.0) / 6.0).max(54.0);
+    if let Some((_, _fps, _dec, _kbps, _backend, on_top, is_land)) = phone_live {
+        let gap = 6.0;
+        let tile_w = ((ui.available_width() - gap * 6.0) / 7.0).max(48.0);
         let tile_h = 62.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -1140,6 +1172,9 @@ fn draw_ios_mini_bar(
             }
             if ios_control_tile(ui, tile_w, tile_h, IosIcon::Lock, "Khóa", false, false, pal).clicked() {
                 intents.push(UiIntent::PhoneButton(HardwareButton::Lock));
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Rotate, "Xoay", *is_land, false, pal).clicked() {
+                intents.push(UiIntent::PhoneRotate);
             }
             if ios_control_tile(ui, tile_w, tile_h, IosIcon::Camera, "Chụp", false, false, pal).clicked() {
                 intents.push(UiIntent::PhoneScreenshot);
@@ -1170,37 +1205,65 @@ fn draw_ios_devices_tab(
     pal: IosPalette,
     devices: &[MergedDevice],
     is_busy: bool,
-    phone_live: Option<&(String, f32, f32, u32, String, bool)>,
+    phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
     intents: &mut Vec<UiIntent>,
 ) {
     // 1. Hero Device Card(s) — cleanly merged by UDID (no duplicate Phở USB + Wi-Fi cards!)
     if devices.is_empty() {
         glass_card_full(ui, pal, |ui| {
             ui.vertical_centered(|ui| {
-                ui.add_space(10.0);
-                paint_iphone_hero_widget(ui, Vec2::new(50.0, 92.0), false);
-                ui.add_space(10.0);
+                ui.add_space(6.0);
+                paint_iphone_hero_widget(ui, Vec2::new(46.0, 84.0), false);
+                ui.add_space(8.0);
                 ui.label(
                     RichText::new("Chưa tìm thấy iPhone")
-                        .size(17.0)
+                        .size(16.5)
                         .strong()
                         .color(pal.text_primary),
                 );
-                ui.add_space(4.0);
+                ui.add_space(3.0);
                 ui.label(
                     RichText::new("Cắm cáp USB hoặc dùng chung Wi-Fi để kết nối tự động")
-                        .size(12.8)
+                        .size(12.5)
                         .color(pal.text_secondary),
                 );
-                ui.add_space(14.0);
-                if ios_pill_button(ui, "Chạy thử Demo 60fps", pal.accent, Color32::WHITE, 160.0, 36.0)
+                ui.add_space(10.0);
+                if ios_pill_button(ui, "Chạy thử Demo 60fps", pal.accent, Color32::WHITE, 156.0, 34.0)
                     .clicked()
                 {
                     intents.push(UiIntent::StartMirror(HubMirrorRequest::Demo));
                 }
-                ui.add_space(6.0);
+                ui.add_space(4.0);
             });
         });
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new("HƯỚNG DẪN LẦN ĐẦU (3 BƯỚC)")
+                .size(11.5)
+                .strong()
+                .color(pal.text_tertiary),
+        );
+        ui.add_space(6.0);
+        glass_card_full(ui, pal, |ui| {
+            ui.label(
+                RichText::new("1. Cài Apple Devices (Microsoft Store), cắm cáp USB & bấm Tin cậy trên iPhone.")
+                    .size(12.4)
+                    .color(pal.text_primary),
+            );
+            ui.add_space(5.0);
+            ui.label(
+                RichText::new("2. Bắt buộc bật Chế độ nhà phát triển (1 lần duy nhất): Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển → Bật.")
+                    .size(12.4)
+                    .color(pal.text_primary),
+            );
+            ui.add_space(5.0);
+            ui.label(
+                RichText::new("3. Bấm Kết nối (và Ghép đôi Wi-Fi 1 lần nếu muốn rút cáp dùng không dây).")
+                    .size(12.4)
+                    .color(pal.text_secondary),
+            );
+        });
+        ui.add_space(12.0);
     } else {
         for dev in devices {
             let is_live = phone_live.is_some();
@@ -1350,11 +1413,54 @@ fn draw_ios_devices_tab(
                 });
             });
             ui.add_space(12.0);
+
+            // Contextual Vietnamese guide when Developer Mode is OFF on the connected iPhone
+            if dev.developer_mode == Some(false) {
+                glass_card_full(ui, pal, |ui| {
+                    ios_split_row(
+                        ui,
+                        116.0,
+                        14.0,
+                        |ui| {
+                            ui.label(
+                                RichText::new("Cần bật Chế độ nhà phát triển (1 lần)")
+                                    .size(13.5)
+                                    .strong()
+                                    .color(pal.amber),
+                            );
+                            ui.add_space(3.0);
+                            ui.label(
+                                RichText::new("Vào Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển → Bật rồi khởi động lại iPhone.")
+                                    .size(12.0)
+                                    .color(pal.text_secondary),
+                            );
+                        },
+                        |ui| {
+                            ui.add_space(6.0);
+                            ui.add_enabled_ui(!is_busy, |ui| {
+                                if ios_pill_button(
+                                    ui,
+                                    "Hiện trên iPhone",
+                                    pal.accent,
+                                    Color32::WHITE,
+                                    114.0,
+                                    30.0,
+                                )
+                                .clicked()
+                                {
+                                    intents.push(UiIntent::RevealDeveloperMode);
+                                }
+                            });
+                        },
+                    );
+                });
+                ui.add_space(12.0);
+            }
         }
     }
 
     // 2. iOS Control Center Grid (4x2 glass squircle tiles with crisp vector icons when live)
-    if let Some((_, fps, dec_ms, kbps, backend, on_top)) = phone_live {
+    if let Some((_, fps, dec_ms, kbps, backend, on_top, is_land)) = phone_live {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("TRUNG TÂM ĐIỀU KHIỂN")
@@ -1403,8 +1509,11 @@ fn draw_ios_devices_tab(
             if ios_control_tile(ui, tile_w, tile_h, IosIcon::ZoomIn, "Phóng to", false, false, pal).clicked() {
                 intents.push(UiIntent::PhoneScale(65.0));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Disconnect, "Ngắt", false, true, pal).clicked() {
-                intents.push(UiIntent::StopMirror);
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Rotate, "Xoay 90°", *is_land, false, pal)
+                .on_hover_text("Xoay khung iPhone 90° (Ctrl+Shift+R)")
+                .clicked()
+            {
+                intents.push(UiIntent::PhoneRotate);
             }
         });
         ui.add_space(16.0);
@@ -1847,7 +1956,7 @@ fn draw_ios_settings_tab(
             ui.label(RichText::new("Ứng dụng").size(13.5).color(pal.text_primary));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
-                    RichText::new("iDock v0.1.0")
+                    RichText::new(concat!("iDock v", env!("CARGO_PKG_VERSION")))
                         .size(13.0)
                         .color(pal.text_secondary),
                 );

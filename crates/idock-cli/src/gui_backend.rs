@@ -7,7 +7,7 @@ use idock_diagnostics::{apply_fix, run_diagnostics, FixAction};
 use idock_input::MockInputBackend;
 use idock_ios::{
     discover_wireless_coredevices, inspect_usb_device, list_saved_wireless_meta, mount_ddi_auto,
-    pair_wireless_over_usb, start_coredevice_mirror_session,
+    pair_wireless_over_usb, reveal_developer_mode_ui, start_coredevice_mirror_session,
     start_wireless_coredevice_mirror_session, UsbmuxdClient,
 };
 use idock_video::MockVideoSource;
@@ -194,6 +194,23 @@ impl HubBackendCallbacks for CliHubCallbacks {
                 "Ghép đôi Wi-Fi thành công cho {} (iOS {})! Bây giờ bạn có thể rút cáp ra và kết nối qua Wi-Fi.",
                 meta.device_name, meta.ios_version
             ))
+        })
+    }
+
+    fn reveal_developer_mode(&self, config: &IdockConfig) -> Result<String> {
+        self.rt_handle.block_on(async {
+            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+            let devs = mux.list_devices().await?;
+            let usb = devs
+                .into_iter()
+                .find(|d| d.connection_type == ConnectionType::Usb)
+                .ok_or_else(|| {
+                    IdockError::DeviceNotFound(
+                        "Hãy cắm cáp USB để hiện mục Chế độ nhà phát triển trên iPhone.".into(),
+                    )
+                })?;
+            reveal_developer_mode_ui(&config.usbmuxd_addr, &usb.udid, usb.device_id).await?;
+            Ok("Đã hiện mục Chế độ nhà phát triển trong Cài đặt iPhone!".to_string())
         })
     }
 

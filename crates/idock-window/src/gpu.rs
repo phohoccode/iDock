@@ -1,4 +1,4 @@
-use crate::layout::PhoneFrameLayout;
+use crate::layout::{PhoneFrameLayout, PhoneOrientation};
 use bytemuck::{Pod, Zeroable};
 use idock_core::{IdockError, PixelFormat, Result, VideoFrame};
 use std::sync::Arc;
@@ -22,6 +22,7 @@ struct Uniforms {
     body_rect: vec4<f32>,    // (x0, y0, x1, y1)
     screen_rect: vec4<f32>,  // (x0, y0, x1, y1)
     flags: vec4<f32>,        // x = premultiplied_alpha, y = framed_mode, z = hover_btn (0=none,1=vol+,2=vol-,3=pwr,4=mute), w = pressed_btn
+    extra: vec4<f32>,        // x = orient_mode (0=portrait, 1=landscape_left, 2=landscape_right), y = video_is_landscape (0/1)
 };
 
 @group(0) @binding(0) var t_rgba: texture_2d<f32>;
@@ -179,15 +180,30 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let p = vec2<f32>(in.uv.x * u.aspect, in.uv.y);
+    let orient = u.extra.x;
+    let is_land = orient > 0.5;
+    let chassis_aspect = select(u.aspect, 1.0 / max(u.aspect, 0.01), is_land);
+
+    // Map window UV into canonical portrait chassis UV (0..1) so body, bezel, buttons,
+    // antenna lines, and earpiece slit all rotate seamlessly 90 degrees with the phone.
+    var p_uv = in.uv;
+    if (orient > 0.5 && orient < 1.5) {
+        // LandscapeLeft: Dynamic Island on left edge, Volume buttons on bottom, Power on top
+        p_uv = vec2<f32>(1.0 - in.uv.y, in.uv.x);
+    } else if (orient >= 1.5) {
+        // LandscapeRight: Dynamic Island on right edge, Volume buttons on top, Power on bottom
+        p_uv = vec2<f32>(in.uv.y, 1.0 - in.uv.x);
+    }
+
+    let p = vec2<f32>(p_uv.x * chassis_aspect, p_uv.y);
 
     // Inner OLED screen geometry (Apple concentric corner radii: body_r = screen_r + bezel)
     let s_center = vec2<f32>(
-        (u.screen_rect.x + u.screen_rect.z) * 0.5 * u.aspect,
+        (u.screen_rect.x + u.screen_rect.z) * 0.5 * chassis_aspect,
         (u.screen_rect.y + u.screen_rect.w) * 0.5,
     );
     let s_half = vec2<f32>(
-        (u.screen_rect.z - u.screen_rect.x) * 0.5 * u.aspect,
+        (u.screen_rect.z - u.screen_rect.x) * 0.5 * chassis_aspect,
         (u.screen_rect.w - u.screen_rect.y) * 0.5,
     );
     let s_radius = s_half.x * 0.255;
@@ -195,19 +211,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // Body geometry in aspect-corrected space (concentric with OLED screen)
     let b_center = vec2<f32>(
-        (u.body_rect.x + u.body_rect.z) * 0.5 * u.aspect,
+        (u.body_rect.x + u.body_rect.z) * 0.5 * chassis_aspect,
         (u.body_rect.y + u.body_rect.w) * 0.5,
     );
     let b_half = vec2<f32>(
-        (u.body_rect.z - u.body_rect.x) * 0.5 * u.aspect,
+        (u.body_rect.z - u.body_rect.x) * 0.5 * chassis_aspect,
         (u.body_rect.w - u.body_rect.y) * 0.5,
     );
     let b_radius = s_radius + (b_half.x - s_half.x);
     let d_body = sd_rounded_box(p, b_center, b_half, b_radius);
 
     // Precision-machined slim side buttons (real iPhone Pro proportions, ~3.5px protrusion)
-    let body_left_x = u.body_rect.x * u.aspect;
-    let body_right_x = u.body_rect.z * u.aspect;
+    let body_left_x = u.body_rect.x * chassis_aspect;
+    let body_right_x = u.body_rect.z * chassis_aspect;
 
     let hov = u.flags.z;
     let prs = u.flags.w;
@@ -218,13 +234,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let btn_vol_dn = render_side_button(p, body_left_x,  0.340, 0.0315, 0.0044, true,  false, hov > 1.5 && hov < 2.5, prs > 1.5 && prs < 2.5, aa_btn);
     let btn_power  = render_side_button(p, body_right_x, 0.296, 0.0490, 0.0044, false, false, hov > 2.5 && hov < 3.5, prs > 2.5 && prs < 3.5, aa_btn);
 
-    // Sample video texture inside screen UV
+    // Sample video texture inside screen UV:
+    // - If video is already landscape (width > height) and chassis is landscape, keep video upright.
+    // - If video is portrait and chassis is manually rotated, rotate video with the chassis.
     let screen_uv = clamp(
-        (in.uv - u.screen_rect.xy) / (u.screen_rect.zw - u.screen_rect.xy),
+        (p_uv - u.screen_rect.xy) / (u.screen_rect.zw - u.screen_rect.xy),
         vec2<f32>(0.0, 0.0),
         vec2<f32>(1.0, 1.0),
     );
-    let video_col_raw = sample_video_srgb(screen_uv);
+    var tex_uv = screen_uv;
+    if (u.extra.y > 0.5) {
+        if (orient > 0.5 && orient < 1.5) {
+            tex_uv = vec2<f32>(screen_uv.y, 1.0 - screen_uv.x);
+        } else if (orient >= 1.5) {
+            tex_uv = vec2<f32>(1.0 - screen_uv.y, screen_uv.x);
+        }
+    }
+    let video_col_raw = sample_video_srgb(tex_uv);
     let video_lin = select(video_col_raw, to_output_rgb(video_col_raw), u.is_nv12 > 0.5);
 
     // Anti-aliasing width (~1.1px)
@@ -258,12 +284,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (body_mask > 0.001) {
         // Metallic titanium band along the outer 0.0090 of the phone body
         let rim_factor = smoothstep(-0.0092, -0.0012, d_body);
-        let grad = 0.5 + 0.5 * sin((in.uv.x * 3.0 + in.uv.y * 2.2) * 3.14159);
+        let grad = 0.5 + 0.5 * sin((p_uv.x * 3.0 + p_uv.y * 2.2) * 3.14159);
         var titanium_srgb = mix(vec3<f32>(0.22, 0.23, 0.25), vec3<f32>(0.44, 0.46, 0.50), grad * 0.78);
         // Subtle authentic iPhone Pro antenna resin lines on side rails
-        let near_side = step(0.15, abs(in.uv.x - 0.5));
-        let t_ant_top = (in.uv.y - 0.095) / 0.0016;
-        let t_ant_bot = (in.uv.y - 0.905) / 0.0016;
+        let near_side = step(0.15, abs(p_uv.x - 0.5));
+        let t_ant_top = (p_uv.y - 0.095) / 0.0016;
+        let t_ant_bot = (p_uv.y - 0.905) / 0.0016;
         let ant_top = exp(-(t_ant_top * t_ant_top));
         let ant_bot = exp(-(t_ant_bot * t_ant_bot));
         let ant_mask = max(ant_top, ant_bot) * near_side * rim_factor;
@@ -292,14 +318,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         out_a = max(out_a, screen_mask);
     }
 
-    // 5. Clean hover-only floating close badge (top-right corner: invisible until hovered)
+    // 5. Clean hover-only floating close badge (always at window top-right corner)
     if (u.hover_close > 0.01) {
-        let close_c = vec2<f32>(0.942 * u.aspect, 0.028);
-        let d_close = length(p - close_c) - 0.0145;
+        let p_close = select(
+            vec2<f32>(in.uv.x * u.aspect, in.uv.y),
+            vec2<f32>(in.uv.x, in.uv.y * chassis_aspect),
+            is_land,
+        );
+        let close_c = select(
+            vec2<f32>(0.942 * u.aspect, 0.028),
+            vec2<f32>(0.972, 0.058 * chassis_aspect),
+            is_land,
+        );
+        let d_close = length(p_close - close_c) - 0.0145;
         let close_bg = (1.0 - smoothstep(-aa, aa, d_close)) * u.hover_close * 0.94;
         if (close_bg > 0.001) {
             let pill_srgb = vec3<f32>(0.90, 0.25, 0.23);
-            let cp = p - close_c;
+            let cp = p_close - close_c;
             let x1 = abs(cp.x - cp.y) * 0.7071;
             let x2 = abs(cp.x + cp.y) * 0.7071;
             let x_box = max(abs(cp.x), abs(cp.y)) - 0.0056;
@@ -330,6 +365,7 @@ struct Uniforms {
     body_rect: [f32; 4],
     screen_rect: [f32; 4],
     flags: [f32; 4],
+    extra: [f32; 4],
 }
 
 pub struct GpuRenderer {
@@ -519,6 +555,7 @@ impl GpuRenderer {
             body_rect: [l.body_x0, l.body_y0, l.body_x1, l.body_y1],
             screen_rect: [l.screen_x0, l.screen_y0, l.screen_x1, l.screen_y1],
             flags: [if premultiplied { 1.0 } else { 0.0 }, 1.0, 0.0, 0.0],
+            extra: [0.0, 0.0, 0.0, 0.0],
         };
         let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("idock_uniforms"),
@@ -658,10 +695,16 @@ impl GpuRenderer {
     pub fn render(
         &mut self,
         layout: PhoneFrameLayout,
+        orientation: PhoneOrientation,
         hover_close: f32,
         hover_button: f32,
         pressed_button: f32,
     ) -> Result<()> {
+        let video_is_landscape = if self.tex_size.0 > self.tex_size.1 {
+            1.0
+        } else {
+            0.0
+        };
         let uniforms = Uniforms {
             aspect: self.config.width as f32 / self.config.height.max(1) as f32,
             is_nv12: if self.active_format == PixelFormat::Nv12 {
@@ -688,6 +731,7 @@ impl GpuRenderer {
                 hover_button,
                 pressed_button,
             ],
+            extra: [orientation.as_shader_f32(), video_is_landscape, 0.0, 0.0],
         };
         self.queue
             .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));

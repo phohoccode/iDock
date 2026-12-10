@@ -5,20 +5,37 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
+    println!("cargo:rerun-if-env-changed=IDOCK_EXPORT_ICO_PATH");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+
+    let pkg_ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".to_string());
+    let mut parts = pkg_ver.split('.').map(|s| s.parse::<u16>().unwrap_or(0));
+    let v_maj = parts.next().unwrap_or(0);
+    let v_min = parts.next().unwrap_or(1);
+    let v_pat = parts.next().unwrap_or(0);
+    let file_ver_comma = format!("{v_maj},{v_min},{v_pat},0");
+    let file_ver_dot = format!("{v_maj}.{v_min}.{v_pat}.0");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let ico_path = out_dir.join("idock.ico");
     let rc_path = out_dir.join("idock.rc");
     let res_obj = out_dir.join("idock_res.o");
 
-    // Generate crisp 32x32 + 64x64 32-bit RGBA BMP-encoded Windows ICO (zero external crates)
-    let ico_bytes = build_windows_ico(&[32, 64]);
+    // Generate crisp 32x32 + 64x64 + 128x128 32-bit RGBA BMP-encoded Windows ICO (zero external crates)
+    let ico_bytes = build_windows_ico(&[32, 64, 128]);
     if fs::write(&ico_path, &ico_bytes).is_err() {
         return;
+    }
+    if let Ok(export_ico) = env::var("IDOCK_EXPORT_ICO_PATH") {
+        let p = PathBuf::from(export_ico);
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&p, &ico_bytes);
     }
 
     let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
@@ -26,8 +43,8 @@ fn main() {
         r#"1 ICON "{ico_escaped}"
 
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION {file_ver_comma}
+PRODUCTVERSION {file_ver_comma}
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -37,12 +54,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "phohoccode\0"
             VALUE "FileDescription", "iDock - iPhone Desktop Controller by phohoccode\0"
-            VALUE "FileVersion", "0.1.0.0\0"
+            VALUE "FileVersion", "{file_ver_dot}\0"
             VALUE "InternalName", "idock\0"
             VALUE "LegalCopyright", "Copyright (c) phohoccode (MIT / Apache-2.0)\0"
             VALUE "OriginalFilename", "idock.exe\0"
             VALUE "ProductName", "iDock\0"
-            VALUE "ProductVersion", "0.1.0\0"
+            VALUE "ProductVersion", "{pkg_ver}\0"
         END
     END
     BLOCK "VarFileInfo"

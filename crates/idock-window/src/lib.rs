@@ -8,7 +8,7 @@ mod screenshot_gen;
 
 use crate::gpu::GpuRenderer;
 use crate::icon::create_winit_icon;
-use crate::layout::{ChassisHit, PhoneFrameLayout};
+use crate::layout::{ChassisHit, PhoneFrameLayout, PhoneOrientation};
 use chrono::Local;
 use idock_core::config::RightClickAction;
 use idock_core::{
@@ -145,7 +145,9 @@ pub(crate) struct PhoneWindow {
     modifiers: ModifiersState,
     left_press: Option<PressState>,
     pub(crate) always_on_top: bool,
-    pub(crate) window_height_logical: f64,
+    pub(crate) orientation: PhoneOrientation,
+    last_frame_landscape: bool,
+    long_edge_logical: f64,
     hover_close: f32,
     hover_button: f32,
     pressed_button: f32,
@@ -161,12 +163,13 @@ impl PhoneWindow {
         telemetry: TelemetryTracker,
         rt_handle: Handle,
     ) -> Result<Self> {
-        let aspect = PhoneFrameLayout::ideal_window_aspect(
-            options.ios_logical_size.width,
-            options.ios_logical_size.height,
+        let init_long = options.default_height.clamp(520.0, 1180.0);
+        let orientation = PhoneOrientation::Portrait;
+        let (init_w, init_h) = PhoneFrameLayout::window_size_for_orientation(
+            options.ios_logical_size,
+            init_long,
+            orientation,
         );
-        let init_h = options.default_height.clamp(520.0, 1180.0);
-        let init_w = (init_h * aspect).round();
 
         let mut attrs = WindowAttributes::default()
             .with_title(&options.title)
@@ -190,11 +193,13 @@ impl PhoneWindow {
         );
         let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win)))?;
         win.request_redraw();
-        info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+ +/- to resize, Ctrl+Shift+T always-on-top, Ctrl+Q to close)");
+        info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)");
 
         Ok(Self {
             always_on_top: options.always_on_top,
-            window_height_logical: init_h,
+            orientation,
+            last_frame_landscape: false,
+            long_edge_logical: init_long,
             options,
             layout: PhoneFrameLayout::new(),
             frame_rx,
@@ -246,17 +251,40 @@ impl PhoneWindow {
         self.always_on_top
     }
 
-    pub(crate) fn apply_phone_scale(&mut self, delta_height: f64) {
-        self.window_height_logical =
-            (self.window_height_logical + delta_height).clamp(520.0, 1180.0);
-        let aspect = PhoneFrameLayout::ideal_window_aspect(
-            self.options.ios_logical_size.width,
-            self.options.ios_logical_size.height,
+    pub(crate) fn set_orientation(&mut self, new_orient: PhoneOrientation) {
+        if self.orientation == new_orient {
+            return;
+        }
+        self.orientation = new_orient;
+        let (w, h) = PhoneFrameLayout::window_size_for_orientation(
+            self.options.ios_logical_size,
+            self.long_edge_logical,
+            new_orient,
         );
-        let w = (self.window_height_logical * aspect).round();
-        let _ = self
-            .window
-            .request_inner_size(LogicalSize::new(w, self.window_height_logical));
+        info!(
+            "Phone orientation -> {} ({}x{})",
+            new_orient.label_vi(),
+            w,
+            h
+        );
+        let _ = self.window.request_inner_size(LogicalSize::new(w, h));
+        self.window.request_redraw();
+    }
+
+    pub(crate) fn rotate_next(&mut self) -> PhoneOrientation {
+        let next = self.orientation.next_manual();
+        self.set_orientation(next);
+        next
+    }
+
+    pub(crate) fn apply_phone_scale(&mut self, delta_long: f64) {
+        self.long_edge_logical = (self.long_edge_logical + delta_long).clamp(520.0, 1180.0);
+        let (w, h) = PhoneFrameLayout::window_size_for_orientation(
+            self.options.ios_logical_size,
+            self.long_edge_logical,
+            self.orientation,
+        );
+        let _ = self.window.request_inner_size(LogicalSize::new(w, h));
     }
 
     pub(crate) fn save_screenshot(&self) -> Option<String> {
@@ -296,8 +324,14 @@ impl PhoneWindow {
 
     fn window_to_ios(&self, wx: f64, wy: f64) -> Option<Point> {
         let sz = self.window.inner_size();
-        self.layout
-            .window_to_ios(wx, wy, sz.width, sz.height, self.options.ios_logical_size)
+        self.layout.window_to_ios(
+            wx,
+            wy,
+            sz.width,
+            sz.height,
+            self.options.ios_logical_size,
+            self.orientation,
+        )
     }
 
     fn window_to_ios_clamped(&self, wx: f64, wy: f64) -> Point {
@@ -308,12 +342,14 @@ impl PhoneWindow {
             sz.width,
             sz.height,
             self.options.ios_logical_size,
+            self.orientation,
         )
     }
 
     fn hit_test(&self, wx: f64, wy: f64) -> ChassisHit {
         let sz = self.window.inner_size();
-        self.layout.hit_test(wx, wy, sz.width, sz.height)
+        self.layout
+            .hit_test(wx, wy, sz.width, sz.height, self.orientation)
     }
 
     fn refresh_title(&mut self) {
@@ -342,6 +378,15 @@ impl PhoneWindow {
 
         if let Some(frame) = maybe_new {
             self.last_frame_seq = frame.frame_seq;
+            let frame_is_landscape = frame.width > frame.height;
+            if frame_is_landscape != self.last_frame_landscape {
+                self.last_frame_landscape = frame_is_landscape;
+                if frame_is_landscape && !self.orientation.is_landscape() {
+                    self.set_orientation(PhoneOrientation::LandscapeLeft);
+                } else if !frame_is_landscape && self.orientation.is_landscape() {
+                    self.set_orientation(PhoneOrientation::Portrait);
+                }
+            }
             self.gpu.upload_frame(&frame);
             self.last_frame = Some(frame);
         }
@@ -555,11 +600,26 @@ impl PhoneWindow {
                             let _ = input.pinch(center, scale, 1.0).await;
                         });
                     } else {
+                        let (ios_dx, ios_dy) = match self.orientation {
+                            PhoneOrientation::Portrait => (dx, dy),
+                            PhoneOrientation::LandscapeLeft => (-dy, dx),
+                            PhoneOrientation::LandscapeRight => (dy, -dx),
+                        };
+                        let short_w = self
+                            .options
+                            .ios_logical_size
+                            .width
+                            .min(self.options.ios_logical_size.height)
+                            as f64;
+                        let long_h = self
+                            .options
+                            .ios_logical_size
+                            .width
+                            .max(self.options.ios_logical_size.height)
+                            as f64;
                         let target = Point::new(
-                            (center.x + dx)
-                                .clamp(5.0, self.options.ios_logical_size.width as f64 - 5.0),
-                            (center.y + dy)
-                                .clamp(5.0, self.options.ios_logical_size.height as f64 - 5.0),
+                            (center.x + ios_dx).clamp(5.0, short_w - 5.0),
+                            (center.y + ios_dy).clamp(5.0, long_h - 5.0),
                         );
                         self.rt_handle.spawn(async move {
                             let _ = input.drag(center, target, 120).await;
@@ -592,6 +652,10 @@ impl PhoneWindow {
 
                 if ctrl && shift {
                     match &event.logical_key {
+                        Key::Character(c) if c.eq_ignore_ascii_case("r") => {
+                            self.rotate_next();
+                            return false;
+                        }
                         Key::Character(c) if c.eq_ignore_ascii_case("t") => {
                             self.toggle_always_on_top();
                             return false;
@@ -684,6 +748,7 @@ impl PhoneWindow {
 
                 if let Err(e) = self.gpu.render(
                     self.layout,
+                    self.orientation,
                     self.hover_close,
                     self.hover_button,
                     self.pressed_button,

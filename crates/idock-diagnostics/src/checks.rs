@@ -360,7 +360,7 @@ fn check_developer_mode(
             summary: "No connected iPhone to query Developer Mode.".into(),
             details: None,
             remediation: Some(
-                "On iPhone: Settings -> Privacy & Security -> Developer Mode -> ON (requires reboot)."
+                "Trên iPhone: Cài đặt -> Quyền riêng tư & Bảo mật -> Chế độ nhà phát triển -> Bật (khởi động lại 1 lần)."
                     .into(),
             ),
             fix_action: None,
@@ -401,7 +401,7 @@ fn check_developer_mode(
             status: CheckStatus::Fail,
             summary: "VERIFIED via AMFI: Developer Mode is OFF on iPhone.".into(),
             details: Some("iOS blocks XCUITest / WDA / CoreDevice developer services while Developer Mode is disabled.".into()),
-            remediation: Some("On iPhone: Settings -> Privacy & Security -> Developer Mode -> ON (reboot to confirm).".into()),
+            remediation: Some("Trên iPhone: Cài đặt -> Quyền riêng tư & Bảo mật -> Chế độ nhà phát triển -> Bật (khởi động lại 1 lần).".into()),
             fix_action: None,
             duration_ms: start.elapsed().as_millis() as u64,
         },

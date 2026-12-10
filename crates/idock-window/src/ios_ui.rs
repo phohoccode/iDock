@@ -85,6 +85,7 @@ pub enum IosIcon {
     Pin,
     ZoomOut,
     ZoomIn,
+    Rotate,
     Disconnect,
     Phone,
     ShieldCheck,
@@ -785,6 +786,30 @@ pub fn paint_icon(p: &Painter, r: Rect, kind: IosIcon, color: Color32) {
                 [Pos2::new(c.x, c.y - h * 0.20), Pos2::new(c.x, c.y + h * 0.20)],
                 st,
             );
+        }
+        IosIcon::Rotate => {
+            // Crisp 90° phone-rotation arc with arrowhead
+            let rad = w * 0.36;
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let a = -PI * 0.72 + (i as f32 / 16.0) * (PI * 1.48);
+                    Pos2::new(c.x + a.cos() * rad, c.y + a.sin() * rad)
+                })
+                .collect();
+            p.add(Shape::line(pts, st));
+            let end_a = -PI * 0.72 + PI * 1.48;
+            let tip = Pos2::new(c.x + end_a.cos() * rad, c.y + end_a.sin() * rad);
+            p.add(Shape::line(
+                vec![
+                    Pos2::new(tip.x - w * 0.04, tip.y - h * 0.22),
+                    tip,
+                    Pos2::new(tip.x + w * 0.20, tip.y - h * 0.04),
+                ],
+                st,
+            ));
+            // Inner tiny phone rectangle silhouette
+            let inner = Rect::from_center_size(c, Vec2::new(w * 0.28, h * 0.40));
+            p.rect_stroke(inner, CornerRadius::same(2), Stroke::new(sw * 0.85, color), StrokeKind::Inside);
         }
         IosIcon::Disconnect => {
             let rad = w * 0.36;

@@ -327,3 +327,26 @@ pub fn friendly_model_name(product_type: &str) -> &str {
         other => other,
     }
 }
+
+/// Calls Apple's `com.apple.amfi.lockdown` service over USB to reveal the hidden
+/// `Settings -> Privacy & Security -> Developer Mode` toggle on brand-new iPhones.
+pub async fn reveal_developer_mode_ui(
+    usbmuxd_addr: &str,
+    udid: &str,
+    device_id: u32,
+) -> Result<()> {
+    let provider = make_usbmuxd_provider(usbmuxd_addr, udid, device_id)?;
+    let mut amfi = AmfiClient::connect(provider.as_ref())
+        .await
+        .map_err(|e| IdockError::Protocol {
+            stage: "amfi::connect".into(),
+            message: e.to_string(),
+        })?;
+    amfi.reveal_developer_mode_option_in_ui()
+        .await
+        .map_err(|e| IdockError::Protocol {
+            stage: "amfi::reveal_developer_mode".into(),
+            message: e.to_string(),
+        })?;
+    Ok(())
+}

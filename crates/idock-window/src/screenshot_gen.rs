@@ -23,6 +23,7 @@ struct ChassisUniforms {
     body_rect: [f32; 4],
     screen_rect: [f32; 4],
     flags: [f32; 4],
+    extra: [f32; 4],
 }
 
 fn create_headless_gpu() -> (wgpu::Device, wgpu::Queue) {
@@ -125,7 +126,7 @@ fn render_hub_shot(
     theme: UiThemeMode,
     mut tab: HubTab,
     devices: &[MergedDevice],
-    phone_live: Option<&(String, f32, f32, u32, String, bool)>,
+    phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
     doctor: Option<&HubDoctorSummary>,
     out_path: &Path,
 ) {
@@ -255,7 +256,7 @@ fn render_iphone_chassis_shot(
     }
 
     let layout = PhoneFrameLayout::new();
-    let aspect = PhoneFrameLayout::ideal_window_aspect(393, 852);
+    let aspect = PhoneFrameLayout::ideal_portrait_aspect(393, 852);
     let out_h = 1120u32;
     let out_w = (out_h as f64 * aspect).round() as u32;
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -393,6 +394,7 @@ fn render_iphone_chassis_shot(
             layout.screen_y1,
         ],
         flags: [0.0, 1.0, 0.0, 0.0], // Straight alpha directly for clean PNG!
+        extra: [0.0, 0.0, 0.0, 0.0],
     };
     let ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: None,
@@ -494,6 +496,7 @@ fn capture_readme_screenshots() {
         4120_u32,
         "Wi-Fi Zero-WDA HEVC".to_string(),
         true,
+        false,
     );
 
     let doctor = HubDoctorSummary {
