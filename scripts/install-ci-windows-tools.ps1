@@ -22,13 +22,20 @@ function Get-VerifiedAsset {
 $toolsDir = Join-Path $env:RUNNER_TEMP "idock-build-tools"
 New-Item -ItemType Directory -Path $toolsDir -Force | Out-Null
 
+# The inbox tar on Windows Server 2022 can lack the LZMA codec required by this archive.
+$sevenZip = Join-Path $toolsDir "7zr.exe"
+Get-VerifiedAsset `
+    -Url "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe" `
+    -Destination $sevenZip `
+    -Sha256 "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"
+
 $mingwArchive = Join-Path $toolsDir "mingw.7z"
 Get-VerifiedAsset `
     -Url "https://github.com/niXman/mingw-builds-binaries/releases/download/15.2.0-rt_v13-rev0/x86_64-15.2.0-release-win32-seh-msvcrt-rt_v13-rev0.7z" `
     -Destination $mingwArchive `
     -Sha256 "3e09304bd489f78227634cceaace80b3f3111c1280dcc1d1802b2d6120b2bfb5"
-& tar.exe -xf $mingwArchive -C $toolsDir
-if ($LASTEXITCODE -ne 0) { throw "Failed to extract MinGW (exit $LASTEXITCODE)." }
+& $sevenZip x $mingwArchive "-o$toolsDir" -y -bsp0
+if ($LASTEXITCODE -ne 0) { throw "7-Zip failed to extract MinGW (exit $LASTEXITCODE)." }
 
 $mingwBin = Join-Path $toolsDir "mingw64\bin"
 foreach ($name in @("gcc.exe", "windres.exe", "objdump.exe")) {
