@@ -1,0 +1,625 @@
+use crate::gpu::SHADER_WGSL;
+use crate::hub::{
+    configure_vietnamese_fonts, draw_ios_control_hub, HubDoctorSummary, HubTab, MergedDevice,
+    UiIntent,
+};
+use crate::ios_ui::{apply_ios_visuals, IosPalette};
+use crate::layout::PhoneFrameLayout;
+use bytemuck::{Pod, Zeroable};
+use chrono::Utc;
+use idock_core::config::UiThemeMode;
+use idock_core::IdockConfig;
+use idock_diagnostics::{CheckLayer, CheckStatus, DiagnosticCheck, DiagnosticReport, FixAction};
+use std::path::Path;
+use wgpu::util::DeviceExt;
+
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct ChassisUniforms {
+    aspect: f32,
+    is_nv12: f32,
+    surface_is_srgb: f32,
+    hover_close: f32,
+    body_rect: [f32; 4],
+    screen_rect: [f32; 4],
+    flags: [f32; 4],
+}
+
+fn create_headless_gpu() -> (wgpu::Device, wgpu::Queue) {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN | wgpu::Backends::DX12,
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::LowPower,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("GPU adapter");
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
+        .expect("GPU device")
+}
+
+fn readback_rgba_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex: &wgpu::Texture,
+    width: u32,
+    height: u32,
+    unpremultiply: bool,
+) -> Vec<u8> {
+    let bytes_per_row_unpadded = width * 4;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let bytes_per_row = ((bytes_per_row_unpadded + align - 1) / align) * align;
+    let buf_size = (bytes_per_row * height) as u64;
+
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("screenshot_readback"),
+        size: buf_size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    device.poll(wgpu::Maintain::Wait);
+    rx.recv().unwrap().unwrap();
+
+    let data = slice.get_mapped_range();
+    let mut out = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height as usize {
+        let src_row = &data[y * bytes_per_row as usize..y * bytes_per_row as usize + bytes_per_row_unpadded as usize];
+        let dst_row = &mut out[y * bytes_per_row_unpadded as usize..(y + 1) * bytes_per_row_unpadded as usize];
+        dst_row.copy_from_slice(src_row);
+    }
+    drop(data);
+    staging.unmap();
+
+    if unpremultiply {
+        for px in out.chunks_exact_mut(4) {
+            let a = px[3] as f32 / 255.0;
+            if a > 0.004 && a < 0.996 {
+                px[0] = ((px[0] as f32 / a).clamp(0.0, 255.0)) as u8;
+                px[1] = ((px[1] as f32 / a).clamp(0.0, 255.0)) as u8;
+                px[2] = ((px[2] as f32 / a).clamp(0.0, 255.0)) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn render_hub_shot(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    logical_w: f32,
+    logical_h: f32,
+    scale: f32,
+    theme: UiThemeMode,
+    mut tab: HubTab,
+    devices: &[MergedDevice],
+    phone_live: Option<&(String, f32, f32, u32, String, bool)>,
+    doctor: Option<&HubDoctorSummary>,
+    out_path: &Path,
+) {
+    let px_w = (logical_w * scale).round() as u32;
+    let px_h = (logical_h * scale).round() as u32;
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+
+    let ctx = egui::Context::default();
+    configure_vietnamese_fonts(&ctx);
+    let pal = IosPalette::for_mode(theme);
+    apply_ios_visuals(&ctx, pal);
+
+    let mut cfg = IdockConfig::default();
+    cfg.ui_theme = theme;
+    cfg.default_always_on_top = true;
+
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(logical_w, logical_h),
+        )),
+        time: Some(1.0),
+        ..Default::default()
+    };
+
+    let mut renderer = egui_wgpu::Renderer::new(device, format, None, 1, false);
+
+    // Run 3 layout passes so egui settles widths & uploads its font atlas on pass #1
+    let mut full_output = egui::FullOutput::default();
+    for _ in 0..3 {
+        let mut intents: Vec<UiIntent> = Vec::new();
+        full_output = ctx.run(raw_input.clone(), |ctx| {
+            ctx.set_pixels_per_point(scale);
+            draw_ios_control_hub(
+                ctx,
+                pal,
+                &mut tab,
+                false,
+                devices,
+                false,
+                None,
+                None,
+                phone_live,
+                doctor,
+                false,
+                &mut cfg,
+                &mut intents,
+            );
+        });
+        for (id, delta) in &full_output.textures_delta.set {
+            renderer.update_texture(device, queue, *id, delta);
+        }
+    }
+
+    let tris = ctx.tessellate(full_output.shapes, scale);
+
+    let target_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("hub_shot_tex"),
+        size: wgpu::Extent3d {
+            width: px_w,
+            height: px_h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let screen_desc = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [px_w, px_h],
+        pixels_per_point: scale,
+    };
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let extra_cmds = renderer.update_buffers(device, queue, &mut encoder, &tris, &screen_desc);
+    {
+        let rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("hub_shot_rpass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        let mut rpass = rpass.forget_lifetime();
+        renderer.render(&mut rpass, &tris, &screen_desc);
+    }
+    queue.submit(extra_cmds.into_iter().chain(std::iter::once(encoder.finish())));
+
+    let rgba = readback_rgba_texture(device, queue, &target_tex, px_w, px_h, true);
+    image::save_buffer(out_path, &rgba, px_w, px_h, image::ColorType::Rgba8).expect("save hub png");
+    println!("Rendered clean HiDPI screenshot: {} ({}x{})", out_path.display(), px_w, px_h);
+}
+
+fn render_iphone_chassis_shot(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    src_screen_png: &Path,
+    out_path: &Path,
+) {
+    let img = image::open(src_screen_png).expect("open source screen png").to_rgba8();
+    let (sw, sh) = img.dimensions();
+    // Crop the crisp inner OLED screen from the previous floating screenshot (old layout 0.062..0.938, 0.029..0.971)
+    let x0 = (sw as f32 * 0.064).round() as u32;
+    let x1 = (sw as f32 * 0.936).round() as u32;
+    let y0 = (sh as f32 * 0.031).round() as u32;
+    let y1 = (sh as f32 * 0.969).round() as u32;
+    let cw = (x1 - x0).max(2);
+    let ch = (y1 - y0).max(2);
+    let mut screen_rgba = vec![0u8; (cw * ch * 4) as usize];
+    for y in 0..ch {
+        for x in 0..cw {
+            let p = img.get_pixel(x0 + x, y0 + y).0;
+            let dst = ((y * cw + x) * 4) as usize;
+            screen_rgba[dst..dst + 4].copy_from_slice(&p);
+        }
+    }
+
+    let layout = PhoneFrameLayout::new();
+    let aspect = PhoneFrameLayout::ideal_window_aspect(393, 852);
+    let out_h = 1120u32;
+    let out_w = (out_h as f64 * aspect).round() as u32;
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("shot_chassis_shader"),
+        source: wgpu::ShaderSource::Wgsl(SHADER_WGSL.into()),
+    });
+
+    let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[
+            tex_entry(0),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            tex_entry(3),
+            tex_entry(4),
+        ],
+    });
+
+    let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[&bgl],
+        push_constant_ranges: &[],
+    });
+
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: Some(&pl),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::REPLACE),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    });
+
+    let make_tex = |w, h, fmt| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: fmt,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    };
+
+    let rgba_tex = make_tex(cw, ch, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let y_tex = make_tex(2, 2, wgpu::TextureFormat::R8Unorm);
+    let uv_tex = make_tex(2, 2, wgpu::TextureFormat::Rg8Unorm);
+
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &rgba_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &screen_rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(cw * 4),
+            rows_per_image: Some(ch),
+        },
+        wgpu::Extent3d {
+            width: cw,
+            height: ch,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+
+    let uniforms = ChassisUniforms {
+        aspect: out_w as f32 / out_h as f32,
+        is_nv12: 0.0,
+        surface_is_srgb: 1.0,
+        hover_close: 0.0, // Pure hardware look — no close badge overlap!
+        body_rect: [layout.body_x0, layout.body_y0, layout.body_x1, layout.body_y1],
+        screen_rect: [
+            layout.screen_x0,
+            layout.screen_y0,
+            layout.screen_x1,
+            layout.screen_y1,
+        ],
+        flags: [0.0, 1.0, 0.0, 0.0], // Straight alpha directly for clean PNG!
+    };
+    let ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::bytes_of(&uniforms),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+
+    let rgba_v = rgba_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let y_v = y_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let uv_v = uv_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &bgl,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&rgba_v) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+            wgpu::BindGroupEntry { binding: 2, resource: ubuf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&y_v) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&uv_v) },
+        ],
+    });
+
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("chassis_out"),
+        size: wgpu::Extent3d {
+            width: out_w,
+            height: out_h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target_v = target.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target_v,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        rpass.set_pipeline(&pipeline);
+        rpass.set_bind_group(0, &bg, &[]);
+        rpass.draw(0..6, 0..1);
+    }
+    queue.submit(Some(enc.finish()));
+
+    let rgba = readback_rgba_texture(device, queue, &target, out_w, out_h, false);
+    image::save_buffer(out_path, &rgba, out_w, out_h, image::ColorType::Rgba8).expect("save chassis png");
+    println!("Rendered clean HiDPI iPhone Pro chassis: {} ({}x{})", out_path.display(), out_w, out_h);
+}
+
+#[test]
+#[ignore]
+fn capture_readme_screenshots() {
+    let (device, queue) = create_headless_gpu();
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("docs")
+        .join("screenshots");
+    std::fs::create_dir_all(&out_dir).unwrap();
+
+    let demo_device = vec![MergedDevice {
+        udid: "00008120-001234567890201E".to_string(),
+        name: "Phở".to_string(),
+        model: "iPhone 14 Pro".to_string(),
+        ios_version: "27.3".to_string(),
+        battery_percent: Some(96),
+        has_usb: true,
+        has_wifi: true,
+        wifi_ip: Some("192.168.2.88".to_string()),
+        developer_mode: Some(true),
+        ddi_mounted: true,
+        wifi_paired: true,
+        ready_zero_wda: true,
+    }];
+
+    let live_tuple = (
+        "iDock — Phở [Auto USB/Wi-Fi]".to_string(),
+        60.0_f32,
+        5.8_f32,
+        4120_u32,
+        "Wi-Fi Zero-WDA HEVC".to_string(),
+        true,
+    );
+
+    let doctor = HubDoctorSummary {
+        report: DiagnosticReport {
+            generated_at: Utc::now(),
+            os: "windows".into(),
+            arch: "x86_64".into(),
+            redacted: true,
+            checks: vec![
+                DiagnosticCheck {
+                    code: "E101".into(),
+                    layer: CheckLayer::L1UsbAndAppleServices,
+                    title: "Apple Devices / usbmuxd".into(),
+                    status: CheckStatus::Pass,
+                    summary: "AppleMobileDeviceProcess.exe & usbmuxd (127.0.0.1:27015) online.".into(),
+                    details: None,
+                    remediation: None,
+                    fix_action: None,
+                    duration_ms: 12,
+                },
+                DiagnosticCheck {
+                    code: "E301".into(),
+                    layer: CheckLayer::L3DeveloperMode,
+                    title: "iOS Developer Mode (AMFI)".into(),
+                    status: CheckStatus::Pass,
+                    summary: "Developer Mode ENABLED on Phở (iPhone 14 Pro · iOS 27.3).".into(),
+                    details: None,
+                    remediation: None,
+                    fix_action: None,
+                    duration_ms: 48,
+                },
+                DiagnosticCheck {
+                    code: "E401".into(),
+                    layer: CheckLayer::L4CoreDeviceTunnel,
+                    title: "iOS 17+ CoreDevice / DDI Tunnel".into(),
+                    status: CheckStatus::Pass,
+                    summary: "Cryptex1 DDI mounted · 85 RSD services · Display + HID ready.".into(),
+                    details: None,
+                    remediation: None,
+                    fix_action: None,
+                    duration_ms: 95,
+                },
+                DiagnosticCheck {
+                    code: "E601".into(),
+                    layer: CheckLayer::L6FirewallAndMdns,
+                    title: "Windows Firewall & mDNS (AirPlay/Wi-Fi)".into(),
+                    status: CheckStatus::Warn,
+                    summary: "No dedicated Windows Firewall inbound rule found for iDock ports.".into(),
+                    details: None,
+                    remediation: Some("Allow iDock on Private networks or click Sửa ngay.".into()),
+                    fix_action: Some(FixAction {
+                        id: "add_firewall_rule".into(),
+                        description: "Add Windows Firewall rule".into(),
+                        requires_admin: true,
+                        command_preview: "netsh advfirewall ...".into(),
+                    }),
+                    duration_ms: 64,
+                },
+                DiagnosticCheck {
+                    code: "E801".into(),
+                    layer: CheckLayer::L8GpuAndMediaDecoder,
+                    title: "GPU (wgpu) & WMF HEVC Decoder".into(),
+                    status: CheckStatus::Pass,
+                    summary: "Vulkan GPU + Windows Media Foundation HEVC/H.264 MFT ready.".into(),
+                    details: None,
+                    remediation: None,
+                    fix_action: None,
+                    duration_ms: 41,
+                },
+            ],
+        },
+    };
+
+    // 1. Control Hub — Dark Liquid Glass (Connected + Control Center 4x2 + full-width Hero + by phohoccode)
+    render_hub_shot(
+        &device,
+        &queue,
+        456.0,
+        765.0,
+        2.0,
+        UiThemeMode::Dark,
+        HubTab::Devices,
+        &demo_device,
+        Some(&live_tuple),
+        None,
+        &out_dir.join("control-hub-devices.png"),
+    );
+
+    // 2. Control Hub — iOS Light Mode (8-layer Diagnostics with strict 2-column non-overlapping Sửa ngay!)
+    render_hub_shot(
+        &device,
+        &queue,
+        456.0,
+        640.0,
+        2.0,
+        UiThemeMode::Light,
+        HubTab::Doctor,
+        &demo_device,
+        Some(&live_tuple),
+        Some(&doctor),
+        &out_dir.join("control-hub-diagnostics.png"),
+    );
+
+    // 3. Control Hub — Dark Liquid Glass (Settings + full GIỚI THIỆU phohoccode card!)
+    render_hub_shot(
+        &device,
+        &queue,
+        456.0,
+        795.0,
+        2.0,
+        UiThemeMode::Dark,
+        HubTab::Settings,
+        &demo_device,
+        Some(&live_tuple),
+        None,
+        &out_dir.join("control-hub-settings.png"),
+    );
+
+    // 4. Floating Transparent iPhone Pro Chassis (NEW 3D Titanium side buttons + clean top-right!)
+    let src_screen = Path::new(r"C:\Users\Pho\.gemini\antigravity\brain\b9c4c438-25c7-436e-a2c2-edc8d668623e\scratch\iphone_src.png");
+    if src_screen.exists() {
+        render_iphone_chassis_shot(
+            &device,
+            &queue,
+            src_screen,
+            &out_dir.join("iphone-pro-floating.png"),
+        );
+    }
+}

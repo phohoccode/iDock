@@ -8,9 +8,13 @@
 
 ## Giao diện thực tế
 
-| Khung iPhone Pro nổi 60fps Retina | Control Hub phong cách iOS | Tự động chẩn đoán 8 tầng |
-| :---: | :---: | :---: |
-| ![iDock Floating iPhone Pro](docs/screenshots/iphone-pro-floating.png) | ![iDock Control Hub](docs/screenshots/control-hub-devices.png) | ![iDock 8-Layer Diagnostics](docs/screenshots/control-hub-diagnostics.png) |
+| Khung iPhone Pro nổi 60fps Retina | Control Hub (Tối · Điều khiển & Hot-Swap) |
+| :---: | :---: |
+| <img src="docs/screenshots/iphone-pro-floating.png" width="290" alt="iDock Floating iPhone Pro" /> | <img src="docs/screenshots/control-hub-devices.png" width="320" alt="iDock Control Hub Dark" /> |
+
+| Chẩn đoán 8 tầng (Sáng · 1-Click Sửa lỗi) | Cài đặt & Giới thiệu (phohoccode) |
+| :---: | :---: |
+| <img src="docs/screenshots/control-hub-diagnostics.png" width="320" alt="iDock 8-Layer Diagnostics" /> | <img src="docs/screenshots/control-hub-settings.png" width="320" alt="iDock Settings & About" /> |
 
 ---
 

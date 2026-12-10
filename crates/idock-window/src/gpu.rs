@@ -13,7 +13,7 @@ use winit::window::Window;
 /// - Protruding interactive side buttons (Action, Volume Up, Volume Down, Power/Lock)
 /// - Deep OLED black bezel + anti-aliased rounded screen cutout
 /// - Subtle top-right close badge on hover
-const SHADER_WGSL: &str = r#"
+pub(crate) const SHADER_WGSL: &str = r#"
 struct Uniforms {
     aspect: f32,
     is_nv12: f32,

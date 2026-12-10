@@ -3,6 +3,8 @@ pub mod hub;
 pub mod icon;
 mod ios_ui;
 mod layout;
+#[cfg(test)]
+mod screenshot_gen;
 
 use crate::gpu::GpuRenderer;
 use crate::icon::create_winit_icon;

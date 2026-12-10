@@ -46,19 +46,19 @@ pub struct HubDeviceEntry {
 
 /// Deduplicated Hero iPhone combining USB + Wi-Fi links for the same physical UDID.
 #[derive(Debug, Clone)]
-struct MergedDevice {
-    udid: String,
-    name: String,
-    model: String,
-    ios_version: String,
-    battery_percent: Option<u8>,
-    has_usb: bool,
-    has_wifi: bool,
-    wifi_ip: Option<String>,
-    developer_mode: Option<bool>,
-    ddi_mounted: bool,
-    wifi_paired: bool,
-    ready_zero_wda: bool,
+pub(crate) struct MergedDevice {
+    pub(crate) udid: String,
+    pub(crate) name: String,
+    pub(crate) model: String,
+    pub(crate) ios_version: String,
+    pub(crate) battery_percent: Option<u8>,
+    pub(crate) has_usb: bool,
+    pub(crate) has_wifi: bool,
+    pub(crate) wifi_ip: Option<String>,
+    pub(crate) developer_mode: Option<bool>,
+    pub(crate) ddi_mounted: bool,
+    pub(crate) wifi_paired: bool,
+    pub(crate) ready_zero_wda: bool,
 }
 
 fn merge_devices_by_udid(raw: &[HubDeviceEntry]) -> Vec<MergedDevice> {
@@ -152,7 +152,7 @@ enum HubEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HubTab {
+pub(crate) enum HubTab {
     Devices,
     Doctor,
     Settings,
@@ -439,7 +439,7 @@ impl HubGpuSurface {
     }
 }
 
-enum UiIntent {
+pub(crate) enum UiIntent {
     DragWindow,
     MinimizeWindow,
     CloseApp,
@@ -914,7 +914,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_ios_control_hub(
+pub(crate) fn draw_ios_control_hub(
     ctx: &egui::Context,
     pal: IosPalette,
     tab: &mut HubTab,
@@ -1902,7 +1902,7 @@ fn draw_ios_settings_tab(
 
 /// Loads native Windows Segoe UI font so Vietnamese glyphs (`Phở`, `Kết nối`, `Chẩn đoán`)
 /// render cleanly with zero missing-character boxes.
-fn configure_vietnamese_fonts(ctx: &egui::Context) {
+pub(crate) fn configure_vietnamese_fonts(ctx: &egui::Context) {
     let candidates = [
         r"C:\Windows\Fonts\segoeui.ttf",
         r"C:\Windows\Fonts\arial.ttf",
