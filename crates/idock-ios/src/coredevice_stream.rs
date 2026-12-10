@@ -4,12 +4,13 @@ use idock_core::{
     HardwareButton, IdockError, InputBackend, Point, Result, ScreenSize, TelemetryTracker,
 };
 use idevice::services::core_device::display_stream::{
-    build_keyframe_request, build_liveness, build_screen_audio_offer, build_screen_video_offer,
-    build_start_audio_parameters, build_start_video_parameters, is_rtcp, CallInfoBlob,
-    DisplayServiceClient, HevcDepacketizer, ReportBlock, RtpPacket, SenderReport,
+    build_frame_ack, build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
+    build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
+    CallInfoBlob, DisplayServiceClient, HevcDepacketizer, ReportBlock, RtpPacket, SenderReport,
 };
 use idevice::services::core_device::hid::{
-    ButtonState, IndigoHidClient, TouchscreenContact, UniversalHidServiceClient,
+    ButtonState, DigitizerEdge, DigitizerEventType, DigitizerTarget, IndigoHidClient,
+    TouchscreenContact, UniversalHidServiceClient,
 };
 use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::rsd::RsdHandshake;
@@ -74,13 +75,102 @@ impl InputBackend for CoreDeviceInputBackend {
 
     async fn drag(&self, from: Point, to: Point, duration_ms: u64) -> Result<()> {
         let t0 = Instant::now();
-        let (x1, y1) = self.to_hid_xy(from);
-        let (x2, y2) = self.to_hid_xy(to);
-        let steps = ((duration_ms / 16).clamp(6, 30)) as u32;
-        let delay = (duration_ms / steps as u64).clamp(6, 25);
+        let w = self.screen_size.width.max(1) as f64;
+        let h = self.screen_size.height.max(1) as f64;
+
+        let dy = to.y - from.y;
+        let dx = to.x - from.x;
+
+        // Detect iOS system edge gestures (Home bar swipe-up, Notification/Control Center pull-down, Back edge-swipe)
+        let detected_edge = if from.y >= h * 0.90 && dy < -30.0 {
+            DigitizerEdge::Bottom
+        } else if from.y <= h * 0.08 && dy > 30.0 {
+            DigitizerEdge::Top
+        } else if from.x <= w * 0.06 && dx > 30.0 {
+            DigitizerEdge::Left
+        } else if from.x >= w * 0.94 && dx < -30.0 {
+            DigitizerEdge::Right
+        } else {
+            DigitizerEdge::None
+        };
+
+        // Snap start coordinate flush to the exact bezel edge for system edge gestures
+        let mut start_pt = from;
+        let mut end_pt = to;
+        match detected_edge {
+            DigitizerEdge::Bottom => {
+                start_pt.y = h;
+                if end_pt.y > h * 0.55 {
+                    end_pt.y = h * 0.45;
+                }
+            }
+            DigitizerEdge::Top => {
+                start_pt.y = 0.0;
+            }
+            DigitizerEdge::Left => {
+                start_pt.x = 0.0;
+            }
+            DigitizerEdge::Right => {
+                start_pt.x = w;
+            }
+            DigitizerEdge::None => {}
+        }
+
+        let (x1, y1) = self.to_hid_xy(start_pt);
+        let (x2, y2) = self.to_hid_xy(end_pt);
+
+        // Edge gestures need crisp, consistent velocity (~110-140ms) so SpringBoard triggers Home/Back reliably
+        let (steps, delay) = if detected_edge != DigitizerEdge::None {
+            (12u32, 10u64)
+        } else {
+            let s = ((duration_ms / 16).clamp(6, 30)) as u32;
+            let d = (duration_ms / s as u64).clamp(6, 25);
+            (s, d)
+        };
+
         debug!(
-            "CoreDevice HID drag hid16=({x1},{y1})->({x2},{y2}) steps={steps} delay={delay}ms"
+            "CoreDevice HID drag edge={:?} hid16=({x1},{y1})->({x2},{y2}) steps={steps} delay={delay}ms",
+            detected_edge
         );
+
+        // For bottom/top/side edge gestures, also emit IndigoDigitizerEvent with explicit DigitizerEdge
+        if detected_edge != DigitizerEdge::None {
+            if let Some(indigo) = self.indigo.lock().await.as_mut() {
+                let _ = indigo
+                    .send_digitizer(
+                        (start_pt.x, start_pt.y),
+                        None,
+                        DigitizerEventType::Start,
+                        detected_edge,
+                        DigitizerTarget::MainScreen,
+                    )
+                    .await;
+                for i in 1..steps {
+                    let frac = i as f64 / steps as f64;
+                    let px = start_pt.x + (end_pt.x - start_pt.x) * frac;
+                    let py = start_pt.y + (end_pt.y - start_pt.y) * frac;
+                    let _ = indigo
+                        .send_digitizer(
+                            (px, py),
+                            None,
+                            DigitizerEventType::Position,
+                            detected_edge,
+                            DigitizerTarget::MainScreen,
+                        )
+                        .await;
+                    tokio::time::sleep(Duration::from_millis(8)).await;
+                }
+                let _ = indigo
+                    .send_digitizer(
+                        (end_pt.x, end_pt.y),
+                        None,
+                        DigitizerEventType::End,
+                        detected_edge,
+                        DigitizerTarget::MainScreen,
+                    )
+                    .await;
+            }
+        }
 
         let mut uhid = self.uhid.lock().await;
         uhid.drag(x1, y1, x2, y2, steps, delay)
@@ -171,9 +261,29 @@ impl InputBackend for CoreDeviceInputBackend {
         let Some(indigo) = indigo_guard.as_mut() else {
             return Err(IdockError::Input("IndigoHidClient not connected".into()));
         };
-        // Consumer Page 0x0C: Menu/Home = 0x40, VolUp = 0xE9, VolDown = 0xEA, Power = 0x30
+
+        if button == HardwareButton::Home {
+            // 1. Consumer AC Home (0x0C / 0x0223) + Menu (0x0C / 0x40)
+            let _ = indigo.send_button(0x0C, 0x0223, ButtonState::Down).await;
+            tokio::time::sleep(Duration::from_millis(35)).await;
+            let _ = indigo.send_button(0x0C, 0x0223, ButtonState::Up).await;
+
+            let _ = indigo.send_button(0x0C, 0x40, ButtonState::Down).await;
+            tokio::time::sleep(Duration::from_millis(35)).await;
+            let _ = indigo.send_button(0x0C, 0x40, ButtonState::Up).await;
+
+            // 2. Native iOS hardware keyboard Home shortcut (Cmd + H = Left GUI 0xE3 + 'h' 0x0B)
+            let _ = indigo.send_keyboard(0xE3, ButtonState::Down).await;
+            let _ = indigo.send_keyboard(0x0B, ButtonState::Down).await;
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            let _ = indigo.send_keyboard(0x0B, ButtonState::Up).await;
+            let _ = indigo.send_keyboard(0xE3, ButtonState::Up).await;
+            return Ok(());
+        }
+
+        // Consumer Page 0x0C: VolUp = 0xE9, VolDown = 0xEA, Power/Lock = 0x30
         let (page, code) = match button {
-            HardwareButton::Home => (0x0Cu64, 0x40u64),
+            HardwareButton::Home => (0x0Cu64, 0x0223u64),
             HardwareButton::VolumeUp => (0x0Cu64, 0xE9u64),
             HardwareButton::VolumeDown => (0x0Cu64, 0xEAu64),
             HardwareButton::Lock => (0x0Cu64, 0x30u64),
@@ -358,28 +468,89 @@ pub async fn start_coredevice_mirror_session(
         telemetry,
     });
 
-    let (hevc_tx, hevc_rx) = mpsc::channel::<Vec<u8>>(32);
+    let (hevc_tx, hevc_rx) = mpsc::channel::<Vec<u8>>(256);
     let (stop_tx, mut stop_rx) = watch::channel(false);
 
-    // Spawn RTP/HEVC depacketizer + RTCP liveness & keyframe request loop
+    // Spawn RTP/HEVC depacketizer + Apple DeviceHub RTCP loop (per-frame ACK + 50ms RCTL + 1s Liveness)
     tokio::spawn(async move {
         let _keep_display_alive = display_client;
-        let _keep_audio_udp = audio_udp;
         let _keep_handle = handle;
 
         let mut depacketizer = HevcDepacketizer::new();
         let mut peer_port: Option<u16> = initial_peer_port;
+        let mut audio_peer_port: Option<u16> = None;
         let mut media_ssrc: u32 = 0;
+        let mut base_seq: Option<u16> = None;
+        let mut highest_seq_u16: u16 = 0;
         let mut highest_seq: u32 = 0;
+        let mut frame_count: u16 = 0;
         let mut fir_seq: u8 = 1;
-        let mut last_rtcp = Instant::now();
+        let mut last_lsr: u32 = 0;
         let mut requested_initial_keyframe = false;
+        let mut pending_au: Vec<u8> = Vec::with_capacity(64 * 1024);
+        let session_start = Instant::now();
+
+        let mut rctl_tick = tokio::time::interval(Duration::from_millis(50));
+        rctl_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        let mut liveness_tick = tokio::time::interval(Duration::from_secs(1));
+        liveness_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
             tokio::select! {
                 changed = stop_rx.changed() => {
                     if changed.is_err() || *stop_rx.borrow() {
                         break;
+                    }
+                }
+                _ = rctl_tick.tick() => {
+                    // Periodic 50ms RCTL receiver-control report required by Apple AVConference
+                    if let Some(pp) = peer_port {
+                        let clock_ms = (session_start.elapsed().as_millis() & 0xFFFF) as u16;
+                        let rel_seq = base_seq
+                            .map(|b| highest_seq_u16.wrapping_sub(b))
+                            .unwrap_or(0);
+                        let rctl = build_rctl(our_ssrc, clock_ms, frame_count, rel_seq);
+                        let _ = video_udp.send_to(pp, rctl).await;
+                    }
+                }
+                _ = liveness_tick.tick() => {
+                    if let Some(pp) = peer_port {
+                        let blocks = if media_ssrc != 0 {
+                            vec![ReportBlock {
+                                source_ssrc: media_ssrc,
+                                highest_seq,
+                                lsr: last_lsr,
+                                ..Default::default()
+                            }]
+                        } else {
+                            vec![]
+                        };
+                        let pkt = if !depacketizer.has_parameter_sets() && media_ssrc != 0 {
+                            let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &blocks, fir_seq);
+                            fir_seq = fir_seq.wrapping_add(1);
+                            p
+                        } else {
+                            build_liveness(our_ssrc, "idock", &blocks)
+                        };
+                        let _ = video_udp.send_to(pp, pkt).await;
+                    }
+                }
+                audio_res = audio_udp.recv() => {
+                    if let Ok(dg) = audio_res {
+                        if audio_peer_port.is_none() && dg.source_port != 0 {
+                            audio_peer_port = Some(dg.source_port);
+                        }
+                        if is_rtcp(&dg.data) {
+                            if let (Some(sr), Some(ap)) = (SenderReport::parse_first(&dg.data), audio_peer_port) {
+                                let blocks = [ReportBlock {
+                                    source_ssrc: sr.ssrc,
+                                    lsr: sr.ntp_middle,
+                                    ..Default::default()
+                                }];
+                                let _ = audio_udp.send_to(ap, build_liveness(our_ssrc + 1, "idock", &blocks)).await;
+                            }
+                        }
                     }
                 }
                 res = video_udp.recv() => {
@@ -391,6 +562,7 @@ pub async fn start_coredevice_mirror_session(
                     if is_rtcp(data) {
                         if let Some(sr) = SenderReport::parse_first(data) {
                             media_ssrc = sr.ssrc;
+                            last_lsr = sr.ntp_middle;
                             if let Some(pp) = peer_port {
                                 let blocks = [ReportBlock {
                                     source_ssrc: sr.ssrc,
@@ -407,7 +579,6 @@ pub async fn start_coredevice_mirror_session(
                                     build_liveness(our_ssrc, "idock", &blocks)
                                 };
                                 let _ = video_udp.send_to(pp, reply).await;
-                                last_rtcp = Instant::now();
                             }
                         }
                         continue;
@@ -417,33 +588,37 @@ pub async fn start_coredevice_mirror_session(
                         if pkt.ssrc != 0 {
                             media_ssrc = pkt.ssrc;
                         }
+                        if base_seq.is_none() {
+                            base_seq = Some(pkt.sequence_number);
+                        }
+                        highest_seq_u16 = pkt.sequence_number;
                         highest_seq = pkt.sequence_number as u32;
+
                         depacketizer.push(pkt.sequence_number, pkt.timestamp, pkt.payload);
-                        let annex_b = depacketizer.take_output();
-                        if !annex_b.is_empty() && hevc_tx.try_send(annex_b).is_err() {
-                            // Drop oldest / backpressure
+                        let chunk = depacketizer.take_output();
+                        if !chunk.is_empty() {
+                            pending_au.extend_from_slice(&chunk);
                         }
 
-                        if last_rtcp.elapsed() >= Duration::from_secs(1) {
+                        // Marker bit marks end of a video frame: send per-frame ACK & flush complete AU to WMF
+                        if pkt.marker {
+                            frame_count = frame_count.wrapping_add(1);
                             if let Some(pp) = peer_port {
-                                let blocks = if media_ssrc != 0 {
-                                    vec![ReportBlock {
-                                        source_ssrc: media_ssrc,
-                                        highest_seq,
-                                        ..Default::default()
-                                    }]
-                                } else {
-                                    vec![]
-                                };
-                                let pkt = if !depacketizer.has_parameter_sets() && media_ssrc != 0 {
-                                    let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &blocks, fir_seq);
-                                    fir_seq = fir_seq.wrapping_add(1);
-                                    p
-                                } else {
-                                    build_liveness(our_ssrc, "idock", &blocks)
-                                };
-                                let _ = video_udp.send_to(pp, pkt).await;
-                                last_rtcp = Instant::now();
+                                let ack = build_frame_ack(our_ssrc, pkt.timestamp);
+                                let _ = video_udp.send_to(pp, ack).await;
+                            }
+                            if !pending_au.is_empty() {
+                                let au = std::mem::take(&mut pending_au);
+                                if hevc_tx.try_send(au).is_err() {
+                                    // Request fresh IDR keyframe if decoder fell behind
+                                    if let Some(pp) = peer_port {
+                                        if media_ssrc != 0 {
+                                            let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
+                                            fir_seq = fir_seq.wrapping_add(1);
+                                            let _ = video_udp.send_to(pp, p).await;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

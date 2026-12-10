@@ -28,8 +28,8 @@ mod imp {
         MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH,
         MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
         MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_INFO, MFT_REGISTER_TYPE_INFO,
-        MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY,
-        MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC,
+        MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+        MF_LOW_LATENCY, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC,
         MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
     };
     use windows::Win32::System::Com::{
@@ -283,11 +283,28 @@ mod imp {
                     .map_err(|e| IdockError::Video(format!("AddBuffer: {e}")))?;
                 let _ = sample.SetSampleTime(pts_100ns);
 
-                self.mft()?
-                    .ProcessInput(0, &sample, 0)
-                    .map_err(|e| IdockError::Video(format!("MFT ProcessInput: {e}")))?;
+                // If MFT output buffer is full (MF_E_NOTACCEPTING), drain all pending outputs first
+                let mut latest: Option<DecodedNv12Frame> = None;
+                match self.mft()?.ProcessInput(0, &sample, 0) {
+                    Ok(()) => {}
+                    Err(e) if e.code() == MF_E_NOTACCEPTING => {
+                        while let Some(frame) = self.drain_one_output()? {
+                            latest = Some(frame);
+                        }
+                        self.mft()?
+                            .ProcessInput(0, &sample, 0)
+                            .map_err(|e2| IdockError::Video(format!("MFT ProcessInput retry: {e2}")))?;
+                    }
+                    Err(e) => {
+                        return Err(IdockError::Video(format!("MFT ProcessInput: {e}")));
+                    }
+                }
 
-                self.drain_one_output()
+                // Drain all available output frames so the MFT queue never backs up
+                while let Some(frame) = self.drain_one_output()? {
+                    latest = Some(frame);
+                }
+                Ok(latest)
             }
         }
 
