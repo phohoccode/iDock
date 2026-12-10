@@ -53,8 +53,11 @@ try {
 
     if (-not $ReportDir) {
         $ReportDir = Join-Path $repoRoot "target\native-media-reports"
+    } elseif (-not [System.IO.Path]::IsPathRooted($ReportDir)) {
+        $ReportDir = Join-Path $repoRoot $ReportDir
     }
     New-Item -ItemType Directory -Force -Path $ReportDir | Out-Null
+    $ReportDir = (Resolve-Path -LiteralPath $ReportDir).Path
 
     $sourceSha = "unknown"
     try {

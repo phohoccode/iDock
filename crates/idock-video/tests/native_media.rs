@@ -113,7 +113,15 @@ fn write_report_if_configured(report: &NativeMediaTestReport) {
     let json = serde_json::to_string_pretty(report).expect("serialize NativeMediaTestReport");
     println!("IDOCK_NATIVE_MEDIA_REPORT={json}");
     if let Ok(dir) = std::env::var("IDOCK_NATIVE_MEDIA_REPORT_DIR") {
-        let out_dir = PathBuf::from(dir);
+        let raw_dir = PathBuf::from(dir);
+        let out_dir = if raw_dir.is_absolute() {
+            raw_dir
+        } else {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join(raw_dir)
+        };
         let _ = fs::create_dir_all(&out_dir);
         let file = out_dir.join(format!("native-{}.json", report.codec));
         fs::write(&file, json)
