@@ -1,5 +1,9 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+mod gui_backend;
 mod hotswap;
 
+use crate::gui_backend::CliHubCallbacks;
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -19,7 +23,7 @@ use idock_tui::{run_tui_dashboard, TuiAction};
 use idock_video::{
     AirPlayConfig, AirPlayReceiver, CoreDeviceHevcVideoSource, MjpegVideoSource, MockVideoSource,
 };
-use idock_window::{run_mirror_window, MirrorWindowOptions};
+use idock_window::{run_control_hub_app, run_mirror_window, MirrorWindowOptions};
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,7 +35,8 @@ use tracing_subscriber::EnvFilter;
 #[command(
     name = "idock",
     version,
-    about = "Open-source, local-only, low-latency CLI/TUI & GPU desktop controller for non-jailbroken iPhones (Windows-first)."
+    author = "phohoccode",
+    about = "Open-source, local-only, low-latency GUI/CLI/TUI desktop controller for non-jailbroken iPhones — by phohoccode."
 )]
 struct Cli {
     /// Increase log verbosity (`RUST_LOG` also supported)
@@ -63,7 +68,10 @@ impl From<VideoBackendArg> for VideoBackendPreference {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Launch the interactive TUI Dashboard (default when no command is passed)
+    /// Launch the Apple-style Desktop Control Hub GUI (default when double-clicking idock.exe)
+    Gui,
+
+    /// Launch the interactive terminal TUI Dashboard
     Tui,
 
     /// Discover connected USB & Wi-Fi iOS devices
@@ -172,6 +180,18 @@ enum Commands {
 }
 
 fn main() -> Result<()> {
+    // On Windows with `windows_subsystem = "windows"`:
+    // - Double-clicking idock.exe (no CLI args) opens the Desktop GUI cleanly with ZERO black CMD window.
+    // - Running CLI commands from PowerShell/CMD (args present) attaches to the parent console so stdout/stderr work normally.
+    #[cfg(target_os = "windows")]
+    if std::env::args_os().len() > 1 {
+        unsafe {
+            let _ = windows::Win32::System::Console::AttachConsole(
+                windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
+            );
+        }
+    }
+
     let cli = Cli::parse();
 
     let default_filter = if cli.verbose {
@@ -192,9 +212,14 @@ fn main() -> Result<()> {
         .build()
         .context("failed to initialize Tokio runtime")?;
 
-    let config = IdockConfig::default();
+    let config = IdockConfig::load_or_default();
 
-    match cli.command.unwrap_or(Commands::Tui) {
+    match cli.command.unwrap_or(Commands::Gui) {
+        Commands::Gui => {
+            let callbacks = Arc::new(CliHubCallbacks::new(rt.handle().clone()));
+            run_control_hub_app(config, callbacks, rt.handle().clone())?;
+            Ok(())
+        }
         Commands::Tui => {
             let action = rt.block_on(run_tui_dashboard(&config))?;
             match action {
@@ -626,6 +651,8 @@ fn run_demo_session(rt: &tokio::runtime::Runtime, config: &IdockConfig, fps: u32
             ios_logical_size: logical_size,
             right_click_action: config.right_click_action,
             enable_clipboard_sync: config.enable_clipboard_sync,
+            default_height: config.default_phone_height,
+            always_on_top: config.default_always_on_top,
         },
         frame_rx,
         shutdown_tx,
@@ -921,6 +948,8 @@ fn run_device_mirror(
             ios_logical_size: logical_size,
             right_click_action: config.right_click_action,
             enable_clipboard_sync: config.enable_clipboard_sync,
+            default_height: config.default_phone_height,
+            always_on_top: config.default_always_on_top,
         },
         frame_rx,
         shutdown_tx,
@@ -948,7 +977,7 @@ fn launch_coredevice_window(
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     spawn_hotswap_supervisor(
-        rt,
+        rt.handle(),
         config.usbmuxd_addr.clone(),
         initial_transport,
         session,
@@ -964,6 +993,8 @@ fn launch_coredevice_window(
             ios_logical_size: logical_size,
             right_click_action: config.right_click_action,
             enable_clipboard_sync: config.enable_clipboard_sync,
+            default_height: config.default_phone_height,
+            always_on_top: config.default_always_on_top,
         },
         frame_rx,
         shutdown_tx.clone(),

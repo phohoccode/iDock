@@ -7,7 +7,11 @@ license.workspace = true
 [dependencies]
 bytemuck.workspace = true
 chrono.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
 idock-core.workspace = true
+idock-diagnostics.workspace = true
 idock-input.workspace = true
 image.workspace = true
 pollster.workspace = true

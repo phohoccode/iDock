@@ -165,7 +165,7 @@ impl RunningPump {
 /// - **Wi-Fi -> USB**: If running on Wi-Fi and the USB cable is newly plugged in, cleanly hands
 ///   off video + HID to USB Zero-WDA for lowest latency and highest bitrate.
 pub fn spawn_hotswap_supervisor(
-    rt: &tokio::runtime::Runtime,
+    rt_handle: &tokio::runtime::Handle,
     usbmuxd_addr: String,
     initial_transport: ActiveTransport,
     initial_session: CoreDeviceMirrorSession,
@@ -174,7 +174,7 @@ pub fn spawn_hotswap_supervisor(
     mut window_shutdown: watch::Receiver<bool>,
     telemetry: TelemetryTracker,
 ) {
-    let rt_handle = rt.handle().clone();
+    let rt_handle = rt_handle.clone();
     let _ = std::thread::Builder::new()
         .name("idock-hotswap".to_string())
         .spawn(move || {

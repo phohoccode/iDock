@@ -14,7 +14,9 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+authors = ["phohoccode"]
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/phohoccode/iDock"
 
 [workspace.dependencies]
 anyhow = "1.0"
@@ -26,6 +28,9 @@ bytes = "1.9"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive"] }
 crossterm = "0.28"
+egui = "0.31"
+egui-wgpu = "0.31"
+egui-winit = { version = "0.31", default-features = false, features = ["clipboard", "links"] }
 futures-util = "0.3"
 idevice = { version = "0.1", default-features = false, features = ["usbmuxd", "pair", "installation_proxy", "amfi", "mobile_image_mounter", "core_device_proxy", "tunnel_tcp_stack", "rsd", "dvt", "xctest", "wda", "tss", "cryptexd", "core_device", "display_stream", "remote_pairing", "ring"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -42,7 +47,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.11", features = ["v4"] }
 wgpu = "24.0"
-windows = { version = "0.58", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi"] }
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_Media_MediaFoundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi"] }
 winit = "0.30"
 aes = "0.8"
 ctr = "0.9"

@@ -1,0 +1,377 @@
+use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
+use idock_core::{
+    ConnectionType, IdockConfig, IdockError, InputBackend, Point, Result, ScreenSize,
+    TelemetryTracker, VideoSource,
+};
+use idock_diagnostics::{apply_fix, run_diagnostics, FixAction};
+use idock_input::MockInputBackend;
+use idock_ios::{
+    discover_wireless_coredevices, inspect_usb_device, list_saved_wireless_meta, mount_ddi_auto,
+    pair_wireless_over_usb, start_coredevice_mirror_session,
+    start_wireless_coredevice_mirror_session, UsbmuxdClient,
+};
+use idock_video::MockVideoSource;
+use idock_window::{
+    HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary, HubMirrorLaunch, HubMirrorRequest,
+    MirrorWindowOptions,
+};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::watch;
+use tracing::{info, warn};
+
+pub struct CliHubCallbacks {
+    rt_handle: tokio::runtime::Handle,
+}
+
+impl CliHubCallbacks {
+    pub fn new(rt_handle: tokio::runtime::Handle) -> Self {
+        Self { rt_handle }
+    }
+}
+
+impl HubBackendCallbacks for CliHubCallbacks {
+    fn scan_devices(&self, config: &IdockConfig) -> Vec<HubDeviceEntry> {
+        self.rt_handle.block_on(async {
+            let mut entries = Vec::new();
+            let saved_wifi = list_saved_wireless_meta();
+            let wifi_paired_udids: HashSet<String> =
+                saved_wifi.iter().map(|m| m.udid.clone()).collect();
+
+            // 1. USB devices via Apple usbmuxd
+            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+            if let Ok(devs) = mux.list_devices().await {
+                for d in devs
+                    .into_iter()
+                    .filter(|d| d.connection_type == ConnectionType::Usb)
+                {
+                    let wifi_paired = wifi_paired_udids.contains(&d.udid);
+                    match inspect_usb_device(&config.usbmuxd_addr, &d.udid, d.device_id).await {
+                        Ok(p) => {
+                            entries.push(HubDeviceEntry {
+                                udid: d.udid.clone(),
+                                device_id: Some(d.device_id),
+                                name: p.device_name,
+                                model: p.marketing_model,
+                                ios_version: p.ios_version,
+                                battery_percent: p.battery_percent,
+                                connection: ConnectionType::Usb,
+                                address: "127.0.0.1 (USB)".to_string(),
+                                developer_mode: p.developer_mode_enabled,
+                                ddi_mounted: p.ddi_mounted,
+                                wifi_paired,
+                                ready_zero_wda: p.coredevice_has_display_stream
+                                    && p.coredevice_has_hid,
+                            });
+                        }
+                        Err(_) => {
+                            entries.push(HubDeviceEntry {
+                                udid: d.udid.clone(),
+                                device_id: Some(d.device_id),
+                                name: "iPhone (USB)".to_string(),
+                                model: "Chưa mở khóa / chưa Tin cậy".to_string(),
+                                ios_version: "?".to_string(),
+                                battery_percent: None,
+                                connection: ConnectionType::Usb,
+                                address: "127.0.0.1 (USB)".to_string(),
+                                developer_mode: None,
+                                ddi_mounted: false,
+                                wifi_paired,
+                                ready_zero_wda: false,
+                            });
+                        }
+                    }
+                }
+            }
+
+            // 2. Wireless Zero-WDA CoreDevices via `_remotepairing._tcp.local.`
+            let rp_devs = discover_wireless_coredevices(Duration::from_millis(1200)).await;
+            for rp in rp_devs {
+                if let Some(meta) = rp.matched_meta {
+                    entries.push(HubDeviceEntry {
+                        udid: meta.udid,
+                        device_id: None,
+                        name: meta.device_name,
+                        model: meta.model,
+                        ios_version: meta.ios_version,
+                        battery_percent: None,
+                        connection: ConnectionType::Wifi,
+                        address: rp.ip.to_string(),
+                        developer_mode: Some(true),
+                        ddi_mounted: true,
+                        wifi_paired: true,
+                        ready_zero_wda: true,
+                    });
+                }
+            }
+
+            entries
+        })
+    }
+
+    fn start_mirror(&self, req: HubMirrorRequest, config: &IdockConfig) -> Result<HubMirrorLaunch> {
+        match req {
+            HubMirrorRequest::Demo => self.start_demo_mirror(config),
+            HubMirrorRequest::AutoBest => {
+                // Prefer USB if plugged in, otherwise Wi-Fi Zero-WDA
+                let usb = self.rt_handle.block_on(async {
+                    let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+                    mux.list_devices().await.ok().and_then(|list| {
+                        list.into_iter()
+                            .find(|d| d.connection_type == ConnectionType::Usb)
+                    })
+                });
+                if let Some(d) = usb {
+                    self.start_usb_mirror(&d.udid, d.device_id, config)
+                } else {
+                    self.start_wifi_mirror(None, None, config)
+                }
+            }
+            HubMirrorRequest::Device {
+                udid,
+                connection,
+                ip,
+            } => match connection {
+                ConnectionType::Usb => {
+                    let dev = self.rt_handle.block_on(async {
+                        let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+                        mux.list_devices().await.ok().and_then(|list| {
+                            list.into_iter()
+                                .find(|d| d.connection_type == ConnectionType::Usb && d.udid == udid)
+                        })
+                    });
+                    if let Some(d) = dev {
+                        self.start_usb_mirror(&d.udid, d.device_id, config)
+                    } else {
+                        self.start_wifi_mirror(None, Some(&udid), config)
+                    }
+                }
+                ConnectionType::Wifi => {
+                    self.start_wifi_mirror(ip.as_deref(), Some(&udid), config)
+                }
+                ConnectionType::Mock => self.start_demo_mirror(config),
+            },
+        }
+    }
+
+    fn mount_ddi(&self, config: &IdockConfig) -> Result<String> {
+        self.rt_handle.block_on(async {
+            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+            let devs = mux.list_devices().await?;
+            let usb = devs
+                .into_iter()
+                .find(|d| d.connection_type == ConnectionType::Usb)
+                .ok_or_else(|| {
+                    IdockError::DeviceNotFound(
+                        "Không tìm thấy iPhone qua USB. Hãy cắm cáp USB trước khi Mount DDI.".into(),
+                    )
+                })?;
+            let outcome = mount_ddi_auto(&config.usbmuxd_addr, &usb.udid, usb.device_id).await?;
+            Ok(if outcome.already_mounted {
+                format!("Developer Disk Image đã được mount sẵn ({}).", outcome.method)
+            } else {
+                format!("Mount Developer Disk Image thành công ({})!", outcome.method)
+            })
+        })
+    }
+
+    fn wifi_pair(&self, config: &IdockConfig) -> Result<String> {
+        self.rt_handle.block_on(async {
+            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+            let devs = mux.list_devices().await?;
+            let usb = devs
+                .into_iter()
+                .find(|d| d.connection_type == ConnectionType::Usb)
+                .ok_or_else(|| {
+                    IdockError::DeviceNotFound(
+                        "Hãy cắm cáp USB 1 lần duy nhất để ghép đôi Wi-Fi Zero-WDA.".into(),
+                    )
+                })?;
+            let meta =
+                pair_wireless_over_usb(&config.usbmuxd_addr, &usb.udid, usb.device_id).await?;
+            Ok(format!(
+                "Ghép đôi Wi-Fi thành công cho {} (iOS {})! Bây giờ bạn có thể rút cáp ra và kết nối qua Wi-Fi.",
+                meta.device_name, meta.ios_version
+            ))
+        })
+    }
+
+    fn run_doctor(&self, config: &IdockConfig) -> HubDoctorSummary {
+        let report = self.rt_handle.block_on(run_diagnostics(config));
+        HubDoctorSummary { report }
+    }
+
+    fn apply_doctor_fix(&self, action: &FixAction) -> Result<String> {
+        let res = apply_fix(action);
+        if res.succeeded {
+            Ok(res.message)
+        } else {
+            Err(IdockError::Other(res.message))
+        }
+    }
+}
+
+impl CliHubCallbacks {
+    fn start_usb_mirror(
+        &self,
+        udid: &str,
+        device_id: u32,
+        config: &IdockConfig,
+    ) -> Result<HubMirrorLaunch> {
+        let telemetry = TelemetryTracker::new();
+        let profile = self
+            .rt_handle
+            .block_on(inspect_usb_device(&config.usbmuxd_addr, udid, device_id))?;
+
+        if profile.developer_mode_enabled == Some(false) {
+            return Err(IdockError::Protocol {
+                stage: "gui::dev_mode".into(),
+                message: "iPhone chưa bật Developer Mode (Cài đặt -> Quyền riêng tư & Bảo mật -> Chế độ nhà phát triển).".into(),
+            });
+        }
+
+        // Auto-mount DDI seamlessly if not yet mounted!
+        if !profile.ddi_mounted {
+            info!("DDI not mounted yet; auto-mounting before starting Zero-WDA mirror...");
+            let _ = self
+                .rt_handle
+                .block_on(mount_ddi_auto(&config.usbmuxd_addr, udid, device_id))?;
+        }
+
+        let session = self.rt_handle.block_on(start_coredevice_mirror_session(
+            &config.usbmuxd_addr,
+            udid,
+            device_id,
+            telemetry.clone(),
+        ))?;
+
+        let logical_size = session.screen_size;
+        let swappable_input = Arc::new(SwappableInputBackend::new(session.input.clone()));
+        let input: Arc<dyn InputBackend> = swappable_input.clone();
+
+        let (frame_tx, frame_rx) = watch::channel(None);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        spawn_hotswap_supervisor(
+            &self.rt_handle,
+            config.usbmuxd_addr.clone(),
+            ActiveTransport::Usb {
+                udid: udid.to_string(),
+            },
+            session,
+            swappable_input,
+            frame_tx,
+            shutdown_rx,
+            telemetry.clone(),
+        );
+
+        Ok(HubMirrorLaunch {
+            options: MirrorWindowOptions {
+                title: format!("iDock — {} [Auto USB/Wi-Fi]", profile.device_name),
+                ios_logical_size: logical_size,
+                right_click_action: config.right_click_action,
+                enable_clipboard_sync: config.enable_clipboard_sync,
+                default_height: config.default_phone_height,
+                always_on_top: config.default_always_on_top,
+            },
+            frame_rx,
+            shutdown_tx,
+            input,
+            telemetry,
+        })
+    }
+
+    fn start_wifi_mirror(
+        &self,
+        ip: Option<&str>,
+        udid: Option<&str>,
+        config: &IdockConfig,
+    ) -> Result<HubMirrorLaunch> {
+        let telemetry = TelemetryTracker::new();
+        let w = self
+            .rt_handle
+            .block_on(start_wireless_coredevice_mirror_session(
+                ip,
+                udid,
+                telemetry.clone(),
+            ))?;
+
+        let logical_size = w.session.screen_size;
+        let swappable_input = Arc::new(SwappableInputBackend::new(w.session.input.clone()));
+        let input: Arc<dyn InputBackend> = swappable_input.clone();
+
+        let (frame_tx, frame_rx) = watch::channel(None);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        spawn_hotswap_supervisor(
+            &self.rt_handle,
+            config.usbmuxd_addr.clone(),
+            ActiveTransport::Wifi { udid: w.udid },
+            w.session,
+            swappable_input,
+            frame_tx,
+            shutdown_rx,
+            telemetry.clone(),
+        );
+
+        Ok(HubMirrorLaunch {
+            options: MirrorWindowOptions {
+                title: format!("iDock — {} [Auto USB/Wi-Fi]", w.device_name),
+                ios_logical_size: logical_size,
+                right_click_action: config.right_click_action,
+                enable_clipboard_sync: config.enable_clipboard_sync,
+                default_height: config.default_phone_height,
+                always_on_top: config.default_always_on_top,
+            },
+            frame_rx,
+            shutdown_tx,
+            input,
+            telemetry,
+        })
+    }
+
+    fn start_demo_mirror(&self, config: &IdockConfig) -> Result<HubMirrorLaunch> {
+        let telemetry = TelemetryTracker::new();
+        let last_touch: Arc<Mutex<Option<Point>>> = Arc::new(Mutex::new(None));
+        let logical_size = ScreenSize::new(390, 844);
+
+        let input: Arc<dyn InputBackend> = Arc::new(MockInputBackend::new(
+            logical_size,
+            Arc::clone(&last_touch),
+            telemetry.clone(),
+        ));
+        let video: Box<dyn VideoSource> = Box::new(MockVideoSource::new(
+            390,
+            844,
+            config.target_fps,
+            Arc::clone(&last_touch),
+            telemetry.clone(),
+        ));
+        telemetry.set_backends(video.backend_name(), input.backend_name());
+
+        let (frame_tx, frame_rx) = watch::channel(None);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        self.rt_handle.spawn(async move {
+            if let Err(e) = video.run(frame_tx, shutdown_rx).await {
+                warn!("Demo video source stopped: {e}");
+            }
+        });
+
+        Ok(HubMirrorLaunch {
+            options: MirrorWindowOptions {
+                title: "iDock — Demo Simulator 60fps".to_string(),
+                ios_logical_size: logical_size,
+                right_click_action: config.right_click_action,
+                enable_clipboard_sync: config.enable_clipboard_sync,
+                default_height: config.default_phone_height,
+                always_on_top: config.default_always_on_top,
+            },
+            frame_rx,
+            shutdown_tx,
+            input,
+            telemetry,
+        })
+    }
+}

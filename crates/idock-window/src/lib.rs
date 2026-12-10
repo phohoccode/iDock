@@ -1,7 +1,11 @@
 mod gpu;
+pub mod hub;
+pub mod icon;
+mod ios_ui;
 mod layout;
 
 use crate::gpu::GpuRenderer;
+use crate::icon::create_winit_icon;
 use crate::layout::{ChassisHit, PhoneFrameLayout};
 use chrono::Local;
 use idock_core::config::RightClickAction;
@@ -18,15 +22,23 @@ use tracing::{info, warn};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowAttributes, WindowId, WindowLevel};
 
+pub use hub::{
+    run_control_hub_app, HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary,
+    HubMirrorLaunch, HubMirrorRequest,
+};
+
+#[derive(Debug, Clone)]
 pub struct MirrorWindowOptions {
     pub title: String,
     pub ios_logical_size: ScreenSize,
     pub right_click_action: RightClickAction,
     pub enable_clipboard_sync: bool,
+    pub default_height: f64,
+    pub always_on_top: bool,
 }
 
 impl Default for MirrorWindowOptions {
@@ -36,11 +48,14 @@ impl Default for MirrorWindowOptions {
             ios_logical_size: ScreenSize::new(393, 852),
             right_click_action: RightClickAction::EdgeSwipeBack,
             enable_clipboard_sync: true,
+            default_height: 840.0,
+            always_on_top: false,
         }
     }
 }
 
-/// Runs the realistic frameless floating iPhone Pro GPU mirror window on the current thread.
+/// Runs the standalone realistic frameless floating iPhone Pro GPU mirror window (used by CLI
+/// `idock connect` and `idock demo`).
 pub fn run_mirror_window(
     options: MirrorWindowOptions,
     frame_rx: watch::Receiver<Option<VideoFrame>>,
@@ -54,19 +69,39 @@ pub fn run_mirror_window(
         .map_err(|e| IdockError::Window(e.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Wait);
 
-    // Push-driven redraw wakeup: wake the window the instant a new decoded video frame arrives
-    // instead of spinning the CPU/GPU at 1000Hz in `ControlFlow::Poll`.
     let proxy = event_loop.create_proxy();
-    let mut wake_rx = frame_rx.clone();
-    let mut wake_shutdown = shutdown_tx.subscribe();
+    spawn_frame_wakeup(&rt_handle, frame_rx.clone(), shutdown_tx.subscribe(), move || {
+        proxy.send_event(()).is_ok()
+    });
+
+    let mut app = StandaloneMirrorApp {
+        pending: Some((options, frame_rx, shutdown_tx, input, telemetry, rt_handle)),
+        phone: None,
+    };
+
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| IdockError::Window(e.to_string()))?;
+
+    if let Some(phone) = app.phone.take() {
+        phone.shutdown();
+    }
+    Ok(())
+}
+
+pub(crate) fn spawn_frame_wakeup<F>(
+    rt_handle: &Handle,
+    mut wake_rx: watch::Receiver<Option<VideoFrame>>,
+    mut wake_shutdown: watch::Receiver<bool>,
+    notify: F,
+) where
+    F: Fn() -> bool + Send + 'static,
+{
     rt_handle.spawn(async move {
         loop {
             tokio::select! {
                 res = wake_rx.changed() => {
-                    if res.is_err() {
-                        break;
-                    }
-                    if proxy.send_event(()).is_err() {
+                    if res.is_err() || !notify() {
                         break;
                     }
                 }
@@ -78,36 +113,6 @@ pub fn run_mirror_window(
             }
         }
     });
-
-    let mut app = MirrorApp {
-        options,
-        layout: PhoneFrameLayout::new(),
-        frame_rx,
-        shutdown_tx,
-        input,
-        telemetry,
-        rt_handle,
-        window: None,
-        gpu: None,
-        last_frame: None,
-        last_frame_seq: 0,
-        last_title_update: Instant::now(),
-        cursor_pos: (0.0, 0.0),
-        modifiers: ModifiersState::empty(),
-        left_press: None,
-        always_on_top: false,
-        window_height_logical: 860.0,
-        hover_close: 0.0,
-        hover_button: 0.0,
-        pressed_button: 0.0,
-    };
-
-    event_loop
-        .run_app(&mut app)
-        .map_err(|e| IdockError::Window(e.to_string()))?;
-
-    let _ = app.shutdown_tx.send(true);
-    Ok(())
 }
 
 struct PressState {
@@ -119,73 +124,143 @@ struct PressState {
     live_touch_active: bool,
 }
 
-struct MirrorApp {
-    options: MirrorWindowOptions,
+/// Reusable Floating Transparent iPhone Pro Window (shared by standalone CLI mirror and
+/// multi-window iDock Control Hub GUI).
+pub(crate) struct PhoneWindow {
+    pub(crate) options: MirrorWindowOptions,
     layout: PhoneFrameLayout,
     frame_rx: watch::Receiver<Option<VideoFrame>>,
     shutdown_tx: watch::Sender<bool>,
     input: Arc<dyn InputBackend>,
-    telemetry: TelemetryTracker,
+    pub(crate) telemetry: TelemetryTracker,
     rt_handle: Handle,
-    window: Option<Arc<Window>>,
-    gpu: Option<GpuRenderer>,
+    window: Arc<Window>,
+    gpu: GpuRenderer,
     last_frame: Option<VideoFrame>,
     last_frame_seq: u64,
     last_title_update: Instant,
     cursor_pos: (f64, f64),
     modifiers: ModifiersState,
     left_press: Option<PressState>,
-    always_on_top: bool,
-    window_height_logical: f64,
+    pub(crate) always_on_top: bool,
+    pub(crate) window_height_logical: f64,
     hover_close: f32,
     hover_button: f32,
     pressed_button: f32,
 }
 
-impl MirrorApp {
-    fn window_to_ios(&self, wx: f64, wy: f64) -> Option<Point> {
-        let win = self.window.as_ref()?;
-        let sz = win.inner_size();
-        self.layout
-            .window_to_ios(wx, wy, sz.width, sz.height, self.options.ios_logical_size)
-    }
+impl PhoneWindow {
+    pub(crate) fn create(
+        event_loop: &ActiveEventLoop,
+        options: MirrorWindowOptions,
+        frame_rx: watch::Receiver<Option<VideoFrame>>,
+        shutdown_tx: watch::Sender<bool>,
+        input: Arc<dyn InputBackend>,
+        telemetry: TelemetryTracker,
+        rt_handle: Handle,
+    ) -> Result<Self> {
+        let aspect = PhoneFrameLayout::ideal_window_aspect(
+            options.ios_logical_size.width,
+            options.ios_logical_size.height,
+        );
+        let init_h = options.default_height.clamp(520.0, 1180.0);
+        let init_w = (init_h * aspect).round();
 
-    fn window_to_ios_clamped(&self, wx: f64, wy: f64) -> Option<Point> {
-        let win = self.window.as_ref()?;
-        let sz = win.inner_size();
-        Some(self.layout.window_to_ios_clamped(
-            wx,
-            wy,
-            sz.width,
-            sz.height,
-            self.options.ios_logical_size,
-        ))
-    }
-
-    fn hit_test(&self, wx: f64, wy: f64) -> ChassisHit {
-        let Some(win) = &self.window else {
-            return ChassisHit::Outside;
-        };
-        let sz = win.inner_size();
-        self.layout.hit_test(wx, wy, sz.width, sz.height)
-    }
-
-    fn apply_phone_scale(&mut self, delta_height: f64) {
-        self.window_height_logical = (self.window_height_logical + delta_height).clamp(520.0, 1180.0);
-        if let Some(win) = &self.window {
-            let aspect = PhoneFrameLayout::ideal_window_aspect(
-                self.options.ios_logical_size.width,
-                self.options.ios_logical_size.height,
-            );
-            let w = (self.window_height_logical * aspect).round();
-            let _ = win.request_inner_size(LogicalSize::new(w, self.window_height_logical));
+        let mut attrs = WindowAttributes::default()
+            .with_title(&options.title)
+            .with_inner_size(LogicalSize::new(init_w, init_h))
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_resizable(true)
+            .with_window_level(if options.always_on_top {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            });
+        if let Some(ic) = create_winit_icon() {
+            attrs = attrs.with_window_icon(Some(ic));
         }
+
+        let win = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .map_err(|e| IdockError::Window(format!("create phone window: {e}")))?,
+        );
+        let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win)))?;
+        win.request_redraw();
+        info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+ +/- to resize, Ctrl+Shift+T always-on-top, Ctrl+Q to close)");
+
+        Ok(Self {
+            always_on_top: options.always_on_top,
+            window_height_logical: init_h,
+            options,
+            layout: PhoneFrameLayout::new(),
+            frame_rx,
+            shutdown_tx,
+            input,
+            telemetry,
+            rt_handle,
+            window: win,
+            gpu,
+            last_frame: None,
+            last_frame_seq: 0,
+            last_title_update: Instant::now(),
+            cursor_pos: (0.0, 0.0),
+            modifiers: ModifiersState::empty(),
+            left_press: None,
+            hover_close: 0.0,
+            hover_button: 0.0,
+            pressed_button: 0.0,
+        })
     }
 
-    fn save_screenshot(&self) {
+    pub(crate) fn id(&self) -> WindowId {
+        self.window.id()
+    }
+
+    pub(crate) fn request_redraw(&self) {
+        self.window.request_redraw();
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let _ = self.shutdown_tx.send(true);
+    }
+
+    pub(crate) fn press_hardware_button(&self, button: HardwareButton) {
+        let input = Arc::clone(&self.input);
+        self.rt_handle.spawn(async move {
+            let _ = input.press_button(button).await;
+        });
+    }
+
+    pub(crate) fn toggle_always_on_top(&mut self) -> bool {
+        self.always_on_top = !self.always_on_top;
+        self.window.set_window_level(if self.always_on_top {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        });
+        info!("Always-on-top: {}", self.always_on_top);
+        self.always_on_top
+    }
+
+    pub(crate) fn apply_phone_scale(&mut self, delta_height: f64) {
+        self.window_height_logical =
+            (self.window_height_logical + delta_height).clamp(520.0, 1180.0);
+        let aspect = PhoneFrameLayout::ideal_window_aspect(
+            self.options.ios_logical_size.width,
+            self.options.ios_logical_size.height,
+        );
+        let w = (self.window_height_logical * aspect).round();
+        let _ = self
+            .window
+            .request_inner_size(LogicalSize::new(w, self.window_height_logical));
+    }
+
+    pub(crate) fn save_screenshot(&self) -> Option<String> {
         let Some(frame) = &self.last_frame else {
             warn!("No frame available to save screenshot");
-            return;
+            return None;
         };
         let filename = format!(
             "idock-screenshot-{}.png",
@@ -206,9 +281,37 @@ impl MirrorApp {
             frame.height,
             image::ColorType::Rgba8,
         ) {
-            Ok(()) => info!("Saved screenshot to {filename}"),
-            Err(e) => warn!("Failed to save screenshot: {e}"),
+            Ok(()) => {
+                info!("Saved screenshot to {filename}");
+                Some(filename)
+            }
+            Err(e) => {
+                warn!("Failed to save screenshot: {e}");
+                None
+            }
         }
+    }
+
+    fn window_to_ios(&self, wx: f64, wy: f64) -> Option<Point> {
+        let sz = self.window.inner_size();
+        self.layout
+            .window_to_ios(wx, wy, sz.width, sz.height, self.options.ios_logical_size)
+    }
+
+    fn window_to_ios_clamped(&self, wx: f64, wy: f64) -> Point {
+        let sz = self.window.inner_size();
+        self.layout.window_to_ios_clamped(
+            wx,
+            wy,
+            sz.width,
+            sz.height,
+            self.options.ios_logical_size,
+        )
+    }
+
+    fn hit_test(&self, wx: f64, wy: f64) -> ChassisHit {
+        let sz = self.window.inner_size();
+        self.layout.hit_test(wx, wy, sz.width, sz.height)
     }
 
     fn refresh_title(&mut self) {
@@ -216,13 +319,11 @@ impl MirrorApp {
             return;
         }
         self.last_title_update = Instant::now();
-        if let Some(win) = &self.window {
-            let snap = self.telemetry.snapshot();
-            win.set_title(&format!(
-                "{} — {:.1} FPS | dec {:.1}ms | {}",
-                self.options.title, snap.fps, snap.decode_ms, snap.active_video_backend
-            ));
-        }
+        let snap = self.telemetry.snapshot();
+        self.window.set_title(&format!(
+            "{} — {:.1} FPS | dec {:.1}ms | {}",
+            self.options.title, snap.fps, snap.decode_ms, snap.active_video_backend
+        ));
     }
 
     fn poll_latest_frame(&mut self) {
@@ -239,81 +340,22 @@ impl MirrorApp {
 
         if let Some(frame) = maybe_new {
             self.last_frame_seq = frame.frame_seq;
-            if let Some(gpu) = &mut self.gpu {
-                gpu.upload_frame(&frame);
-            }
+            self.gpu.upload_frame(&frame);
             self.last_frame = Some(frame);
         }
     }
-}
 
-impl ApplicationHandler<()> for MirrorApp {
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
-        if let Some(win) = &self.window {
-            win.request_redraw();
-        }
-    }
-
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
-        }
-
-        let aspect = PhoneFrameLayout::ideal_window_aspect(
-            self.options.ios_logical_size.width,
-            self.options.ios_logical_size.height,
-        );
-        let init_h = self.window_height_logical;
-        let init_w = (init_h * aspect).round();
-
-        let attrs = WindowAttributes::default()
-            .with_title(&self.options.title)
-            .with_inner_size(LogicalSize::new(init_w, init_h))
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_resizable(true);
-
-        match event_loop.create_window(attrs) {
-            Ok(win) => {
-                let win = Arc::new(win);
-                match pollster::block_on(GpuRenderer::new(Arc::clone(&win))) {
-                    Ok(gpu) => {
-                        info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+ +/- to resize, Ctrl+Shift+T always-on-top, Ctrl+Q to close)");
-                        win.request_redraw();
-                        self.gpu = Some(gpu);
-                        self.window = Some(win);
-                    }
-                    Err(e) => {
-                        warn!("Failed initializing GPU renderer: {e}");
-                        event_loop.exit();
-                    }
-                }
-            }
-            Err(e) => {
-                warn!("Failed creating native window: {e}");
-                event_loop.exit();
-            }
-        }
-    }
-
-    fn window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
-        event: WindowEvent,
-    ) {
+    /// Handles a `WindowEvent` directed at this phone window.
+    /// Returns `true` if the user requested closing this phone window.
+    pub(crate) fn handle_event(&mut self, event: WindowEvent) -> bool {
         match event {
             WindowEvent::CloseRequested => {
-                let _ = self.shutdown_tx.send(true);
-                event_loop.exit();
+                self.shutdown();
+                return true;
             }
             WindowEvent::Resized(new_size) => {
-                if let Some(gpu) = &mut self.gpu {
-                    gpu.resize(new_size.width, new_size.height);
-                }
-                if let Some(win) = &self.window {
-                    win.request_redraw();
-                }
+                self.gpu.resize(new_size.width, new_size.height);
+                self.window.request_redraw();
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
@@ -321,7 +363,6 @@ impl ApplicationHandler<()> for MirrorApp {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x, position.y);
 
-                // Update hover highlights & cursor icon for chassis buttons / bezel
                 let hit = self.hit_test(position.x, position.y);
                 let new_hover_close = if hit == ChassisHit::CloseButton { 1.0 } else { 0.0 };
                 let new_hover_button = match hit {
@@ -335,20 +376,19 @@ impl ApplicationHandler<()> for MirrorApp {
                     || (new_hover_button - self.hover_button).abs() > 0.01;
                 self.hover_close = new_hover_close;
                 self.hover_button = new_hover_button;
-                if let Some(win) = &self.window {
-                    let cursor = match hit {
-                        ChassisHit::CloseButton
-                        | ChassisHit::MuteSwitch
-                        | ChassisHit::VolumeUp
-                        | ChassisHit::VolumeDown
-                        | ChassisHit::PowerLock => CursorIcon::Pointer,
-                        ChassisHit::BezelDrag => CursorIcon::Grab,
-                        _ => CursorIcon::Default,
-                    };
-                    win.set_cursor(cursor);
-                    if visual_changed {
-                        win.request_redraw();
-                    }
+
+                let cursor = match hit {
+                    ChassisHit::CloseButton
+                    | ChassisHit::MuteSwitch
+                    | ChassisHit::VolumeUp
+                    | ChassisHit::VolumeDown
+                    | ChassisHit::PowerLock => CursorIcon::Pointer,
+                    ChassisHit::BezelDrag => CursorIcon::Grab,
+                    _ => CursorIcon::Default,
+                };
+                self.window.set_cursor(cursor);
+                if visual_changed {
+                    self.window.request_redraw();
                 }
 
                 if let Some(press) = self.left_press.as_mut() {
@@ -357,74 +397,48 @@ impl ApplicationHandler<()> for MirrorApp {
                     {
                         press.last_move_sent = Instant::now();
                         let pos = self.cursor_pos;
-                        if let Some(ios_pt) = self.window_to_ios_clamped(pos.0, pos.1) {
-                            let input = Arc::clone(&self.input);
-                            self.rt_handle.spawn(async move {
-                                let _ = input.touch_move(ios_pt).await;
-                            });
-                        }
+                        let ios_pt = self.window_to_ios_clamped(pos.0, pos.1);
+                        let input = Arc::clone(&self.input);
+                        self.rt_handle.spawn(async move {
+                            let _ = input.touch_move(ios_pt).await;
+                        });
                     }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => match (button, state) {
                 (MouseButton::Left, ElementState::Pressed) => {
-                    // Alt + Left Drag anywhere moves the floating iPhone window smoothly
                     if self.modifiers.alt_key() {
-                        if let Some(win) = &self.window {
-                            let _ = win.drag_window();
-                        }
-                        return;
+                        let _ = self.window.drag_window();
+                        return false;
                     }
 
                     match self.hit_test(self.cursor_pos.0, self.cursor_pos.1) {
                         ChassisHit::CloseButton => {
-                            let _ = self.shutdown_tx.send(true);
-                            event_loop.exit();
+                            self.shutdown();
+                            return true;
                         }
                         ChassisHit::MuteSwitch => {
                             self.pressed_button = 4.0;
-                            if let Some(win) = &self.window {
-                                win.request_redraw();
-                            }
-                            let input = Arc::clone(&self.input);
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::Mute).await;
-                            });
+                            self.window.request_redraw();
+                            self.press_hardware_button(HardwareButton::Mute);
                         }
                         ChassisHit::VolumeUp => {
                             self.pressed_button = 1.0;
-                            if let Some(win) = &self.window {
-                                win.request_redraw();
-                            }
-                            let input = Arc::clone(&self.input);
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::VolumeUp).await;
-                            });
+                            self.window.request_redraw();
+                            self.press_hardware_button(HardwareButton::VolumeUp);
                         }
                         ChassisHit::VolumeDown => {
                             self.pressed_button = 2.0;
-                            if let Some(win) = &self.window {
-                                win.request_redraw();
-                            }
-                            let input = Arc::clone(&self.input);
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::VolumeDown).await;
-                            });
+                            self.window.request_redraw();
+                            self.press_hardware_button(HardwareButton::VolumeDown);
                         }
                         ChassisHit::PowerLock => {
                             self.pressed_button = 3.0;
-                            if let Some(win) = &self.window {
-                                win.request_redraw();
-                            }
-                            let input = Arc::clone(&self.input);
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::Lock).await;
-                            });
+                            self.window.request_redraw();
+                            self.press_hardware_button(HardwareButton::Lock);
                         }
                         ChassisHit::BezelDrag => {
-                            if let Some(win) = &self.window {
-                                let _ = win.drag_window();
-                            }
+                            let _ = self.window.drag_window();
                         }
                         ChassisHit::Screen(_, _) => {
                             if let Some(ios_pt) =
@@ -459,14 +473,10 @@ impl ApplicationHandler<()> for MirrorApp {
                 (MouseButton::Left, ElementState::Released) => {
                     if self.pressed_button != 0.0 {
                         self.pressed_button = 0.0;
-                        if let Some(win) = &self.window {
-                            win.request_redraw();
-                        }
+                        self.window.request_redraw();
                     }
                     if let Some(press) = self.left_press.take() {
-                        let end_pt = self
-                            .window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1)
-                            .unwrap_or(press.ios_start);
+                        let end_pt = self.window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1);
                         let dx = self.cursor_pos.0 - press.win_start.0;
                         let dy = self.cursor_pos.1 - press.win_start.1;
                         let dist = (dx * dx + dy * dy).sqrt();
@@ -520,18 +530,13 @@ impl ApplicationHandler<()> for MirrorApp {
                             });
                         }
                         RightClickAction::Home => {
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::Home).await;
-                            });
+                            self.press_hardware_button(HardwareButton::Home);
                         }
                         RightClickAction::None => {}
                     }
                 }
                 (MouseButton::Middle, ElementState::Pressed) => {
-                    let input = Arc::clone(&self.input);
-                    self.rt_handle.spawn(async move {
-                        let _ = input.press_button(HardwareButton::Home).await;
-                    });
+                    self.press_hardware_button(HardwareButton::Home);
                 }
                 _ => {}
             },
@@ -565,80 +570,58 @@ impl ApplicationHandler<()> for MirrorApp {
                 let shift = self.modifiers.shift_key();
                 let input = Arc::clone(&self.input);
 
-                // Window management shortcuts (Ctrl+Q close, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top)
                 if ctrl && !shift {
                     match &event.logical_key {
                         Key::Character(c) if c.eq_ignore_ascii_case("q") => {
-                            let _ = self.shutdown_tx.send(true);
-                            event_loop.exit();
-                            return;
+                            self.shutdown();
+                            return true;
                         }
                         Key::Character(c) if c == "=" || c == "+" => {
                             self.apply_phone_scale(70.0);
-                            return;
+                            return false;
                         }
                         Key::Character(c) if c == "-" => {
                             self.apply_phone_scale(-70.0);
-                            return;
+                            return false;
                         }
                         _ => {}
                     }
                 }
 
-                // Desktop iOS Shortcuts
                 if ctrl && shift {
                     match &event.logical_key {
                         Key::Character(c) if c.eq_ignore_ascii_case("t") => {
-                            self.always_on_top = !self.always_on_top;
-                            if let Some(win) = &self.window {
-                                win.set_window_level(if self.always_on_top {
-                                    WindowLevel::AlwaysOnTop
-                                } else {
-                                    WindowLevel::Normal
-                                });
-                                info!("Always-on-top: {}", self.always_on_top);
-                            }
-                            return;
+                            self.toggle_always_on_top();
+                            return false;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("h") => {
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::Home).await;
-                            });
-                            return;
+                            self.press_hardware_button(HardwareButton::Home);
+                            return false;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("a") => {
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::AppSwitcher).await;
-                            });
-                            return;
+                            self.press_hardware_button(HardwareButton::AppSwitcher);
+                            return false;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("l") => {
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::Lock).await;
-                            });
-                            return;
+                            self.press_hardware_button(HardwareButton::Lock);
+                            return false;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("s") => {
                             self.save_screenshot();
-                            return;
+                            return false;
                         }
                         Key::Named(NamedKey::ArrowUp) => {
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::VolumeUp).await;
-                            });
-                            return;
+                            self.press_hardware_button(HardwareButton::VolumeUp);
+                            return false;
                         }
                         Key::Named(NamedKey::ArrowDown) => {
-                            self.rt_handle.spawn(async move {
-                                let _ = input.press_button(HardwareButton::VolumeDown).await;
-                            });
-                            return;
+                            self.press_hardware_button(HardwareButton::VolumeDown);
+                            return false;
                         }
                         _ => {}
                     }
                 }
 
-                // Clipboard Sync (Ctrl+C pulls iPhone -> PC; Ctrl+V pushes PC -> iPhone & types)
                 if ctrl && !shift && self.options.enable_clipboard_sync {
                     if let Key::Character(c) = &event.logical_key {
                         if c.eq_ignore_ascii_case("c") {
@@ -648,7 +631,7 @@ impl ApplicationHandler<()> for MirrorApp {
                                     info!("Synced clipboard iPhone -> PC ({} chars)", text.len());
                                 }
                             });
-                            return;
+                            return false;
                         } else if c.eq_ignore_ascii_case("v") {
                             if let Ok(text) = DesktopClipboard::get_text() {
                                 self.rt_handle.spawn(async move {
@@ -657,12 +640,11 @@ impl ApplicationHandler<()> for MirrorApp {
                                     info!("Pasted clipboard PC -> iPhone ({} chars)", text.len());
                                 });
                             }
-                            return;
+                            return false;
                         }
                     }
                 }
 
-                // Special navigation keys
                 match &event.logical_key {
                     Key::Named(NamedKey::Backspace) => {
                         self.rt_handle.spawn(async move {
@@ -675,14 +657,10 @@ impl ApplicationHandler<()> for MirrorApp {
                         });
                     }
                     Key::Named(NamedKey::Escape) => {
-                        self.rt_handle.spawn(async move {
-                            let _ = input.press_button(HardwareButton::Home).await;
-                        });
+                        self.press_hardware_button(HardwareButton::Home);
                     }
                     Key::Named(NamedKey::F3) => {
-                        self.rt_handle.spawn(async move {
-                            let _ = input.press_button(HardwareButton::AppSwitcher).await;
-                        });
+                        self.press_hardware_button(HardwareButton::AppSwitcher);
                     }
                     _ => {
                         if !ctrl {
@@ -702,20 +680,81 @@ impl ApplicationHandler<()> for MirrorApp {
                 self.poll_latest_frame();
                 self.refresh_title();
 
-                if let Some(gpu) = &mut self.gpu {
-                    if let Err(e) = gpu.render(
-                        self.layout,
-                        self.hover_close,
-                        self.hover_button,
-                        self.pressed_button,
-                    ) {
-                        warn!("GPU render warning: {e}");
-                    }
+                if let Err(e) = self.gpu.render(
+                    self.layout,
+                    self.hover_close,
+                    self.hover_button,
+                    self.pressed_button,
+                ) {
+                    warn!("GPU render warning: {e}");
                 }
             }
             _ => {}
         }
+        false
     }
+}
+
+struct StandaloneMirrorApp {
+    pending: Option<(
+        MirrorWindowOptions,
+        watch::Receiver<Option<VideoFrame>>,
+        watch::Sender<bool>,
+        Arc<dyn InputBackend>,
+        TelemetryTracker,
+        Handle,
+    )>,
+    phone: Option<PhoneWindow>,
+}
+
+impl ApplicationHandler<()> for StandaloneMirrorApp {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
+        if let Some(phone) = &self.phone {
+            phone.request_redraw();
+        }
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.phone.is_some() {
+            return;
+        }
+        if let Some((options, frame_rx, shutdown_tx, input, telemetry, rt_handle)) =
+            self.pending.take()
+        {
+            match PhoneWindow::create(
+                event_loop,
+                options,
+                frame_rx,
+                shutdown_tx,
+                input,
+                telemetry,
+                rt_handle,
+            ) {
+                Ok(phone) => self.phone = Some(phone),
+                Err(e) => {
+                    warn!("Failed creating floating iPhone window: {e}");
+                    event_loop.exit();
+                }
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if let Some(phone) = &mut self.phone {
+            if phone.id() == window_id && phone.handle_event(event) {
+                event_loop.exit();
+            }
+        }
+    }
+}
+
+pub(crate) fn wake_proxy<T: 'static>(proxy: &EventLoopProxy<T>, event: T) -> bool {
+    proxy.send_event(event).is_ok()
 }
 
 fn nv12_to_rgba8(nv12: &[u8], width: u32, height: u32) -> Vec<u8> {

@@ -1,0 +1,88 @@
+name: Release Windows x64
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Publish iDock (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable (GNU toolchain with MinGW windres for icon/version resources)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Run library unit tests
+        shell: pwsh
+        run: cargo test --release --workspace --lib --target x86_64-pc-windows-gnu
+
+      - name: Build optimized Release binary
+        shell: pwsh
+        run: cargo build --release --bin idock --target x86_64-pc-windows-gnu
+
+      - name: Package Windows x64 release archive & SHA256 checksums
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { $env:INPUT_TAG }
+          if (-not $tag) { $tag = "v0.1.0" }
+          New-Item -ItemType Directory -Force -Path "release-pkg/iDock" | Out-Null
+          Copy-Item "target/x86_64-pc-windows-gnu/release/idock.exe" "release-pkg/iDock/idock.exe"
+          Copy-Item "README.md" "release-pkg/iDock/README.md"
+          Copy-Item "LICENSE-MIT" "release-pkg/iDock/LICENSE-MIT"
+          Copy-Item "LICENSE-APACHE" "release-pkg/iDock/LICENSE-APACHE"
+
+          $zipPath = "release-pkg/iDock-$tag-windows-x64.zip"
+          Compress-Archive -Path "release-pkg/iDock/*" -DestinationPath $zipPath -Force
+          Copy-Item "release-pkg/iDock/idock.exe" "release-pkg/idock-$tag-windows-x64.exe"
+
+          $hZip = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          $hExe = (Get-FileHash "release-pkg/idock-$tag-windows-x64.exe" -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$hZip  iDock-$tag-windows-x64.zip"
+            "$hExe  idock-$tag-windows-x64.exe"
+          ) | Set-Content -Path "release-pkg/SHA256SUMS.txt" -Encoding ASCII
+
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "iDock ${{ env.RELEASE_TAG }} — Windows x64"
+          generate_release_notes: true
+          body: |
+            ## iDock ${{ env.RELEASE_TAG }} (by phohoccode)
+
+            **Hiển thị & điều khiển iPhone không jailbreak trực tiếp trên Windows — 60fps Retina, Zero-WDA USB & Wi-Fi, Auto Hot-Swap, 1 file `.exe` duy nhất.**
+
+            ### Tải & sử dụng ngay
+            1. Tải **`iDock-${{ env.RELEASE_TAG }}-windows-x64.zip`** *(hoặc chạy thẳng **`idock-${{ env.RELEASE_TAG }}-windows-x64.exe`**)*.
+            2. Giải nén và **bấm đúp `idock.exe`** để mở **iDock Control Hub** (không hiện cửa sổ CMD đen).
+            3. Yêu cầu: Windows 10/11 x64 + **Apple Devices** (Microsoft Store) + bật **Developer Mode** trên iPhone.
+
+            ### Điểm nổi bật
+            - **Desktop GUI phong cách iOS**: Cửa sổ bo tròn không viền, Dynamic Island live FPS, thẻ Hero iPhone gộp USB + Wi-Fi, lưới nút Control Center, chế độ Sáng/Tối.
+            - **Khung iPhone Pro nổi trong suốt**: Viền Titanium 3D, 4 nút cứng bấm được bên hông, màu BT.709 Full-Range chuẩn xác.
+            - **Zero-WDA USB & Wi-Fi + Auto Hot-Swap**: Rút cáp tự chuyển sang Wi-Fi 60fps, cắm cáp tự nâng cấp về USB mà không tắt cửa sổ.
+            - **Chẩn đoán 8 tầng tích hợp**: Tự phát hiện & sửa nhanh lỗi kết nối.
+          files: |
+            release-pkg/iDock-${{ env.RELEASE_TAG }}-windows-x64.zip
+            release-pkg/idock-${{ env.RELEASE_TAG }}-windows-x64.exe
+            release-pkg/SHA256SUMS.txt

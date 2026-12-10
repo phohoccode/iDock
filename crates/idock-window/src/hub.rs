@@ -1,0 +1,1934 @@
+use crate::icon::create_winit_icon;
+use crate::ios_ui::{
+    apply_ios_visuals, glass_card_full, ios_badge, ios_circle_icon_button, ios_control_tile,
+    ios_hairline, ios_pill_button, ios_split_row, ios_switch, paint_dynamic_island_centered,
+    paint_floating_tab_bar, paint_ios_battery, paint_iphone_hero_widget, IosIcon, IosPalette,
+};
+use crate::{spawn_frame_wakeup, wake_proxy, MirrorWindowOptions, PhoneWindow};
+use egui::{
+    Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin,
+    RichText, Sense, Stroke, Vec2,
+};
+use idock_core::config::{RightClickAction, UiThemeMode};
+use idock_core::{
+    ConnectionType, HardwareButton, IdockConfig, IdockError, InputBackend, Result,
+    TelemetryTracker, VideoFrame,
+};
+use idock_diagnostics::{CheckStatus, DiagnosticReport, FixAction};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::runtime::Handle;
+use tokio::sync::watch;
+use tracing::{info, warn};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::window::{Window, WindowAttributes, WindowId};
+
+/// Enriched device card discovered over USB or Wi-Fi.
+#[derive(Debug, Clone)]
+pub struct HubDeviceEntry {
+    pub udid: String,
+    pub device_id: Option<u32>,
+    pub name: String,
+    pub model: String,
+    pub ios_version: String,
+    pub battery_percent: Option<u8>,
+    pub connection: ConnectionType,
+    pub address: String,
+    pub developer_mode: Option<bool>,
+    pub ddi_mounted: bool,
+    pub wifi_paired: bool,
+    pub ready_zero_wda: bool,
+}
+
+/// Deduplicated Hero iPhone combining USB + Wi-Fi links for the same physical UDID.
+#[derive(Debug, Clone)]
+struct MergedDevice {
+    udid: String,
+    name: String,
+    model: String,
+    ios_version: String,
+    battery_percent: Option<u8>,
+    has_usb: bool,
+    has_wifi: bool,
+    wifi_ip: Option<String>,
+    developer_mode: Option<bool>,
+    ddi_mounted: bool,
+    wifi_paired: bool,
+    ready_zero_wda: bool,
+}
+
+fn merge_devices_by_udid(raw: &[HubDeviceEntry]) -> Vec<MergedDevice> {
+    let mut map: BTreeMap<String, MergedDevice> = BTreeMap::new();
+    for d in raw {
+        let entry = map.entry(d.udid.clone()).or_insert_with(|| MergedDevice {
+            udid: d.udid.clone(),
+            name: d.name.clone(),
+            model: d.model.clone(),
+            ios_version: d.ios_version.clone(),
+            battery_percent: d.battery_percent,
+            has_usb: false,
+            has_wifi: false,
+            wifi_ip: None,
+            developer_mode: d.developer_mode,
+            ddi_mounted: d.ddi_mounted,
+            wifi_paired: d.wifi_paired,
+            ready_zero_wda: d.ready_zero_wda,
+        });
+        match d.connection {
+            ConnectionType::Usb => {
+                entry.has_usb = true;
+                entry.name = d.name.clone();
+                entry.model = d.model.clone();
+                entry.ios_version = d.ios_version.clone();
+                if d.battery_percent.is_some() {
+                    entry.battery_percent = d.battery_percent;
+                }
+                if d.developer_mode.is_some() {
+                    entry.developer_mode = d.developer_mode;
+                }
+                entry.ddi_mounted = entry.ddi_mounted || d.ddi_mounted;
+            }
+            ConnectionType::Wifi => {
+                entry.has_wifi = true;
+                entry.wifi_ip = Some(d.address.clone());
+            }
+            ConnectionType::Mock => {}
+        }
+        entry.wifi_paired = entry.wifi_paired || d.wifi_paired;
+        entry.ready_zero_wda = entry.ready_zero_wda || d.ready_zero_wda;
+    }
+    map.into_values().collect()
+}
+
+#[derive(Debug, Clone)]
+pub enum HubMirrorRequest {
+    AutoBest,
+    Device {
+        udid: String,
+        connection: ConnectionType,
+        ip: Option<String>,
+    },
+    Demo,
+}
+
+pub struct HubMirrorLaunch {
+    pub options: MirrorWindowOptions,
+    pub frame_rx: watch::Receiver<Option<VideoFrame>>,
+    pub shutdown_tx: watch::Sender<bool>,
+    pub input: Arc<dyn InputBackend>,
+    pub telemetry: TelemetryTracker,
+}
+
+#[derive(Debug, Clone)]
+pub struct HubDoctorSummary {
+    pub report: DiagnosticReport,
+}
+
+/// Backend hooks implemented by `idock-cli` so `idock-window` stays decoupled from iOS/video crates.
+pub trait HubBackendCallbacks: Send + Sync + 'static {
+    fn scan_devices(&self, config: &IdockConfig) -> Vec<HubDeviceEntry>;
+    fn start_mirror(&self, req: HubMirrorRequest, config: &IdockConfig) -> Result<HubMirrorLaunch>;
+    fn mount_ddi(&self, config: &IdockConfig) -> Result<String>;
+    fn wifi_pair(&self, config: &IdockConfig) -> Result<String>;
+    fn run_doctor(&self, config: &IdockConfig) -> HubDoctorSummary;
+    fn apply_doctor_fix(&self, action: &FixAction) -> Result<String>;
+}
+
+enum HubEvent {
+    PhoneFrameReady,
+    HubRepaint,
+    DevicesLoaded(Vec<HubDeviceEntry>),
+    MirrorStarted(std::result::Result<HubMirrorLaunch, String>),
+    ActionFinished {
+        ok: bool,
+        message: String,
+        rescan: bool,
+    },
+    DoctorFinished(HubDoctorSummary),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HubTab {
+    Devices,
+    Doctor,
+    Settings,
+}
+
+#[derive(Debug, Clone)]
+struct DynamicToast {
+    is_error: bool,
+    text: String,
+    expires_at: Instant,
+}
+
+/// Launches the frameless rounded **iOS 26/27 Liquid Glass Control Hub** + on-demand floating
+/// transparent iPhone Pro mirror window on a single native multi-window `winit` event loop.
+pub fn run_control_hub_app(
+    initial_config: IdockConfig,
+    callbacks: Arc<dyn HubBackendCallbacks>,
+    rt_handle: Handle,
+) -> Result<()> {
+    let event_loop = EventLoop::<HubEvent>::with_user_event()
+        .build()
+        .map_err(|e| IdockError::Window(e.to_string()))?;
+    event_loop.set_control_flow(ControlFlow::Wait);
+
+    let proxy = event_loop.create_proxy();
+
+    // 450ms ticker to refresh Dynamic Island live FPS, spinner animations, and toast expiry
+    let tick_proxy = proxy.clone();
+    rt_handle.spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(450));
+        loop {
+            tick.tick().await;
+            if tick_proxy.send_event(HubEvent::HubRepaint).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut app = ControlHubApp {
+        config: initial_config,
+        callbacks,
+        rt_handle,
+        proxy,
+        hub: None,
+        phone: None,
+        tab: HubTab::Devices,
+        mini_mode: false,
+        devices: Vec::new(),
+        scanning: false,
+        busy_label: None,
+        toast: None,
+        doctor: None,
+        doctor_running: false,
+    };
+
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| IdockError::Window(e.to_string()))?;
+
+    if let Some(phone) = app.phone.take() {
+        phone.shutdown();
+    }
+    Ok(())
+}
+
+struct HubGpuSurface {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    egui_ctx: egui::Context,
+    egui_state: egui_winit::State,
+    egui_renderer: egui_wgpu::Renderer,
+}
+
+impl HubGpuSurface {
+    fn create(event_loop: &ActiveEventLoop, theme: UiThemeMode) -> Result<Self> {
+        let mut attrs = WindowAttributes::default()
+            .with_title("iDock")
+            .with_inner_size(LogicalSize::new(456.0, 566.0))
+            .with_min_inner_size(LogicalSize::new(420.0, 142.0))
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_resizable(true);
+        if let Some(ic) = create_winit_icon() {
+            attrs = attrs.with_window_icon(Some(ic));
+        }
+
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .map_err(|e| IdockError::Window(format!("create hub window: {e}")))?,
+        );
+        let size = window.inner_size();
+
+        // Prefer Vulkan first on Windows so frameless transparent rounded corners composite
+        // cleanly via DWM (identical to the floating iPhone Pro window).
+        #[cfg(target_os = "windows")]
+        let backend_attempts: &[wgpu::Backends] = &[wgpu::Backends::VULKAN, wgpu::Backends::DX12];
+        #[cfg(not(target_os = "windows"))]
+        let backend_attempts: &[wgpu::Backends] = &[wgpu::Backends::all()];
+
+        let mut selected = None;
+        for &backends in backend_attempts {
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends,
+                flags: wgpu::InstanceFlags::empty(),
+                ..Default::default()
+            });
+            let Ok(surface) = instance.create_surface(Arc::clone(&window)) else {
+                continue;
+            };
+            if let Some(adapter) =
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    compatible_surface: Some(&surface),
+                    force_fallback_adapter: false,
+                }))
+            {
+                selected = Some((surface, adapter));
+                break;
+            }
+        }
+        let (surface, adapter) = selected
+            .ok_or_else(|| IdockError::Window("No GPU adapter available for Control Hub".into()))?;
+
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
+                .map_err(|e| IdockError::Window(format!("hub request_device: {e}")))?;
+
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| !f.is_srgb())
+            .unwrap_or(caps.formats[0]);
+
+        let alpha_mode = if caps
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+        {
+            wgpu::CompositeAlphaMode::PreMultiplied
+        } else if caps
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::PostMultiplied)
+        {
+            wgpu::CompositeAlphaMode::PostMultiplied
+        } else {
+            caps.alpha_modes[0]
+        };
+
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 1,
+        };
+        surface.configure(&device, &config);
+
+        let egui_ctx = egui::Context::default();
+        configure_vietnamese_fonts(&egui_ctx);
+        apply_ios_visuals(&egui_ctx, IosPalette::for_mode(theme));
+
+        let egui_state = egui_winit::State::new(
+            egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            window.as_ref(),
+            Some(window.scale_factor() as f32),
+            None,
+            None,
+        );
+        let egui_renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
+
+        window.request_redraw();
+        Ok(Self {
+            window,
+            surface,
+            device,
+            queue,
+            config,
+            egui_ctx,
+            egui_state,
+            egui_renderer,
+        })
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
+        self.surface.configure(&self.device, &self.config);
+        self.window.request_redraw();
+    }
+
+    fn render<F>(&mut self, build_ui: F)
+    where
+        F: FnMut(&egui::Context),
+    {
+        let raw_input = self.egui_state.take_egui_input(self.window.as_ref());
+        let full_output = self.egui_ctx.run(raw_input, build_ui);
+        self.egui_state
+            .handle_platform_output(self.window.as_ref(), full_output.platform_output);
+
+        let tris = self
+            .egui_ctx
+            .tessellate(full_output.shapes, full_output.pixels_per_point);
+        for (id, delta) in &full_output.textures_delta.set {
+            self.egui_renderer
+                .update_texture(&self.device, &self.queue, *id, delta);
+        }
+
+        let screen_desc = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [self.config.width, self.config.height],
+            pixels_per_point: full_output.pixels_per_point,
+        };
+
+        let output = match self.surface.get_current_texture() {
+            Ok(f) => f,
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                self.surface.configure(&self.device, &self.config);
+                return;
+            }
+            Err(e) => {
+                warn!("Hub surface error: {e}");
+                return;
+            }
+        };
+
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("idock_hub_encoder"),
+            });
+
+        self.egui_renderer.update_buffers(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &tris,
+            &screen_desc,
+        );
+
+        {
+            let rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("idock_hub_rpass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            let mut rpass = rpass.forget_lifetime();
+            self.egui_renderer.render(&mut rpass, &tris, &screen_desc);
+        }
+
+        self.queue.submit(Some(encoder.finish()));
+        output.present();
+
+        for id in &full_output.textures_delta.free {
+            self.egui_renderer.free_texture(id);
+        }
+    }
+}
+
+enum UiIntent {
+    DragWindow,
+    MinimizeWindow,
+    CloseApp,
+    RescanDevices,
+    StartMirror(HubMirrorRequest),
+    StopMirror,
+    MountDdi,
+    WifiPair,
+    RunDoctor,
+    ApplyDoctorFix(FixAction),
+    PhoneButton(HardwareButton),
+    PhoneScreenshot,
+    PhoneToggleTop,
+    PhoneScale(f64),
+    ToggleMiniMode,
+    SaveConfig,
+    ResetConfig,
+}
+
+struct ControlHubApp {
+    config: IdockConfig,
+    callbacks: Arc<dyn HubBackendCallbacks>,
+    rt_handle: Handle,
+    proxy: EventLoopProxy<HubEvent>,
+    hub: Option<HubGpuSurface>,
+    phone: Option<PhoneWindow>,
+    tab: HubTab,
+    mini_mode: bool,
+    devices: Vec<HubDeviceEntry>,
+    scanning: bool,
+    busy_label: Option<String>,
+    toast: Option<DynamicToast>,
+    doctor: Option<HubDoctorSummary>,
+    doctor_running: bool,
+}
+
+impl ControlHubApp {
+    fn sync_window_size(&self) {
+        let Some(hub) = &self.hub else { return };
+        let target = if self.mini_mode {
+            LogicalSize::new(446.0, 146.0)
+        } else {
+            match self.tab {
+                HubTab::Devices if self.phone.is_some() => LogicalSize::new(456.0, 725.0),
+                HubTab::Devices => LogicalSize::new(456.0, 566.0),
+                HubTab::Doctor => LogicalSize::new(456.0, 640.0),
+                HubTab::Settings => LogicalSize::new(456.0, 680.0),
+            }
+        };
+        let _ = hub.window.request_inner_size(target);
+    }
+
+    fn show_toast(&mut self, is_error: bool, text: impl Into<String>) {
+        self.toast = Some(DynamicToast {
+            is_error,
+            text: text.into(),
+            expires_at: Instant::now() + Duration::from_secs(4),
+        });
+    }
+
+    fn trigger_scan(&mut self) {
+        if self.scanning {
+            return;
+        }
+        self.scanning = true;
+        let cb = Arc::clone(&self.callbacks);
+        let cfg = self.config.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let list = cb.scan_devices(&cfg);
+            let _ = proxy.send_event(HubEvent::DevicesLoaded(list));
+        });
+    }
+
+    fn trigger_mirror(&mut self, req: HubMirrorRequest) {
+        if self.busy_label.is_some() {
+            return;
+        }
+        if let Some(old) = self.phone.take() {
+            old.shutdown();
+        }
+        self.busy_label = Some("Đang kết nối iPhone...".to_string());
+        self.toast = None;
+        let cb = Arc::clone(&self.callbacks);
+        let cfg = self.config.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let res = cb.start_mirror(req, &cfg).map_err(|e| e.to_string());
+            let _ = proxy.send_event(HubEvent::MirrorStarted(res));
+        });
+    }
+
+    fn trigger_mount_ddi(&mut self) {
+        if self.busy_label.is_some() {
+            return;
+        }
+        self.busy_label = Some("Đang mount Developer Disk Image...".to_string());
+        let cb = Arc::clone(&self.callbacks);
+        let cfg = self.config.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let (ok, message) = match cb.mount_ddi(&cfg) {
+                Ok(msg) => (true, msg),
+                Err(e) => (false, format!("Mount DDI lỗi: {e}")),
+            };
+            let _ = proxy.send_event(HubEvent::ActionFinished {
+                ok,
+                message,
+                rescan: true,
+            });
+        });
+    }
+
+    fn trigger_wifi_pair(&mut self) {
+        if self.busy_label.is_some() {
+            return;
+        }
+        self.busy_label = Some("Bấm Tin cậy trên iPhone...".to_string());
+        let cb = Arc::clone(&self.callbacks);
+        let cfg = self.config.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let (ok, message) = match cb.wifi_pair(&cfg) {
+                Ok(msg) => (true, msg),
+                Err(e) => (false, format!("Ghép Wi-Fi lỗi: {e}")),
+            };
+            let _ = proxy.send_event(HubEvent::ActionFinished {
+                ok,
+                message,
+                rescan: true,
+            });
+        });
+    }
+
+    fn trigger_doctor(&mut self) {
+        if self.doctor_running {
+            return;
+        }
+        self.doctor_running = true;
+        let cb = Arc::clone(&self.callbacks);
+        let cfg = self.config.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let summary = cb.run_doctor(&cfg);
+            let _ = proxy.send_event(HubEvent::DoctorFinished(summary));
+        });
+    }
+
+    fn trigger_doctor_fix(&mut self, action: FixAction) {
+        if self.busy_label.is_some() {
+            return;
+        }
+        self.busy_label = Some(format!("Đang sửa: {}...", action.description));
+        let cb = Arc::clone(&self.callbacks);
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let (ok, message) = match cb.apply_doctor_fix(&action) {
+                Ok(msg) => (true, msg),
+                Err(e) => (false, format!("Sửa lỗi thất bại: {e}")),
+            };
+            let _ = proxy.send_event(HubEvent::ActionFinished {
+                ok,
+                message,
+                rescan: false,
+            });
+        });
+    }
+
+    fn apply_intents(&mut self, event_loop: &ActiveEventLoop, intents: Vec<UiIntent>) {
+        for intent in intents {
+            match intent {
+                UiIntent::DragWindow => {
+                    if let Some(hub) = &self.hub {
+                        let _ = hub.window.drag_window();
+                    }
+                }
+                UiIntent::MinimizeWindow => {
+                    if let Some(hub) = &self.hub {
+                        hub.window.set_minimized(true);
+                    }
+                }
+                UiIntent::CloseApp => {
+                    if let Some(phone) = self.phone.take() {
+                        phone.shutdown();
+                    }
+                    event_loop.exit();
+                    return;
+                }
+                UiIntent::RescanDevices => self.trigger_scan(),
+                UiIntent::StartMirror(req) => self.trigger_mirror(req),
+                UiIntent::StopMirror => {
+                    if let Some(phone) = self.phone.take() {
+                        phone.shutdown();
+                        self.show_toast(false, "Đã ngắt kết nối iPhone");
+                        self.sync_window_size();
+                    }
+                }
+                UiIntent::MountDdi => self.trigger_mount_ddi(),
+                UiIntent::WifiPair => self.trigger_wifi_pair(),
+                UiIntent::RunDoctor => self.trigger_doctor(),
+                UiIntent::ApplyDoctorFix(action) => self.trigger_doctor_fix(action),
+                UiIntent::PhoneButton(btn) => {
+                    if let Some(phone) = &self.phone {
+                        phone.press_hardware_button(btn);
+                    }
+                }
+                UiIntent::PhoneScreenshot => {
+                    if let Some(phone) = &self.phone {
+                        if let Some(file) = phone.save_screenshot() {
+                            self.show_toast(false, format!("Đã lưu: {file}"));
+                        } else {
+                            self.show_toast(true, "Chưa có khung hình");
+                        }
+                    }
+                }
+                UiIntent::PhoneToggleTop => {
+                    if let Some(phone) = &mut self.phone {
+                        let on = phone.toggle_always_on_top();
+                        self.show_toast(false, if on { "Đã bật Ghim nổi" } else { "Đã tắt Ghim nổi" });
+                    }
+                }
+                UiIntent::PhoneScale(delta) => {
+                    if let Some(phone) = &mut self.phone {
+                        phone.apply_phone_scale(delta);
+                    }
+                }
+                UiIntent::ToggleMiniMode => {
+                    self.mini_mode = !self.mini_mode;
+                    self.sync_window_size();
+                }
+                UiIntent::SaveConfig => match self.config.save() {
+                    Ok(()) => self.show_toast(false, "Đã lưu cài đặt"),
+                    Err(e) => self.show_toast(true, format!("Lỗi lưu: {e}")),
+                },
+                UiIntent::ResetConfig => {
+                    self.config = IdockConfig::default();
+                    let _ = self.config.save();
+                    self.show_toast(false, "Đã đặt lại mặc định");
+                }
+            }
+        }
+        if let Some(hub) = &self.hub {
+            hub.window.request_redraw();
+        }
+    }
+}
+
+impl ApplicationHandler<HubEvent> for ControlHubApp {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HubEvent) {
+        match event {
+            HubEvent::PhoneFrameReady => {
+                if let Some(phone) = &self.phone {
+                    phone.request_redraw();
+                }
+            }
+            HubEvent::HubRepaint => {
+                // Auto-expire Dynamic Island toast cleanly
+                let mut expired = false;
+                if let Some(t) = &self.toast {
+                    if Instant::now() >= t.expires_at {
+                        expired = true;
+                    }
+                }
+                if expired {
+                    self.toast = None;
+                }
+                if let Some(hub) = &self.hub {
+                    if expired
+                        || self.phone.is_some()
+                        || self.scanning
+                        || self.busy_label.is_some()
+                        || self.doctor_running
+                    {
+                        hub.window.request_redraw();
+                    }
+                }
+            }
+            HubEvent::DevicesLoaded(list) => {
+                self.scanning = false;
+                self.devices = list;
+                if let Some(hub) = &self.hub {
+                    hub.window.request_redraw();
+                }
+            }
+            HubEvent::MirrorStarted(res) => {
+                self.busy_label = None;
+                match res {
+                    Ok(launch) => {
+                        let proxy = self.proxy.clone();
+                        spawn_frame_wakeup(
+                            &self.rt_handle,
+                            launch.frame_rx.clone(),
+                            launch.shutdown_tx.subscribe(),
+                            move || wake_proxy(&proxy, HubEvent::PhoneFrameReady),
+                        );
+                        match PhoneWindow::create(
+                            event_loop,
+                            launch.options,
+                            launch.frame_rx,
+                            launch.shutdown_tx,
+                            launch.input,
+                            launch.telemetry,
+                            self.rt_handle.clone(),
+                        ) {
+                            Ok(phone) => {
+                                info!("Floating iPhone Pro launched from Control Hub");
+                                self.phone = Some(phone);
+                                self.show_toast(false, "Đã kết nối iPhone Pro 60fps");
+                                self.sync_window_size();
+                            }
+                            Err(e) => {
+                                self.show_toast(true, format!("Lỗi cửa sổ GPU: {e}"));
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        self.show_toast(true, err);
+                    }
+                }
+                if let Some(hub) = &self.hub {
+                    hub.window.request_redraw();
+                }
+            }
+            HubEvent::ActionFinished {
+                ok,
+                message,
+                rescan,
+            } => {
+                self.busy_label = None;
+                self.show_toast(!ok, message);
+                if rescan {
+                    self.trigger_scan();
+                }
+                if self.tab == HubTab::Doctor {
+                    self.trigger_doctor();
+                }
+                if let Some(hub) = &self.hub {
+                    hub.window.request_redraw();
+                }
+            }
+            HubEvent::DoctorFinished(summary) => {
+                self.doctor_running = false;
+                self.doctor = Some(summary);
+                if let Some(hub) = &self.hub {
+                    hub.window.request_redraw();
+                }
+            }
+        }
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.hub.is_some() {
+            return;
+        }
+        match HubGpuSurface::create(event_loop, self.config.ui_theme) {
+            Ok(hub) => {
+                self.hub = Some(hub);
+                self.trigger_scan();
+            }
+            Err(e) => {
+                warn!("Failed creating iDock Control Hub window: {e}");
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if let Some(phone) = &mut self.phone {
+            if phone.id() == window_id {
+                if phone.handle_event(event) {
+                    self.phone = None;
+                    if self.mini_mode {
+                        self.mini_mode = false;
+                    }
+                    self.sync_window_size();
+                    if let Some(hub) = &self.hub {
+                        hub.window.request_redraw();
+                    }
+                }
+                return;
+            }
+        }
+
+        let Some(hub) = &mut self.hub else { return };
+        if hub.window.id() != window_id {
+            return;
+        }
+
+        match event {
+            WindowEvent::CloseRequested => {
+                if let Some(phone) = self.phone.take() {
+                    phone.shutdown();
+                }
+                event_loop.exit();
+                return;
+            }
+            WindowEvent::Resized(new_size) => {
+                hub.resize(new_size.width, new_size.height);
+                return;
+            }
+            WindowEvent::RedrawRequested => {
+                let mut intents = Vec::new();
+                let phone_live = self.phone.as_ref().map(|p| {
+                    let snap = p.telemetry.snapshot();
+                    (
+                        p.options.title.clone(),
+                        snap.fps,
+                        snap.decode_ms,
+                        snap.bitrate_kbps,
+                        snap.active_video_backend.clone(),
+                        p.always_on_top,
+                    )
+                });
+                let merged = merge_devices_by_udid(&self.devices);
+                let scanning = self.scanning;
+                let busy_label = self.busy_label.clone();
+                let toast = self
+                    .toast
+                    .as_ref()
+                    .filter(|t| Instant::now() < t.expires_at)
+                    .map(|t| (t.is_error, t.text.clone()));
+                let doctor = self.doctor.clone();
+                let doctor_running = self.doctor_running;
+                let mut tab = self.tab;
+                let mini_mode = self.mini_mode;
+                let mut config = self.config.clone();
+
+                hub.render(|ctx| {
+                    let pal = IosPalette::for_mode(config.ui_theme);
+                    apply_ios_visuals(ctx, pal);
+                    draw_ios_control_hub(
+                        ctx,
+                        pal,
+                        &mut tab,
+                        mini_mode,
+                        &merged,
+                        scanning,
+                        busy_label.as_deref(),
+                        toast.as_ref().map(|(e, s)| (*e, s.as_str())),
+                        phone_live.as_ref(),
+                        doctor.as_ref(),
+                        doctor_running,
+                        &mut config,
+                        &mut intents,
+                    );
+                });
+
+                let prev_tab = self.tab;
+                self.tab = tab;
+                self.config = config;
+                if self.tab != prev_tab {
+                    self.sync_window_size();
+                }
+                if !intents.is_empty() {
+                    self.apply_intents(event_loop, intents);
+                }
+                return;
+            }
+            other => {
+                let resp = hub.egui_state.on_window_event(hub.window.as_ref(), &other);
+                if resp.repaint {
+                    hub.window.request_redraw();
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_ios_control_hub(
+    ctx: &egui::Context,
+    pal: IosPalette,
+    tab: &mut HubTab,
+    mini_mode: bool,
+    devices: &[MergedDevice],
+    scanning: bool,
+    busy_label: Option<&str>,
+    toast: Option<(bool, &str)>,
+    phone_live: Option<&(String, f32, f32, u32, String, bool)>,
+    doctor: Option<&HubDoctorSummary>,
+    doctor_running: bool,
+    config: &mut IdockConfig,
+    intents: &mut Vec<UiIntent>,
+) {
+    // Outer transparent frame -> paints the 28px rounded Apple Liquid Glass window shell
+    egui::CentralPanel::default()
+        .frame(Frame::new().fill(Color32::TRANSPARENT).inner_margin(Margin::same(5)))
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(pal.shell_bg)
+                .stroke(Stroke::new(1.0_f32, pal.shell_border))
+                .corner_radius(CornerRadius::same(28))
+                .inner_margin(Margin::symmetric(18, 14))
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+
+                    // 1. Frameless Apple Top Bar (Left Refresh + Mathematically Centered Dynamic Island + Right Window Circles)
+                    let bar_h = 32.0;
+                    let (bar_rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), bar_h),
+                        Sense::hover(),
+                    );
+
+                    // Left: Refresh circle (or spacer in mini mode)
+                    if !mini_mode {
+                        let left_rect = egui::Rect::from_min_size(
+                            egui::Pos2::new(bar_rect.left(), bar_rect.center().y - 14.0),
+                            Vec2::splat(28.0),
+                        );
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+                            if scanning {
+                                ui.centered_and_justified(|ui| {
+                                    ui.add(egui::Spinner::new().size(16.0).color(pal.accent));
+                                });
+                            } else if ios_circle_icon_button(
+                                ui,
+                                IosIcon::Refresh,
+                                28.0,
+                                pal,
+                                false,
+                                "Làm mới danh sách thiết bị",
+                            )
+                            .clicked()
+                            {
+                                intents.push(UiIntent::RescanDevices);
+                            }
+                        });
+                    }
+
+                    // Right: 3 circular glass window controls flush-right
+                    let right_w = 26.0 * 3.0 + 6.0 * 2.0;
+                    let right_rect = egui::Rect::from_min_size(
+                        egui::Pos2::new(bar_rect.right() - right_w, bar_rect.center().y - 13.0),
+                        Vec2::new(right_w, 26.0),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if ios_circle_icon_button(
+                                ui,
+                                IosIcon::Expand,
+                                26.0,
+                                pal,
+                                false,
+                                if mini_mode {
+                                    "Mở rộng Control Hub"
+                                } else {
+                                    "Thu gọn thành thanh Mini"
+                                },
+                            )
+                            .clicked()
+                            {
+                                intents.push(UiIntent::ToggleMiniMode);
+                            }
+                            if ios_circle_icon_button(
+                                ui,
+                                IosIcon::Minimize,
+                                26.0,
+                                pal,
+                                false,
+                                "Thu nhỏ xuống Taskbar",
+                            )
+                            .clicked()
+                            {
+                                intents.push(UiIntent::MinimizeWindow);
+                            }
+                            if ios_circle_icon_button(
+                                ui,
+                                IosIcon::Close,
+                                26.0,
+                                pal,
+                                true,
+                                "Đóng iDock",
+                            )
+                            .clicked()
+                            {
+                                intents.push(UiIntent::CloseApp);
+                            }
+                        });
+                    });
+
+                    // Center: Dynamic Island mathematically dead-centered on bar_rect.center()
+                    let island_live =
+                        phone_live.map(|(_, fps, _, _, backend, _)| (*fps, backend.as_str()));
+                    paint_dynamic_island_centered(
+                        ui.painter(),
+                        bar_rect.center(),
+                        busy_label,
+                        toast,
+                        island_live,
+                        pal,
+                        ctx.input(|i| i.time),
+                    );
+
+                    // Smooth window drag across the top header & Dynamic Island
+                    let drag_zone = egui::Rect::from_min_max(
+                        egui::Pos2::new(bar_rect.left() + 34.0, bar_rect.top() - 4.0),
+                        egui::Pos2::new(bar_rect.right() - right_w - 6.0, bar_rect.bottom() + 4.0),
+                    );
+                    let drag_resp = ui.interact(drag_zone, ui.id().with("hub_drag"), Sense::drag());
+                    if drag_resp.drag_started() {
+                        intents.push(UiIntent::DragWindow);
+                    }
+
+                    ui.add_space(12.0);
+
+                    if mini_mode {
+                        draw_ios_mini_bar(ui, pal, phone_live, intents);
+                        return;
+                    }
+
+                    // 2. Scrollable Body (reserving enough clean room for Floating Tab Bar + Author Footer)
+                    let tab_bar_reserve = 86.0;
+                    let body_h = (ui.available_height() - tab_bar_reserve).max(120.0);
+                    ui.allocate_ui(Vec2::new(ui.available_width(), body_h), |ui| {
+                        egui::ScrollArea::vertical()
+                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| match *tab {
+                                HubTab::Devices => draw_ios_devices_tab(
+                                    ui,
+                                    pal,
+                                    devices,
+                                    busy_label.is_some(),
+                                    phone_live,
+                                    intents,
+                                ),
+                                HubTab::Doctor => draw_ios_doctor_tab(
+                                    ui,
+                                    pal,
+                                    doctor,
+                                    doctor_running,
+                                    busy_label.is_some(),
+                                    intents,
+                                ),
+                                HubTab::Settings => draw_ios_settings_tab(ui, pal, config, intents),
+                            });
+                    });
+
+                    // 3. Bottom iOS Floating Liquid Glass Pill Tab Bar + Subtle Author Footer
+                    ui.add_space(6.0);
+                    let items = [
+                        (HubTab::Devices, IosIcon::Phone, "Thiết bị"),
+                        (HubTab::Doctor, IosIcon::ShieldCheck, "Chẩn đoán"),
+                        (HubTab::Settings, IosIcon::Sliders, "Cài đặt"),
+                    ];
+                    if paint_floating_tab_bar(ui, tab, &items, pal)
+                        && *tab == HubTab::Doctor
+                        && doctor.is_none()
+                        && !doctor_running
+                    {
+                        intents.push(UiIntent::RunDoctor);
+                    }
+                    ui.add_space(4.0);
+                    ui.vertical_centered(|ui| {
+                        let resp = ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new("iDock v0.1.0 · by phohoccode")
+                                        .size(11.0)
+                                        .color(pal.text_tertiary),
+                                )
+                                .sense(Sense::click()),
+                            )
+                            .on_hover_text("Mở https://github.com/phohoccode/iDock");
+                        if resp.clicked() {
+                            ctx.open_url(egui::OpenUrl::new_tab(
+                                "https://github.com/phohoccode/iDock",
+                            ));
+                        }
+                    });
+                });
+        });
+}
+
+fn draw_ios_mini_bar(
+    ui: &mut egui::Ui,
+    pal: IosPalette,
+    phone_live: Option<&(String, f32, f32, u32, String, bool)>,
+    intents: &mut Vec<UiIntent>,
+) {
+    if let Some((_, _fps, _dec, _kbps, _backend, on_top)) = phone_live {
+        let gap = 8.0;
+        let tile_w = ((ui.available_width() - gap * 5.0) / 6.0).max(54.0);
+        let tile_h = 62.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Home, "Home", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneButton(HardwareButton::Home));
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::AppSwitcher, "Đa nhiệm", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneButton(HardwareButton::AppSwitcher));
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Lock, "Khóa", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneButton(HardwareButton::Lock));
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Camera, "Chụp", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneScreenshot);
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Pin, "Ghim", *on_top, false, pal).clicked() {
+                intents.push(UiIntent::PhoneToggleTop);
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Disconnect, "Ngắt", false, true, pal).clicked() {
+                intents.push(UiIntent::StopMirror);
+            }
+        });
+    } else {
+        glass_card_full(ui, pal, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Chưa kết nối iPhone").color(pal.text_secondary).size(13.5));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ios_pill_button(ui, "Kết nối", pal.accent, Color32::WHITE, 88.0, 32.0).clicked() {
+                        intents.push(UiIntent::StartMirror(HubMirrorRequest::AutoBest));
+                    }
+                });
+            });
+        });
+    }
+}
+
+fn draw_ios_devices_tab(
+    ui: &mut egui::Ui,
+    pal: IosPalette,
+    devices: &[MergedDevice],
+    is_busy: bool,
+    phone_live: Option<&(String, f32, f32, u32, String, bool)>,
+    intents: &mut Vec<UiIntent>,
+) {
+    // 1. Hero Device Card(s) — cleanly merged by UDID (no duplicate Phở USB + Wi-Fi cards!)
+    if devices.is_empty() {
+        glass_card_full(ui, pal, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(10.0);
+                paint_iphone_hero_widget(ui, Vec2::new(50.0, 92.0), false);
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new("Chưa tìm thấy iPhone")
+                        .size(17.0)
+                        .strong()
+                        .color(pal.text_primary),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Cắm cáp USB hoặc dùng chung Wi-Fi để kết nối tự động")
+                        .size(12.8)
+                        .color(pal.text_secondary),
+                );
+                ui.add_space(14.0);
+                if ios_pill_button(ui, "Chạy thử Demo 60fps", pal.accent, Color32::WHITE, 160.0, 36.0)
+                    .clicked()
+                {
+                    intents.push(UiIntent::StartMirror(HubMirrorRequest::Demo));
+                }
+                ui.add_space(6.0);
+            });
+        });
+    } else {
+        for dev in devices {
+            let is_live = phone_live.is_some();
+            glass_card_full(ui, pal, |ui| {
+                let card_w = ui.available_width();
+                let hero_w = 46.0;
+                let right_w = 90.0;
+                let gap = 12.0;
+                let mid_w = (card_w - hero_w - right_w - gap * 2.0).max(120.0);
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+
+                    // Left: Sleek vector Titanium iPhone Pro thumbnail
+                    paint_iphone_hero_widget(ui, Vec2::new(hero_w, 84.0), is_live);
+
+                    // Middle: Exact-width metadata column so right CTA stays 100% flush-right!
+                    ui.allocate_ui(Vec2::new(mid_w, 84.0), |ui| {
+                        ui.set_min_width(mid_w);
+                        ui.vertical(|ui| {
+                            ui.add_space(3.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&dev.name)
+                                        .size(19.0)
+                                        .strong()
+                                        .color(pal.text_primary),
+                                );
+                                ui.add_space(4.0);
+                                if let Some(bat) = dev.battery_percent {
+                                    paint_ios_battery(ui, bat, pal);
+                                }
+                            });
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new(format!("{} · iOS {}", dev.model, dev.ios_version))
+                                    .size(12.8)
+                                    .color(pal.text_secondary),
+                            );
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                if dev.has_usb {
+                                    ios_badge(ui, Some(IosIcon::Usb), "USB", pal.accent);
+                                }
+                                if dev.has_wifi {
+                                    ios_badge(ui, Some(IosIcon::Wifi), "Wi-Fi", pal.green);
+                                }
+                                if dev.has_usb && dev.has_wifi {
+                                    ios_badge(ui, None, "Hot-Swap", pal.text_secondary);
+                                }
+                            });
+                        });
+                    });
+
+                    // Right: Vertically centered flush-right Apple Blue Connect Pill
+                    ui.allocate_ui(Vec2::new(right_w, 84.0), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_enabled_ui(!is_busy, |ui| {
+                                if is_live {
+                                    ui.add_space(24.0);
+                                    if ios_pill_button(
+                                        ui,
+                                        "Ngắt",
+                                        Color32::from_rgba_unmultiplied(
+                                            pal.red.r(),
+                                            pal.red.g(),
+                                            pal.red.b(),
+                                            46,
+                                        ),
+                                        pal.red,
+                                        right_w,
+                                        36.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        intents.push(UiIntent::StopMirror);
+                                    }
+                                } else if dev.has_usb && dev.has_wifi {
+                                    ui.add_space(9.0);
+                                    if ios_pill_button(
+                                        ui,
+                                        "Kết nối",
+                                        pal.accent,
+                                        Color32::WHITE,
+                                        right_w,
+                                        34.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        intents.push(UiIntent::StartMirror(
+                                            HubMirrorRequest::Device {
+                                                udid: dev.udid.clone(),
+                                                connection: ConnectionType::Usb,
+                                                ip: dev.wifi_ip.clone(),
+                                            },
+                                        ));
+                                    }
+                                    ui.add_space(6.0);
+                                    if ios_pill_button(
+                                        ui,
+                                        "Qua Wi-Fi",
+                                        pal.tile_bg,
+                                        pal.text_secondary,
+                                        right_w,
+                                        26.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        intents.push(UiIntent::StartMirror(
+                                            HubMirrorRequest::Device {
+                                                udid: dev.udid.clone(),
+                                                connection: ConnectionType::Wifi,
+                                                ip: dev.wifi_ip.clone(),
+                                            },
+                                        ));
+                                    }
+                                } else {
+                                    ui.add_space(24.0);
+                                    if ios_pill_button(
+                                        ui,
+                                        "Kết nối",
+                                        pal.accent,
+                                        Color32::WHITE,
+                                        right_w,
+                                        36.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        let pref_conn = if dev.has_usb {
+                                            ConnectionType::Usb
+                                        } else {
+                                            ConnectionType::Wifi
+                                        };
+                                        intents.push(UiIntent::StartMirror(
+                                            HubMirrorRequest::Device {
+                                                udid: dev.udid.clone(),
+                                                connection: pref_conn,
+                                                ip: dev.wifi_ip.clone(),
+                                            },
+                                        ));
+                                    }
+                                }
+                            });
+                        });
+                    });
+                });
+            });
+            ui.add_space(12.0);
+        }
+    }
+
+    // 2. iOS Control Center Grid (4x2 glass squircle tiles with crisp vector icons when live)
+    if let Some((_, fps, dec_ms, kbps, backend, on_top)) = phone_live {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("TRUNG TÂM ĐIỀU KHIỂN")
+                    .size(11.5)
+                    .strong()
+                    .color(pal.text_tertiary),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("{backend} · {fps:.1} fps · {dec_ms:.1} ms · {kbps} kbps"))
+                        .size(11.5)
+                        .color(pal.text_secondary),
+                );
+            });
+        });
+        ui.add_space(6.0);
+
+        let gap = 9.0;
+        let tile_w = ((ui.available_width() - gap * 3.0) / 4.0).max(74.0);
+        let tile_h = 68.0;
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Home, "Home", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneButton(HardwareButton::Home));
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::AppSwitcher, "Đa nhiệm", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneButton(HardwareButton::AppSwitcher));
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Lock, "Khóa máy", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneButton(HardwareButton::Lock));
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Camera, "Chụp ảnh", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneScreenshot);
+            }
+        });
+        ui.add_space(gap);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Pin, "Ghim nổi", *on_top, false, pal).clicked() {
+                intents.push(UiIntent::PhoneToggleTop);
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::ZoomOut, "Thu nhỏ", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneScale(-65.0));
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::ZoomIn, "Phóng to", false, false, pal).clicked() {
+                intents.push(UiIntent::PhoneScale(65.0));
+            }
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Disconnect, "Ngắt", false, true, pal).clicked() {
+                intents.push(UiIntent::StopMirror);
+            }
+        });
+        ui.add_space(16.0);
+    }
+
+    // 3. iOS Grouped Inset Settings Card (Dev Mode / DDI / Wi-Fi Pair / Demo)
+    ui.label(
+        RichText::new("THIẾT LẬP NHANH")
+            .size(11.5)
+            .strong()
+            .color(pal.text_tertiary),
+    );
+    ui.add_space(6.0);
+
+    let primary = devices.first();
+    glass_card_full(ui, pal, |ui| {
+        ui.add_enabled_ui(!is_busy, |ui| {
+            // Row 1: Developer Mode status
+            if let Some(dev) = primary {
+                ios_split_row(
+                    ui,
+                    92.0,
+                    14.0,
+                    |ui| {
+                        ui.label(
+                            RichText::new("Chế độ nhà phát triển")
+                                .size(13.8)
+                                .color(pal.text_primary),
+                        );
+                    },
+                    |ui| match dev.developer_mode {
+                        Some(true) => ios_badge(ui, None, "Đã bật", pal.green),
+                        Some(false) => ios_badge(ui, None, "Chưa bật", pal.red),
+                        None => ios_badge(ui, None, "Mở khóa", pal.amber),
+                    },
+                );
+                ios_hairline(ui, pal, 0.0);
+            }
+
+            // Row 2: DDI Mount
+            ios_split_row(
+                ui,
+                92.0,
+                14.0,
+                |ui| {
+                    ui.label(
+                        RichText::new("Developer Disk Image")
+                            .size(13.8)
+                            .color(pal.text_primary),
+                    );
+                    let sub = match primary {
+                        Some(d) if d.ddi_mounted => "Đã mount — sẵn sàng Zero-WDA 60fps",
+                        _ => "Cần mount 1 lần sau khi khởi động lại iPhone",
+                    };
+                    ui.label(RichText::new(sub).size(11.8).color(pal.text_secondary));
+                },
+                |ui| {
+                    ui.add_space(4.0);
+                    if ios_pill_button(ui, "Mount DDI", pal.tile_bg, pal.text_primary, 90.0, 28.0)
+                        .clicked()
+                    {
+                        intents.push(UiIntent::MountDdi);
+                    }
+                },
+            );
+            ios_hairline(ui, pal, 0.0);
+
+            // Row 3: Wireless Pairing
+            ios_split_row(
+                ui,
+                92.0,
+                14.0,
+                |ui| {
+                    ui.label(
+                        RichText::new("Ghép đôi Wi-Fi không dây")
+                            .size(13.8)
+                            .color(pal.text_primary),
+                    );
+                    let sub = match primary {
+                        Some(d) if d.wifi_paired => "Đã ghép đôi — rút cáp tự chuyển sang Wi-Fi",
+                        _ => "Cắm cáp USB 1 lần để mở khóa Auto Hot-Swap",
+                    };
+                    ui.label(RichText::new(sub).size(11.8).color(pal.text_secondary));
+                },
+                |ui| {
+                    ui.add_space(4.0);
+                    if ios_pill_button(ui, "Ghép đôi", pal.tile_bg, pal.text_primary, 90.0, 28.0)
+                        .clicked()
+                    {
+                        intents.push(UiIntent::WifiPair);
+                    }
+                },
+            );
+            ios_hairline(ui, pal, 0.0);
+
+            // Row 4: Offline 60fps Demo
+            ios_split_row(
+                ui,
+                92.0,
+                14.0,
+                |ui| {
+                    ui.label(
+                        RichText::new("Mô phỏng Demo 60fps")
+                            .size(13.8)
+                            .color(pal.text_primary),
+                    );
+                    ui.label(
+                        RichText::new("Trải nghiệm khung iPhone nổi không cần cắm máy")
+                            .size(11.8)
+                            .color(pal.text_secondary),
+                    );
+                },
+                |ui| {
+                    ui.add_space(4.0);
+                    if ios_pill_button(ui, "Mở Demo", pal.tile_bg, pal.text_primary, 90.0, 28.0)
+                        .clicked()
+                    {
+                        intents.push(UiIntent::StartMirror(HubMirrorRequest::Demo));
+                    }
+                },
+            );
+        });
+    });
+}
+
+fn draw_ios_doctor_tab(
+    ui: &mut egui::Ui,
+    pal: IosPalette,
+    doctor: Option<&HubDoctorSummary>,
+    doctor_running: bool,
+    is_busy: bool,
+    intents: &mut Vec<UiIntent>,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("CHẨN ĐOÁN 8 TẦNG")
+                .size(11.5)
+                .strong()
+                .color(pal.text_tertiary),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if doctor_running {
+                ui.add(egui::Spinner::new().size(15.0).color(pal.accent));
+            } else if ios_pill_button(ui, "Quét lại", pal.accent, Color32::WHITE, 78.0, 28.0)
+                .clicked()
+            {
+                intents.push(UiIntent::RunDoctor);
+            }
+        });
+    });
+    ui.add_space(8.0);
+
+    let Some(doc) = doctor else {
+        glass_card_full(ui, pal, |ui| {
+            ui.label(
+                RichText::new("Bấm \"Quét lại\" để kiểm tra Apple Devices, usbmuxd, Pairing, Developer Mode, DDI, Firewall, LAN và GPU/WMF.")
+                    .color(pal.text_secondary)
+                    .size(13.0),
+            );
+        });
+        return;
+    };
+
+    glass_card_full(ui, pal, |ui| {
+        let total = doc.report.checks.len();
+        for (idx, check) in doc.report.checks.iter().enumerate() {
+            let (lbl, col) = match check.status {
+                CheckStatus::Pass => ("OK", pal.green),
+                CheckStatus::Warn => ("CHÚ Ý", pal.amber),
+                CheckStatus::Fail => ("LỖI", pal.red),
+                CheckStatus::Skipped => ("BỎ QUA", pal.text_tertiary),
+            };
+            let fix_opt = check
+                .fix_action
+                .as_ref()
+                .filter(|_| check.status != CheckStatus::Pass && !is_busy);
+
+            if let Some(action) = fix_opt {
+                ios_split_row(
+                    ui,
+                    82.0,
+                    14.0,
+                    |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            ios_badge(ui, None, lbl, col);
+                            ui.label(
+                                RichText::new(&check.title)
+                                    .strong()
+                                    .size(13.3)
+                                    .color(pal.text_primary),
+                            );
+                        });
+                    },
+                    |ui| {
+                        if ios_pill_button(ui, "Sửa ngay", pal.accent, Color32::WHITE, 80.0, 26.0)
+                            .clicked()
+                        {
+                            intents.push(UiIntent::ApplyDoctorFix(action.clone()));
+                        }
+                    },
+                );
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    ios_badge(ui, None, lbl, col);
+                    ui.label(
+                        RichText::new(&check.title)
+                            .strong()
+                            .size(13.3)
+                            .color(pal.text_primary),
+                    );
+                });
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(&check.summary)
+                    .size(12.2)
+                    .color(pal.text_secondary),
+            );
+            if let Some(rem) = &check.remediation {
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(format!("Gợi ý: {rem}"))
+                        .size(11.6)
+                        .color(pal.text_tertiary),
+                );
+            }
+            if idx + 1 < total {
+                ios_hairline(ui, pal, 0.0);
+            }
+        }
+    });
+}
+
+fn draw_ios_settings_tab(
+    ui: &mut egui::Ui,
+    pal: IosPalette,
+    config: &mut IdockConfig,
+    intents: &mut Vec<UiIntent>,
+) {
+    ui.label(
+        RichText::new("GIAO DIỆN & HIỂN THỊ")
+            .size(11.5)
+            .strong()
+            .color(pal.text_tertiary),
+    );
+    ui.add_space(6.0);
+
+    glass_card_full(ui, pal, |ui| {
+        // Theme segmented pill (iOS Dark Liquid Glass / iOS Light)
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Giao diện").size(13.8).color(pal.text_primary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let light_bg = if config.ui_theme == UiThemeMode::Light {
+                    pal.accent
+                } else {
+                    pal.tile_bg
+                };
+                let light_fg = if config.ui_theme == UiThemeMode::Light {
+                    Color32::WHITE
+                } else {
+                    pal.text_secondary
+                };
+                if ios_pill_button(ui, "Sáng", light_bg, light_fg, 66.0, 26.0).clicked() {
+                    config.ui_theme = UiThemeMode::Light;
+                    intents.push(UiIntent::SaveConfig);
+                }
+
+                let dark_bg = if config.ui_theme == UiThemeMode::Dark {
+                    pal.accent
+                } else {
+                    pal.tile_bg
+                };
+                let dark_fg = if config.ui_theme == UiThemeMode::Dark {
+                    Color32::WHITE
+                } else {
+                    pal.text_secondary
+                };
+                if ios_pill_button(ui, "Tối", dark_bg, dark_fg, 66.0, 26.0).clicked() {
+                    config.ui_theme = UiThemeMode::Dark;
+                    intents.push(UiIntent::SaveConfig);
+                }
+            });
+        });
+
+        ios_hairline(ui, pal, 0.0);
+
+        // Always on top iOS Switch
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Ghim iPhone luôn nổi trên cùng")
+                    .size(13.8)
+                    .color(pal.text_primary),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ios_switch(ui, &mut config.default_always_on_top, pal).changed() {
+                    intents.push(UiIntent::SaveConfig);
+                }
+            });
+        });
+
+        ios_hairline(ui, pal, 0.0);
+
+        // Clipboard sync iOS Switch
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Đồng bộ Clipboard Ctrl+C / V")
+                    .size(13.8)
+                    .color(pal.text_primary),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ios_switch(ui, &mut config.enable_clipboard_sync, pal).changed() {
+                    intents.push(UiIntent::SaveConfig);
+                }
+            });
+        });
+
+        ios_hairline(ui, pal, 0.0);
+
+        // Default iPhone Height Slider
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Chiều cao khung iPhone mặc định")
+                    .size(13.5)
+                    .color(pal.text_primary),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("{} px", config.default_phone_height as u32))
+                        .size(12.8)
+                        .color(pal.accent)
+                        .strong(),
+                );
+            });
+        });
+        ui.add_space(4.0);
+        if ui
+            .add(
+                egui::Slider::new(&mut config.default_phone_height, 560.0..=1100.0)
+                    .step_by(10.0)
+                    .show_value(false),
+            )
+            .drag_stopped()
+        {
+            intents.push(UiIntent::SaveConfig);
+        }
+    });
+
+    ui.add_space(14.0);
+    ui.label(
+        RichText::new("ĐIỀU KHIỂN & HIỆU NĂNG")
+            .size(11.5)
+            .strong()
+            .color(pal.text_tertiary),
+    );
+    ui.add_space(6.0);
+
+    glass_card_full(ui, pal, |ui| {
+        ui.label(
+            RichText::new("Hành động khi bấm Chuột phải")
+                .size(13.5)
+                .color(pal.text_primary),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            for (val, lbl) in [
+                (RightClickAction::EdgeSwipeBack, "Quay lại"),
+                (RightClickAction::Home, "Home"),
+                (RightClickAction::None, "Tắt"),
+            ] {
+                let active = config.right_click_action == val;
+                if ios_pill_button(
+                    ui,
+                    lbl,
+                    if active { pal.accent } else { pal.tile_bg },
+                    if active { Color32::WHITE } else { pal.text_secondary },
+                    82.0,
+                    28.0,
+                )
+                .clicked()
+                {
+                    config.right_click_action = val;
+                    intents.push(UiIntent::SaveConfig);
+                }
+            }
+        });
+
+        ios_hairline(ui, pal, 0.0);
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Tốc độ khung hình").size(13.5).color(pal.text_primary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                for (fps, lbl) in [(30u32, "30 FPS"), (60u32, "60 FPS")] {
+                    let active = config.target_fps == fps;
+                    if ios_pill_button(
+                        ui,
+                        lbl,
+                        if active { pal.accent } else { pal.tile_bg },
+                        if active { Color32::WHITE } else { pal.text_secondary },
+                        70.0,
+                        26.0,
+                    )
+                    .clicked()
+                    {
+                        config.target_fps = fps;
+                        intents.push(UiIntent::SaveConfig);
+                    }
+                }
+            });
+        });
+
+        ios_hairline(ui, pal, 0.0);
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Khôi phục cấu hình gốc")
+                    .size(13.2)
+                    .color(pal.text_secondary),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ios_pill_button(ui, "Đặt lại", pal.tile_bg, pal.red, 76.0, 26.0).clicked() {
+                    intents.push(UiIntent::ResetConfig);
+                }
+            });
+        });
+    });
+
+    ui.add_space(14.0);
+    ui.label(
+        RichText::new("GIỚI THIỆU")
+            .size(11.5)
+            .strong()
+            .color(pal.text_tertiary),
+    );
+    ui.add_space(6.0);
+
+    glass_card_full(ui, pal, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Ứng dụng").size(13.5).color(pal.text_primary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new("iDock v0.1.0")
+                        .size(13.0)
+                        .color(pal.text_secondary),
+                );
+            });
+        });
+        ios_hairline(ui, pal, 0.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Tác giả").size(13.5).color(pal.text_primary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let resp = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new("phohoccode")
+                                .size(13.4)
+                                .strong()
+                                .color(pal.accent),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_text("Mở GitHub của phohoccode");
+                if resp.clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(
+                        "https://github.com/phohoccode/iDock",
+                    ));
+                }
+            });
+        });
+        ios_hairline(ui, pal, 0.0);
+        ios_split_row(
+            ui,
+            82.0,
+            14.0,
+            |ui| {
+                ui.label(RichText::new("Mã nguồn mở").size(13.5).color(pal.text_primary));
+                ui.label(
+                    RichText::new("github.com/phohoccode/iDock · MIT / Apache-2.0")
+                        .size(11.6)
+                        .color(pal.text_secondary),
+                );
+            },
+            |ui| {
+                ui.add_space(4.0);
+                if ios_pill_button(ui, "GitHub", pal.tile_bg, pal.accent, 78.0, 26.0).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(
+                        "https://github.com/phohoccode/iDock",
+                    ));
+                }
+            },
+        );
+    });
+}
+
+/// Loads native Windows Segoe UI font so Vietnamese glyphs (`Phở`, `Kết nối`, `Chẩn đoán`)
+/// render cleanly with zero missing-character boxes.
+fn configure_vietnamese_fonts(ctx: &egui::Context) {
+    let candidates = [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\tahoma.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ];
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            let mut fonts = FontDefinitions::default();
+            fonts.font_data.insert(
+                "vietnamese_ui".to_owned(),
+                Arc::new(FontData::from_owned(bytes)),
+            );
+            fonts
+                .families
+                .entry(FontFamily::Proportional)
+                .or_default()
+                .insert(0, "vietnamese_ui".to_owned());
+            fonts
+                .families
+                .entry(FontFamily::Monospace)
+                .or_default()
+                .push("vietnamese_ui".to_owned());
+            ctx.set_fonts(fonts);
+            info!("Loaded native Vietnamese UI font from {path}");
+            return;
+        }
+    }
+}
