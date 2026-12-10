@@ -308,6 +308,16 @@ impl InputBackend for WdaInputBackend {
                 )
                 .await?;
             }
+            HardwareButton::Mute => {
+                // WDA has no dedicated silent-switch endpoint; best-effort volumeDown tap
+                let sid = self.ensure_session().await?;
+                let _ = self
+                    .post_json(
+                        &format!("/session/{sid}/wda/pressButton"),
+                        json!({ "name": "volumeDown" }),
+                    )
+                    .await;
+            }
         }
         Ok(())
     }

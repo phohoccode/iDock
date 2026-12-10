@@ -257,6 +257,7 @@ impl InputBackend for CoreDeviceInputBackend {
             HardwareButton::Home | HardwareButton::AppSwitcher => (0x0Cu64, 0x40u64),
             HardwareButton::VolumeUp => (0x0Cu64, 0xE9u64),
             HardwareButton::VolumeDown => (0x0Cu64, 0xEAu64),
+            HardwareButton::Mute => (0x0Cu64, 0xE2u64),
             HardwareButton::Lock => (0x0Cu64, 0x30u64),
         };
         indigo

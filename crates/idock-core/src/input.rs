@@ -33,6 +33,7 @@ pub enum HardwareButton {
     AppSwitcher,
     VolumeUp,
     VolumeDown,
+    Mute,
     Lock,
 }
 
