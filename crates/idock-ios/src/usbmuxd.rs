@@ -116,6 +116,12 @@ impl UsbmuxdClient {
 
     /// Checks whether a valid pairing record exists for `udid` inside `usbmuxd`.
     pub async fn has_pair_record(&self, udid: &str) -> Result<bool> {
+        Ok(self.read_pair_record_bytes(udid).await.is_ok())
+    }
+
+    /// Reads the raw XML/binary `PairRecordData` plist bytes for `udid` from `usbmuxd`.
+    /// Used to authenticate direct unicast Wi-Fi `lockdownd` (TCP 62078) connections without mDNS.
+    pub async fn read_pair_record_bytes(&self, udid: &str) -> Result<Vec<u8>> {
         let mut stream = self.connect_raw().await?;
         let mut req = Dictionary::new();
         req.insert("MessageType".into(), Value::String("ReadPairRecord".into()));
@@ -130,11 +136,17 @@ impl UsbmuxdClient {
         let resp = recv_plist_packet(&mut stream, self.timeout).await?;
 
         let dict = resp.as_dictionary().ok_or_else(|| IdockError::Protocol {
-            stage: "usbmuxd::has_pair_record".into(),
+            stage: "usbmuxd::read_pair_record".into(),
             message: "expected plist dictionary".into(),
         })?;
 
-        Ok(dict.get("PairRecordData").is_some())
+        dict.get("PairRecordData")
+            .and_then(|v| v.as_data())
+            .map(|b| b.to_vec())
+            .ok_or_else(|| IdockError::Protocol {
+                stage: "usbmuxd::read_pair_record".into(),
+                message: format!("No PairRecordData found in usbmuxd for {udid}"),
+            })
     }
 
     /// Opens a direct raw TCP tunnel to `device_port` on the given iOS `device_id`.

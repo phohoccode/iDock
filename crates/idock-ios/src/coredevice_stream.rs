@@ -298,6 +298,9 @@ pub async fn start_coredevice_mirror_session(
     telemetry: TelemetryTracker,
 ) -> Result<CoreDeviceMirrorSession> {
     let provider = make_usbmuxd_provider(usbmuxd_addr, udid, device_id)?;
+    // Keep iOS wireless lockdown & Wi-Fi debugging awake while USB is connected so pulling
+    // the cable out transitions cleanly to Wi-Fi Zero-WDA even after an iPhone reboot/sleep.
+    crate::wireless::ensure_ios_wifi_lockdown_enabled(provider.as_ref()).await;
     let cdp = CoreDeviceProxy::connect(provider.as_ref())
         .await
         .map_err(|e| IdockError::Protocol {
@@ -324,26 +327,43 @@ pub async fn start_coredevice_mirror_over_tunnel(
     keepalive: Option<Box<dyn std::any::Any + Send>>,
     telemetry: TelemetryTracker,
 ) -> Result<CoreDeviceMirrorSession> {
-    let rsd_stream = handle
-        .connect(rsd_port)
+    let rsd_stream = tokio::time::timeout(Duration::from_secs(4), handle.connect(rsd_port))
         .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "coredevice::rsd_connect_timeout".into(),
+            message: format!("Timed out connecting to RSD port {rsd_port}"),
+        })?
         .map_err(|e| IdockError::Protocol {
             stage: "coredevice::rsd_connect".into(),
             message: e.to_string(),
         })?;
-    let mut handshake = RsdHandshake::new(rsd_stream)
+    let mut handshake = tokio::time::timeout(Duration::from_secs(4), RsdHandshake::new(rsd_stream))
         .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "coredevice::rsd_handshake_timeout".into(),
+            message: "Timed out during CoreDevice RSD handshake".into(),
+        })?
         .map_err(|e| IdockError::Protocol {
             stage: "coredevice::rsd_handshake".into(),
             message: e.to_string(),
         })?;
 
-    let mut display_client = DisplayServiceClient::connect_rsd(&mut handle, &mut handshake)
-        .await
-        .map_err(|e| IdockError::Video(format!("DisplayServiceClient connect failed: {e}")))?;
+    let mut display_client = tokio::time::timeout(
+        Duration::from_secs(4),
+        DisplayServiceClient::connect_rsd(&mut handle, &mut handshake),
+    )
+    .await
+    .map_err(|_| IdockError::Video("DisplayServiceClient connect timed out".into()))?
+    .map_err(|e| IdockError::Video(format!("DisplayServiceClient connect failed: {e}")))?;
 
     // Query display dimensions (logical touch space)
-    let support = display_client.get_media_support_info().await.ok();
+    let support = tokio::time::timeout(
+        Duration::from_secs(2),
+        display_client.get_media_support_info(),
+    )
+    .await
+    .ok()
+    .and_then(|r| r.ok());
     let screen_size = support
         .as_ref()
         .and_then(extract_display_logical_size)
@@ -353,8 +373,8 @@ pub async fn start_coredevice_mirror_over_tunnel(
         screen_size.width, screen_size.height
     );
 
-    // Stop any stale leftover session cleanly
-    let _ = display_client.stop_media_stream().await;
+    // Stop any stale leftover session cleanly (bounded timeout so handoff never stalls)
+    let _ = tokio::time::timeout(Duration::from_secs(2), display_client.stop_media_stream()).await;
 
     let host_ip = handle.host_ip().to_string();
     let peer_ip = handle.peer_ip().to_string();
@@ -392,32 +412,76 @@ pub async fn start_coredevice_mirror_over_tunnel(
         0xFFFF,
         client_session_id,
     );
-    match display_client.start_media_stream(audio_params).await {
-        Ok(resp) => debug!("CoreDevice audio stream started: {resp:?}"),
-        Err(e) => warn!("CoreDevice audio stream setup warning (continuing to video): {e}"),
+    match tokio::time::timeout(
+        Duration::from_secs(4),
+        display_client.start_media_stream(audio_params),
+    )
+    .await
+    {
+        Ok(Ok(resp)) => debug!("CoreDevice audio stream started: {resp:?}"),
+        Ok(Err(e)) => warn!("CoreDevice audio stream setup warning (continuing to video): {e}"),
+        Err(_) => warn!("CoreDevice audio stream setup timed out (continuing to video)"),
     }
 
-    // 2. Start video stream (HEVC plaintext RTP -> video_udp)
+    // 2. Start video stream (HEVC plaintext RTP -> video_udp).
+    // Right after an unclean USB unplug, iOS DisplayService may need a brief moment to release
+    // the previous USB AVConference call; retry once after an explicit stop_media_stream().
     let our_ssrc: u32 = 0x1D0C_0001;
-    let video_call_id = uuid::Uuid::new_v4().to_string().to_uppercase();
-    let video_offer = build_screen_video_offer(&video_call_id, &call_info, our_ssrc)
-        .map_err(|e| IdockError::Video(format!("video offer: {e}")))?;
-    let video_params = build_start_video_parameters(
-        &host_ip,
-        video_udp.local_port(),
-        &peer_ip,
-        0,
-        video_offer,
-        0xFFFF,
-        1,
-        client_session_id,
-    );
-    let video_resp = display_client
-        .start_media_stream(video_params)
-        .await
-        .map_err(|e| {
-            IdockError::Video(format!("CoreDevice start_media_stream(video) failed: {e}"))
-        })?;
+    let build_video_start = || {
+        let video_call_id = uuid::Uuid::new_v4().to_string().to_uppercase();
+        let video_offer = build_screen_video_offer(&video_call_id, &call_info, our_ssrc)
+            .map_err(|e| IdockError::Video(format!("video offer: {e}")))?;
+        Result::Ok(build_start_video_parameters(
+            &host_ip,
+            video_udp.local_port(),
+            &peer_ip,
+            0,
+            video_offer,
+            0xFFFF,
+            1,
+            client_session_id,
+        ))
+    };
+    let video_params = build_video_start()?;
+    let video_resp = match tokio::time::timeout(
+        Duration::from_secs(5),
+        display_client.start_media_stream(video_params),
+    )
+    .await
+    {
+        Ok(Ok(resp)) => resp,
+        first_failure => {
+            let reason = match first_failure {
+                Ok(Err(e)) => e.to_string(),
+                Err(_) => "timed out after 5s".to_string(),
+                Ok(Ok(_)) => unreachable!(),
+            };
+            warn!(
+                "CoreDevice start_media_stream(video) initial attempt failed ({reason}); retrying once after teardown settle..."
+            );
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(2), display_client.stop_media_stream())
+                    .await;
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let retry_params = build_video_start()?;
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                display_client.start_media_stream(retry_params),
+            )
+            .await
+            .map_err(|_| {
+                IdockError::Video(
+                    "CoreDevice start_media_stream(video) timed out after retry".into(),
+                )
+            })?
+            .map_err(|e| {
+                IdockError::Video(format!(
+                    "CoreDevice start_media_stream(video) failed after retry: {e}"
+                ))
+            })?
+        }
+    };
     info!(
         "CoreDevice HEVC video stream active on tunnel UDP port {}",
         video_udp.local_port()
@@ -425,26 +489,37 @@ pub async fn start_coredevice_mirror_over_tunnel(
     let initial_peer_port = extract_sender_port(&video_resp);
 
     // 3. Connect authenticated HID channels (`UniversalHidServiceClient` + `IndigoHidClient`)
-    let mut uhid = UniversalHidServiceClient::connect_rsd(&mut handle, &mut handshake)
-        .await
-        .map_err(|e| IdockError::Input(format!("UniversalHidServiceClient connect failed: {e}")))?;
+    let mut uhid = tokio::time::timeout(
+        Duration::from_secs(4),
+        UniversalHidServiceClient::connect_rsd(&mut handle, &mut handshake),
+    )
+    .await
+    .map_err(|_| IdockError::Input("UniversalHidServiceClient connect timed out".into()))?
+    .map_err(|e| IdockError::Input(format!("UniversalHidServiceClient connect failed: {e}")))?;
 
-    match uhid.list_connected_services().await {
-        Ok(surfaces) => {
+    match tokio::time::timeout(Duration::from_secs(2), uhid.list_connected_services()).await {
+        Ok(Ok(surfaces)) => {
             info!(
                 "CoreDevice HID connected surfaces ({}): {:?}",
                 surfaces.len(),
                 surfaces
             );
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             warn!("Could not list CoreDevice HID surfaces: {e}");
+        }
+        Err(_) => {
+            warn!("Timed out listing CoreDevice HID surfaces");
         }
     }
 
-    let indigo = IndigoHidClient::connect_rsd(&mut handle, &mut handshake)
-        .await
-        .ok();
+    let indigo = tokio::time::timeout(
+        Duration::from_secs(2),
+        IndigoHidClient::connect_rsd(&mut handle, &mut handshake),
+    )
+    .await
+    .ok()
+    .and_then(|r| r.ok());
     info!(
         "CoreDevice Native HID authenticated (uhid=OK, indigo={})",
         indigo.is_some()
@@ -462,6 +537,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
         let indigo_w = Arc::clone(&indigo);
         let tel_w = telemetry.clone();
         let stop_on_err = stop_tx.clone();
+        let hid_stop_rx = stop_rx.clone();
         let sz = screen_size;
         tokio::spawn(async move {
             let mut down_active = false;
@@ -478,7 +554,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
             let record_hid_result = |ok: bool, errs: &mut u32| {
                 if ok {
                     *errs = 0;
-                } else {
+                } else if !*hid_stop_rx.borrow() {
                     *errs += 1;
                     if *errs >= 3 {
                         warn!(
@@ -492,6 +568,9 @@ pub async fn start_coredevice_mirror_over_tunnel(
             };
 
             while let Some(cmd) = touch_rx.recv().await {
+                if *hid_stop_rx.borrow() {
+                    break;
+                }
                 match cmd {
                     LiveTouchCmd::Down(pt) => {
                         let t0 = Instant::now();
@@ -728,7 +807,14 @@ pub async fn start_coredevice_mirror_over_tunnel(
         let mut requested_initial_keyframe = false;
         let mut pending_au: Vec<u8> = Vec::with_capacity(64 * 1024);
         let session_start = Instant::now();
-        let mut last_video_rx_at = Instant::now();
+        // F08 + VFR-safe watchdog:
+        // - `last_video_channel_rx_at` tracks ANY traffic on `video_udp` (Video RTCP SR + Video RTP),
+        //   and is NEVER reset by `audio_udp` (so audio RTCP cannot mask a dead video channel).
+        // - `last_video_frame_rx_at` tracks completed video frames (`pkt.marker`) so a startup stall
+        //   (RTCP alive but zero initial video frames after handoff) still triggers recovery, while a
+        //   static iPhone VFR screen (Video RTCP SR alive after frames started) is never killed falsely.
+        let mut last_video_channel_rx_at = Instant::now();
+        let mut last_video_frame_rx_at = Instant::now();
         let mut last_fir_at = Instant::now() - Duration::from_secs(5);
 
         let mut rctl_tick = tokio::time::interval(Duration::from_millis(50));
@@ -759,12 +845,21 @@ pub async fn start_coredevice_mirror_over_tunnel(
                     }
                 }
                 _ = liveness_tick.tick() => {
-                    // F08: Watchdog tracks usable VIDEO RTP progress only (audio RTCP packets must NOT mask video stalls)
-                    let video_silent_for = last_video_rx_at.elapsed();
-                    if video_silent_for >= Duration::from_secs(8) {
+                    // F08: Watchdog monitors the video UDP channel only (audio RTCP never resets it),
+                    // while respecting iOS VFR static screens where Video RTCP SRs continue without new RTP frames.
+                    let video_channel_silent = last_video_channel_rx_at.elapsed();
+                    let video_frame_silent = last_video_frame_rx_at.elapsed();
+                    if video_channel_silent >= Duration::from_secs(8) {
                         warn!(
-                            "CoreDevice video RTP silent for {:.1}s (stalled Wi-Fi/USB stream) -> triggering bounded recovery",
-                            video_silent_for.as_secs_f32()
+                            "CoreDevice video channel silent for {:.1}s (stalled Wi-Fi/USB stream) -> triggering recovery",
+                            video_channel_silent.as_secs_f32()
+                        );
+                        break;
+                    }
+                    if frame_count == 0 && video_frame_silent >= Duration::from_secs(10) {
+                        warn!(
+                            "CoreDevice received 0 video frames after {:.1}s (startup video stall) -> triggering recovery",
+                            video_frame_silent.as_secs_f32()
                         );
                         break;
                     }
@@ -780,7 +875,8 @@ pub async fn start_coredevice_mirror_over_tunnel(
                             vec![]
                         };
                         let need_refresh = (!depacketizer.has_parameter_sets()
-                            || video_silent_for >= Duration::from_secs(2))
+                            || (frame_count == 0 && video_frame_silent >= Duration::from_secs(2))
+                            || video_channel_silent >= Duration::from_secs(2))
                             && media_ssrc != 0;
                         let pkt = if need_refresh {
                             let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &blocks, fir_seq);
@@ -815,6 +911,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                 }
                 res = video_udp.recv() => {
                     let Ok(dg) = res else { break };
+                    last_video_channel_rx_at = Instant::now();
                     if peer_port.is_none() && dg.source_port != 0 {
                         peer_port = Some(dg.source_port);
                     }
@@ -883,7 +980,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
 
                         // Marker bit marks end of a video frame: send per-frame ACK & flush complete AU to WMF
                         if pkt.marker {
-                            last_video_rx_at = Instant::now();
+                            last_video_frame_rx_at = Instant::now();
                             frame_count = frame_count.wrapping_add(1);
                             if let Some(pp) = peer_port {
                                 let ack = build_frame_ack(our_ssrc, pkt.timestamp);

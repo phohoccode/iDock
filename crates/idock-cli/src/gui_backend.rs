@@ -283,6 +283,7 @@ impl CliHubCallbacks {
 
         let (frame_tx, frame_rx) = watch::channel(None);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let retry_wifi_notify = Arc::new(tokio::sync::Notify::new());
 
         spawn_hotswap_supervisor(
             &self.rt_handle,
@@ -294,6 +295,7 @@ impl CliHubCallbacks {
             swappable_input,
             frame_tx,
             shutdown_rx,
+            Some(Arc::clone(&retry_wifi_notify)),
             telemetry.clone(),
         );
 
@@ -310,6 +312,7 @@ impl CliHubCallbacks {
             shutdown_tx,
             input,
             telemetry,
+            retry_wifi_notify: Some(retry_wifi_notify),
         })
     }
 
@@ -335,6 +338,7 @@ impl CliHubCallbacks {
 
         let (frame_tx, frame_rx) = watch::channel(None);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let retry_wifi_notify = Arc::new(tokio::sync::Notify::new());
 
         spawn_hotswap_supervisor(
             &self.rt_handle,
@@ -344,6 +348,7 @@ impl CliHubCallbacks {
             swappable_input,
             frame_tx,
             shutdown_rx,
+            Some(Arc::clone(&retry_wifi_notify)),
             telemetry.clone(),
         );
 
@@ -360,6 +365,7 @@ impl CliHubCallbacks {
             shutdown_tx,
             input,
             telemetry,
+            retry_wifi_notify: Some(retry_wifi_notify),
         })
     }
 
@@ -405,6 +411,7 @@ impl CliHubCallbacks {
             shutdown_tx,
             input,
             telemetry,
+            retry_wifi_notify: None,
         })
     }
 }

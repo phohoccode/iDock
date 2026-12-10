@@ -552,6 +552,17 @@ pub fn ios_badge(ui: &mut Ui, icon: Option<IosIcon>, text: &str, color: Color32)
 
 /// Paints the Dynamic Island pill **mathematically dead-centered** at `center_pos`
 /// with auto-fitted width based on the measured text galley (never stretched or off-center!).
+/// Returns `true` when `backend` represents a transient hotswap/failover or waiting state
+/// (rather than an active streaming transport) so UI badges never falsely report USB or Wi-Fi live.
+pub(crate) fn is_transient_backend(backend: &str) -> bool {
+    backend.starts_with("Reconnecting")
+        || backend.starts_with("Switching")
+        || backend.starts_with("Đang chuyển")
+        || backend.starts_with("Đang kết nối lại")
+        || backend.starts_with("Đang thử lại")
+        || backend.starts_with("Mất tín hiệu")
+}
+
 pub fn paint_dynamic_island_centered(
     painter: &Painter,
     center_pos: Pos2,
@@ -577,21 +588,30 @@ pub fn paint_dynamic_island_centered(
             Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 165),
         )
     } else if let Some((fps, backend)) = live_info {
-        let short_link = if backend.contains("AirPlay") {
-            "AirPlay"
-        } else if backend.contains("Wi-Fi") {
-            "Wi-Fi"
-        } else if backend.contains("USB") {
-            "USB"
+        if is_transient_backend(backend) {
+            (
+                truncate_chars(backend, 28),
+                pal.amber,
+                true,
+                Color32::from_rgba_unmultiplied(pal.amber.r(), pal.amber.g(), pal.amber.b(), 175),
+            )
         } else {
-            "Demo"
-        };
-        (
-            format!("iDock · {short_link} · {fps:.0} FPS"),
-            pal.green,
-            false,
-            Color32::from_rgba_unmultiplied(pal.green.r(), pal.green.g(), pal.green.b(), 125),
-        )
+            let short_link = if backend.contains("AirPlay") {
+                "AirPlay"
+            } else if backend.contains("Wi-Fi") {
+                "Wi-Fi"
+            } else if backend.contains("USB") {
+                "USB"
+            } else {
+                "Demo"
+            };
+            (
+                format!("iDock · {short_link} · {fps:.0} FPS"),
+                pal.green,
+                false,
+                Color32::from_rgba_unmultiplied(pal.green.r(), pal.green.g(), pal.green.b(), 125),
+            )
+        }
     } else {
         (
             "iDock".to_string(),

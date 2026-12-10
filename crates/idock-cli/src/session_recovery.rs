@@ -79,7 +79,8 @@ pub fn select_matching_usb_device<'a>(
         .map(|(u, id)| (u.as_str(), *id))
 }
 
-/// Bounded exponential retry budget (ADR-08: max 4 attempts or 20s total elapsed, 500ms -> 4000ms).
+/// Bounded fast-burst exponential retry budget before falling back to low-power standby
+/// (ADR-08: 6 fast retries over ~15.5s backoff + mDNS windows, enough for iOS USB teardown -> Wi-Fi handoff).
 #[derive(Debug, Clone)]
 pub struct RecoveryBudget {
     pub max_attempts: u32,
@@ -91,8 +92,8 @@ pub struct RecoveryBudget {
 impl Default for RecoveryBudget {
     fn default() -> Self {
         Self {
-            max_attempts: 4,
-            max_elapsed: Duration::from_secs(20),
+            max_attempts: 6,
+            max_elapsed: Duration::from_secs(25),
             attempts: 0,
             elapsed: Duration::ZERO,
         }
@@ -116,6 +117,13 @@ impl RecoveryBudget {
     pub fn reset(&mut self) {
         self.attempts = 0;
         self.elapsed = Duration::ZERO;
+    }
+
+    /// Low-power passive standby poll cadence once fast-burst retries exhaust on a transient
+    /// disconnect (cable unplugged / Wi-Fi temporarily sleeping), so the window can still
+    /// auto-reattach seamlessly without tight-looping or dying permanently.
+    pub fn standby_poll_interval() -> Duration {
+        Duration::from_secs(3)
     }
 }
 
@@ -162,9 +170,12 @@ mod tests {
         assert_eq!(budget.next_delay(), Some(Duration::from_millis(1000)));
         assert_eq!(budget.next_delay(), Some(Duration::from_millis(2000)));
         assert_eq!(budget.next_delay(), Some(Duration::from_millis(4000)));
+        assert_eq!(budget.next_delay(), Some(Duration::from_millis(4000)));
+        assert_eq!(budget.next_delay(), Some(Duration::from_millis(4000)));
         assert_eq!(budget.next_delay(), None);
 
         budget.reset();
         assert_eq!(budget.next_delay(), Some(Duration::from_millis(500)));
+        assert!(RecoveryBudget::standby_poll_interval() >= Duration::from_secs(2));
     }
 }

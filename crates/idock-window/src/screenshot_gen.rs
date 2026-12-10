@@ -172,6 +172,8 @@ fn render_hub_shot(
                 None,
                 None,
                 phone_live,
+                None,
+                false,
                 doctor,
                 false,
                 &mut cfg,

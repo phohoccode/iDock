@@ -21,6 +21,7 @@ pub use usbmuxd::{UsbmuxdClient, UsbmuxdDevice};
 pub use wda_launcher::{launch_wda_session, LaunchedWdaSession};
 pub use wireless::{
     discover_wireless_coredevices, forget_wireless_pairing, list_saved_wireless_meta,
-    pair_wireless_over_usb, start_wireless_coredevice_mirror_session, wireless_store_dir,
-    DiscoveredWirelessDevice, WirelessMirrorSession, WirelessPairingMeta,
+    pair_wireless_over_usb, probe_cached_wireless_endpoint,
+    start_wireless_coredevice_mirror_session, wireless_store_dir, DiscoveredWirelessDevice,
+    WirelessMirrorSession, WirelessPairingMeta,
 };

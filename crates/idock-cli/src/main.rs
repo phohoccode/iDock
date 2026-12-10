@@ -207,12 +207,14 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
 
     let default_filter = if cli.verbose {
-        "debug"
+        "debug,wgpu=error,wgpu_hal=error,wgpu_core=error,naga=error"
     } else {
         "info,wgpu=error,wgpu_hal=error,wgpu_core=error,naga=error"
     };
+    let log_writer = GuiLogMakeWriter::open_default();
     tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
+        .with_writer(log_writer)
+        .with_ansi(false)
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter)),
         )
@@ -1118,6 +1120,7 @@ fn launch_coredevice_window(
         swappable_input,
         frame_tx,
         shutdown_rx,
+        None,
         telemetry.clone(),
     );
 
@@ -1170,5 +1173,74 @@ fn show_windows_startup_error_dialog(sanitized_err: &str) {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = sanitized_err;
+    }
+}
+
+/// Bounded local diagnostic log writer (`%LOCALAPPDATA%\iDock\logs\idock.log`, rotated at 2 MiB)
+/// that tees tracing output to both `stderr` and disk so double-clicked GUI sessions retain
+/// millisecond hot-swap & Wi-Fi diagnostics without unbounded log growth.
+#[derive(Clone)]
+struct GuiLogMakeWriter {
+    file: Option<Arc<Mutex<std::fs::File>>>,
+}
+
+impl GuiLogMakeWriter {
+    fn open_default() -> Self {
+        const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+        let dir = idock_core::platform_paths::app_data_dir().join("logs");
+        if std::fs::create_dir_all(&dir).is_err() {
+            return Self { file: None };
+        }
+        let log_path = dir.join("idock.log");
+        if let Ok(meta) = std::fs::metadata(&log_path) {
+            if meta.len() >= MAX_LOG_BYTES {
+                let prev = dir.join("idock.log.prev");
+                let _ = std::fs::remove_file(&prev);
+                let _ = std::fs::rename(&log_path, &prev);
+            }
+        }
+        let opened = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .ok()
+            .map(|f| Arc::new(Mutex::new(f)));
+        Self { file: opened }
+    }
+}
+
+struct GuiLogWriter {
+    file: Option<Arc<Mutex<std::fs::File>>>,
+}
+
+impl io::Write for GuiLogWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let _ = io::stderr().write_all(buf);
+        if let Some(ref f) = self.file {
+            if let Ok(mut guard) = f.lock() {
+                let _ = guard.write_all(buf);
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let _ = io::stderr().flush();
+        if let Some(ref f) = self.file {
+            if let Ok(mut guard) = f.lock() {
+                let _ = guard.flush();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for GuiLogMakeWriter {
+    type Writer = GuiLogWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        GuiLogWriter {
+            file: self.file.clone(),
+        }
     }
 }

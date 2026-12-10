@@ -112,9 +112,25 @@ impl TelemetryTracker {
         }
     }
 
+    /// Resets live streaming counters (FPS/decode/bitrate) when entering Recovering/Disconnected
+    /// so UI overlays never display stale frozen USB throughput numbers during hot-swap.
+    pub fn reset_live_metrics(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.fps = 0.0;
+            guard.snapshot.decode_ms = 0.0;
+            guard.snapshot.bitrate_kbps = 0;
+            guard.window_frames = 0;
+            guard.window_bytes = 0;
+            guard.window_start = Instant::now();
+        }
+    }
+
     pub fn set_state(&self, state: SessionState) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.state = state;
+            if state == SessionState::Streaming {
+                guard.snapshot.last_error = None;
+            }
         }
     }
 

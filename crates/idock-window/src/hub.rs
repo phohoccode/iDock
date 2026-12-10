@@ -1,9 +1,9 @@
 use crate::icon::create_winit_icon;
 use crate::ios_ui::{
     apply_ios_visuals, glass_card_full, ios_badge, ios_circle_icon_button, ios_control_tile,
-    ios_hairline, ios_pill_button, ios_split_row, ios_switch, paint_dynamic_island_centered,
-    paint_floating_tab_bar, paint_ios_battery, paint_ios_settings_icon, paint_iphone_hero_widget,
-    IosIcon, IosPalette,
+    ios_hairline, ios_pill_button, ios_split_row, ios_switch, is_transient_backend,
+    paint_dynamic_island_centered, paint_floating_tab_bar, paint_ios_battery,
+    paint_ios_settings_icon, paint_iphone_hero_widget, IosIcon, IosPalette,
 };
 use crate::{spawn_frame_wakeup, wake_proxy, MirrorWindowOptions, PhoneWindow};
 use egui::{
@@ -12,7 +12,7 @@ use egui::{
 };
 use idock_core::config::{RightClickAction, UiThemeMode};
 use idock_core::{
-    ConnectionType, HardwareButton, IdockConfig, IdockError, InputBackend, Result,
+    ConnectionType, HardwareButton, IdockConfig, IdockError, InputBackend, Result, SessionState,
     TelemetryTracker, VideoFrame,
 };
 use idock_diagnostics::{CheckStatus, DiagnosticReport, FixAction};
@@ -122,6 +122,7 @@ pub struct HubMirrorLaunch {
     pub shutdown_tx: watch::Sender<bool>,
     pub input: Arc<dyn InputBackend>,
     pub telemetry: TelemetryTracker,
+    pub retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
 }
 
 #[derive(Debug, Clone)]
@@ -209,6 +210,8 @@ pub fn run_control_hub_app(
         doctor: None,
         doctor_running: false,
         last_live_backend: None,
+        last_surfaced_error: None,
+        retry_wifi_notify: None,
     };
 
     event_loop
@@ -466,6 +469,7 @@ pub(crate) enum UiIntent {
     RescanDevices,
     StartMirror(HubMirrorRequest),
     StopMirror,
+    RetryWifiNow,
     MountDdi,
     WifiPair,
     RevealDeveloperMode,
@@ -497,6 +501,8 @@ struct ControlHubApp {
     doctor: Option<HubDoctorSummary>,
     doctor_running: bool,
     last_live_backend: Option<String>,
+    last_surfaced_error: Option<String>,
+    retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl ControlHubApp {
@@ -677,8 +683,15 @@ impl ControlHubApp {
                 UiIntent::StopMirror => {
                     if let Some(phone) = self.phone.take() {
                         phone.shutdown();
+                        self.retry_wifi_notify = None;
                         self.show_toast(false, "Đã ngắt kết nối iPhone");
                         self.sync_window_size();
+                    }
+                }
+                UiIntent::RetryWifiNow => {
+                    if let Some(notify) = &self.retry_wifi_notify {
+                        notify.notify_one();
+                        self.show_toast(false, "Đang thử kết nối Wi-Fi ngay...");
                     }
                 }
                 UiIntent::MountDdi => self.trigger_mount_ddi(),
@@ -754,14 +767,43 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 }
             }
             HubEvent::HubRepaint => {
-                // Auto-rescan device list whenever active transport switches (e.g. Wi-Fi <-> USB Hot-Swap)
-                let cur_backend = self
-                    .phone
-                    .as_ref()
-                    .map(|p| p.telemetry.snapshot().active_video_backend);
+                // Auto-rescan device list once a settled transport switch completes (e.g. USB <-> Wi-Fi).
+                // Skip scanning during transient Reconnecting/Switching states so Control Hub does not
+                // open a competing mDNS ServiceDaemon on UDP 5353 while hotswap is discovering Wi-Fi.
+                let phone_snap = self.phone.as_ref().map(|p| p.telemetry.snapshot());
+                let cur_backend = phone_snap.as_ref().map(|s| s.active_video_backend.clone());
                 if cur_backend != self.last_live_backend {
+                    let is_transient = cur_backend
+                        .as_deref()
+                        .map(is_transient_backend)
+                        .unwrap_or(false);
                     self.last_live_backend = cur_backend;
-                    self.trigger_scan();
+                    if !is_transient {
+                        self.trigger_scan();
+                    }
+                }
+
+                // Surface hotswap / decoder recovery errors in the Dynamic Island toast so signal loss is never silent
+                match phone_snap {
+                    Some(snap) => match snap.state {
+                        SessionState::Error | SessionState::Recovering => {
+                            if let Some(err) = snap.last_error {
+                                if self.last_surfaced_error.as_deref() != Some(err.as_str()) {
+                                    self.last_surfaced_error = Some(err.clone());
+                                    self.show_toast(true, err);
+                                }
+                            }
+                        }
+                        SessionState::Streaming => {
+                            if self.last_surfaced_error.take().is_some() {
+                                self.show_toast(false, "Đã tự động kết nối lại iPhone");
+                            }
+                        }
+                        _ => {}
+                    },
+                    None => {
+                        self.last_surfaced_error = None;
+                    }
                 }
 
                 // Auto-expire Dynamic Island toast cleanly
@@ -803,6 +845,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                             launch.shutdown_tx.subscribe(),
                             move || wake_proxy(&proxy, HubEvent::PhoneFrameReady),
                         );
+                        let retry_notify = launch.retry_wifi_notify.clone();
                         match PhoneWindow::create(
                             event_loop,
                             launch.options,
@@ -816,6 +859,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                 info!("Floating iPhone Pro launched from Control Hub");
                                 let is_airplay = phone.options.title.contains("AirPlay");
                                 self.phone = Some(phone);
+                                self.retry_wifi_notify = retry_notify;
                                 self.show_toast(
                                     false,
                                     if is_airplay {
@@ -892,6 +936,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
             if phone.id() == window_id {
                 if phone.handle_event(event) {
                     self.phone = None;
+                    self.retry_wifi_notify = None;
                     if self.mini_mode {
                         self.mini_mode = false;
                     }
@@ -935,6 +980,18 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         p.orientation.is_landscape(),
                     )
                 });
+                let recovery_note = self.phone.as_ref().and_then(|p| {
+                    let snap = p.telemetry.snapshot();
+                    if is_transient_backend(&snap.active_video_backend)
+                        || snap.state == SessionState::Recovering
+                        || snap.state == SessionState::Error
+                    {
+                        snap.last_error
+                    } else {
+                        None
+                    }
+                });
+                let can_retry_wifi = self.retry_wifi_notify.is_some();
                 let merged = merge_devices_by_udid(&self.devices);
                 let scanning = self.scanning;
                 let busy_label = self.busy_label.clone();
@@ -962,6 +1019,8 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         busy_label.as_deref(),
                         toast.as_ref().map(|(e, s)| (*e, s.as_str())),
                         phone_live.as_ref(),
+                        recovery_note.as_deref(),
+                        can_retry_wifi,
                         doctor.as_ref(),
                         doctor_running,
                         &mut config,
@@ -1001,6 +1060,8 @@ pub(crate) fn draw_ios_control_hub(
     busy_label: Option<&str>,
     toast: Option<(bool, &str)>,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
+    recovery_note: Option<&str>,
+    can_retry_wifi: bool,
     doctor: Option<&HubDoctorSummary>,
     doctor_running: bool,
     config: &mut IdockConfig,
@@ -1157,6 +1218,8 @@ pub(crate) fn draw_ios_control_hub(
                                     devices,
                                     busy_label.is_some(),
                                     phone_live,
+                                    recovery_note,
+                                    can_retry_wifi,
                                     intents,
                                 ),
                                 HubTab::Doctor => draw_ios_doctor_tab(
@@ -1330,6 +1393,8 @@ fn draw_ios_devices_tab(
     devices: &[MergedDevice],
     is_busy: bool,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
+    recovery_note: Option<&str>,
+    can_retry_wifi: bool,
     intents: &mut Vec<UiIntent>,
 ) {
     // 1. Hero Device Card(s) — cleanly merged by UDID (no duplicate Phở USB + Wi-Fi cards!)
@@ -1438,9 +1503,10 @@ fn draw_ios_devices_tab(
             let live_backend = phone_live
                 .map(|(_, _, _, _, backend, _, _)| backend.as_str())
                 .unwrap_or("");
-            let live_is_usb = is_live && live_backend.contains("USB");
-            let live_is_wifi = is_live && live_backend.contains("Wi-Fi");
-            let live_is_airplay = is_live && live_backend.contains("AirPlay");
+            let live_transient = is_transient_backend(live_backend);
+            let live_is_usb = is_live && !live_transient && live_backend.contains("USB");
+            let live_is_wifi = is_live && !live_transient && live_backend.contains("Wi-Fi");
+            let live_is_airplay = is_live && !live_transient && live_backend.contains("AirPlay");
 
             // Compact 2-row iOS Hero Device Card (~58px content height, live-synced transport badge)
             let full_w = ui.available_width();
@@ -1660,6 +1726,41 @@ fn draw_ios_devices_tab(
 
     // 2. iOS Control Center Grid (4x2 glass squircle tiles with crisp vector icons when live)
     if let Some((_, fps, dec_ms, kbps, backend, on_top, is_land)) = phone_live {
+        let is_recovering = is_transient_backend(backend);
+        if is_recovering || recovery_note.is_some() {
+            glass_card_full(ui, pal, |ui| {
+                ios_split_row(
+                    ui,
+                    122.0,
+                    10.0,
+                    |ui| {
+                        ui.label(RichText::new(backend).size(13.0).strong().color(pal.amber));
+                        if let Some(note) = recovery_note {
+                            ui.add_space(2.0);
+                            ui.label(RichText::new(note).size(11.6).color(pal.text_secondary));
+                        }
+                    },
+                    |ui| {
+                        if can_retry_wifi {
+                            if ios_pill_button(
+                                ui,
+                                "Thử lại Wi-Fi",
+                                pal.accent,
+                                Color32::WHITE,
+                                118.0,
+                                30.0,
+                            )
+                            .clicked()
+                            {
+                                intents.push(UiIntent::RetryWifiNow);
+                            }
+                        }
+                    },
+                );
+            });
+            ui.add_space(10.0);
+        }
+
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("TRUNG TÂM ĐIỀU KHIỂN")
@@ -1668,12 +1769,15 @@ fn draw_ios_devices_tab(
                     .color(pal.text_tertiary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let stats_text = if is_recovering {
+                    backend.clone()
+                } else {
+                    format!("{backend} · {fps:.1} fps · {dec_ms:.1} ms · {kbps} kbps")
+                };
                 ui.label(
-                    RichText::new(format!(
-                        "{backend} · {fps:.1} fps · {dec_ms:.1} ms · {kbps} kbps"
-                    ))
-                    .size(11.5)
-                    .color(pal.text_secondary),
+                    RichText::new(stats_text)
+                        .size(11.5)
+                        .color(pal.text_secondary),
                 );
             });
         });
@@ -1808,10 +1912,14 @@ fn draw_ios_devices_tab(
 
     let primary = devices.first();
     let is_airplay_live = phone_live
-        .map(|(_, _, _, _, backend, _, _)| backend.contains("AirPlay"))
+        .map(|(_, _, _, _, backend, _, _)| {
+            !is_transient_backend(backend) && backend.contains("AirPlay")
+        })
         .unwrap_or(false);
     let is_wifi_live = phone_live
-        .map(|(_, _, _, _, backend, _, _)| backend.contains("Wi-Fi"))
+        .map(|(_, _, _, _, backend, _, _)| {
+            !is_transient_backend(backend) && backend.contains("Wi-Fi")
+        })
         .unwrap_or(false);
     let dev_mode_state = primary.and_then(|d| d.developer_mode);
     let is_ddi_mounted = primary.map(|d| d.ddi_mounted).unwrap_or(false);

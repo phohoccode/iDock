@@ -7,14 +7,15 @@ use idock_core::{
     TelemetryTracker, VideoFrame, VideoSource,
 };
 use idock_ios::{
-    inspect_usb_device, list_saved_wireless_meta, start_coredevice_mirror_session,
-    start_wireless_coredevice_mirror_session, CoreDeviceMirrorSession, UsbmuxdClient,
+    inspect_usb_device, list_saved_wireless_meta, probe_cached_wireless_endpoint,
+    start_coredevice_mirror_session, start_wireless_coredevice_mirror_session,
+    CoreDeviceMirrorSession, UsbmuxdClient,
 };
 use idock_video::CoreDeviceHevcVideoSource;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{oneshot, watch, Notify};
 use tracing::{info, warn};
 
 /// Thread-safe hot-swappable `InputBackend` proxy so the open GPU mirror window can switch
@@ -174,12 +175,12 @@ impl RunningPump {
         }
     }
 
-    async fn stop_cleanly(self) {
+    async fn stop_cleanly(self, wait_limit: Duration) {
         let _ = self.session_stop_tx.send(true);
         let _ = self.decoder_stop_tx.send(true);
-        if !self.ended {
+        if !self.ended && !wait_limit.is_zero() {
             // Wait briefly for DisplayService stop_media_stream() & decoder teardown
-            let _ = tokio::time::timeout(Duration::from_millis(450), self.ended_rx).await;
+            let _ = tokio::time::timeout(wait_limit, self.ended_rx).await;
         }
     }
 }
@@ -191,6 +192,7 @@ impl RunningPump {
 ///   the active video + 120Hz HID input channels to Wi-Fi Zero-WDA without closing the window.
 /// - **Wi-Fi -> USB**: If running on Wi-Fi and the USB cable is newly plugged in, cleanly hands
 ///   off video + HID to USB Zero-WDA for lowest latency and highest bitrate.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_hotswap_supervisor(
     rt_handle: &tokio::runtime::Handle,
     usbmuxd_addr: String,
@@ -199,6 +201,7 @@ pub fn spawn_hotswap_supervisor(
     swappable_input: Arc<SwappableInputBackend>,
     frame_tx: watch::Sender<Option<VideoFrame>>,
     mut window_shutdown: watch::Receiver<bool>,
+    retry_now: Option<Arc<Notify>>,
     telemetry: TelemetryTracker,
 ) {
     let rt_handle = rt_handle.clone();
@@ -213,6 +216,36 @@ pub fn spawn_hotswap_supervisor(
         let mut generation: u64 = 1;
         let mut recovery_budget = RecoveryBudget::default();
         update_telemetry_label(&telemetry, &transport);
+
+        // Background Wi-Fi endpoint pre-warmer: while streaming over USB, quietly refresh
+        // `last_known_ip:last_known_port` in `meta.json` so unplugging USB can connect over
+        // direct TCP fast-path (<500ms) without waiting on cold mDNS discovery.
+        if let ActiveTransport::Usb { ref udid } = transport {
+            if !udid.is_empty() && !list_saved_wireless_meta().is_empty() {
+                let prewarm_udid = udid.clone();
+                let mut prewarm_shutdown = window_shutdown.clone();
+                tokio::spawn(async move {
+                    let mut delay = Duration::from_millis(1500);
+                    loop {
+                        tokio::select! {
+                            res = prewarm_shutdown.changed() => {
+                                if res.is_err() || *prewarm_shutdown.borrow() {
+                                    break;
+                                }
+                            }
+                            _ = tokio::time::sleep(delay) => {
+                                let _ = probe_cached_wireless_endpoint(
+                                    &prewarm_udid,
+                                    Duration::from_millis(1800),
+                                )
+                                .await;
+                                delay = Duration::from_secs(45);
+                            }
+                        }
+                    }
+                });
+            }
+        }
 
         // Remember whether USB was already physically connected at startup so an explicit
         // `--wifi` launch while plugged in does not immediately bounce back to USB until re-plugged.
@@ -229,7 +262,7 @@ pub fn spawn_hotswap_supervisor(
             generation,
         ));
 
-        let mut poll_tick = tokio::time::interval(Duration::from_millis(850));
+        let mut poll_tick = tokio::time::interval(Duration::from_millis(450));
         poll_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         // Consume the immediate initial tick
         poll_tick.tick().await;
@@ -307,10 +340,11 @@ pub fn spawn_hotswap_supervisor(
             }
 
             if let Some(err_msg) = terminal_error {
+                telemetry.reset_live_metrics();
                 telemetry.record_error(err_msg);
                 telemetry.set_state(SessionState::Error);
                 if let Some(old_pump) = pump.take() {
-                    old_pump.stop_cleanly().await;
+                    old_pump.stop_cleanly(Duration::from_millis(450)).await;
                 }
                 // Wait cleanly until the user closes the mirror window
                 while !*window_shutdown.borrow() {
@@ -340,10 +374,11 @@ pub fn spawn_hotswap_supervisor(
                     }
                 };
                 if usb_ready {
+                    telemetry.reset_live_metrics();
                     telemetry.set_state(SessionState::Recovering);
                     telemetry.set_backends("Switching Wi-Fi -> USB...", "CoreDevice HID 120Hz");
                     if let Some(old_pump) = pump.take() {
-                        old_pump.stop_cleanly().await;
+                        old_pump.stop_cleanly(Duration::from_millis(450)).await;
                     }
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     match start_coredevice_mirror_session(
@@ -378,12 +413,28 @@ pub fn spawn_hotswap_supervisor(
                 }
             }
 
-            // 2. Seamless USB -> Wi-Fi Failover (bounded retry budget, exact device identity — F06/F07/ADR-08)
+            // 2. Seamless USB -> Wi-Fi Failover (Fast-Path TCP cache + bounded burst + passive standby + manual retry — F06/F07/ADR-08)
             if need_reconnect {
+                let was_usb_unplug = matches!(transport, ActiveTransport::Usb { .. }) && !usb_was_present;
+                telemetry.reset_live_metrics();
                 telemetry.set_state(SessionState::Recovering);
-                telemetry.set_backends("Reconnecting (USB/Wi-Fi)...", "CoreDevice HID 120Hz");
+                telemetry.set_backends(
+                    if was_usb_unplug {
+                        "Đang chuyển sang Wi-Fi..."
+                    } else {
+                        "Đang kết nối lại..."
+                    },
+                    "CoreDevice HID 120Hz",
+                );
                 if let Some(old_pump) = pump.take() {
-                    old_pump.stop_cleanly().await;
+                    // When the USB cable is physically unplugged, waiting 450ms for stop_media_stream()
+                    // on the dead USB socket only adds latency — signal stop and move to Wi-Fi immediately.
+                    let wait = if was_usb_unplug {
+                        Duration::from_millis(80)
+                    } else {
+                        Duration::from_millis(450)
+                    };
+                    old_pump.stop_cleanly(wait).await;
                 }
 
                 let target_udid = match &transport {
@@ -391,16 +442,23 @@ pub fn spawn_hotswap_supervisor(
                 };
                 recovery_budget.reset();
                 let mut recovered = false;
+                let mut in_standby = false;
+                let mut standby_ticks: u32 = 0;
+                let mut last_wifi_err: Option<String> = None;
 
                 loop {
                     if *window_shutdown.borrow() {
                         break;
                     }
 
-                    telemetry.record_reconnect();
+                    if !in_standby {
+                        telemetry.record_reconnect();
+                    }
 
                     // Always prefer USB if the EXACT bound device is present & ready (F07)
-                    if let Some((usb_udid, dev_id)) = find_usb_device(mux.clone(), target_udid.clone()).await {
+                    if let Some((usb_udid, dev_id)) =
+                        find_usb_device(mux.clone(), target_udid.clone()).await
+                    {
                         if let Ok(p) = inspect_usb_device(&usbmuxd_addr, &usb_udid, dev_id).await {
                             if p.coredevice_has_display_stream && p.coredevice_has_hid {
                                 if let Ok(usb_session) = start_coredevice_mirror_session(
@@ -431,8 +489,11 @@ pub fn spawn_hotswap_supervisor(
                         }
                     }
 
-                    // Otherwise seamlessly fail over to Wireless Zero-WDA for the EXACT same paired UDID
-                    if !list_saved_wireless_meta().is_empty() {
+                    // Otherwise seamlessly fail over to Wireless Zero-WDA for the EXACT same paired UDID.
+                    // In low-power standby, probe Wi-Fi on every 2nd tick (~6s) to avoid mDNS spam.
+                    let try_wifi_now = !in_standby || (standby_ticks % 2 == 0);
+                    let has_wifi_pair = !list_saved_wireless_meta().is_empty();
+                    if try_wifi_now && has_wifi_pair {
                         let udid_opt = if target_udid.is_empty() {
                             None
                         } else {
@@ -466,56 +527,112 @@ pub fn spawn_hotswap_supervisor(
                                 break;
                             }
                             Err(e) => {
-                                warn!("Wi-Fi failover attempt failed ({e})");
+                                let concise = summarize_wifi_failover_error(&e.to_string());
+                                warn!("Wi-Fi failover attempt failed: {e}");
+                                last_wifi_err = Some(concise);
                             }
                         }
+                    } else if !in_standby && !has_wifi_pair {
+                        warn!("No saved Wi-Fi pairing found (run `idock wifi-pair` once via USB for automatic Wi-Fi failover). Waiting for USB...");
+                        last_wifi_err = Some(
+                            "Chưa ghép đôi Wi-Fi — cắm cáp USB và bấm 'Ghép Wi-Fi' 1 lần.".into(),
+                        );
                     }
 
-                    let Some(delay) = recovery_budget.next_delay() else {
-                        let msg = format!(
-                            "Không thể kết nối lại thiết bị đã gắn ({} lần thử). Kiểm tra cáp USB/Wi-Fi rồi mở lại kết nối.",
-                            recovery_budget.max_attempts
-                        );
-                        warn!("{msg}");
-                        telemetry.record_error(msg);
-                        telemetry.set_state(SessionState::Error);
-                        break;
+                    let sleep_delay = if !in_standby {
+                        if let Some(delay) = recovery_budget.next_delay() {
+                            if recovery_budget.attempts >= 2 {
+                                if let Some(ref reason) = last_wifi_err {
+                                    telemetry.record_error(reason.clone());
+                                }
+                            }
+                            warn!(
+                                "Recovery attempt {}/{} pending; retrying in {}ms...",
+                                recovery_budget.attempts,
+                                recovery_budget.max_attempts,
+                                delay.as_millis()
+                            );
+                            delay
+                        } else {
+                            in_standby = true;
+                            standby_ticks = 0;
+                            let msg = last_wifi_err.clone().unwrap_or_else(|| {
+                                "Chưa thấy iPhone trên Wi-Fi — mở khóa iPhone hoặc cắm lại cáp USB."
+                                    .to_string()
+                            });
+                            warn!("Fast recovery burst exhausted; entering standby: {msg}");
+                            telemetry.record_error(msg);
+                            telemetry.set_state(SessionState::Recovering);
+                            telemetry.set_backends(
+                                "Mất tín hiệu — Đang chờ Wi-Fi/USB...",
+                                "CoreDevice HID 120Hz",
+                            );
+                            RecoveryBudget::standby_poll_interval()
+                        }
+                    } else {
+                        standby_ticks = standby_ticks.wrapping_add(1);
+                        RecoveryBudget::standby_poll_interval()
                     };
 
-                    warn!(
-                        "Recovery attempt {}/{} pending; retrying in {}ms...",
-                        recovery_budget.attempts,
-                        recovery_budget.max_attempts,
-                        delay.as_millis()
-                    );
-
-                    tokio::select! {
-                        res = window_shutdown.changed() => {
-                            if res.is_err() || *window_shutdown.borrow() {
-                                break;
+                    if let Some(ref notify) = retry_now {
+                        tokio::select! {
+                            res = window_shutdown.changed() => {
+                                if res.is_err() || *window_shutdown.borrow() {
+                                    break;
+                                }
                             }
+                            _ = notify.notified() => {
+                                info!("Manual 'Thử lại Wi-Fi ngay' requested -> running immediate recovery burst");
+                                in_standby = false;
+                                standby_ticks = 0;
+                                recovery_budget.reset();
+                                telemetry.set_state(SessionState::Recovering);
+                                telemetry.set_backends(
+                                    "Đang thử lại Wi-Fi...",
+                                    "CoreDevice HID 120Hz",
+                                );
+                            }
+                            _ = tokio::time::sleep(sleep_delay) => {}
                         }
-                        _ = tokio::time::sleep(delay) => {}
+                    } else {
+                        tokio::select! {
+                            res = window_shutdown.changed() => {
+                                if res.is_err() || *window_shutdown.borrow() {
+                                    break;
+                                }
+                            }
+                            _ = tokio::time::sleep(sleep_delay) => {}
+                        }
                     }
                 }
 
                 if !recovered {
-                    // Park in terminal Error state until the user closes the window (never spin forever)
-                    while !*window_shutdown.borrow() {
-                        if window_shutdown.changed().await.is_err() {
-                            break;
-                        }
-                    }
                     break;
                 }
             }
         }
 
         if let Some(old_pump) = pump.take() {
-            old_pump.stop_cleanly().await;
+            old_pump.stop_cleanly(Duration::from_millis(450)).await;
         }
             });
         });
+}
+
+fn summarize_wifi_failover_error(raw: &str) -> String {
+    if raw.contains("_remotepairing._tcp") || raw.contains("Không tìm thấy iPhone") {
+        "Chưa thấy iPhone phát Wi-Fi (_remotepairing) — mở khóa màn hình iPhone và đảm bảo cùng Wi-Fi.".to_string()
+    } else if raw.contains("Pair verification rejected") || raw.contains("validate_pairing") {
+        "Khóa ghép Wi-Fi hết hạn — cắm cáp USB rồi bấm 'Ghép Wi-Fi' lại 1 lần.".to_string()
+    } else if raw.contains("Timed out") || raw.contains("timeout") {
+        "Hết thời gian chờ Wi-Fi iPhone — kiểm tra màn hình iPhone đang sáng rồi bấm Thử lại."
+            .to_string()
+    } else if raw.contains("start_media_stream") {
+        "iOS đang giải phóng phiên hiển thị USB cũ — bấm Thử lại Wi-Fi hoặc chờ vài giây."
+            .to_string()
+    } else {
+        "Chưa kết nối được Wi-Fi iPhone — mở khóa màn hình iPhone rồi bấm Thử lại.".to_string()
+    }
 }
 
 async fn find_usb_device(mux: UsbmuxdClient, bound_udid: String) -> Option<(String, u32)> {
