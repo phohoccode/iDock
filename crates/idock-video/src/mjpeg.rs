@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use idock_core::{
-    IdockError, PixelFormat, Result, SessionState, TelemetryTracker, VideoFrame, VideoSource,
+    FrameMeta, IdockError, MediaId, PixelFormat, Result, SessionState, TelemetryTracker,
+    TimestampProvenance, VideoFrame, VideoSource,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -63,6 +64,8 @@ impl VideoSource for MjpegVideoSource {
         const MAX_CONSECUTIVE_FAILURES: u32 = 6;
         const CHUNK_READ_TIMEOUT: Duration = Duration::from_secs(10);
         let started = Instant::now();
+        self.telemetry
+            .set_timestamp_provenance(TimestampProvenance::HostMonotonic);
 
         loop {
             if *shutdown.borrow() {
@@ -102,7 +105,7 @@ impl VideoSource for MjpegVideoSource {
                                         let mut latest_frame: Option<Vec<u8>> = None;
                                         while let Some(frame_bytes) = extract_next_jpeg(&mut buf) {
                                             if latest_frame.is_some() {
-                                                self.telemetry.record_drop();
+                                                self.telemetry.record_compressed_drop();
                                             }
                                             latest_frame = Some(frame_bytes);
                                         }
@@ -121,7 +124,8 @@ impl VideoSource for MjpegVideoSource {
                                                         got_first_frame = true;
                                                         self.telemetry.set_state(SessionState::Streaming);
                                                     }
-                                                    let decode_ms = t0.elapsed().as_secs_f32() * 1000.0;
+                                                    let decoded_at = Instant::now();
+                                                    let decode_ms = decoded_at.duration_since(t0).as_secs_f32() * 1000.0;
                                                     seq += 1;
                                                     self.telemetry.record_frame(w, h, encoded_len, decode_ms);
                                                     let frame = VideoFrame {
@@ -130,13 +134,21 @@ impl VideoSource for MjpegVideoSource {
                                                         format: PixelFormat::Rgba8,
                                                         pts_us: started.elapsed().as_micros() as u64,
                                                         frame_seq: seq,
+                                                        meta: FrameMeta {
+                                                            id: MediaId::new(0, seq),
+                                                            pts_provenance: TimestampProvenance::HostMonotonic,
+                                                            source_timestamp: None,
+                                                            ingress_at: Some(t0),
+                                                            decoded_at: Some(decoded_at),
+                                                            is_keyframe: true,
+                                                        },
                                                         data: Arc::new(rgba),
                                                     };
                                                     let _ = tx.send(Some(frame));
                                                 }
                                                 Err(e) => {
                                                     warn!("Skipping corrupt MJPEG frame: {e}");
-                                                    self.telemetry.record_drop();
+                                                    self.telemetry.record_compressed_drop();
                                                 }
                                             }
                                         }

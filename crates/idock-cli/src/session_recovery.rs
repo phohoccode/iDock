@@ -55,7 +55,10 @@ pub fn classify_pump_error(message: &str) -> FaultClass {
         FaultClass::CapabilityMissing
     } else if message.contains("INVALID_NV12_GEOMETRY") {
         FaultClass::UnsupportedFormat
-    } else if message.contains("Developer Mode") || message.contains("DDI") {
+    } else if message.contains("[DEVICE_BUSY:")
+        || message.contains("Developer Mode")
+        || message.contains("DDI")
+    {
         FaultClass::SetupRequired
     } else if message.contains("Access denied") || message.contains("ACCESS_DENIED") {
         FaultClass::Permission

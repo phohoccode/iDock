@@ -191,7 +191,16 @@ enum Commands {
     },
 }
 
-fn main() -> Result<()> {
+fn main() {
+    if let Err(e) = run_app() {
+        tracing::error!("iDock exited with error: {e:#}");
+        let loc = idock_core::localize_error_str(&e.to_string());
+        eprintln!("Lỗi {}", loc.cli_text());
+        std::process::exit(1);
+    }
+}
+
+fn run_app() -> Result<()> {
     // On Windows with `windows_subsystem = "windows"`:
     // - Double-clicking idock.exe (no CLI args) opens the Desktop GUI cleanly with ZERO black CMD window.
     // - Running CLI commands from PowerShell/CMD (args present) attaches to the parent console so stdout/stderr work normally.
@@ -233,7 +242,8 @@ fn main() -> Result<()> {
         Commands::Gui => {
             let callbacks = Arc::new(CliHubCallbacks::new(rt.handle().clone()));
             if let Err(e) = run_control_hub_app(config, callbacks, rt.handle().clone()) {
-                let sanitized = idock_diagnostics::redact_sensitive(&e.to_string());
+                let loc = idock_core::localize_error(&e);
+                let sanitized = idock_diagnostics::redact_sensitive(&loc.cli_text());
                 if !launched_from_cli {
                     show_windows_startup_error_dialog(&sanitized);
                 }
@@ -560,10 +570,11 @@ fn main() -> Result<()> {
 
             let (frame_tx, mut frame_rx) = watch::channel(None);
             let (stop_tx, stop_rx) = watch::channel(false);
-            let source: Box<dyn VideoSource> = Box::new(CoreDeviceHevcVideoSource::new(
-                session.hevc_rx,
-                telemetry.clone(),
-            ));
+            let source: Box<dyn VideoSource> = Box::new(
+                CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry.clone())
+                    .with_queued_bytes(session.hevc_queued_bytes)
+                    .with_session_epoch(1),
+            );
 
             rt.spawn(async move {
                 if let Err(e) = source.run(frame_tx, stop_rx).await {
@@ -601,9 +612,18 @@ fn main() -> Result<()> {
                 );
                 println!("  Measured FPS   : {:.1} fps", snap.fps);
                 println!(
-                    "  Decode Latency : {:.2} ms (p95 {:.2} ms)",
-                    snap.decode_ms, snap.decode_p95_ms
+                    "  Decode Latency : avg {:.2} ms | p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms | max {:.2} ms",
+                    snap.decode_ms,
+                    snap.decode_p50_ms,
+                    snap.decode_p95_ms,
+                    snap.decode_p99_ms,
+                    snap.decode_max_ms
                 );
+                println!(
+                    "  Drops / Disc.  : compressed={} | decoded={} | discontinuities={}",
+                    snap.compressed_drops, snap.decoded_drops, snap.discontinuities
+                );
+                println!("  Timestamp Prov.: {:?}", snap.timestamp_provenance);
                 println!("  Bitrate        : {} kbps", snap.bitrate_kbps);
                 println!("  Acceleration   : {}", snap.acceleration_mode);
                 println!("  Input Backend  : {}", session.input.backend_name());
@@ -745,6 +765,9 @@ fn run_demo_session(rt: &tokio::runtime::Runtime, config: &IdockConfig, fps: u32
             enable_clipboard_sync: config.enable_clipboard_sync,
             default_height: config.default_phone_height,
             always_on_top: config.default_always_on_top,
+            present_policy: idock_window::scheduler::PresentModePolicy::from_profile(
+                config.streaming_profile,
+            ),
         },
         frame_rx,
         shutdown_tx,
@@ -816,6 +839,9 @@ fn run_device_mirror(
                 enable_clipboard_sync: false,
                 default_height: config.default_phone_height,
                 always_on_top: config.default_always_on_top,
+                present_policy: idock_window::scheduler::PresentModePolicy::from_profile(
+                    config.streaming_profile,
+                ),
             },
             frame_rx,
             shutdown_tx,
@@ -1086,6 +1112,9 @@ fn run_device_mirror(
             enable_clipboard_sync: config.enable_clipboard_sync,
             default_height: config.default_phone_height,
             always_on_top: config.default_always_on_top,
+            present_policy: idock_window::scheduler::PresentModePolicy::from_profile(
+                config.streaming_profile,
+            ),
         },
         frame_rx,
         shutdown_tx,
@@ -1132,6 +1161,9 @@ fn launch_coredevice_window(
             enable_clipboard_sync: config.enable_clipboard_sync,
             default_height: config.default_phone_height,
             always_on_top: config.default_always_on_top,
+            present_policy: idock_window::scheduler::PresentModePolicy::from_profile(
+                config.streaming_profile,
+            ),
         },
         frame_rx,
         shutdown_tx.clone(),

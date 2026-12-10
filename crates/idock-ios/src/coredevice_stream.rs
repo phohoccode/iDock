@@ -14,12 +14,18 @@ use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::rsd::RsdHandshake;
 use idevice::{IdeviceService, ReadWrite, RsdService};
 use idock_core::{
-    HardwareButton, IdockError, InputBackend, Point, Result, ScreenSize, TelemetryTracker,
+    inspect_hevc_annex_b, CompressedAccessUnit, HardwareButton, IdockError, InputBackend, Point,
+    Result, ScreenSize, TelemetryTracker,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch, Mutex};
 use tracing::{debug, info, warn};
+
+/// Bounded compressed HEVC queue budget (T03 / A02 / S02): max 16 complete AUs and 4 MiB total.
+const MAX_COMPRESSED_QUEUE_UNITS: usize = 16;
+const MAX_COMPRESSED_QUEUE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 enum LiveTouchCmd {
@@ -285,7 +291,8 @@ impl InputBackend for CoreDeviceInputBackend {
 pub struct CoreDeviceMirrorSession {
     pub screen_size: ScreenSize,
     pub input: Arc<CoreDeviceInputBackend>,
-    pub hevc_rx: mpsc::Receiver<Vec<u8>>,
+    pub hevc_rx: mpsc::Receiver<CompressedAccessUnit>,
+    pub hevc_queued_bytes: Arc<AtomicUsize>,
     pub stop_tx: watch::Sender<bool>,
 }
 
@@ -456,8 +463,13 @@ pub async fn start_coredevice_mirror_over_tunnel(
                 Err(_) => "timed out after 5s".to_string(),
                 Ok(Ok(_)) => unreachable!(),
             };
+            let (non_retryable, friendly_first) = classify_coredevice_display_error(&reason);
+            if non_retryable {
+                warn!("CoreDevice start_media_stream(video) rejected by iOS state (non-retryable): {friendly_first}");
+                return Err(IdockError::Video(friendly_first));
+            }
             warn!(
-                "CoreDevice start_media_stream(video) initial attempt failed ({reason}); retrying once after teardown settle..."
+                "CoreDevice start_media_stream(video) initial attempt failed ({friendly_first}); retrying once after teardown settle..."
             );
             tokio::time::sleep(Duration::from_millis(300)).await;
             let _ =
@@ -472,13 +484,13 @@ pub async fn start_coredevice_mirror_over_tunnel(
             .await
             .map_err(|_| {
                 IdockError::Video(
-                    "CoreDevice start_media_stream(video) timed out after retry".into(),
+                    "Hết thời gian chờ iPhone mở luồng hiển thị CoreDevice. Hãy mở khóa iPhone rồi thử lại."
+                        .into(),
                 )
             })?
             .map_err(|e| {
-                IdockError::Video(format!(
-                    "CoreDevice start_media_stream(video) failed after retry: {e}"
-                ))
+                let (_, friendly) = classify_coredevice_display_error(&e.to_string());
+                IdockError::Video(friendly)
             })?
         }
     };
@@ -541,6 +553,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
         let sz = screen_size;
         tokio::spawn(async move {
             let mut down_active = false;
+            let mut last_pt = Point::new(0.0, 0.0);
             let mut active_edge = DigitizerEdge::None;
             let mut consecutive_hid_errors: u32 = 0;
 
@@ -575,6 +588,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                     LiveTouchCmd::Down(pt) => {
                         let t0 = Instant::now();
                         down_active = true;
+                        last_pt = pt;
 
                         let (nx, ny) = to_norm(pt);
                         active_edge = if ny >= 0.95 {
@@ -649,6 +663,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                         }
 
                         if down_active {
+                            last_pt = pt;
                             if active_edge != DigitizerEdge::None {
                                 let norm = to_norm(pt);
                                 if let Some(ind) = indigo_w.lock().await.as_mut() {
@@ -685,6 +700,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
 
                         if let Some(up_pt) = deferred_up {
                             if down_active {
+                                last_pt = pt;
                                 if active_edge != DigitizerEdge::None {
                                     let norm = to_norm(up_pt);
                                     if let Some(ind) = indigo_w.lock().await.as_mut() {
@@ -730,6 +746,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                     }
                     LiveTouchCmd::Up(pt) => {
                         if down_active {
+                            last_pt = pt;
                             if active_edge != DigitizerEdge::None {
                                 let norm = to_norm(pt);
                                 debug!(
@@ -772,6 +789,33 @@ pub async fn start_coredevice_mirror_over_tunnel(
                     }
                 }
             }
+            // Best-effort release on session teardown so touch never remains stuck pressed (T04)
+            if down_active {
+                if active_edge != DigitizerEdge::None {
+                    let norm = to_norm(last_pt);
+                    if let Some(ind) = indigo_w.lock().await.as_mut() {
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(200),
+                            ind.send_digitizer(
+                                norm,
+                                None,
+                                DigitizerEventType::End,
+                                active_edge,
+                                DigitizerTarget::MainScreen,
+                            ),
+                        )
+                        .await;
+                    }
+                } else {
+                    let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, last_pt);
+                    let mut u = uhid_w.lock().await;
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(200),
+                        u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, x, y, None),
+                    )
+                    .await;
+                }
+            }
         });
     }
 
@@ -780,14 +824,18 @@ pub async fn start_coredevice_mirror_over_tunnel(
         uhid,
         indigo,
         touch_tx,
-        telemetry,
+        telemetry: telemetry.clone(),
     });
 
-    // Keep HEVC queue tight (16 frames max) so Wi-Fi bursts never build up multi-second latency
-    let (hevc_tx, hevc_rx) = mpsc::channel::<Vec<u8>>(16);
+    // Keep HEVC queue tightly bounded in both AU count and total bytes (T03 / A02 / S02)
+    // so Wi-Fi bursts never build multi-second latency or unbounded memory.
+    let (hevc_tx, hevc_rx) = mpsc::channel::<CompressedAccessUnit>(MAX_COMPRESSED_QUEUE_UNITS);
+    let hevc_queued_bytes = Arc::new(AtomicUsize::new(0));
+    let hevc_queued_bytes_prod = Arc::clone(&hevc_queued_bytes);
+    let stream_telemetry = telemetry;
 
     // Spawn RTP/HEVC depacketizer + Apple DeviceHub RTCP loop (per-frame ACK + 50ms RCTL + 1s Liveness
-    // + Wi-Fi packet-loss FIR/PLI keyframe recovery + 7s stale-tunnel watchdog)
+    // + Wi-Fi packet-loss FIR/PLI keyframe recovery + 8s stale-tunnel watchdog)
     tokio::spawn(async move {
         let _keep_control = keepalive;
         let mut display_client = display_client;
@@ -805,6 +853,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
         let mut fir_seq: u8 = 1;
         let mut last_lsr: u32 = 0;
         let mut requested_initial_keyframe = false;
+        let mut pending_discontinuity = false;
         let mut pending_au: Vec<u8> = Vec::with_capacity(64 * 1024);
         let session_start = Instant::now();
         // F08 + VFR-safe watchdog:
@@ -949,15 +998,20 @@ pub async fn start_coredevice_mirror_over_tunnel(
                         if base_seq.is_none() {
                             base_seq = Some(pkt.sequence_number);
                         }
-                        // Detect Wi-Fi RTP packet loss gaps -> flush partial AU and request immediate IDR keyframe
+                        // Detect Wi-Fi RTP packet loss gaps -> flush partial AU, mark discontinuity, and request IDR keyframe (T03)
                         if let Some(prev) = prev_seq {
                             let expected = prev.wrapping_add(1);
                             if pkt.sequence_number != expected {
                                 debug!(
-                                    "CoreDevice RTP gap detected (expected {}, got {}) -> requesting IDR refresh",
+                                    "CoreDevice RTP gap detected (expected {}, got {}) -> marking discontinuity & requesting IDR refresh",
                                     expected, pkt.sequence_number
                                 );
-                                pending_au.clear();
+                                if !pending_au.is_empty() {
+                                    pending_au.clear();
+                                    stream_telemetry.record_compressed_drop();
+                                }
+                                pending_discontinuity = true;
+                                stream_telemetry.record_discontinuity();
                                 if let Some(pp) = peer_port {
                                     if media_ssrc != 0 && last_fir_at.elapsed() >= Duration::from_millis(400) {
                                         let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
@@ -978,7 +1032,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                             pending_au.extend_from_slice(&chunk);
                         }
 
-                        // Marker bit marks end of a video frame: send per-frame ACK & flush complete AU to WMF
+                        // Marker bit marks end of a video frame: send per-frame ACK & enqueue bounded AU to WMF (T03)
                         if pkt.marker {
                             last_video_frame_rx_at = Instant::now();
                             frame_count = frame_count.wrapping_add(1);
@@ -987,15 +1041,52 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                 let _ = video_udp.send_to(pp, ack).await;
                             }
                             if !pending_au.is_empty() {
-                                let au = std::mem::take(&mut pending_au);
-                                if hevc_tx.try_send(au).is_err() {
-                                    // Request fresh IDR keyframe if decoder fell behind
+                                let au_bytes = std::mem::take(&mut pending_au);
+                                let au_len = au_bytes.len();
+                                let flags = inspect_hevc_annex_b(&au_bytes);
+                                let cur_bytes = hevc_queued_bytes_prod.load(Ordering::Acquire);
+                                let over_budget = cur_bytes.saturating_add(au_len) > MAX_COMPRESSED_QUEUE_BYTES
+                                    && !flags.is_irap;
+
+                                if over_budget {
+                                    pending_discontinuity = true;
+                                    stream_telemetry.record_compressed_drop();
+                                    stream_telemetry.record_discontinuity();
                                     if let Some(pp) = peer_port {
                                         if media_ssrc != 0 && last_fir_at.elapsed() >= Duration::from_millis(400) {
                                             let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
                                             fir_seq = fir_seq.wrapping_add(1);
                                             last_fir_at = Instant::now();
                                             let _ = video_udp.send_to(pp, p).await;
+                                        }
+                                    }
+                                } else {
+                                    let unit = CompressedAccessUnit {
+                                        data: au_bytes,
+                                        rtp_timestamp: Some(pkt.timestamp),
+                                        ingress_at: Instant::now(),
+                                        is_keyframe: flags.is_irap,
+                                        has_param_sets: flags.has_all_param_sets(),
+                                        discontinuity: pending_discontinuity,
+                                    };
+                                    match hevc_tx.try_send(unit) {
+                                        Ok(()) => {
+                                            pending_discontinuity = false;
+                                            hevc_queued_bytes_prod.fetch_add(au_len, Ordering::AcqRel);
+                                        }
+                                        Err(_) => {
+                                            // Queue full: mark discontinuity so decoder flushes & waits for a clean IDR (T03 / S02)
+                                            pending_discontinuity = true;
+                                            stream_telemetry.record_compressed_drop();
+                                            stream_telemetry.record_discontinuity();
+                                            if let Some(pp) = peer_port {
+                                                if media_ssrc != 0 && last_fir_at.elapsed() >= Duration::from_millis(400) {
+                                                    let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
+                                                    fir_seq = fir_seq.wrapping_add(1);
+                                                    last_fir_at = Instant::now();
+                                                    let _ = video_udp.send_to(pp, p).await;
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1018,6 +1109,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
         screen_size,
         input,
         hevc_rx,
+        hevc_queued_bytes,
         stop_tx,
     })
 }
@@ -1103,5 +1195,77 @@ fn char_to_hid_usage(ch: char) -> Option<(u8, bool)> {
         '(' => Some((0x26, true)),
         ')' => Some((0x27, true)),
         _ => None,
+    }
+}
+
+/// Classifies raw Apple `CoreDeviceError` / `DisplayService` responses into a concise Vietnamese
+/// message without dumping multi-kilobyte `userInfoWithNSSecureCoding` plist byte arrays to the UI.
+/// Returns `(non_retryable, friendly_message)`.
+pub(crate) fn classify_coredevice_display_error(raw: &str) -> (bool, String) {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("phone or voip call") || raw.contains("Integer(9022)") || raw.contains("9022")
+    {
+        return (
+            true,
+            "[DEVICE_BUSY:CALL_IN_PROGRESS] iPhone đang trong cuộc gọi hoặc ứng dụng VoIP (Zalo, Messenger, Discord, FaceTime...) đang giữ âm thanh/CallKit. Hãy kết thúc cuộc gọi rồi bấm Kết nối lại, hoặc dùng 'Chỉ xem (AirPlay)'."
+                .to_string(),
+        );
+    }
+    if lower.contains("device is locked")
+        || lower.contains("passcode")
+        || lower.contains("unlock the device")
+    {
+        return (
+            true,
+            "[DEVICE_BUSY:LOCKED] Màn hình iPhone đang khóa — hãy mở khóa iPhone rồi bấm Kết nối lại."
+                .to_string(),
+        );
+    }
+    if let Some(desc) = extract_ns_localized_description(raw) {
+        return (
+            false,
+            format!("iPhone từ chối mở luồng hiển thị CoreDevice: {desc}"),
+        );
+    }
+    (
+        false,
+        "Không thể mở luồng hiển thị CoreDevice trên iPhone — hãy mở khóa màn hình iPhone rồi thử lại."
+            .to_string(),
+    )
+}
+
+fn extract_ns_localized_description(raw: &str) -> Option<&str> {
+    let key = "\"NSLocalizedDescription\": String(\"";
+    let start = raw.find(key)? + key.len();
+    let rest = &raw[start..];
+    let end = rest.find("\")")?;
+    let desc = rest[..end].trim();
+    if desc.is_empty() {
+        None
+    } else {
+        Some(desc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_coredevice_error_9022_as_non_retryable_call_in_progress() {
+        let raw = r#"device returned an error: Dictionary({"code": Integer(9022), "userInfo": Dictionary({"NSLocalizedDescription": String("A phone or VoIP call is currently in progress on the device.")})})"#;
+        let (non_retryable, msg) = classify_coredevice_display_error(raw);
+        assert!(non_retryable);
+        assert!(msg.contains("[DEVICE_BUSY:CALL_IN_PROGRESS]"));
+        assert!(!msg.contains("userInfoWithNSSecureCoding"));
+    }
+
+    #[test]
+    fn extracts_clean_ns_localized_description_without_plist_dump() {
+        let raw = r#"Dictionary({"userInfoWithNSSecureCoding": Data([1,2,3]), "userInfo": Dictionary({"NSLocalizedDescription": String("Display stream busy right now.")})})"#;
+        let (non_retryable, msg) = classify_coredevice_display_error(raw);
+        assert!(!non_retryable);
+        assert!(msg.contains("Display stream busy right now."));
+        assert!(!msg.contains("Data([1,2,3])"));
     }
 }

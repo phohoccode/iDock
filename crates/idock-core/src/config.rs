@@ -1,3 +1,4 @@
+use crate::adaptive::StreamingProfile;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -46,6 +47,7 @@ pub struct IdockConfig {
     pub default_phone_height: f64,
     pub default_always_on_top: bool,
     pub ui_theme: UiThemeMode,
+    pub streaming_profile: StreamingProfile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +79,7 @@ impl Default for IdockConfig {
             default_phone_height: 820.0,
             default_always_on_top: false,
             ui_theme: UiThemeMode::Dark,
+            streaming_profile: StreamingProfile::Balanced,
         }
     }
 }
@@ -97,8 +100,25 @@ impl IdockConfig {
 
     pub fn save(&self) -> std::io::Result<()> {
         let path = Self::config_path();
-        let json = serde_json::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
         crate::platform_paths::atomic_write_file(&path, json.as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_legacy_config_without_streaming_profile_to_balanced_default() {
+        let legacy_json = r#"{
+            "transport": "auto",
+            "video_backend": "auto",
+            "target_fps": 60,
+            "ui_theme": "dark"
+        }"#;
+        let cfg: IdockConfig = serde_json::from_str(legacy_json).expect("legacy config must parse");
+        assert_eq!(cfg.streaming_profile, StreamingProfile::Balanced);
+        assert_eq!(cfg.target_fps, 60);
     }
 }

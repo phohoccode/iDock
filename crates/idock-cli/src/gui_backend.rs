@@ -13,8 +13,8 @@ use idock_ios::{
 };
 use idock_video::{AirPlayConfig, AirPlayReceiver};
 use idock_window::{
-    HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary, HubMirrorLaunch, HubMirrorRequest,
-    MirrorWindowOptions,
+    scheduler::PresentModePolicy, HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary,
+    HubMirrorLaunch, HubMirrorRequest, MirrorWindowOptions,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -307,6 +307,7 @@ impl CliHubCallbacks {
                 enable_clipboard_sync: config.enable_clipboard_sync,
                 default_height: config.default_phone_height,
                 always_on_top: config.default_always_on_top,
+                present_policy: PresentModePolicy::from_profile(config.streaming_profile),
             },
             frame_rx,
             shutdown_tx,
@@ -360,6 +361,7 @@ impl CliHubCallbacks {
                 enable_clipboard_sync: config.enable_clipboard_sync,
                 default_height: config.default_phone_height,
                 always_on_top: config.default_always_on_top,
+                present_policy: PresentModePolicy::from_profile(config.streaming_profile),
             },
             frame_rx,
             shutdown_tx,
@@ -406,6 +408,7 @@ impl CliHubCallbacks {
                 enable_clipboard_sync: false,
                 default_height: config.default_phone_height,
                 always_on_top: config.default_always_on_top,
+                present_policy: PresentModePolicy::from_profile(config.streaming_profile),
             },
             frame_rx,
             shutdown_tx,

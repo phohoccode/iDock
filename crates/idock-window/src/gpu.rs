@@ -1,4 +1,5 @@
 use crate::layout::{PhoneFrameLayout, PhoneOrientation};
+use crate::scheduler::PresentModePolicy;
 use bytemuck::{Pod, Zeroable};
 use idock_core::{IdockError, PixelFormat, Result, VideoFrame};
 use std::sync::Arc;
@@ -387,7 +388,7 @@ pub struct GpuRenderer {
 }
 
 impl GpuRenderer {
-    pub async fn new(window: Arc<Window>) -> Result<Self> {
+    pub async fn new(window: Arc<Window>, present_policy: PresentModePolicy) -> Result<Self> {
         let size = window.inner_size();
 
         // On Windows, prefer Vulkan first so winit's `with_transparent(true)` (DWM alpha)
@@ -456,11 +457,7 @@ impl GpuRenderer {
             .find(|f| f.is_srgb())
             .unwrap_or(caps.formats[0]);
 
-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-            wgpu::PresentMode::Mailbox
-        } else {
-            wgpu::PresentMode::Fifo
-        };
+        let present_mode = present_policy.select_present_mode(&caps.present_modes);
 
         let alpha_mode = if caps
             .alpha_modes
@@ -488,7 +485,7 @@ impl GpuRenderer {
             present_mode,
             alpha_mode,
             view_formats: vec![],
-            desired_maximum_frame_latency: 1,
+            desired_maximum_frame_latency: present_policy.desired_maximum_frame_latency(),
         };
         surface.configure(&device, &config);
 
@@ -707,6 +704,7 @@ impl GpuRenderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         layout: PhoneFrameLayout,
@@ -714,7 +712,9 @@ impl GpuRenderer {
         hover_close: f32,
         hover_button: f32,
         pressed_button: f32,
-    ) -> Result<()> {
+        pending_frame_id: Option<idock_core::MediaId>,
+        has_uploaded_frame: bool,
+    ) -> Result<idock_core::RenderOutcome> {
         let video_is_landscape = if self.tex_size.0 > self.tex_size.1 {
             1.0
         } else {
@@ -760,7 +760,7 @@ impl GpuRenderer {
             Ok(frame) => frame,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 self.surface.configure(&self.device, &self.config);
-                return Ok(());
+                return Ok(idock_core::RenderOutcome::SurfaceReconfigured);
             }
             Err(e) => return Err(IdockError::Window(format!("surface error: {e}"))),
         };
@@ -802,7 +802,13 @@ impl GpuRenderer {
 
         self.queue.submit(Some(encoder.finish()));
         output.present();
-        Ok(())
+        if let Some(id) = pending_frame_id {
+            Ok(idock_core::RenderOutcome::NewFrameSubmitted(id))
+        } else if has_uploaded_frame {
+            Ok(idock_core::RenderOutcome::RepeatedRedraw)
+        } else {
+            Ok(idock_core::RenderOutcome::NoFrame)
+        }
     }
 }
 

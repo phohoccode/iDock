@@ -429,7 +429,11 @@ fn run_airplay_decoder_loop(
                     annex_b
                 };
 
-                pts_100ns += 166_667; // ~60fps monotonic 100ns ticks
+                pts_100ns += 166_667; // Synthetic ~60fps ticks (S04: tagged TimestampProvenance::Synthetic)
+                if let Some(tel) = &telemetry {
+                    tel.set_timestamp_provenance(idock_core::TimestampProvenance::Synthetic);
+                    tel.record_ingress();
+                }
                 let t0 = Instant::now();
                 let decoded = match active {
                     ActiveDecoder::H264(d) => d.decode_annex_b(&input_buf, pts_100ns),
@@ -439,7 +443,8 @@ fn run_airplay_decoder_loop(
                 match decoded {
                     Ok(Some(nv12)) => {
                         seq += 1;
-                        let dec_ms = t0.elapsed().as_secs_f32() * 1000.0;
+                        let decoded_at = Instant::now();
+                        let dec_ms = decoded_at.duration_since(t0).as_secs_f32() * 1000.0;
                         if !logged_first {
                             logged_first = true;
                             info!(
@@ -458,6 +463,14 @@ fn run_airplay_decoder_loop(
                                 data: Arc::new(nv12.nv12_data),
                                 pts_us: (pts_100ns / 10) as u64,
                                 frame_seq: seq,
+                                meta: idock_core::FrameMeta {
+                                    id: idock_core::MediaId::new(0, seq),
+                                    pts_provenance: idock_core::TimestampProvenance::Synthetic,
+                                    source_timestamp: None,
+                                    ingress_at: Some(t0),
+                                    decoded_at: Some(decoded_at),
+                                    is_keyframe: is_idr,
+                                },
                             }));
                         }
                     }

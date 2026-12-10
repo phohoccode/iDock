@@ -252,9 +252,35 @@ fn looks_like_udid(s: &str) -> bool {
     is_legacy || is_modern
 }
 
+/// Exports a privacy-redacted JSON snapshot of streaming telemetry (T13 / A13 / V17).
+/// Strips any private IPs, UDIDs, emails, user paths, or secret material from `last_error`.
+pub fn export_safe_telemetry_json(snapshot: &idock_core::TelemetrySnapshot) -> String {
+    let mut sanitized = snapshot.clone();
+    sanitized.last_error = sanitized.last_error.as_deref().map(redact_sensitive);
+    serde_json::to_string_pretty(&sanitized).unwrap_or_else(|_| "{}".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safe_telemetry_export_redacts_secrets_and_preserves_unavailable_optical_confidence() {
+        let mut snap = idock_core::TelemetrySnapshot::default();
+        snap.session_epoch = 4;
+        snap.unique_frames_presented = 120;
+        snap.last_error = Some(
+            "Peer 192.168.2.88 udid 00008120-001164691462201E failed at C:\\Users\\Pho\\AppData\\Local\\iDock"
+                .to_string(),
+        );
+        let json = export_safe_telemetry_json(&snap);
+        assert!(!json.contains("192.168.2.88"));
+        assert!(!json.contains("00008120-001164691462201E"));
+        assert!(!json.contains("Pho"));
+        assert!(json.contains("<LAN-IP>"));
+        assert!(json.contains("<UDID-****201E>"));
+        assert!(json.contains("\"capture_to_display_confidence\": \"unavailable\""));
+    }
 
     #[test]
     fn redacts_udid_and_private_ip_only() {

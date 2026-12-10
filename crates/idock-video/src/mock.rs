@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use idock_core::{
-    PixelFormat, Point, Result, SessionState, TelemetryTracker, VideoFrame, VideoSource,
+    FrameMeta, MediaId, PixelFormat, Point, Result, SessionState, TelemetryTracker,
+    TimestampProvenance, VideoFrame, VideoSource,
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -49,6 +50,8 @@ impl VideoSource for MockVideoSource {
         let started = Instant::now();
         let mut seq: u64 = 0;
 
+        self.telemetry
+            .set_timestamp_provenance(TimestampProvenance::Synthetic);
         self.telemetry.set_state(SessionState::Streaming);
 
         loop {
@@ -57,10 +60,12 @@ impl VideoSource for MockVideoSource {
             }
 
             let t0 = Instant::now();
+            self.telemetry.record_ingress();
             let elapsed_sec = started.elapsed().as_secs_f32();
             let touch = self.last_touch.lock().ok().and_then(|g| *g);
             let pixels = render_mock_iphone_frame(self.width, self.height, elapsed_sec, touch);
-            let decode_ms = t0.elapsed().as_secs_f32() * 1000.0;
+            let decoded_at = Instant::now();
+            let decode_ms = decoded_at.duration_since(t0).as_secs_f32() * 1000.0;
 
             seq += 1;
             self.telemetry
@@ -72,6 +77,14 @@ impl VideoSource for MockVideoSource {
                 format: PixelFormat::Rgba8,
                 pts_us: started.elapsed().as_micros() as u64,
                 frame_seq: seq,
+                meta: FrameMeta {
+                    id: MediaId::new(0, seq),
+                    pts_provenance: TimestampProvenance::Synthetic,
+                    source_timestamp: None,
+                    ingress_at: Some(t0),
+                    decoded_at: Some(decoded_at),
+                    is_keyframe: true,
+                },
                 data: Arc::new(pixels),
             };
             let _ = tx.send(Some(frame));

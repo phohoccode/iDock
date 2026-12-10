@@ -173,6 +173,8 @@ fn render_hub_shot(
                 None,
                 phone_live,
                 None,
+                None,
+                None,
                 false,
                 doctor,
                 false,

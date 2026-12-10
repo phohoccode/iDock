@@ -1,35 +1,91 @@
 use crate::wmf::{WmfCodec, WmfVideoDecoder};
 use async_trait::async_trait;
 use idock_core::{
-    IdockError, PixelFormat, Result, SessionState, TelemetryTracker, VideoFrame, VideoSource,
+    CompressedAccessUnit, FrameMeta, IdockError, MediaId, PixelFormat, Result, SessionState,
+    TelemetryTracker, TimestampProvenance, VideoFrame, VideoSource,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
+/// Codec-safe HEVC discontinuity recovery gate (T03 / A02 / S02).
+///
+/// After RTP sequence loss or bounded compressed-queue overflow (`discontinuity = true`),
+/// feeding arbitrary inter-predicted P-slices into WMF corrupts the DPB and causes macroblock
+/// artifacts. This gate forces a clean decoder flush and drops non-IRAP slices until a clean
+/// IRAP/IDR random-access keyframe arrives.
+#[derive(Debug, Default)]
+pub(crate) struct HevcRecoveryGate {
+    awaiting_keyframe: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecoveryDecision {
+    /// Proceed to decode this AU immediately.
+    Decode { flush_first: bool },
+    /// Drop this non-keyframe AU while awaiting a clean IRAP/IDR boundary.
+    DropUntilKeyframe { flush_first: bool },
+}
+
+impl HevcRecoveryGate {
+    pub fn on_access_unit(&mut self, au: &CompressedAccessUnit) -> RecoveryDecision {
+        let mut flush_first = false;
+        if au.discontinuity {
+            self.awaiting_keyframe = true;
+            flush_first = true;
+        }
+        if self.awaiting_keyframe {
+            if au.is_keyframe {
+                self.awaiting_keyframe = false;
+                RecoveryDecision::Decode { flush_first }
+            } else {
+                RecoveryDecision::DropUntilKeyframe { flush_first }
+            }
+        } else {
+            RecoveryDecision::Decode { flush_first }
+        }
+    }
+}
+
 /// Decodes Zero-WDA CoreDevice Annex-B HEVC NAL bursts via Windows Media Foundation HEVC MFT
 /// directly into GPU-ready NV12 `VideoFrame`s on a dedicated OS thread so synchronous WMF COM
 /// decoding never stalls Tokio's async Wi-Fi TLS-PSK / TCP / HID threads.
 pub struct CoreDeviceHevcVideoSource {
-    hevc_rx: mpsc::Receiver<Vec<u8>>,
+    hevc_rx: mpsc::Receiver<CompressedAccessUnit>,
+    queued_bytes: Option<Arc<AtomicUsize>>,
     telemetry: TelemetryTracker,
     seq_counter: Arc<AtomicU64>,
+    session_epoch: u64,
 }
 
 impl CoreDeviceHevcVideoSource {
-    pub fn new(hevc_rx: mpsc::Receiver<Vec<u8>>, telemetry: TelemetryTracker) -> Self {
+    pub fn new(hevc_rx: mpsc::Receiver<CompressedAccessUnit>, telemetry: TelemetryTracker) -> Self {
         Self {
             hevc_rx,
+            queued_bytes: None,
             telemetry,
             seq_counter: Arc::new(AtomicU64::new(0)),
+            session_epoch: 0,
         }
+    }
+
+    /// Attaches the shared compressed-queue byte accounting counter (T03).
+    pub fn with_queued_bytes(mut self, queued_bytes: Arc<AtomicUsize>) -> Self {
+        self.queued_bytes = Some(queued_bytes);
+        self
     }
 
     /// Shares a monotonic frame sequence counter across hot-swapped USB/Wi-Fi sessions.
     pub fn with_seq_counter(mut self, seq_counter: Arc<AtomicU64>) -> Self {
         self.seq_counter = seq_counter;
+        self
+    }
+
+    /// Associates emitted frames with the owning hot-swap session epoch (T01 / T02).
+    pub fn with_session_epoch(mut self, session_epoch: u64) -> Self {
+        self.session_epoch = session_epoch;
         self
     }
 }
@@ -46,8 +102,12 @@ impl VideoSource for CoreDeviceHevcVideoSource {
         shutdown: watch::Receiver<bool>,
     ) -> Result<()> {
         let mut hevc_rx = self.hevc_rx;
+        let queued_bytes = self.queued_bytes;
         let telemetry = self.telemetry;
         let seq_counter = self.seq_counter;
+        let session_epoch = self.session_epoch;
+        telemetry.set_session_epoch(session_epoch);
+        telemetry.set_timestamp_provenance(TimestampProvenance::SourceTicks { clock_hz: 90_000 });
 
         tokio::task::spawn_blocking(move || -> Result<()> {
             let (mut decoder, init_info) =
@@ -61,35 +121,69 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                 })?;
             let started = Instant::now();
             let mut got_first_frame = false;
+            let mut recovery_gate = HevcRecoveryGate::default();
 
             info!(
-                "CoreDevice HEVC -> WMF NV12 dedicated decoder thread started (candidate #{}/{})",
-                init_info.selected_index, init_info.candidate_count
+                "CoreDevice HEVC -> WMF NV12 dedicated decoder thread started (epoch={}, candidate #{}/{})",
+                session_epoch, init_info.selected_index, init_info.candidate_count
             );
 
-            while let Some(annex_b) = hevc_rx.blocking_recv() {
+            while let Some(au) = hevc_rx.blocking_recv() {
+                let raw_len = au.data.len();
+                if let Some(qb) = &queued_bytes {
+                    qb.fetch_sub(raw_len.min(qb.load(Ordering::Acquire)), Ordering::AcqRel);
+                }
                 if *shutdown.borrow() {
                     break;
                 }
-                let raw_len = annex_b.len();
                 telemetry.record_ingress();
+
+                match recovery_gate.on_access_unit(&au) {
+                    RecoveryDecision::DropUntilKeyframe { flush_first } => {
+                        if flush_first {
+                            decoder.flush();
+                        }
+                        telemetry.record_compressed_drop();
+                        continue;
+                    }
+                    RecoveryDecision::Decode { flush_first } => {
+                        if flush_first {
+                            decoder.flush();
+                        }
+                    }
+                }
+
                 let t0 = Instant::now();
                 let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
-                match decoder.decode_annex_b_typed(&annex_b, pts_100ns) {
+                match decoder.decode_annex_b_typed(&au.data, pts_100ns) {
                     Ok(Some(decoded)) => {
                         if !got_first_frame {
                             got_first_frame = true;
                             telemetry.set_state(SessionState::Streaming);
                         }
-                        let dec_ms = t0.elapsed().as_secs_f32() * 1000.0;
+                        let decoded_at = Instant::now();
+                        let dec_ms = decoded_at.duration_since(t0).as_secs_f32() * 1000.0;
                         let seq = seq_counter.fetch_add(1, Ordering::Relaxed) + 1;
                         telemetry.record_frame(decoded.width, decoded.height, raw_len, dec_ms);
+                        let provenance = if au.rtp_timestamp.is_some() {
+                            TimestampProvenance::SourceTicks { clock_hz: 90_000 }
+                        } else {
+                            TimestampProvenance::HostMonotonic
+                        };
                         let frame = VideoFrame {
                             width: decoded.width,
                             height: decoded.height,
                             format: PixelFormat::Nv12,
                             pts_us: started.elapsed().as_micros() as u64,
                             frame_seq: seq,
+                            meta: FrameMeta {
+                                id: MediaId::new(session_epoch, seq),
+                                pts_provenance: provenance,
+                                source_timestamp: au.rtp_timestamp.map(|t| t as i64),
+                                ingress_at: Some(au.ingress_at),
+                                decoded_at: Some(decoded_at),
+                                is_keyframe: au.is_keyframe,
+                            },
                             data: Arc::new(decoded.nv12_data),
                         };
                         let _ = tx.send(Some(frame));
@@ -100,10 +194,70 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                     }
                 }
             }
-            warn!("CoreDevice HEVC decoder thread stopped");
+            warn!("CoreDevice HEVC decoder thread stopped (epoch={session_epoch})");
             Ok(())
         })
         .await
         .map_err(|e| IdockError::Video(format!("HEVC decoder thread join error: {e}")))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_au(is_keyframe: bool, discontinuity: bool) -> CompressedAccessUnit {
+        CompressedAccessUnit {
+            data: vec![0, 0, 0, 1, if is_keyframe { 0x26 } else { 0x02 }, 0x01],
+            rtp_timestamp: Some(90_000),
+            ingress_at: Instant::now(),
+            is_keyframe,
+            has_param_sets: is_keyframe,
+            discontinuity,
+        }
+    }
+
+    #[test]
+    fn recovery_gate_flushes_on_discontinuity_and_drops_p_frames_until_idr() {
+        let mut gate = HevcRecoveryGate::default();
+        // Normal operation: decodes both keyframes and P-frames without flushing
+        assert_eq!(
+            gate.on_access_unit(&mk_au(true, false)),
+            RecoveryDecision::Decode { flush_first: false }
+        );
+        assert_eq!(
+            gate.on_access_unit(&mk_au(false, false)),
+            RecoveryDecision::Decode { flush_first: false }
+        );
+
+        // Discontinuity arrives on a P-frame -> flush and drop until clean IDR
+        assert_eq!(
+            gate.on_access_unit(&mk_au(false, true)),
+            RecoveryDecision::DropUntilKeyframe { flush_first: true }
+        );
+        // Subsequent P-frames are dropped cleanly without re-flushing
+        assert_eq!(
+            gate.on_access_unit(&mk_au(false, false)),
+            RecoveryDecision::DropUntilKeyframe { flush_first: false }
+        );
+        // Clean IDR arrives -> resumes decoding immediately
+        assert_eq!(
+            gate.on_access_unit(&mk_au(true, false)),
+            RecoveryDecision::Decode { flush_first: false }
+        );
+        // Following P-frames decode normally again
+        assert_eq!(
+            gate.on_access_unit(&mk_au(false, false)),
+            RecoveryDecision::Decode { flush_first: false }
+        );
+    }
+
+    #[test]
+    fn recovery_gate_decodes_immediately_when_discontinuity_lands_on_idr() {
+        let mut gate = HevcRecoveryGate::default();
+        assert_eq!(
+            gate.on_access_unit(&mk_au(true, true)),
+            RecoveryDecision::Decode { flush_first: true }
+        );
     }
 }

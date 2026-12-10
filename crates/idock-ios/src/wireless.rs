@@ -531,6 +531,12 @@ pub async fn start_wireless_coredevice_mirror_session(
                 });
             }
             Err(e) => {
+                // If iOS itself explicitly rejected start_media_stream due to device state
+                // (e.g. CoreDeviceError 9022 active phone/VoIP call or locked screen), return
+                // immediately instead of wasting seconds falling back to mDNS discovery!
+                if e.to_string().contains("[DEVICE_BUSY:") {
+                    return Err(e);
+                }
                 warn!(
                     "Fast-path cached Wi-Fi endpoint {}:{} failed ({e}); falling back to mDNS discovery...",
                     cached_ip, cached_port

@@ -12,29 +12,42 @@ use idock_ios::{
     CoreDeviceMirrorSession, UsbmuxdClient,
 };
 use idock_video::CoreDeviceHevcVideoSource;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch, Notify};
 use tracing::{info, warn};
 
 /// Thread-safe hot-swappable `InputBackend` proxy so the open GPU mirror window can switch
-/// seamlessly between USB CoreDevice HID and Wi-Fi CoreDevice HID without restarting.
+/// seamlessly between USB CoreDevice HID and Wi-Fi CoreDevice HID without restarting,
+/// while enforcing monotonic generation barriers (T02 / T04 / A14).
 pub struct SwappableInputBackend {
     inner: RwLock<Arc<dyn InputBackend>>,
+    generation: AtomicU64,
 }
 
 impl SwappableInputBackend {
     pub fn new(initial: Arc<dyn InputBackend>) -> Self {
         Self {
             inner: RwLock::new(initial),
+            generation: AtomicU64::new(1),
         }
     }
 
-    pub fn swap(&self, next: Arc<dyn InputBackend>) {
+    #[allow(dead_code)]
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    pub fn swap(&self, next: Arc<dyn InputBackend>) -> u64 {
+        let next_gen = self
+            .generation
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1);
         if let Ok(mut guard) = self.inner.write() {
             *guard = next;
         }
+        next_gen
     }
 
     fn current(&self) -> Arc<dyn InputBackend> {
@@ -142,9 +155,12 @@ impl RunningPump {
         let (ended_tx, ended_rx) = oneshot::channel();
 
         let source: Box<dyn VideoSource> = Box::new(
-            CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry)
-                .with_seq_counter(seq_counter),
+            CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry.clone())
+                .with_queued_bytes(session.hevc_queued_bytes)
+                .with_seq_counter(seq_counter)
+                .with_session_epoch(generation),
         );
+        telemetry.set_session_epoch(generation);
 
         tokio::spawn(async move {
             let exit = match source.run(frame_tx, decoder_stop_rx).await {
@@ -620,19 +636,7 @@ pub fn spawn_hotswap_supervisor(
 }
 
 fn summarize_wifi_failover_error(raw: &str) -> String {
-    if raw.contains("_remotepairing._tcp") || raw.contains("Không tìm thấy iPhone") {
-        "Chưa thấy iPhone phát Wi-Fi (_remotepairing) — mở khóa màn hình iPhone và đảm bảo cùng Wi-Fi.".to_string()
-    } else if raw.contains("Pair verification rejected") || raw.contains("validate_pairing") {
-        "Khóa ghép Wi-Fi hết hạn — cắm cáp USB rồi bấm 'Ghép Wi-Fi' lại 1 lần.".to_string()
-    } else if raw.contains("Timed out") || raw.contains("timeout") {
-        "Hết thời gian chờ Wi-Fi iPhone — kiểm tra màn hình iPhone đang sáng rồi bấm Thử lại."
-            .to_string()
-    } else if raw.contains("start_media_stream") {
-        "iOS đang giải phóng phiên hiển thị USB cũ — bấm Thử lại Wi-Fi hoặc chờ vài giây."
-            .to_string()
-    } else {
-        "Chưa kết nối được Wi-Fi iPhone — mở khóa màn hình iPhone rồi bấm Thử lại.".to_string()
-    }
+    idock_core::localize_error_str(raw).cli_text()
 }
 
 async fn find_usb_device(mux: UsbmuxdClient, bound_udid: String) -> Option<(String, u32)> {
@@ -653,5 +657,30 @@ fn update_telemetry_label(telemetry: &TelemetryTracker, transport: &ActiveTransp
         ActiveTransport::Wifi { .. } => {
             telemetry.set_backends("Wi-Fi Zero-WDA HEVC", "CoreDevice HID 120Hz [Wi-Fi]");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use idock_input::MockInputBackend;
+    use std::sync::Mutex;
+
+    #[test]
+    fn swappable_input_backend_bumps_monotonic_generation_on_swap() {
+        let tel = TelemetryTracker::new();
+        let touch = Arc::new(Mutex::new(None));
+        let b1: Arc<dyn InputBackend> = Arc::new(MockInputBackend::new(
+            ScreenSize::new(393, 852),
+            Arc::clone(&touch),
+            tel.clone(),
+        ));
+        let b2: Arc<dyn InputBackend> =
+            Arc::new(MockInputBackend::new(ScreenSize::new(393, 852), touch, tel));
+        let swappable = SwappableInputBackend::new(b1);
+        assert_eq!(swappable.generation(), 1);
+        let gen2 = swappable.swap(b2);
+        assert_eq!(gen2, 2);
+        assert_eq!(swappable.generation(), 2);
     }
 }

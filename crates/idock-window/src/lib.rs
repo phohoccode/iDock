@@ -1,19 +1,23 @@
 mod gpu;
 pub mod hub;
 pub mod icon;
+mod input_dispatch;
 mod ios_ui;
 mod layout;
+pub mod scheduler;
 #[cfg(test)]
 mod screenshot_gen;
 
 use crate::gpu::GpuRenderer;
 use crate::icon::create_winit_icon;
+use crate::input_dispatch::{InputCommand, OrderedInputDispatcher};
 use crate::layout::{ChassisHit, PhoneFrameLayout, PhoneOrientation};
+use crate::scheduler::{FrameReadyNotifier, PresentModePolicy};
 use chrono::Local;
 use idock_core::config::RightClickAction;
 use idock_core::{
-    HardwareButton, IdockError, InputBackend, Point, Result, ScreenSize, TelemetryTracker,
-    VideoFrame,
+    HardwareButton, IdockError, InputBackend, MediaId, Point, RenderOutcome, Result, ScreenSize,
+    TelemetryTracker, VideoFrame,
 };
 use idock_input::DesktopClipboard;
 use std::sync::Arc;
@@ -41,6 +45,7 @@ pub struct MirrorWindowOptions {
     pub enable_clipboard_sync: bool,
     pub default_height: f64,
     pub always_on_top: bool,
+    pub present_policy: PresentModePolicy,
 }
 
 impl Default for MirrorWindowOptions {
@@ -52,6 +57,7 @@ impl Default for MirrorWindowOptions {
             enable_clipboard_sync: true,
             default_height: 840.0,
             always_on_top: false,
+            present_policy: PresentModePolicy::LowLatencyMailbox,
         }
     }
 }
@@ -72,15 +78,25 @@ pub fn run_mirror_window(
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let proxy = event_loop.create_proxy();
+    let frame_notifier = FrameReadyNotifier::new();
     spawn_frame_wakeup(
         &rt_handle,
         frame_rx.clone(),
         shutdown_tx.subscribe(),
+        frame_notifier.clone(),
         move || proxy.send_event(()).is_ok(),
     );
 
     let mut app = StandaloneMirrorApp {
-        pending: Some((options, frame_rx, shutdown_tx, input, telemetry, rt_handle)),
+        pending: Some(StandaloneMirrorPending {
+            options,
+            frame_rx,
+            shutdown_tx,
+            input,
+            telemetry,
+            rt_handle,
+            frame_notifier,
+        }),
         phone: None,
     };
 
@@ -98,6 +114,7 @@ pub(crate) fn spawn_frame_wakeup<F>(
     rt_handle: &Handle,
     mut wake_rx: watch::Receiver<Option<VideoFrame>>,
     mut wake_shutdown: watch::Receiver<bool>,
+    notifier: FrameReadyNotifier,
     notify: F,
 ) where
     F: Fn() -> bool + Send + 'static,
@@ -106,7 +123,11 @@ pub(crate) fn spawn_frame_wakeup<F>(
         loop {
             tokio::select! {
                 res = wake_rx.changed() => {
-                    if res.is_err() || !notify() {
+                    if res.is_err() {
+                        break;
+                    }
+                    // Coalesce burst wakes via lock-free pending bit (T05 / A02)
+                    if notifier.mark_ready_and_should_wake() && !notify() {
                         break;
                     }
                 }
@@ -135,14 +156,17 @@ pub(crate) struct PhoneWindow {
     pub(crate) options: MirrorWindowOptions,
     layout: PhoneFrameLayout,
     frame_rx: watch::Receiver<Option<VideoFrame>>,
+    frame_notifier: FrameReadyNotifier,
     shutdown_tx: watch::Sender<bool>,
     input: Arc<dyn InputBackend>,
+    input_dispatcher: OrderedInputDispatcher,
     pub(crate) telemetry: TelemetryTracker,
-    rt_handle: Handle,
     window: Arc<Window>,
     gpu: GpuRenderer,
     last_frame: Option<VideoFrame>,
-    last_frame_seq: u64,
+    last_uploaded_id: Option<MediaId>,
+    pending_present_id: Option<MediaId>,
+    pending_present_ingress: Option<Instant>,
     last_title_update: Instant,
     cursor_pos: (f64, f64),
     modifiers: ModifiersState,
@@ -158,6 +182,7 @@ pub(crate) struct PhoneWindow {
 }
 
 impl PhoneWindow {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn create(
         event_loop: &ActiveEventLoop,
         options: MirrorWindowOptions,
@@ -166,6 +191,7 @@ impl PhoneWindow {
         input: Arc<dyn InputBackend>,
         telemetry: TelemetryTracker,
         rt_handle: Handle,
+        frame_notifier: FrameReadyNotifier,
     ) -> Result<Self> {
         let init_long = options.default_height.clamp(520.0, 1180.0);
         let orientation = PhoneOrientation::Portrait;
@@ -195,7 +221,13 @@ impl PhoneWindow {
                 .create_window(attrs)
                 .map_err(|e| IdockError::Window(format!("create phone window: {e}")))?,
         );
-        let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win)))?;
+        let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win), options.present_policy))?;
+        let input_dispatcher = OrderedInputDispatcher::spawn(
+            &rt_handle,
+            Arc::clone(&input),
+            telemetry.clone(),
+            shutdown_tx.subscribe(),
+        );
         win.request_redraw();
         info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)");
 
@@ -217,14 +249,17 @@ impl PhoneWindow {
             options,
             layout: PhoneFrameLayout::new(),
             frame_rx,
+            frame_notifier,
             shutdown_tx,
             input,
+            input_dispatcher,
             telemetry,
-            rt_handle,
             window: win,
             gpu,
             last_frame: None,
-            last_frame_seq: 0,
+            last_uploaded_id: None,
+            pending_present_id: None,
+            pending_present_ingress: None,
             last_title_update: Instant::now(),
             cursor_pos: (0.0, 0.0),
             modifiers: ModifiersState::empty(),
@@ -248,10 +283,8 @@ impl PhoneWindow {
     }
 
     pub(crate) fn press_hardware_button(&self, button: HardwareButton) {
-        let input = Arc::clone(&self.input);
-        self.rt_handle.spawn(async move {
-            let _ = input.press_button(button).await;
-        });
+        self.input_dispatcher
+            .send(InputCommand::PressButton(button));
     }
 
     pub(crate) fn toggle_always_on_top(&mut self) -> bool {
@@ -388,19 +421,40 @@ impl PhoneWindow {
     }
 
     fn poll_latest_frame(&mut self) {
+        // Clear pending wake bit BEFORE sampling the latest watch slot so concurrent
+        // frame arrivals always re-arm a fresh wakeup (T05 zero-missed-wake invariant).
+        self.frame_notifier.acknowledge_wake();
         let maybe_new = {
             let borrowed = self.frame_rx.borrow();
             borrowed.as_ref().and_then(|f| {
-                if f.frame_seq != self.last_frame_seq {
-                    Some(f.clone())
+                let candidate_id = if f.meta.id.sequence != 0 {
+                    f.meta.id
                 } else {
-                    None
+                    MediaId::new(f.meta.id.epoch, f.frame_seq)
+                };
+                match self.last_uploaded_id {
+                    // Reject stale epoch frames or already-uploaded frames (T01 / T02 / T05)
+                    Some(prev) if candidate_id.epoch < prev.epoch => None,
+                    Some(prev) if candidate_id == prev => None,
+                    _ => Some((f.clone(), candidate_id)),
                 }
             })
         };
 
-        if let Some(frame) = maybe_new {
-            self.last_frame_seq = frame.frame_seq;
+        if let Some((frame, candidate_id)) = maybe_new {
+            if let Some(prev) = self.last_uploaded_id {
+                if candidate_id.epoch == prev.epoch && candidate_id.sequence > prev.sequence + 1 {
+                    self.telemetry
+                        .record_decoded_drop(candidate_id.sequence - prev.sequence - 1);
+                }
+            }
+            self.last_uploaded_id = Some(candidate_id);
+            let now = Instant::now();
+            if let Some(decoded_at) = frame.meta.decoded_at {
+                self.telemetry.record_queue_wait(
+                    now.saturating_duration_since(decoded_at).as_secs_f32() * 1000.0,
+                );
+            }
             let frame_is_landscape = frame.width > frame.height;
 
             // Keep chassis aspect ratio locked 1:1 to exact cropped incoming video proportions
@@ -438,7 +492,12 @@ impl PhoneWindow {
                 );
                 let _ = self.window.request_inner_size(LogicalSize::new(w, h));
             }
+            let upload_t0 = Instant::now();
             self.gpu.upload_frame(&frame);
+            self.telemetry
+                .record_gpu_upload(upload_t0.elapsed().as_secs_f32() * 1000.0);
+            self.pending_present_id = Some(candidate_id);
+            self.pending_present_ingress = frame.meta.ingress_at.or(frame.meta.decoded_at);
             self.last_frame = Some(frame);
         }
     }
@@ -454,6 +513,15 @@ impl PhoneWindow {
             WindowEvent::Resized(new_size) => {
                 self.gpu.resize(new_size.width, new_size.height);
                 self.window.request_redraw();
+            }
+            WindowEvent::Focused(false) => {
+                // Release any active press when window loses focus so iPhone touch never sticks (T04)
+                if let Some(press) = self.left_press.take() {
+                    if press.live_touch_active {
+                        let pt = self.window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1);
+                        self.input_dispatcher.send(InputCommand::TouchUp(pt));
+                    }
+                }
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
@@ -500,10 +568,7 @@ impl PhoneWindow {
                         press.last_move_sent = Instant::now();
                         let pos = self.cursor_pos;
                         let ios_pt = self.window_to_ios_clamped(pos.0, pos.1);
-                        let input = Arc::clone(&self.input);
-                        self.rt_handle.spawn(async move {
-                            let _ = input.touch_move(ios_pt).await;
-                        });
+                        self.input_dispatcher.send(InputCommand::TouchMove(ios_pt));
                     }
                 }
             }
@@ -551,12 +616,7 @@ impl PhoneWindow {
                                     self.input.supports_live_touch() && !ctrl_held;
 
                                 if live_touch_active {
-                                    let input = Arc::clone(&self.input);
-                                    self.rt_handle.spawn(async move {
-                                        if let Err(e) = input.touch_down(ios_pt).await {
-                                            warn!("Input touch_down failed: {e}");
-                                        }
-                                    });
+                                    self.input_dispatcher.send(InputCommand::TouchDown(ios_pt));
                                 }
 
                                 self.left_press = Some(PressState {
@@ -584,52 +644,39 @@ impl PhoneWindow {
                         let dy = self.cursor_pos.1 - press.win_start.1;
                         let dist = (dx * dx + dy * dy).sqrt();
                         let elapsed_ms = press.started_at.elapsed().as_millis() as u64;
-                        let input = Arc::clone(&self.input);
-
                         if press.live_touch_active {
-                            self.rt_handle.spawn(async move {
-                                if let Err(e) = input.touch_up(end_pt).await {
-                                    warn!("Input touch_up failed: {e}");
-                                }
-                            });
+                            self.input_dispatcher.send(InputCommand::TouchUp(end_pt));
                         } else if press.ctrl_held && dist >= 10.0 {
                             let scale = if dy < 0.0 {
                                 (1.0 + (dist / 150.0)).min(2.5)
                             } else {
                                 (1.0 - (dist / 220.0)).max(0.35)
                             };
-                            self.rt_handle.spawn(async move {
-                                if let Err(e) = input.pinch(press.ios_start, scale, 1.0).await {
-                                    warn!("Input pinch failed: {e}");
-                                }
+                            self.input_dispatcher.send(InputCommand::Pinch {
+                                center: press.ios_start,
+                                scale,
+                                velocity: 1.0,
                             });
                         } else if dist < 8.0 && elapsed_ms < 250 {
-                            self.rt_handle.spawn(async move {
-                                if let Err(e) = input.tap(press.ios_start).await {
-                                    warn!("Input tap failed: {e}");
-                                }
-                            });
+                            self.input_dispatcher
+                                .send(InputCommand::Tap(press.ios_start));
                         } else {
-                            self.rt_handle.spawn(async move {
-                                if let Err(e) = input
-                                    .drag(press.ios_start, end_pt, elapsed_ms.clamp(60, 1200))
-                                    .await
-                                {
-                                    warn!("Input drag failed: {e}");
-                                }
+                            self.input_dispatcher.send(InputCommand::Drag {
+                                from: press.ios_start,
+                                to: end_pt,
+                                duration_ms: elapsed_ms.clamp(60, 1200),
                             });
                         }
                     }
                 }
                 (MouseButton::Right, ElementState::Pressed) => {
-                    let input = Arc::clone(&self.input);
                     let h = self.options.ios_logical_size.height as f64;
                     match self.options.right_click_action {
                         RightClickAction::EdgeSwipeBack => {
-                            self.rt_handle.spawn(async move {
-                                let _ = input
-                                    .drag(Point::new(4.0, h * 0.5), Point::new(180.0, h * 0.5), 140)
-                                    .await;
+                            self.input_dispatcher.send(InputCommand::Drag {
+                                from: Point::new(4.0, h * 0.5),
+                                to: Point::new(180.0, h * 0.5),
+                                duration_ms: 140,
                             });
                         }
                         RightClickAction::Home => {
@@ -649,11 +696,12 @@ impl PhoneWindow {
                     MouseScrollDelta::PixelDelta(pos) => (pos.x, pos.y),
                 };
                 if let Some(center) = self.window_to_ios(self.cursor_pos.0, self.cursor_pos.1) {
-                    let input = Arc::clone(&self.input);
                     if self.modifiers.control_key() {
                         let scale = if dy > 0.0 { 1.45 } else { 0.65 };
-                        self.rt_handle.spawn(async move {
-                            let _ = input.pinch(center, scale, 1.0).await;
+                        self.input_dispatcher.send(InputCommand::Pinch {
+                            center,
+                            scale,
+                            velocity: 1.0,
                         });
                     } else {
                         let (ios_dx, ios_dy) = match self.orientation {
@@ -677,8 +725,10 @@ impl PhoneWindow {
                             (center.x + ios_dx).clamp(5.0, short_w - 5.0),
                             (center.y + ios_dy).clamp(5.0, long_h - 5.0),
                         );
-                        self.rt_handle.spawn(async move {
-                            let _ = input.drag(center, target, 120).await;
+                        self.input_dispatcher.send(InputCommand::Drag {
+                            from: center,
+                            to: target,
+                            duration_ms: 120,
                         });
                     }
                 }
@@ -686,7 +736,6 @@ impl PhoneWindow {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let ctrl = self.modifiers.control_key();
                 let shift = self.modifiers.shift_key();
-                let input = Arc::clone(&self.input);
 
                 if ctrl && !shift {
                     match &event.logical_key {
@@ -746,28 +795,14 @@ impl PhoneWindow {
 
                 if ctrl && !shift && self.options.enable_clipboard_sync {
                     if let Key::Character(c) = &event.logical_key {
-                        if c.eq_ignore_ascii_case("c") && input.supports_clipboard() {
-                            self.rt_handle.spawn(async move {
-                                if let Ok(text) = input.get_clipboard().await {
-                                    if !text.is_empty() {
-                                        let _ = DesktopClipboard::set_text(&text);
-                                        info!(
-                                            "Synced clipboard iPhone -> PC ({} chars)",
-                                            text.len()
-                                        );
-                                    }
-                                }
-                            });
+                        if c.eq_ignore_ascii_case("c") && self.input.supports_clipboard() {
+                            self.input_dispatcher
+                                .send(InputCommand::ClipboardCopyFromPhone);
                             return false;
                         } else if c.eq_ignore_ascii_case("v") {
                             if let Ok(text) = DesktopClipboard::get_text() {
-                                self.rt_handle.spawn(async move {
-                                    if input.supports_clipboard() {
-                                        let _ = input.set_clipboard(&text).await;
-                                    }
-                                    let _ = input.type_text(&text).await;
-                                    info!("Pasted clipboard PC -> iPhone ({} chars)", text.len());
-                                });
+                                self.input_dispatcher
+                                    .send(InputCommand::ClipboardPasteToPhone(text));
                             }
                             return false;
                         }
@@ -776,14 +811,12 @@ impl PhoneWindow {
 
                 match &event.logical_key {
                     Key::Named(NamedKey::Backspace) => {
-                        self.rt_handle.spawn(async move {
-                            let _ = input.type_text("\u{0008}").await;
-                        });
+                        self.input_dispatcher
+                            .send(InputCommand::TypeText("\u{0008}".to_string()));
                     }
                     Key::Named(NamedKey::Enter) => {
-                        self.rt_handle.spawn(async move {
-                            let _ = input.type_text("\n").await;
-                        });
+                        self.input_dispatcher
+                            .send(InputCommand::TypeText("\n".to_string()));
                     }
                     Key::Named(NamedKey::Escape) => {
                         self.press_hardware_button(HardwareButton::Home);
@@ -796,9 +829,7 @@ impl PhoneWindow {
                             if let Some(text) = &event.text {
                                 let s = text.to_string();
                                 if !s.is_empty() && !s.chars().all(|c| c.is_control()) {
-                                    self.rt_handle.spawn(async move {
-                                        let _ = input.type_text(&s).await;
-                                    });
+                                    self.input_dispatcher.send(InputCommand::TypeText(s));
                                 }
                             }
                         }
@@ -816,10 +847,19 @@ impl PhoneWindow {
                     self.hover_close,
                     self.hover_button,
                     self.pressed_button,
+                    self.pending_present_id,
+                    self.last_uploaded_id.is_some(),
                 ) {
-                    Ok(()) => {
-                        self.telemetry
-                            .record_present(present_t0.elapsed().as_secs_f32() * 1000.0);
+                    Ok(outcome) => {
+                        let present_ms = present_t0.elapsed().as_secs_f32() * 1000.0;
+                        if matches!(outcome, RenderOutcome::NewFrameSubmitted(_)) {
+                            if let Some(ingress_at) = self.pending_present_ingress.take() {
+                                self.telemetry
+                                    .record_frame_age(ingress_at.elapsed().as_secs_f32() * 1000.0);
+                            }
+                            self.pending_present_id = None;
+                        }
+                        self.telemetry.record_render_outcome(outcome, present_ms);
                     }
                     Err(e) => {
                         warn!("GPU render warning: {e}");
@@ -832,15 +872,18 @@ impl PhoneWindow {
     }
 }
 
+struct StandaloneMirrorPending {
+    options: MirrorWindowOptions,
+    frame_rx: watch::Receiver<Option<VideoFrame>>,
+    shutdown_tx: watch::Sender<bool>,
+    input: Arc<dyn InputBackend>,
+    telemetry: TelemetryTracker,
+    rt_handle: Handle,
+    frame_notifier: FrameReadyNotifier,
+}
+
 struct StandaloneMirrorApp {
-    pending: Option<(
-        MirrorWindowOptions,
-        watch::Receiver<Option<VideoFrame>>,
-        watch::Sender<bool>,
-        Arc<dyn InputBackend>,
-        TelemetryTracker,
-        Handle,
-    )>,
+    pending: Option<StandaloneMirrorPending>,
     phone: Option<PhoneWindow>,
 }
 
@@ -855,17 +898,16 @@ impl ApplicationHandler<()> for StandaloneMirrorApp {
         if self.phone.is_some() {
             return;
         }
-        if let Some((options, frame_rx, shutdown_tx, input, telemetry, rt_handle)) =
-            self.pending.take()
-        {
+        if let Some(p) = self.pending.take() {
             match PhoneWindow::create(
                 event_loop,
-                options,
-                frame_rx,
-                shutdown_tx,
-                input,
-                telemetry,
-                rt_handle,
+                p.options,
+                p.frame_rx,
+                p.shutdown_tx,
+                p.input,
+                p.telemetry,
+                p.rt_handle,
+                p.frame_notifier,
             ) {
                 Ok(phone) => self.phone = Some(phone),
                 Err(e) => {

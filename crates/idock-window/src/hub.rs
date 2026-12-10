@@ -211,6 +211,7 @@ pub fn run_control_hub_app(
         doctor_running: false,
         last_live_backend: None,
         last_surfaced_error: None,
+        connect_error: None,
         retry_wifi_notify: None,
     };
 
@@ -470,6 +471,8 @@ pub(crate) enum UiIntent {
     StartMirror(HubMirrorRequest),
     StopMirror,
     RetryWifiNow,
+    DismissConnectError,
+    OpenDoctorTab,
     MountDdi,
     WifiPair,
     RevealDeveloperMode,
@@ -502,6 +505,7 @@ struct ControlHubApp {
     doctor_running: bool,
     last_live_backend: Option<String>,
     last_surfaced_error: Option<String>,
+    connect_error: Option<idock_core::LocalizedError>,
     retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
 }
 
@@ -552,6 +556,7 @@ impl ControlHubApp {
         }
         self.busy_label = Some("Đang kết nối iPhone...".to_string());
         self.toast = None;
+        self.connect_error = None;
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
@@ -694,6 +699,17 @@ impl ControlHubApp {
                         self.show_toast(false, "Đang thử kết nối Wi-Fi ngay...");
                     }
                 }
+                UiIntent::DismissConnectError => {
+                    self.connect_error = None;
+                }
+                UiIntent::OpenDoctorTab => {
+                    self.connect_error = None;
+                    self.tab = HubTab::Doctor;
+                    self.sync_window_size();
+                    if !self.doctor_running {
+                        self.trigger_doctor();
+                    }
+                }
                 UiIntent::MountDdi => self.trigger_mount_ddi(),
                 UiIntent::WifiPair => self.trigger_wifi_pair(),
                 UiIntent::RevealDeveloperMode => self.trigger_reveal_dev_mode(),
@@ -743,7 +759,10 @@ impl ControlHubApp {
                 }
                 UiIntent::SaveConfig => match self.config.save() {
                     Ok(()) => self.show_toast(false, "Đã lưu cài đặt"),
-                    Err(e) => self.show_toast(true, format!("Lỗi lưu: {e}")),
+                    Err(e) => {
+                        let loc = idock_core::localize_error_str(&format!("I/O error: {e}"));
+                        self.show_toast(true, loc.toast_text());
+                    }
                 },
                 UiIntent::ResetConfig => {
                     self.config = IdockConfig::default();
@@ -790,7 +809,8 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                             if let Some(err) = snap.last_error {
                                 if self.last_surfaced_error.as_deref() != Some(err.as_str()) {
                                     self.last_surfaced_error = Some(err.clone());
-                                    self.show_toast(true, err);
+                                    let loc = idock_core::localize_error_str(&err);
+                                    self.show_toast(true, loc.toast_text());
                                 }
                             }
                         }
@@ -839,10 +859,12 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 match res {
                     Ok(launch) => {
                         let proxy = self.proxy.clone();
+                        let frame_notifier = crate::scheduler::FrameReadyNotifier::new();
                         spawn_frame_wakeup(
                             &self.rt_handle,
                             launch.frame_rx.clone(),
                             launch.shutdown_tx.subscribe(),
+                            frame_notifier.clone(),
                             move || wake_proxy(&proxy, HubEvent::PhoneFrameReady),
                         );
                         let retry_notify = launch.retry_wifi_notify.clone();
@@ -854,11 +876,13 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                             launch.input,
                             launch.telemetry,
                             self.rt_handle.clone(),
+                            frame_notifier,
                         ) {
                             Ok(phone) => {
                                 info!("Floating iPhone Pro launched from Control Hub");
                                 let is_airplay = phone.options.title.contains("AirPlay");
                                 self.phone = Some(phone);
+                                self.connect_error = None;
                                 self.retry_wifi_notify = retry_notify;
                                 self.show_toast(
                                     false,
@@ -871,12 +895,16 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                 self.sync_window_size();
                             }
                             Err(e) => {
-                                self.show_toast(true, format!("Lỗi cửa sổ GPU: {e}"));
+                                let loc = idock_core::localize_error(&e);
+                                self.show_toast(true, loc.toast_text());
+                                self.connect_error = Some(loc);
                             }
                         }
                     }
                     Err(err) => {
-                        self.show_toast(true, err);
+                        let loc = idock_core::localize_error_str(&err);
+                        self.show_toast(true, loc.toast_text());
+                        self.connect_error = Some(loc);
                     }
                 }
                 if let Some(hub) = &self.hub {
@@ -889,7 +917,14 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 rescan,
             } => {
                 self.busy_label = None;
-                self.show_toast(!ok, message);
+                if ok {
+                    self.connect_error = None;
+                    self.show_toast(false, message);
+                } else {
+                    let loc = idock_core::localize_error_str(&message);
+                    self.show_toast(true, loc.toast_text());
+                    self.connect_error = Some(loc);
+                }
                 if rescan {
                     self.trigger_scan();
                 }
@@ -968,30 +1003,40 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
             }
             WindowEvent::RedrawRequested => {
                 let mut intents = Vec::new();
-                let phone_live = self.phone.as_ref().map(|p| {
-                    let snap = p.telemetry.snapshot();
-                    (
-                        p.options.title.clone(),
-                        snap.fps,
-                        snap.decode_ms,
-                        snap.bitrate_kbps,
-                        snap.active_video_backend.clone(),
-                        p.always_on_top,
-                        p.orientation.is_landscape(),
-                    )
-                });
-                let recovery_note = self.phone.as_ref().and_then(|p| {
-                    let snap = p.telemetry.snapshot();
+                let phone_live_snap = self.phone.as_ref().map(|p| p.telemetry.snapshot());
+                let phone_live =
+                    self.phone
+                        .as_ref()
+                        .zip(phone_live_snap.as_ref())
+                        .map(|(p, snap)| {
+                            (
+                                p.options.title.clone(),
+                                if snap.unique_presented_fps > 0.0 {
+                                    snap.unique_presented_fps
+                                } else {
+                                    snap.fps
+                                },
+                                snap.decode_ms,
+                                snap.bitrate_kbps,
+                                snap.active_video_backend.clone(),
+                                p.always_on_top,
+                                p.orientation.is_landscape(),
+                            )
+                        });
+                let recovery_note = phone_live_snap.as_ref().and_then(|snap| {
                     if is_transient_backend(&snap.active_video_backend)
                         || snap.state == SessionState::Recovering
                         || snap.state == SessionState::Error
                     {
                         snap.last_error
+                            .as_deref()
+                            .map(|e| idock_core::localize_error_str(e).cli_text())
                     } else {
                         None
                     }
                 });
                 let can_retry_wifi = self.retry_wifi_notify.is_some();
+                let connect_error = self.connect_error.clone();
                 let merged = merge_devices_by_udid(&self.devices);
                 let scanning = self.scanning;
                 let busy_label = self.busy_label.clone();
@@ -1019,7 +1064,9 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         busy_label.as_deref(),
                         toast.as_ref().map(|(e, s)| (*e, s.as_str())),
                         phone_live.as_ref(),
+                        phone_live_snap.as_ref(),
                         recovery_note.as_deref(),
+                        connect_error.as_ref(),
                         can_retry_wifi,
                         doctor.as_ref(),
                         doctor_running,
@@ -1060,7 +1107,9 @@ pub(crate) fn draw_ios_control_hub(
     busy_label: Option<&str>,
     toast: Option<(bool, &str)>,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
+    live_snap: Option<&idock_core::TelemetrySnapshot>,
     recovery_note: Option<&str>,
+    connect_error: Option<&idock_core::LocalizedError>,
     can_retry_wifi: bool,
     doctor: Option<&HubDoctorSummary>,
     doctor_running: bool,
@@ -1218,7 +1267,9 @@ pub(crate) fn draw_ios_control_hub(
                                     devices,
                                     busy_label.is_some(),
                                     phone_live,
+                                    live_snap,
                                     recovery_note,
+                                    connect_error,
                                     can_retry_wifi,
                                     intents,
                                 ),
@@ -1387,13 +1438,16 @@ fn draw_ios_mini_bar(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_ios_devices_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
     devices: &[MergedDevice],
     is_busy: bool,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
+    live_snap: Option<&idock_core::TelemetrySnapshot>,
     recovery_note: Option<&str>,
+    connect_error: Option<&idock_core::LocalizedError>,
     can_retry_wifi: bool,
     intents: &mut Vec<UiIntent>,
 ) {
@@ -1898,7 +1952,147 @@ fn draw_ios_devices_tab(
                 intents.push(UiIntent::PhoneRotate);
             }
         });
-        ui.add_space(16.0);
+        ui.add_space(10.0);
+
+        // Compact live performance diagnostics bar (T01 / T08 / T13 — honest host metrics + optical '—')
+        if !is_recovering {
+            if let Some(snap) = live_snap {
+                let pressure =
+                    idock_core::classify_instant_pressure(idock_core::RollingPressureSignals {
+                        decode_p95_ms: snap.decode_p95_ms,
+                        queue_wait_p95_ms: snap.queue_wait_p95_ms,
+                        frame_age_p95_ms: snap.frame_age_p95_ms,
+                        compressed_drops_delta: 0,
+                        decoded_drops_delta: 0,
+                        fps: snap.fps,
+                    });
+                let pressure_color = match pressure {
+                    idock_core::PressureClass::Healthy => pal.green,
+                    idock_core::PressureClass::Elevated => pal.amber,
+                    idock_core::PressureClass::High | idock_core::PressureClass::Critical => {
+                        pal.red
+                    }
+                };
+                let clock_lbl = match snap.timestamp_provenance {
+                    idock_core::TimestampProvenance::SourceTicks { .. } => "RTP 90kHz",
+                    idock_core::TimestampProvenance::HostMonotonic => "Host Clock",
+                    idock_core::TimestampProvenance::Synthetic => "Synthetic",
+                    idock_core::TimestampProvenance::Unavailable => "—",
+                };
+                glass_card_full(ui, pal, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("HIỆU NĂNG TRỰC TIẾP")
+                                .size(10.8)
+                                .strong()
+                                .color(pal.text_tertiary),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{} · Phía PC", pressure.label_vi()))
+                                    .size(10.8)
+                                    .strong()
+                                    .color(pressure_color),
+                            );
+                        });
+                    });
+                    ui.add_space(3.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "Hiển thị {:.1} fps · Giải mã P95 {:.1} ms · Upload {:.1} ms · Độ tuổi {:.1} ms",
+                            if snap.unique_presented_fps > 0.0 {
+                                snap.unique_presented_fps
+                            } else {
+                                snap.fps
+                            },
+                            snap.decode_p95_ms,
+                            snap.gpu_upload_ms,
+                            snap.frame_age_ms,
+                        ))
+                        .size(11.3)
+                        .color(pal.text_secondary),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "Rớt khung C/D: {}/{} · Reconfig: {} · Đồng hồ: {} · Quang học E2E: —",
+                            snap.compressed_drops,
+                            snap.decoded_drops,
+                            snap.surface_reconfigures,
+                            clock_lbl,
+                        ))
+                        .size(10.8)
+                        .color(pal.text_tertiary),
+                    );
+                });
+            }
+        }
+        ui.add_space(12.0);
+    }
+
+    // Inline readable Vietnamese error card with error code + 1-click quick action
+    if phone_live.is_none() {
+        if let Some(loc_err) = connect_error {
+            glass_card_full(ui, pal, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(loc_err.short_title)
+                            .size(13.2)
+                            .strong()
+                            .color(pal.red),
+                    );
+                    ios_badge(ui, None, loc_err.code, pal.red);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ios_pill_button(ui, "Đóng", pal.tile_bg, pal.text_secondary, 54.0, 22.0)
+                            .clicked()
+                        {
+                            intents.push(UiIntent::DismissConnectError);
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(&loc_err.message_vi)
+                        .size(11.9)
+                        .color(pal.text_secondary),
+                );
+                if let Some(btn_label) = loc_err.action.button_label_vi() {
+                    ui.add_space(8.0);
+                    let btn_w =
+                        ((btn_label.chars().count() as f32) * 7.6 + 24.0).clamp(112.0, 196.0);
+                    ui.horizontal(|ui| {
+                        if ios_pill_button(ui, btn_label, pal.accent, Color32::WHITE, btn_w, 28.0)
+                            .clicked()
+                        {
+                            intents.push(UiIntent::DismissConnectError);
+                            match loc_err.action {
+                                idock_core::ErrorAction::OpenAirPlay => {
+                                    intents.push(UiIntent::StartMirror(
+                                        HubMirrorRequest::AirPlayViewOnly,
+                                    ));
+                                }
+                                idock_core::ErrorAction::OpenDoctor => {
+                                    intents.push(UiIntent::OpenDoctorTab);
+                                }
+                                idock_core::ErrorAction::RevealDeveloperMode => {
+                                    intents.push(UiIntent::RevealDeveloperMode);
+                                }
+                                idock_core::ErrorAction::MountDdi => {
+                                    intents.push(UiIntent::MountDdi);
+                                }
+                                idock_core::ErrorAction::WifiPair => {
+                                    intents.push(UiIntent::WifiPair);
+                                }
+                                idock_core::ErrorAction::RescanDevices => {
+                                    intents.push(UiIntent::RescanDevices);
+                                }
+                                idock_core::ErrorAction::None => {}
+                            }
+                        }
+                    });
+                }
+            });
+            ui.add_space(10.0);
+        }
     }
 
     // 3. iOS Grouped Inset Settings Card (Dev Mode / DDI / Wi-Fi Pair / Demo)
@@ -2408,6 +2602,61 @@ fn draw_ios_settings_tab(
                 }
             }
         });
+
+        ios_hairline(ui, pal, 0.0);
+
+        ui.label(
+            RichText::new("Chế độ luồng (Streaming Profile)")
+                .size(13.5)
+                .color(pal.text_primary),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for prof in [
+                idock_core::StreamingProfile::Auto,
+                idock_core::StreamingProfile::LowLatency,
+                idock_core::StreamingProfile::Balanced,
+                idock_core::StreamingProfile::HighQuality,
+            ] {
+                let active = config.streaming_profile == prof;
+                if ios_pill_button(
+                    ui,
+                    prof.label_vi(),
+                    if active { pal.accent } else { pal.tile_bg },
+                    if active {
+                        Color32::WHITE
+                    } else {
+                        pal.text_secondary
+                    },
+                    84.0,
+                    26.0,
+                )
+                .clicked()
+                {
+                    config.streaming_profile = prof;
+                    intents.push(UiIntent::SaveConfig);
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let plan = idock_core::resolve_effective_profile(
+            config.streaming_profile,
+            config.target_fps,
+            idock_core::SessionMode::CoreDeviceWifi,
+        );
+        let note = plan.constraint_reason.unwrap_or_else(|| {
+            format!(
+                "Giới hạn đã xác minh: {} FPS · Pacing: {}",
+                plan.effective_max_fps,
+                if plan.prefer_mailbox_present {
+                    "Mailbox (Độ trễ thấp)"
+                } else {
+                    "FIFO (Mượt chống xé hình)"
+                }
+            )
+        });
+        ui.label(RichText::new(note).size(11.1).color(pal.text_tertiary));
 
         ios_hairline(ui, pal, 0.0);
 

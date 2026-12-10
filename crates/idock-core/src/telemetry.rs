@@ -1,9 +1,25 @@
+use crate::video::{MediaId, RenderOutcome, TimestampProvenance};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-const DECODE_SAMPLE_WINDOW: usize = 128;
+const STAGE_SAMPLE_WINDOW: usize = 128;
+
+/// Explicit measurement confidence for telemetry metrics (T01 / A01 / A13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricConfidence {
+    /// Directly timed by host instrumentation on real pipeline boundaries.
+    Measured,
+    /// Derived or bounded estimate from host signals (not a direct clock measurement).
+    Estimated,
+    /// Produced by synthetic/local tick generation rather than upstream source timing.
+    Synthetic,
+    /// Requires external hardware/instrumentation (e.g., high-speed optical camera) not present.
+    #[default]
+    Unavailable,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,26 +35,61 @@ pub enum SessionState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TelemetrySnapshot {
     pub state: SessionState,
+    pub session_epoch: u64,
     pub active_video_backend: String,
     pub active_input_backend: String,
     pub acceleration_mode: String,
+    pub timestamp_provenance: TimestampProvenance,
+    /// Decoded throughput FPS (existing metric retained for backward compatibility).
     pub fps: f32,
+    /// Unique newly decoded video frames presented to the swapchain per second (T01 / S03).
+    pub unique_presented_fps: f32,
+    /// Total swapchain redraw rate including repeated UI/chrome redraws.
+    pub redraw_rate_hz: f32,
     pub decode_ms: f32,
+    pub decode_p50_ms: f32,
     pub decode_p95_ms: f32,
+    pub decode_p99_ms: f32,
+    pub decode_max_ms: f32,
+    pub gpu_upload_ms: f32,
+    pub gpu_upload_p95_ms: f32,
+    pub queue_wait_ms: f32,
+    pub queue_wait_p95_ms: f32,
+    pub frame_age_ms: f32,
+    pub frame_age_p95_ms: f32,
     pub present_ms: f32,
+    pub present_p95_ms: f32,
+    pub hid_queue_ms: f32,
+    pub hid_queue_p95_ms: f32,
     pub input_rtt_ms: f32,
     pub bitrate_kbps: u32,
     pub frame_width: u32,
     pub frame_height: u32,
     pub frames_ingressed: u64,
     pub frames_decoded: u64,
+    /// Unique video frames actually presented to the GPU swapchain (excludes surface reconfigures
+    /// and duplicate UI redraws — fixes S03).
+    pub unique_frames_presented: u64,
+    /// Backwards-compatible alias tracking presented frames (unique presents only; surface
+    /// reconfigures are never counted).
     pub frames_presented: u64,
     /// Legacy alias retained for existing UI/CLI consumers; tracks presented frames when present
     /// instrumentation runs, falling back to decoded frames in headless probes.
     pub frames_rendered: u64,
+    pub duplicate_presents: u64,
+    pub surface_reconfigures: u64,
+    pub redraw_count: u64,
+    pub compressed_drops: u64,
+    pub decoded_drops: u64,
+    pub discontinuities: u64,
     pub frames_dropped: u64,
     pub reconnect_count: u32,
     pub first_frame_ms: Option<u64>,
+    pub last_presented_seq: u64,
+    /// Optical end-to-end capture-to-display latency requires a calibrated optical rig.
+    pub capture_to_display_confidence: MetricConfidence,
+    /// Optical end-to-end input-to-photon latency requires a calibrated optical rig.
+    pub input_to_photon_confidence: MetricConfidence,
     pub last_error: Option<String>,
 }
 
@@ -46,24 +97,50 @@ impl Default for TelemetrySnapshot {
     fn default() -> Self {
         Self {
             state: SessionState::Idle,
+            session_epoch: 0,
             active_video_backend: "none".to_string(),
             active_input_backend: "none".to_string(),
             acceleration_mode: "unknown".to_string(),
+            timestamp_provenance: TimestampProvenance::Unavailable,
             fps: 0.0,
+            unique_presented_fps: 0.0,
+            redraw_rate_hz: 0.0,
             decode_ms: 0.0,
+            decode_p50_ms: 0.0,
             decode_p95_ms: 0.0,
+            decode_p99_ms: 0.0,
+            decode_max_ms: 0.0,
+            gpu_upload_ms: 0.0,
+            gpu_upload_p95_ms: 0.0,
+            queue_wait_ms: 0.0,
+            queue_wait_p95_ms: 0.0,
+            frame_age_ms: 0.0,
+            frame_age_p95_ms: 0.0,
             present_ms: 0.0,
+            present_p95_ms: 0.0,
+            hid_queue_ms: 0.0,
+            hid_queue_p95_ms: 0.0,
             input_rtt_ms: 0.0,
             bitrate_kbps: 0,
             frame_width: 0,
             frame_height: 0,
             frames_ingressed: 0,
             frames_decoded: 0,
+            unique_frames_presented: 0,
             frames_presented: 0,
             frames_rendered: 0,
+            duplicate_presents: 0,
+            surface_reconfigures: 0,
+            redraw_count: 0,
+            compressed_drops: 0,
+            decoded_drops: 0,
+            discontinuities: 0,
             frames_dropped: 0,
             reconnect_count: 0,
             first_frame_ms: None,
+            last_presented_seq: 0,
+            capture_to_display_confidence: MetricConfidence::Unavailable,
+            input_to_photon_confidence: MetricConfidence::Unavailable,
             last_error: None,
         }
     }
@@ -76,7 +153,15 @@ struct InnerTelemetry {
     window_start: Instant,
     window_frames: u32,
     window_bytes: u64,
+    present_window_start: Instant,
+    present_window_unique: u32,
+    present_window_redraws: u32,
     decode_samples_ms: VecDeque<f32>,
+    upload_samples_ms: VecDeque<f32>,
+    queue_wait_samples_ms: VecDeque<f32>,
+    frame_age_samples_ms: VecDeque<f32>,
+    present_samples_ms: VecDeque<f32>,
+    hid_queue_samples_ms: VecDeque<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -100,7 +185,15 @@ impl TelemetryTracker {
                 window_start: now,
                 window_frames: 0,
                 window_bytes: 0,
-                decode_samples_ms: VecDeque::with_capacity(DECODE_SAMPLE_WINDOW),
+                present_window_start: now,
+                present_window_unique: 0,
+                present_window_redraws: 0,
+                decode_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                upload_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                queue_wait_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                frame_age_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                present_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                hid_queue_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
             })),
         }
     }
@@ -116,12 +209,30 @@ impl TelemetryTracker {
     /// so UI overlays never display stale frozen USB throughput numbers during hot-swap.
     pub fn reset_live_metrics(&self) {
         if let Ok(mut guard) = self.inner.lock() {
+            let now = Instant::now();
             guard.snapshot.fps = 0.0;
+            guard.snapshot.unique_presented_fps = 0.0;
+            guard.snapshot.redraw_rate_hz = 0.0;
             guard.snapshot.decode_ms = 0.0;
             guard.snapshot.bitrate_kbps = 0;
             guard.window_frames = 0;
             guard.window_bytes = 0;
-            guard.window_start = Instant::now();
+            guard.window_start = now;
+            guard.present_window_unique = 0;
+            guard.present_window_redraws = 0;
+            guard.present_window_start = now;
+        }
+    }
+
+    pub fn set_session_epoch(&self, epoch: u64) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.session_epoch = epoch;
+        }
+    }
+
+    pub fn set_timestamp_provenance(&self, provenance: TimestampProvenance) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.timestamp_provenance = provenance;
         }
     }
 
@@ -153,7 +264,7 @@ impl TelemetryTracker {
         }
     }
 
-    /// Records a decoded video frame (T12: separates decode counters from GPU present counters).
+    /// Records a decoded video frame (O(1) ring append; quantiles computed off-hot-path in `snapshot()`).
     pub fn record_frame(&self, width: u32, height: u32, encoded_bytes: usize, decode_ms: f32) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.frame_width = width;
@@ -166,17 +277,8 @@ impl TelemetryTracker {
                 guard.snapshot.first_frame_ms =
                     Some(guard.session_start.elapsed().as_millis() as u64);
             }
-            guard.snapshot.decode_ms = if guard.snapshot.decode_ms == 0.0 {
-                decode_ms
-            } else {
-                guard.snapshot.decode_ms * 0.8 + decode_ms * 0.2
-            };
-
-            if guard.decode_samples_ms.len() >= DECODE_SAMPLE_WINDOW {
-                guard.decode_samples_ms.pop_front();
-            }
-            guard.decode_samples_ms.push_back(decode_ms);
-            guard.snapshot.decode_p95_ms = compute_p95(&guard.decode_samples_ms);
+            guard.snapshot.decode_ms = ewma(guard.snapshot.decode_ms, decode_ms, 0.2);
+            push_sample(&mut guard.decode_samples_ms, decode_ms);
 
             guard.window_frames += 1;
             guard.window_bytes += encoded_bytes as u64;
@@ -193,26 +295,117 @@ impl TelemetryTracker {
         }
     }
 
-    /// Records an actual GPU swapchain presentation (T12 / F29).
-    pub fn record_present(&self, present_ms: f32) {
+    pub fn record_gpu_upload(&self, upload_ms: f32) {
         if let Ok(mut guard) = self.inner.lock() {
-            guard.snapshot.frames_presented += 1;
-            guard.snapshot.frames_rendered = guard.snapshot.frames_presented;
-            guard.snapshot.present_ms = if guard.snapshot.present_ms == 0.0 {
-                present_ms
-            } else {
-                guard.snapshot.present_ms * 0.8 + present_ms * 0.2
-            };
+            guard.snapshot.gpu_upload_ms = ewma(guard.snapshot.gpu_upload_ms, upload_ms, 0.2);
+            push_sample(&mut guard.upload_samples_ms, upload_ms);
         }
+    }
+
+    pub fn record_queue_wait(&self, wait_ms: f32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.queue_wait_ms = ewma(guard.snapshot.queue_wait_ms, wait_ms, 0.2);
+            push_sample(&mut guard.queue_wait_samples_ms, wait_ms);
+        }
+    }
+
+    pub fn record_frame_age(&self, age_ms: f32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.frame_age_ms = ewma(guard.snapshot.frame_age_ms, age_ms, 0.2);
+            push_sample(&mut guard.frame_age_samples_ms, age_ms);
+        }
+    }
+
+    pub fn record_hid_queue_delay(&self, delay_ms: f32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.hid_queue_ms = ewma(guard.snapshot.hid_queue_ms, delay_ms, 0.25);
+            push_sample(&mut guard.hid_queue_samples_ms, delay_ms);
+        }
+    }
+
+    /// Records the exact typed GPU render pass outcome (T01 / T05 / S03).
+    /// Surface reconfigurations NEVER increment `frames_presented` or `unique_frames_presented`,
+    /// and repeated UI redraws NEVER inflate `unique_frames_presented`.
+    pub fn record_render_outcome(&self, outcome: RenderOutcome, present_ms: f32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            match outcome {
+                RenderOutcome::NewFrameSubmitted(id) => {
+                    guard.snapshot.unique_frames_presented += 1;
+                    guard.snapshot.frames_presented += 1;
+                    guard.snapshot.frames_rendered = guard.snapshot.unique_frames_presented;
+                    guard.snapshot.redraw_count += 1;
+                    guard.snapshot.last_presented_seq = id.sequence;
+                    guard.snapshot.present_ms = ewma(guard.snapshot.present_ms, present_ms, 0.2);
+                    push_sample(&mut guard.present_samples_ms, present_ms);
+                    guard.present_window_unique += 1;
+                    guard.present_window_redraws += 1;
+                }
+                RenderOutcome::RepeatedRedraw => {
+                    guard.snapshot.duplicate_presents += 1;
+                    guard.snapshot.redraw_count += 1;
+                    guard.snapshot.present_ms = ewma(guard.snapshot.present_ms, present_ms, 0.2);
+                    push_sample(&mut guard.present_samples_ms, present_ms);
+                    guard.present_window_redraws += 1;
+                }
+                RenderOutcome::SurfaceReconfigured => {
+                    guard.snapshot.surface_reconfigures += 1;
+                }
+                RenderOutcome::NoFrame => {
+                    guard.snapshot.redraw_count += 1;
+                    guard.present_window_redraws += 1;
+                }
+            }
+
+            let elapsed = guard.present_window_start.elapsed().as_secs_f32();
+            if elapsed >= 0.5 {
+                guard.snapshot.unique_presented_fps = guard.present_window_unique as f32 / elapsed;
+                guard.snapshot.redraw_rate_hz = guard.present_window_redraws as f32 / elapsed;
+                guard.present_window_unique = 0;
+                guard.present_window_redraws = 0;
+                guard.present_window_start = Instant::now();
+            }
+        }
+    }
+
+    /// Backwards-compatible wrapper for recording a unique GPU swapchain presentation.
+    pub fn record_present(&self, present_ms: f32) {
+        let next_seq = self
+            .inner
+            .lock()
+            .map(|g| g.snapshot.last_presented_seq + 1)
+            .unwrap_or(1);
+        self.record_render_outcome(
+            RenderOutcome::NewFrameSubmitted(MediaId::new(0, next_seq)),
+            present_ms,
+        );
     }
 
     pub fn record_input_rtt(&self, rtt_ms: f32) {
         if let Ok(mut guard) = self.inner.lock() {
-            guard.snapshot.input_rtt_ms = if guard.snapshot.input_rtt_ms == 0.0 {
-                rtt_ms
-            } else {
-                guard.snapshot.input_rtt_ms * 0.75 + rtt_ms * 0.25
-            };
+            guard.snapshot.input_rtt_ms = ewma(guard.snapshot.input_rtt_ms, rtt_ms, 0.25);
+        }
+    }
+
+    pub fn record_compressed_drop(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.compressed_drops += 1;
+            guard.snapshot.frames_dropped += 1;
+        }
+    }
+
+    pub fn record_decoded_drop(&self, count: u64) {
+        if count == 0 {
+            return;
+        }
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.decoded_drops += count;
+            guard.snapshot.frames_dropped += count;
+        }
+    }
+
+    pub fn record_discontinuity(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.discontinuities += 1;
         }
     }
 
@@ -234,24 +427,69 @@ impl TelemetryTracker {
         }
     }
 
+    /// Produces a point-in-time snapshot, computing stage quantiles off the frame hot path (A01).
     pub fn snapshot(&self) -> TelemetrySnapshot {
-        self.inner
-            .lock()
-            .map(|g| g.snapshot.clone())
-            .unwrap_or_default()
+        let Ok(guard) = self.inner.lock() else {
+            return TelemetrySnapshot::default();
+        };
+        let mut snap = guard.snapshot.clone();
+        let (d50, d95, d99, dmax) = compute_quantiles(&guard.decode_samples_ms);
+        snap.decode_p50_ms = d50;
+        snap.decode_p95_ms = d95;
+        snap.decode_p99_ms = d99;
+        snap.decode_max_ms = dmax;
+        snap.gpu_upload_p95_ms = compute_quantile(&guard.upload_samples_ms, 0.95);
+        snap.queue_wait_p95_ms = compute_quantile(&guard.queue_wait_samples_ms, 0.95);
+        snap.frame_age_p95_ms = compute_quantile(&guard.frame_age_samples_ms, 0.95);
+        snap.present_p95_ms = compute_quantile(&guard.present_samples_ms, 0.95);
+        snap.hid_queue_p95_ms = compute_quantile(&guard.hid_queue_samples_ms, 0.95);
+        snap
     }
 }
 
-fn compute_p95(samples: &VecDeque<f32>) -> f32 {
+fn ewma(prev: f32, sample: f32, alpha: f32) -> f32 {
+    if prev == 0.0 {
+        sample
+    } else {
+        prev * (1.0 - alpha) + sample * alpha
+    }
+}
+
+fn push_sample(ring: &mut VecDeque<f32>, value: f32) {
+    if !value.is_finite() || value < 0.0 {
+        return;
+    }
+    if ring.len() >= STAGE_SAMPLE_WINDOW {
+        ring.pop_front();
+    }
+    ring.push_back(value);
+}
+
+fn compute_quantile(samples: &VecDeque<f32>, q: f32) -> f32 {
     if samples.is_empty() {
         return 0.0;
     }
     let mut sorted: Vec<f32> = samples.iter().copied().collect();
     sorted.sort_by(|a, b| a.total_cmp(b));
-    let idx = ((sorted.len() as f32 * 0.95).ceil() as usize)
+    let idx = ((sorted.len() as f32 * q).ceil() as usize)
         .saturating_sub(1)
         .min(sorted.len() - 1);
     sorted[idx]
+}
+
+fn compute_quantiles(samples: &VecDeque<f32>) -> (f32, f32, f32, f32) {
+    if samples.is_empty() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let mut sorted: Vec<f32> = samples.iter().copied().collect();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let at = |q: f32| {
+        let idx = ((sorted.len() as f32 * q).ceil() as usize)
+            .saturating_sub(1)
+            .min(sorted.len() - 1);
+        sorted[idx]
+    };
+    (at(0.50), at(0.95), at(0.99), *sorted.last().unwrap_or(&0.0))
 }
 
 #[cfg(test)]
@@ -259,28 +497,87 @@ mod tests {
     use super::*;
 
     #[test]
-    fn separates_decode_and_present_counters_and_computes_p95() {
+    fn separates_decode_and_present_counters_and_computes_quantiles_off_hot_path() {
         let tel = TelemetryTracker::new();
         for i in 1..=20 {
             tel.record_ingress();
             tel.record_frame(1179, 2556, 8000, i as f32);
         }
-        tel.record_drop();
+        tel.record_compressed_drop();
+        tel.record_decoded_drop(2);
+        tel.record_discontinuity();
         tel.record_reconnect();
+
         let snap1 = tel.snapshot();
         assert_eq!(snap1.frames_ingressed, 20);
         assert_eq!(snap1.frames_decoded, 20);
         assert_eq!(snap1.frames_presented, 0);
-        assert_eq!(snap1.frames_dropped, 1);
+        assert_eq!(snap1.unique_frames_presented, 0);
+        assert_eq!(snap1.compressed_drops, 1);
+        assert_eq!(snap1.decoded_drops, 2);
+        assert_eq!(snap1.frames_dropped, 3);
+        assert_eq!(snap1.discontinuities, 1);
         assert_eq!(snap1.reconnect_count, 1);
         assert!(snap1.first_frame_ms.is_some());
+        assert!((snap1.decode_p50_ms - 10.0).abs() < 0.01);
         assert!((snap1.decode_p95_ms - 19.0).abs() < 0.01);
+        assert!((snap1.decode_p99_ms - 20.0).abs() < 0.01);
+        assert!((snap1.decode_max_ms - 20.0).abs() < 0.01);
+        assert_eq!(
+            snap1.capture_to_display_confidence,
+            MetricConfidence::Unavailable
+        );
+        assert_eq!(
+            snap1.input_to_photon_confidence,
+            MetricConfidence::Unavailable
+        );
 
         tel.record_present(1.8);
         tel.record_present(2.2);
         let snap2 = tel.snapshot();
         assert_eq!(snap2.frames_presented, 2);
+        assert_eq!(snap2.unique_frames_presented, 2);
         assert_eq!(snap2.frames_rendered, 2);
         assert!(snap2.present_ms > 0.0);
+    }
+
+    #[test]
+    fn surface_reconfigure_and_repeat_redraw_never_inflate_unique_presents() {
+        let tel = TelemetryTracker::new();
+        tel.record_render_outcome(RenderOutcome::NoFrame, 0.5);
+        tel.record_render_outcome(RenderOutcome::SurfaceReconfigured, 1.2);
+        tel.record_render_outcome(RenderOutcome::SurfaceReconfigured, 0.9);
+        tel.record_render_outcome(RenderOutcome::NewFrameSubmitted(MediaId::new(1, 10)), 1.5);
+        tel.record_render_outcome(RenderOutcome::RepeatedRedraw, 0.7);
+        tel.record_render_outcome(RenderOutcome::RepeatedRedraw, 0.8);
+
+        let snap = tel.snapshot();
+        assert_eq!(snap.unique_frames_presented, 1);
+        assert_eq!(snap.frames_presented, 1);
+        assert_eq!(snap.frames_rendered, 1);
+        assert_eq!(snap.duplicate_presents, 2);
+        assert_eq!(snap.surface_reconfigures, 2);
+        assert_eq!(snap.redraw_count, 4);
+        assert_eq!(snap.last_presented_seq, 10);
+    }
+
+    #[test]
+    fn tracks_stage_latencies_and_timestamp_provenance() {
+        let tel = TelemetryTracker::new();
+        tel.set_session_epoch(7);
+        tel.set_timestamp_provenance(TimestampProvenance::Synthetic);
+        tel.record_gpu_upload(0.6);
+        tel.record_gpu_upload(1.4);
+        tel.record_queue_wait(2.5);
+        tel.record_frame_age(6.0);
+        tel.record_hid_queue_delay(0.4);
+
+        let snap = tel.snapshot();
+        assert_eq!(snap.session_epoch, 7);
+        assert_eq!(snap.timestamp_provenance, TimestampProvenance::Synthetic);
+        assert!(snap.gpu_upload_p95_ms >= 1.39);
+        assert!(snap.queue_wait_p95_ms >= 2.49);
+        assert!(snap.frame_age_p95_ms >= 5.99);
+        assert!(snap.hid_queue_p95_ms >= 0.39);
     }
 }
