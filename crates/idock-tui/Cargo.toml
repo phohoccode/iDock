@@ -1,0 +1,13 @@
+[package]
+name = "idock-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+crossterm.workspace = true
+idock-core.workspace = true
+idock-diagnostics.workspace = true
+idock-ios.workspace = true
+ratatui.workspace = true
+tokio.workspace = true

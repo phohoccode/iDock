@@ -1,0 +1,24 @@
+[package]
+name = "idock-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "idock"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+idock-core.workspace = true
+idock-diagnostics.workspace = true
+idock-input.workspace = true
+idock-ios.workspace = true
+idock-tui.workspace = true
+idock-video.workspace = true
+idock-window.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

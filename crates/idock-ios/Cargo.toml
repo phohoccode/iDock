@@ -1,0 +1,17 @@
+[package]
+name = "idock-ios"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+idock-core.workspace = true
+idevice.workspace = true
+mdns-sd.workspace = true
+plist.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

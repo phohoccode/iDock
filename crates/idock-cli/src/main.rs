@@ -1,0 +1,816 @@
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand, ValueEnum};
+use idock_core::{
+    ConnectionType, DeviceInfo, IdockConfig, InputBackend, Point, ScreenSize, SessionState,
+    TelemetryTracker, VideoBackendPreference, VideoSource,
+};
+use idock_diagnostics::{apply_fix, run_diagnostics, CheckStatus, DiagnosticReport};
+use idock_input::{MockInputBackend, WdaInputBackend};
+use idock_ios::{
+    discover_all_devices, inspect_usb_device, launch_wda_session, mount_ddi_auto,
+    start_coredevice_mirror_session, LaunchedWdaSession, UsbPortForwarder, UsbmuxdClient,
+};
+use idock_tui::{run_tui_dashboard, TuiAction};
+use idock_video::{
+    AirPlayConfig, AirPlayReceiver, CoreDeviceHevcVideoSource, MjpegVideoSource, MockVideoSource,
+};
+use idock_window::{run_mirror_window, MirrorWindowOptions};
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::watch;
+use tracing::{info, warn};
+use tracing_subscriber::EnvFilter;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "idock",
+    version,
+    about = "Open-source, local-only, low-latency CLI/TUI & GPU desktop controller for non-jailbroken iPhones (Windows-first)."
+)]
+struct Cli {
+    /// Increase log verbosity (`RUST_LOG` also supported)
+    #[arg(short, long, global = true)]
+    verbose: bool,
+
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(Debug, Copy, Clone, ValueEnum)]
+enum VideoBackendArg {
+    Auto,
+    Airplay,
+    Mjpeg,
+    Mock,
+}
+
+impl From<VideoBackendArg> for VideoBackendPreference {
+    fn from(v: VideoBackendArg) -> Self {
+        match v {
+            VideoBackendArg::Auto => VideoBackendPreference::Auto,
+            VideoBackendArg::Airplay => VideoBackendPreference::Airplay,
+            VideoBackendArg::Mjpeg => VideoBackendPreference::Mjpeg,
+            VideoBackendArg::Mock => VideoBackendPreference::Mock,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Launch the interactive TUI Dashboard (default when no command is passed)
+    Tui,
+
+    /// Discover connected USB & Wi-Fi iOS devices
+    Devices {
+        /// Output machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Run 8-layer connection auto-diagnostics (AMDS, usbmuxd, pairing, WDA, firewall, LAN, GPU/WMF)
+    Doctor {
+        /// Output machine-readable JSON (UDIDs and LAN IPs redacted by default)
+        #[arg(long)]
+        json: bool,
+
+        /// Include raw unredacted UDIDs and local IP addresses in JSON output
+        #[arg(long)]
+        no_redact: bool,
+
+        /// Attempt safe, interactive auto-fixes for fixable issues
+        #[arg(long)]
+        fix: bool,
+
+        /// Auto-confirm all --fix actions without prompting
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+
+    /// Inspect live iPhone hardware, iOS version, Developer Mode, DDI, CoreDevice RSD & WDA bundles
+    Inspect {
+        /// Output machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Download, sign via Apple TSS, and mount the Developer Disk Image (Personalized / Cryptex1)
+    DdiMount,
+
+    /// Verify Zero-WDA CoreDevice HEVC stream + WMF hardware decode live for a few seconds
+    ProbeStream {
+        /// Seconds to capture & decode frames
+        #[arg(long, default_value_t = 5)]
+        seconds: u64,
+    },
+
+    /// Connect to an iPhone over USB or Wi-Fi and open the GPU-accelerated control window
+    #[command(alias = "mirror")]
+    Connect {
+        /// Target specific device UDID
+        #[arg(long)]
+        udid: Option<String>,
+
+        /// Connect directly to an iPhone Wi-Fi IP address (e.g., 192.168.1.50)
+        #[arg(long)]
+        wifi: Option<String>,
+
+        /// Custom WebDriverAgent HTTP URL (overrides auto port-forward)
+        #[arg(long)]
+        wda_url: Option<String>,
+
+        /// Custom WDA MJPEG stream URL (overrides auto port-forward)
+        #[arg(long)]
+        mjpeg_url: Option<String>,
+
+        /// Specific installed WDA runner bundle ID to auto-launch via XCUITest
+        #[arg(long)]
+        wda_bundle: Option<String>,
+
+        /// Skip automatic WDA XCUITest launch (assume WDA is already running)
+        #[arg(long)]
+        no_auto_wda: bool,
+
+        /// Preferred video backend
+        #[arg(long, value_enum, default_value = "auto")]
+        backend: VideoBackendArg,
+
+        /// Target FPS for mirror/demo rendering
+        #[arg(long, default_value_t = 60)]
+        fps: u32,
+    },
+
+    /// Launch an offline 60fps interactive Mock iPhone GPU mirror window (no physical iPhone required)
+    Demo {
+        /// Target FPS for the mock stream
+        #[arg(long, default_value_t = 60)]
+        fps: u32,
+    },
+
+    /// Run standalone local AirPlay Mirroring receiver (mDNS + RTSP control server)
+    Airplay {
+        /// Display name shown in iPhone Control Center -> Screen Mirroring
+        #[arg(long, default_value = "iDock Desktop")]
+        name: String,
+
+        /// RTSP control port
+        #[arg(long, default_value_t = 7000)]
+        rtsp_port: u16,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    let default_filter = if cli.verbose {
+        "debug"
+    } else {
+        "info,wgpu=error,wgpu_hal=error,wgpu_core=error,naga=error"
+    };
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter)),
+        )
+        .with_target(false)
+        .init();
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("failed to initialize Tokio runtime")?;
+
+    let config = IdockConfig::default();
+
+    match cli.command.unwrap_or(Commands::Tui) {
+        Commands::Tui => {
+            let action = rt.block_on(run_tui_dashboard(&config))?;
+            match action {
+                TuiAction::Quit => Ok(()),
+                TuiAction::LaunchDemo => run_demo_session(&rt, &config, config.target_fps),
+                TuiAction::LaunchMirror(device) => run_device_mirror(
+                    &rt,
+                    &config,
+                    Some(device),
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                    VideoBackendPreference::Auto,
+                ),
+            }
+        }
+        Commands::Devices { json } => {
+            let devices = rt.block_on(discover_all_devices(
+                &config.usbmuxd_addr,
+                Duration::from_millis(600),
+            ));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&devices)?);
+            } else if devices.is_empty() {
+                println!("No iOS devices found via USB (usbmuxd) or Wi-Fi (mDNS).");
+                println!("Tip: Run `idock doctor` to automatically diagnose USB/AMDS/Wi-Fi issues, or `idock demo` to test the GPU mirror window.");
+            } else {
+                println!("{:<22} {:<26} {:<8} {:<16} {:<12}", "NAME", "UDID", "LINK", "ADDRESS", "STATE");
+                println!("{}", "-".repeat(88));
+                for d in devices {
+                    println!(
+                        "{:<22} {:<26} {:<8} {:<16} {:<12}",
+                        d.name,
+                        d.short_udid(),
+                        d.connection.to_string(),
+                        d.ip_address.unwrap_or_else(|| "127.0.0.1 (USB)".into()),
+                        d.state.to_string()
+                    );
+                }
+            }
+            Ok(())
+        }
+        Commands::Doctor {
+            json,
+            no_redact,
+            fix,
+            yes,
+        } => {
+            let report = rt.block_on(run_diagnostics(&config));
+            if json {
+                let output_report = if no_redact { report } else { report.redacted() };
+                println!("{}", serde_json::to_string_pretty(&output_report)?);
+                return Ok(());
+            }
+
+            print_diagnostic_report(&report);
+
+            if fix {
+                let actions = report.fixable_actions();
+                if actions.is_empty() {
+                    println!("\nNo automated --fix actions available for the remaining items.");
+                } else {
+                    println!("\nAvailable safe auto-fix actions ({}):", actions.len());
+                    for action in actions {
+                        let proceed = if yes {
+                            true
+                        } else {
+                            print!(
+                                "Apply [{}] {} ({})? [y/N]: ",
+                                action.id,
+                                action.description,
+                                action.command_preview
+                            );
+                            io::stdout().flush()?;
+                            let mut line = String::new();
+                            io::stdin().read_line(&mut line)?;
+                            matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+                        };
+
+                        if proceed {
+                            let res = apply_fix(action);
+                            println!(
+                                "  -> [{}] {}: {}",
+                                if res.succeeded { "OK" } else { "FAILED" },
+                                res.action_id,
+                                res.message
+                            );
+                        }
+                    }
+                }
+            }
+
+            Ok(())
+        }
+        Commands::Inspect { json } => {
+            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+            let devs = rt.block_on(mux.list_devices())?;
+            let usb_dev = devs
+                .into_iter()
+                .find(|d| d.connection_type == ConnectionType::Usb)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("No USB iPhone detected via usbmuxd. Connect via USB cable first.")
+                })?;
+
+            let profile = rt.block_on(inspect_usb_device(
+                &config.usbmuxd_addr,
+                &usb_dev.udid,
+                usb_dev.device_id,
+            ))?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&profile)?);
+            } else {
+                println!("iDock Live iPhone Profile");
+                println!("{}", "=".repeat(72));
+                println!("Device Name          : {}", profile.device_name);
+                println!("Model                : {} ({})", profile.marketing_model, profile.product_type);
+                println!(
+                    "iOS Version          : {} (Build {})",
+                    profile.ios_version,
+                    profile.build_version.as_deref().unwrap_or("?")
+                );
+                println!(
+                    "Battery              : {}",
+                    profile
+                        .battery_percent
+                        .map(|b| format!("{b}%"))
+                        .unwrap_or_else(|| "Unknown".into())
+                );
+                println!("UDID                 : {}", profile.udid);
+                println!(
+                    "Developer Mode (AMFI): {}",
+                    match profile.developer_mode_enabled {
+                        Some(true) => "ENABLED",
+                        Some(false) => "DISABLED (Turn ON in Settings -> Privacy & Security -> Developer Mode)",
+                        None => "Unknown (unlock iPhone screen)",
+                    }
+                );
+                println!(
+                    "Developer Disk Image : {} ({} mounted image(s))",
+                    if profile.ddi_mounted { "MOUNTED" } else { "NOT MOUNTED" },
+                    profile.mounted_images_count
+                );
+                println!(
+                    "CoreDevice RSD Tunnel: {} ({} RSD services)",
+                    if profile.coredevice_tunnel_ok { "ONLINE" } else { "Unavailable" },
+                    profile.rsd_service_count
+                );
+                println!(
+                    "  -> Native Display  : {}",
+                    if profile.coredevice_has_display_stream {
+                        "AVAILABLE (com.apple.coredevice.displayservice)"
+                    } else {
+                        "Not advertised"
+                    }
+                );
+                println!(
+                    "  -> Native HID      : {}",
+                    if profile.coredevice_has_hid {
+                        "AVAILABLE (dtuhidd)"
+                    } else {
+                        "Not advertised"
+                    }
+                );
+                println!("Installed User Apps  : {}", profile.user_apps_count);
+                println!(
+                    "Installed WDA Runners: {}",
+                    if profile.installed_wda_bundles.is_empty() {
+                        "NONE (sideload WebDriverAgent.ipa via Sideloadly/AltStore/SideStore)".into()
+                    } else {
+                        profile.installed_wda_bundles.join(", ")
+                    }
+                );
+                println!("{}", "=".repeat(72));
+            }
+            Ok(())
+        }
+        Commands::DdiMount => {
+            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+            let devs = rt.block_on(mux.list_devices())?;
+            let usb_dev = devs
+                .into_iter()
+                .find(|d| d.connection_type == ConnectionType::Usb)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("No USB iPhone detected via usbmuxd. Connect via USB cable first.")
+                })?;
+
+            println!("Mounting Developer Disk Image for UDID {}...", usb_dev.udid);
+            let outcome = rt.block_on(mount_ddi_auto(
+                &config.usbmuxd_addr,
+                &usb_dev.udid,
+                usb_dev.device_id,
+            ))?;
+            println!(
+                "DDI Mount Success! method={} | already_mounted={} | cache={}",
+                outcome.method,
+                outcome.already_mounted,
+                outcome.cache_dir.display()
+            );
+            Ok(())
+        }
+        Commands::ProbeStream { seconds } => {
+            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+            let devs = rt.block_on(mux.list_devices())?;
+            let usb_dev = devs
+                .into_iter()
+                .find(|d| d.connection_type == ConnectionType::Usb)
+                .ok_or_else(|| anyhow::anyhow!("No USB iPhone detected via usbmuxd."))?;
+
+            let telemetry = TelemetryTracker::new();
+            let session = rt.block_on(start_coredevice_mirror_session(
+                &config.usbmuxd_addr,
+                &usb_dev.udid,
+                usb_dev.device_id,
+                telemetry.clone(),
+            ))?;
+
+            let (frame_tx, mut frame_rx) = watch::channel(None);
+            let (stop_tx, stop_rx) = watch::channel(false);
+            let source: Box<dyn VideoSource> =
+                Box::new(CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry.clone()));
+
+            rt.spawn(async move {
+                if let Err(e) = source.run(frame_tx, stop_rx).await {
+                    warn!("CoreDevice HEVC video source stopped: {e}");
+                }
+            });
+
+            rt.block_on(async {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+                let mut decoded_frames = 0u64;
+                let mut last_dims = (0u32, 0u32);
+                while tokio::time::Instant::now() < deadline {
+                    let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    match tokio::time::timeout(rem, frame_rx.changed()).await {
+                        Ok(Ok(())) => {
+                            if let Some(f) = frame_rx.borrow().as_ref() {
+                                decoded_frames += 1;
+                                last_dims = (f.width, f.height);
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+                let _ = stop_tx.send(true);
+                let snap = telemetry.snapshot();
+                println!("Zero-WDA CoreDevice Stream Probe ({seconds}s):");
+                println!("  Logical Screen : {}x{}", session.screen_size.width, session.screen_size.height);
+                println!("  Decoded Frames : {decoded_frames} (NV12 {}x{})", last_dims.0, last_dims.1);
+                println!("  Measured FPS   : {:.1} fps", snap.fps);
+                println!("  Decode Latency : {:.2} ms", snap.decode_ms);
+                println!("  Bitrate        : {} kbps", snap.bitrate_kbps);
+                println!("  Input Backend  : {}", session.input.backend_name());
+            });
+            Ok(())
+        }
+        Commands::Connect {
+            udid,
+            wifi,
+            wda_url,
+            mjpeg_url,
+            wda_bundle,
+            no_auto_wda,
+            backend,
+            fps,
+        } => {
+            let mut cfg = config;
+            cfg.target_fps = fps;
+            let pref: VideoBackendPreference = backend.into();
+            if pref == VideoBackendPreference::Mock {
+                return run_demo_session(&rt, &cfg, fps);
+            }
+
+            let selected_device = if wifi.is_none() && wda_url.is_none() {
+                let devices = rt.block_on(discover_all_devices(
+                    &cfg.usbmuxd_addr,
+                    Duration::from_millis(500),
+                ));
+                if let Some(target_udid) = udid {
+                    devices.into_iter().find(|d| d.udid == target_udid)
+                } else {
+                    devices.into_iter().next()
+                }
+            } else {
+                None
+            };
+
+            run_device_mirror(
+                &rt,
+                &cfg,
+                selected_device,
+                wifi,
+                wda_url,
+                mjpeg_url,
+                wda_bundle,
+                no_auto_wda,
+                pref,
+            )
+        }
+        Commands::Demo { fps } => run_demo_session(&rt, &config, fps),
+        Commands::Airplay { name, rtsp_port } => {
+            let (_tx, rx) = watch::channel(false);
+            let receiver = AirPlayReceiver::new(AirPlayConfig {
+                display_name: name,
+                rtsp_port,
+                ..Default::default()
+            });
+            rt.block_on(receiver.run(rx))?;
+            Ok(())
+        }
+    }
+}
+
+fn print_diagnostic_report(report: &DiagnosticReport) {
+    println!("iDock Auto-Diagnostics Report ({} / {})", report.os, report.arch);
+    println!("{}", "=".repeat(96));
+    for check in &report.checks {
+        println!(
+            "[{:<4}] {:<5} {:<36} ({:>3}ms)  {}",
+            check.status, check.code, check.title, check.duration_ms, check.summary
+        );
+        if let Some(details) = &check.details {
+            println!("             Details: {details}");
+        }
+        if let Some(rem) = &check.remediation {
+            println!("             Fix    : {rem}");
+        }
+    }
+    println!("{}", "=".repeat(96));
+    println!(
+        "Summary: {} PASS | {} WARN | {} FAIL | {} SKIP",
+        report.count_by_status(CheckStatus::Pass),
+        report.count_by_status(CheckStatus::Warn),
+        report.count_by_status(CheckStatus::Fail),
+        report.count_by_status(CheckStatus::Skipped),
+    );
+}
+
+fn run_demo_session(rt: &tokio::runtime::Runtime, config: &IdockConfig, fps: u32) -> Result<()> {
+    let telemetry = TelemetryTracker::new();
+    let last_touch: Arc<Mutex<Option<Point>>> = Arc::new(Mutex::new(None));
+    let logical_size = ScreenSize::new(390, 844);
+
+    let input: Arc<dyn InputBackend> = Arc::new(MockInputBackend::new(
+        logical_size,
+        Arc::clone(&last_touch),
+        telemetry.clone(),
+    ));
+    let video: Box<dyn VideoSource> = Box::new(MockVideoSource::new(
+        390,
+        844,
+        fps,
+        Arc::clone(&last_touch),
+        telemetry.clone(),
+    ));
+
+    telemetry.set_backends(video.backend_name(), input.backend_name());
+
+    let (frame_tx, frame_rx) = watch::channel(None);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+    rt.spawn(async move {
+        if let Err(e) = video.run(frame_tx, shutdown_rx).await {
+            warn!("Mock video source stopped: {e}");
+        }
+    });
+
+    info!("Launching iDock 60fps Demo GPU Window (click/drag/scroll/Ctrl+drag/type to test)");
+    run_mirror_window(
+        MirrorWindowOptions {
+            title: "iDock Demo Simulator".to_string(),
+            ios_logical_size: logical_size,
+            right_click_action: config.right_click_action,
+            enable_clipboard_sync: config.enable_clipboard_sync,
+        },
+        frame_rx,
+        shutdown_tx,
+        input,
+        telemetry,
+        rt.handle().clone(),
+    )?;
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_device_mirror(
+    rt: &tokio::runtime::Runtime,
+    config: &IdockConfig,
+    device: Option<DeviceInfo>,
+    wifi_ip: Option<String>,
+    wda_url_override: Option<String>,
+    mjpeg_url_override: Option<String>,
+    wda_bundle: Option<String>,
+    no_auto_wda: bool,
+    video_pref: VideoBackendPreference,
+) -> Result<()> {
+    let telemetry = TelemetryTracker::new();
+    telemetry.set_state(SessionState::Probing);
+
+    // Keep USB port forwarders / auto-launched WDA XCUITest handle alive for the session
+    let mut _forwarders: Vec<UsbPortForwarder> = Vec::new();
+    let mut _launched_wda: Option<LaunchedWdaSession> = None;
+
+    let (wda_url, mjpeg_url, display_label) = if let Some(ip) = wifi_ip {
+        (
+            wda_url_override.unwrap_or_else(|| format!("http://{ip}:{}", config.wda_device_port)),
+            mjpeg_url_override
+                .unwrap_or_else(|| format!("http://{ip}:{}", config.wda_mjpeg_device_port)),
+            format!("iPhone Wi-Fi ({ip})"),
+        )
+    } else if let Some(dev) = device {
+        match (dev.connection, dev.device_id, dev.ip_address.clone()) {
+            (ConnectionType::Usb, Some(dev_id), _) => {
+                // Tier 0 (Zero-WDA): If DDI is mounted and CoreDevice Display + HID are available,
+                // launch Native CoreDevice HEVC + dtuhidd HID immediately (no WDA/sideloading needed!)
+                if wda_url_override.is_none()
+                    && mjpeg_url_override.is_none()
+                    && wda_bundle.is_none()
+                    && matches!(video_pref, VideoBackendPreference::Auto)
+                {
+                    if let Ok(profile) =
+                        rt.block_on(inspect_usb_device(&config.usbmuxd_addr, &dev.udid, dev_id))
+                    {
+                        if profile.coredevice_has_display_stream && profile.coredevice_has_hid {
+                            info!(
+                                "Zero-WDA Native CoreDevice Display + HID detected on {} (iOS {})! Launching native HEVC + HID mirror...",
+                                profile.device_name, profile.ios_version
+                            );
+                            match rt.block_on(start_coredevice_mirror_session(
+                                &config.usbmuxd_addr,
+                                &dev.udid,
+                                dev_id,
+                                telemetry.clone(),
+                            )) {
+                                Ok(session) => {
+                                    let input: Arc<dyn InputBackend> = session.input.clone();
+                                    let logical_size = session.screen_size;
+                                    let source: Box<dyn VideoSource> = Box::new(
+                                        CoreDeviceHevcVideoSource::new(
+                                            session.hevc_rx,
+                                            telemetry.clone(),
+                                        ),
+                                    );
+                                    telemetry.set_backends(
+                                        source.backend_name(),
+                                        input.backend_name(),
+                                    );
+                                    let (frame_tx, frame_rx) = watch::channel(None);
+                                    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+                                    rt.spawn(async move {
+                                        if let Err(e) = source.run(frame_tx, shutdown_rx).await {
+                                            warn!("CoreDevice HEVC stream exited: {e}");
+                                        }
+                                    });
+                                    run_mirror_window(
+                                        MirrorWindowOptions {
+                                            title: format!(
+                                                "iDock — {} [Zero-WDA CoreDevice]",
+                                                profile.device_name
+                                            ),
+                                            ios_logical_size: logical_size,
+                                            right_click_action: config.right_click_action,
+                                            enable_clipboard_sync: config.enable_clipboard_sync,
+                                        },
+                                        frame_rx,
+                                        shutdown_tx,
+                                        input,
+                                        telemetry,
+                                        rt.handle().clone(),
+                                    )?;
+                                    return Ok(());
+                                }
+                                Err(e) => {
+                                    warn!("Zero-WDA CoreDevice startup failed ({e}); falling back to WDA");
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Tier 1 (WDA): Try automatic XCUITest WDA launch + bridge unless disabled
+                let auto_launched = if !no_auto_wda && wda_url_override.is_none() {
+                    match rt.block_on(launch_wda_session(
+                        &config.usbmuxd_addr,
+                        &dev.udid,
+                        dev_id,
+                        wda_bundle.as_deref(),
+                        Duration::from_secs(30),
+                    )) {
+                        Ok(session) => Some(session),
+                        Err(e) => {
+                            warn!("Auto WDA launch skipped/failed ({e}); falling back to direct USB port-forward");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+
+                if let Some(session) = auto_launched {
+                    let w_url = session.wda_url.clone();
+                    let m_url = session.mjpeg_url.clone();
+                    _launched_wda = Some(session);
+                    (
+                        wda_url_override.unwrap_or(w_url),
+                        mjpeg_url_override.unwrap_or(m_url),
+                        format!("{} [USB/Auto-WDA]", dev.name),
+                    )
+                } else {
+                    let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+                    let wda_fwd = rt.block_on(UsbPortForwarder::start(
+                        mux.clone(),
+                        dev_id,
+                        config.wda_device_port,
+                        config.wda_local_port,
+                    ))?;
+                    let mjpeg_fwd = rt.block_on(UsbPortForwarder::start(
+                        mux,
+                        dev_id,
+                        config.wda_mjpeg_device_port,
+                        config.wda_mjpeg_local_port,
+                    ))?;
+                    let wda_addr = format!("http://{}", wda_fwd.local_addr());
+                    let mjpeg_addr = format!("http://{}/", mjpeg_fwd.local_addr());
+                    info!("USB port-forward active: WDA={wda_addr}, MJPEG={mjpeg_addr}");
+                    _forwarders.push(wda_fwd);
+                    _forwarders.push(mjpeg_fwd);
+                    (
+                        wda_url_override.unwrap_or(wda_addr),
+                        mjpeg_url_override.unwrap_or(mjpeg_addr),
+                        format!("{} [USB]", dev.name),
+                    )
+                }
+            }
+            (ConnectionType::Wifi, _, Some(ip)) => (
+                wda_url_override
+                    .unwrap_or_else(|| format!("http://{ip}:{}", config.wda_device_port)),
+                mjpeg_url_override
+                    .unwrap_or_else(|| format!("http://{ip}:{}", config.wda_mjpeg_device_port)),
+                format!("{} [Wi-Fi]", dev.name),
+            ),
+            _ => (
+                wda_url_override
+                    .unwrap_or_else(|| format!("http://127.0.0.1:{}", config.wda_local_port)),
+                mjpeg_url_override
+                    .unwrap_or_else(|| format!("http://127.0.0.1:{}/", config.wda_mjpeg_local_port)),
+                dev.name,
+            ),
+        }
+    } else if wda_url_override.is_some() || mjpeg_url_override.is_some() {
+        (
+            wda_url_override
+                .unwrap_or_else(|| format!("http://127.0.0.1:{}", config.wda_local_port)),
+            mjpeg_url_override
+                .unwrap_or_else(|| format!("http://127.0.0.1:{}/", config.wda_mjpeg_local_port)),
+            "iPhone (Custom Endpoint)".to_string(),
+        )
+    } else {
+        anyhow::bail!(
+            "No iPhone detected over USB or Wi-Fi. Run `idock doctor` to diagnose connection issues, pass `--wifi <IP>`, or run `idock demo` to test offline."
+        );
+    };
+
+    let wda = Arc::new(WdaInputBackend::new(&wda_url, telemetry.clone())?);
+    let logical_size = match rt.block_on(wda.connect()) {
+        Ok(()) => rt
+            .block_on(wda.screen_size())
+            .unwrap_or(ScreenSize::new(390, 844)),
+        Err(e) => {
+            warn!("WDA not ready yet at {wda_url}: {e} (continuing with default 390x844 logical grid)");
+            ScreenSize::new(390, 844)
+        }
+    };
+
+    let (frame_tx, frame_rx) = watch::channel(None);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+    // Run local AirPlay Mirroring Receiver wired directly to the GPU frame channel (NV12 via WMF H.264)
+    if matches!(
+        video_pref,
+        VideoBackendPreference::Auto | VideoBackendPreference::Airplay
+    ) {
+        let airplay_shutdown = shutdown_rx.clone();
+        let airplay_tx = frame_tx.clone();
+        let airplay_tel = telemetry.clone();
+        let airplay_cfg = AirPlayConfig {
+            display_name: config.airplay_name.clone(),
+            rtsp_port: config.airplay_rtsp_port,
+            mirror_port: config.airplay_mirror_port,
+            ..Default::default()
+        };
+        rt.spawn(async move {
+            if let Err(e) = AirPlayReceiver::new(airplay_cfg)
+                .with_video_sink(airplay_tx, airplay_tel)
+                .run(airplay_shutdown)
+                .await
+            {
+                warn!("AirPlay receiver background warning: {e}");
+            }
+        });
+    }
+
+    let video: Box<dyn VideoSource> = Box::new(MjpegVideoSource::new(mjpeg_url, telemetry.clone()));
+    telemetry.set_backends(video.backend_name(), wda.backend_name());
+
+    let video_shutdown = shutdown_rx.clone();
+    rt.spawn(async move {
+        if let Err(e) = video.run(frame_tx, video_shutdown).await {
+            warn!("Video stream exited: {e}");
+        }
+    });
+
+    run_mirror_window(
+        MirrorWindowOptions {
+            title: format!("iDock — {display_label}"),
+            ios_logical_size: logical_size,
+            right_click_action: config.right_click_action,
+            enable_clipboard_sync: config.enable_clipboard_sync,
+        },
+        frame_rx,
+        shutdown_tx,
+        wda,
+        telemetry,
+        rt.handle().clone(),
+    )?;
+
+    Ok(())
+}
