@@ -52,6 +52,7 @@ winit = "0.30"
 aes = "0.8"
 ctr = "0.9"
 sha2 = "0.10"
+shairplay = { version = "0.13", features = ["video"] }
 cpal = "0.15"
 zune-jpeg = "0.4"
 

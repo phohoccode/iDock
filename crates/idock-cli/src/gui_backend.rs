@@ -1,7 +1,7 @@
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
 use idock_core::{
     ConnectionType, IdockConfig, IdockError, InputBackend, Point, Result, ScreenSize,
-    TelemetryTracker, VideoSource,
+    TelemetryTracker,
 };
 use idock_diagnostics::{apply_fix, run_diagnostics, FixAction};
 use idock_input::MockInputBackend;
@@ -10,7 +10,7 @@ use idock_ios::{
     pair_wireless_over_usb, reveal_developer_mode_ui, start_coredevice_mirror_session,
     start_wireless_coredevice_mirror_session, UsbmuxdClient,
 };
-use idock_video::MockVideoSource;
+use idock_video::{AirPlayConfig, AirPlayReceiver};
 use idock_window::{
     HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary, HubMirrorLaunch, HubMirrorRequest,
     MirrorWindowOptions,
@@ -112,7 +112,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
 
     fn start_mirror(&self, req: HubMirrorRequest, config: &IdockConfig) -> Result<HubMirrorLaunch> {
         match req {
-            HubMirrorRequest::Demo => self.start_demo_mirror(config),
+            HubMirrorRequest::AirPlayViewOnly => self.start_airplay_mirror(config),
             HubMirrorRequest::AutoBest => {
                 // Prefer USB if plugged in, otherwise Wi-Fi Zero-WDA
                 let usb = self.rt_handle.block_on(async {
@@ -150,7 +150,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
                 ConnectionType::Wifi => {
                     self.start_wifi_mirror(ip.as_deref(), Some(&udid), config)
                 }
-                ConnectionType::Mock => self.start_demo_mirror(config),
+                ConnectionType::Mock => self.start_airplay_mirror(config),
             },
         }
     }
@@ -244,7 +244,7 @@ impl CliHubCallbacks {
         if profile.developer_mode_enabled == Some(false) {
             return Err(IdockError::Protocol {
                 stage: "gui::dev_mode".into(),
-                message: "iPhone chưa bật Developer Mode (Cài đặt -> Quyền riêng tư & Bảo mật -> Chế độ nhà phát triển).".into(),
+                message: "Chưa bật Chế độ nhà phát triển (chỉ cần khi điều khiển từ PC). Nếu bị ẩn, bấm 'Hiện trên iPhone' hoặc dùng 'Chỉ xem (AirPlay)'.".into(),
             });
         }
 
@@ -348,40 +348,34 @@ impl CliHubCallbacks {
         })
     }
 
-    fn start_demo_mirror(&self, config: &IdockConfig) -> Result<HubMirrorLaunch> {
+    fn start_airplay_mirror(&self, config: &IdockConfig) -> Result<HubMirrorLaunch> {
         let telemetry = TelemetryTracker::new();
         let last_touch: Arc<Mutex<Option<Point>>> = Arc::new(Mutex::new(None));
-        let logical_size = ScreenSize::new(390, 844);
-
+        let logical_size = ScreenSize::new(393, 852);
         let input: Arc<dyn InputBackend> = Arc::new(MockInputBackend::new(
             logical_size,
             Arc::clone(&last_touch),
             telemetry.clone(),
         ));
-        let video: Box<dyn VideoSource> = Box::new(MockVideoSource::new(
-            390,
-            844,
-            config.target_fps,
-            Arc::clone(&last_touch),
-            telemetry.clone(),
-        ));
-        telemetry.set_backends(video.backend_name(), input.backend_name());
+        telemetry.set_backends("AirPlay (Chỉ xem)", "View-Only");
 
         let (frame_tx, frame_rx) = watch::channel(None);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
+        let receiver = AirPlayReceiver::new(AirPlayConfig::default())
+            .with_video_sink(frame_tx, telemetry.clone());
         self.rt_handle.spawn(async move {
-            if let Err(e) = video.run(frame_tx, shutdown_rx).await {
-                warn!("Demo video source stopped: {e}");
+            if let Err(e) = receiver.run(shutdown_rx).await {
+                warn!("AirPlay View-Only receiver stopped: {e}");
             }
         });
 
         Ok(HubMirrorLaunch {
             options: MirrorWindowOptions {
-                title: "iDock — Demo Simulator 60fps".to_string(),
+                title: "iDock — AirPlay (Chỉ xem · Không cần Developer Mode)".to_string(),
                 ios_logical_size: logical_size,
                 right_click_action: config.right_click_action,
-                enable_clipboard_sync: config.enable_clipboard_sync,
+                enable_clipboard_sync: false,
                 default_height: config.default_phone_height,
                 always_on_top: config.default_always_on_top,
             },

@@ -448,22 +448,42 @@ pub async fn start_coredevice_mirror_over_tunnel(
     let uhid = Arc::new(Mutex::new(uhid));
     let indigo = Arc::new(Mutex::new(indigo));
     let (touch_tx, mut touch_rx) = mpsc::unbounded_channel::<LiveTouchCmd>();
+    let (stop_tx, mut stop_rx) = watch::channel(false);
 
-    // Dedicated strict-FIFO 120Hz touch worker so Down -> Move -> Up never reorder
+    // Dedicated strict-FIFO 120Hz touch worker so Down -> Move -> Up never reorder,
+    // with per-event timeout + dead-tunnel detection so Wi-Fi stalls trigger immediate reconnect.
     {
         let uhid_w = Arc::clone(&uhid);
         let indigo_w = Arc::clone(&indigo);
         let tel_w = telemetry.clone();
+        let stop_on_err = stop_tx.clone();
         let sz = screen_size;
         tokio::spawn(async move {
             let mut down_active = false;
             let mut active_edge = DigitizerEdge::None;
+            let mut consecutive_hid_errors: u32 = 0;
 
             let w = sz.width.max(1) as f64;
             let h = sz.height.max(1) as f64;
 
             let to_norm = |pt: Point| -> (f64, f64) {
                 ((pt.x / w).clamp(0.0, 1.0), (pt.y / h).clamp(0.0, 1.0))
+            };
+
+            let record_hid_result = |ok: bool, errs: &mut u32| {
+                if ok {
+                    *errs = 0;
+                } else {
+                    *errs += 1;
+                    if *errs >= 3 {
+                        warn!(
+                            "CoreDevice HID failed {}x consecutively (dead/stalled tunnel) -> triggering reconnect",
+                            *errs
+                        );
+                        let _ = stop_on_err.send(true);
+                        *errs = 0;
+                    }
+                }
             };
 
             while let Some(cmd) = touch_rx.recv().await {
@@ -496,20 +516,34 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                 active_edge, start_norm.0, start_norm.1
                             );
                             if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                let _ = ind
-                                    .send_digitizer(
-                                        start_norm,
-                                        None,
-                                        DigitizerEventType::Start,
-                                        active_edge,
-                                        DigitizerTarget::MainScreen,
+                                let ok = matches!(
+                                    tokio::time::timeout(
+                                        Duration::from_millis(800),
+                                        ind.send_digitizer(
+                                            start_norm,
+                                            None,
+                                            DigitizerEventType::Start,
+                                            active_edge,
+                                            DigitizerTarget::MainScreen,
+                                        ),
                                     )
-                                    .await;
+                                    .await,
+                                    Ok(Ok(()))
+                                );
+                                record_hid_result(ok, &mut consecutive_hid_errors);
                             }
                         } else {
                             let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
                             let mut u = uhid_w.lock().await;
-                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
+                            let ok = matches!(
+                                tokio::time::timeout(
+                                    Duration::from_millis(800),
+                                    u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None),
+                                )
+                                .await,
+                                Ok(Ok(()))
+                            );
+                            record_hid_result(ok, &mut consecutive_hid_errors);
                         }
                         tel_w.record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
                     }
@@ -534,20 +568,34 @@ pub async fn start_coredevice_mirror_over_tunnel(
                             if active_edge != DigitizerEdge::None {
                                 let norm = to_norm(pt);
                                 if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                    let _ = ind
-                                        .send_digitizer(
-                                            norm,
-                                            None,
-                                            DigitizerEventType::Position,
-                                            active_edge,
-                                            DigitizerTarget::MainScreen,
+                                    let ok = matches!(
+                                        tokio::time::timeout(
+                                            Duration::from_millis(800),
+                                            ind.send_digitizer(
+                                                norm,
+                                                None,
+                                                DigitizerEventType::Position,
+                                                active_edge,
+                                                DigitizerTarget::MainScreen,
+                                            ),
                                         )
-                                        .await;
+                                        .await,
+                                        Ok(Ok(()))
+                                    );
+                                    record_hid_result(ok, &mut consecutive_hid_errors);
                                 }
                             } else {
                                 let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
                                 let mut u = uhid_w.lock().await;
-                                let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
+                                let ok = matches!(
+                                    tokio::time::timeout(
+                                        Duration::from_millis(800),
+                                        u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None),
+                                    )
+                                    .await,
+                                    Ok(Ok(()))
+                                );
+                                record_hid_result(ok, &mut consecutive_hid_errors);
                             }
                         }
 
@@ -556,20 +604,34 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                 if active_edge != DigitizerEdge::None {
                                     let norm = to_norm(up_pt);
                                     if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                        let _ = ind
-                                            .send_digitizer(
-                                                norm,
-                                                None,
-                                                DigitizerEventType::End,
-                                                active_edge,
-                                                DigitizerTarget::MainScreen,
+                                        let ok = matches!(
+                                            tokio::time::timeout(
+                                                Duration::from_millis(800),
+                                                ind.send_digitizer(
+                                                    norm,
+                                                    None,
+                                                    DigitizerEventType::End,
+                                                    active_edge,
+                                                    DigitizerTarget::MainScreen,
+                                                ),
                                             )
-                                            .await;
+                                            .await,
+                                            Ok(Ok(()))
+                                        );
+                                        record_hid_result(ok, &mut consecutive_hid_errors);
                                     }
                                 } else {
                                     let (ux, uy) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, up_pt);
                                     let mut u = uhid_w.lock().await;
-                                    let _ = u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, ux, uy, None).await;
+                                    let ok = matches!(
+                                        tokio::time::timeout(
+                                            Duration::from_millis(800),
+                                            u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, ux, uy, None),
+                                        )
+                                        .await,
+                                        Ok(Ok(()))
+                                    );
+                                    record_hid_result(ok, &mut consecutive_hid_errors);
                                 }
                             }
                             down_active = false;
@@ -585,20 +647,34 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                     active_edge, norm.0, norm.1
                                 );
                                 if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                    let _ = ind
-                                        .send_digitizer(
-                                            norm,
-                                            None,
-                                            DigitizerEventType::End,
-                                            active_edge,
-                                            DigitizerTarget::MainScreen,
+                                    let ok = matches!(
+                                        tokio::time::timeout(
+                                            Duration::from_millis(800),
+                                            ind.send_digitizer(
+                                                norm,
+                                                None,
+                                                DigitizerEventType::End,
+                                                active_edge,
+                                                DigitizerTarget::MainScreen,
+                                            ),
                                         )
-                                        .await;
+                                        .await,
+                                        Ok(Ok(()))
+                                    );
+                                    record_hid_result(ok, &mut consecutive_hid_errors);
                                 }
                             } else {
                                 let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
                                 let mut u = uhid_w.lock().await;
-                                let _ = u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, x, y, None).await;
+                                let ok = matches!(
+                                    tokio::time::timeout(
+                                        Duration::from_millis(800),
+                                        u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, x, y, None),
+                                    )
+                                    .await,
+                                    Ok(Ok(()))
+                                );
+                                record_hid_result(ok, &mut consecutive_hid_errors);
                             }
                         }
                         down_active = false;
@@ -619,9 +695,9 @@ pub async fn start_coredevice_mirror_over_tunnel(
 
     // Keep HEVC queue tight (16 frames max) so Wi-Fi bursts never build up multi-second latency
     let (hevc_tx, hevc_rx) = mpsc::channel::<Vec<u8>>(16);
-    let (stop_tx, mut stop_rx) = watch::channel(false);
 
-    // Spawn RTP/HEVC depacketizer + Apple DeviceHub RTCP loop (per-frame ACK + 50ms RCTL + 1s Liveness)
+    // Spawn RTP/HEVC depacketizer + Apple DeviceHub RTCP loop (per-frame ACK + 50ms RCTL + 1s Liveness
+    // + Wi-Fi packet-loss FIR/PLI keyframe recovery + 7s stale-tunnel watchdog)
     tokio::spawn(async move {
         let _keep_control = keepalive;
         let mut display_client = display_client;
@@ -632,6 +708,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
         let mut audio_peer_port: Option<u16> = None;
         let mut media_ssrc: u32 = 0;
         let mut base_seq: Option<u16> = None;
+        let mut prev_seq: Option<u16> = None;
         let mut highest_seq_u16: u16 = 0;
         let mut highest_seq: u32 = 0;
         let mut frame_count: u16 = 0;
@@ -640,6 +717,8 @@ pub async fn start_coredevice_mirror_over_tunnel(
         let mut requested_initial_keyframe = false;
         let mut pending_au: Vec<u8> = Vec::with_capacity(64 * 1024);
         let session_start = Instant::now();
+        let mut last_rx_at = Instant::now();
+        let mut last_fir_at = Instant::now() - Duration::from_secs(5);
 
         let mut rctl_tick = tokio::time::interval(Duration::from_millis(50));
         rctl_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -662,10 +741,21 @@ pub async fn start_coredevice_mirror_over_tunnel(
                             .map(|b| highest_seq_u16.wrapping_sub(b))
                             .unwrap_or(0);
                         let rctl = build_rctl(our_ssrc, clock_ms, frame_count, rel_seq);
-                        let _ = video_udp.send_to(pp, rctl).await;
+                        if video_udp.send_to(pp, rctl).await.is_err() {
+                            warn!("CoreDevice RCTL send failed (tunnel closed) -> exiting stream");
+                            break;
+                        }
                     }
                 }
                 _ = liveness_tick.tick() => {
+                    let silent_for = last_rx_at.elapsed();
+                    if silent_for >= Duration::from_secs(7) {
+                        warn!(
+                            "CoreDevice RTP/RTCP silent for {:.1}s (stalled Wi-Fi/USB tunnel) -> triggering auto-reconnect",
+                            silent_for.as_secs_f32()
+                        );
+                        break;
+                    }
                     if let Some(pp) = peer_port {
                         let blocks = if media_ssrc != 0 {
                             vec![ReportBlock {
@@ -677,18 +767,26 @@ pub async fn start_coredevice_mirror_over_tunnel(
                         } else {
                             vec![]
                         };
-                        let pkt = if !depacketizer.has_parameter_sets() && media_ssrc != 0 {
+                        let need_refresh = (!depacketizer.has_parameter_sets()
+                            || silent_for >= Duration::from_secs(2))
+                            && media_ssrc != 0;
+                        let pkt = if need_refresh {
                             let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &blocks, fir_seq);
                             fir_seq = fir_seq.wrapping_add(1);
+                            last_fir_at = Instant::now();
                             p
                         } else {
                             build_liveness(our_ssrc, "idock", &blocks)
                         };
-                        let _ = video_udp.send_to(pp, pkt).await;
+                        if video_udp.send_to(pp, pkt).await.is_err() {
+                            warn!("CoreDevice RTCP liveness send failed -> triggering auto-reconnect");
+                            break;
+                        }
                     }
                 }
                 audio_res = audio_udp.recv() => {
                     if let Ok(dg) = audio_res {
+                        last_rx_at = Instant::now();
                         if audio_peer_port.is_none() && dg.source_port != 0 {
                             audio_peer_port = Some(dg.source_port);
                         }
@@ -706,6 +804,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                 }
                 res = video_udp.recv() => {
                     let Ok(dg) = res else { break };
+                    last_rx_at = Instant::now();
                     if peer_port.is_none() && dg.source_port != 0 {
                         peer_port = Some(dg.source_port);
                     }
@@ -725,6 +824,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                     requested_initial_keyframe = true;
                                     let r = build_keyframe_request(our_ssrc, "idock", sr.ssrc, &blocks, fir_seq);
                                     fir_seq = fir_seq.wrapping_add(1);
+                                    last_fir_at = Instant::now();
                                     r
                                 } else {
                                     build_liveness(our_ssrc, "idock", &blocks)
@@ -742,6 +842,26 @@ pub async fn start_coredevice_mirror_over_tunnel(
                         if base_seq.is_none() {
                             base_seq = Some(pkt.sequence_number);
                         }
+                        // Detect Wi-Fi RTP packet loss gaps -> flush partial AU and request immediate IDR keyframe
+                        if let Some(prev) = prev_seq {
+                            let expected = prev.wrapping_add(1);
+                            if pkt.sequence_number != expected {
+                                debug!(
+                                    "CoreDevice RTP gap detected (expected {}, got {}) -> requesting IDR refresh",
+                                    expected, pkt.sequence_number
+                                );
+                                pending_au.clear();
+                                if let Some(pp) = peer_port {
+                                    if media_ssrc != 0 && last_fir_at.elapsed() >= Duration::from_millis(400) {
+                                        let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
+                                        fir_seq = fir_seq.wrapping_add(1);
+                                        last_fir_at = Instant::now();
+                                        let _ = video_udp.send_to(pp, p).await;
+                                    }
+                                }
+                            }
+                        }
+                        prev_seq = Some(pkt.sequence_number);
                         highest_seq_u16 = pkt.sequence_number;
                         highest_seq = pkt.sequence_number as u32;
 
@@ -763,9 +883,10 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                 if hevc_tx.try_send(au).is_err() {
                                     // Request fresh IDR keyframe if decoder fell behind
                                     if let Some(pp) = peer_port {
-                                        if media_ssrc != 0 {
+                                        if media_ssrc != 0 && last_fir_at.elapsed() >= Duration::from_millis(400) {
                                             let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
                                             fir_seq = fir_seq.wrapping_add(1);
+                                            last_fir_at = Instant::now();
                                             let _ = video_udp.send_to(pp, p).await;
                                         }
                                     }

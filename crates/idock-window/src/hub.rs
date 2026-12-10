@@ -112,7 +112,7 @@ pub enum HubMirrorRequest {
         connection: ConnectionType,
         ip: Option<String>,
     },
-    Demo,
+    AirPlayViewOnly,
 }
 
 pub struct HubMirrorLaunch {
@@ -777,8 +777,16 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         ) {
                             Ok(phone) => {
                                 info!("Floating iPhone Pro launched from Control Hub");
+                                let is_airplay = phone.options.title.contains("AirPlay");
                                 self.phone = Some(phone);
-                                self.show_toast(false, "Đã kết nối iPhone Pro 60fps");
+                                self.show_toast(
+                                    false,
+                                    if is_airplay {
+                                        "Đang chờ AirPlay — Chọn 'iDock Desktop' trên iPhone"
+                                    } else {
+                                        "Đã kết nối iPhone Pro 60fps"
+                                    },
+                                );
                                 self.sync_window_size();
                             }
                             Err(e) => {
@@ -1228,17 +1236,41 @@ fn draw_ios_devices_tab(
                         .color(pal.text_secondary),
                 );
                 ui.add_space(10.0);
-                if ios_pill_button(ui, "Chạy thử Demo 60fps", pal.accent, Color32::WHITE, 156.0, 34.0)
+                let airplay_live = phone_live
+                    .map(|(_, _, _, _, backend, _, _)| backend.contains("AirPlay"))
+                    .unwrap_or(false);
+                if airplay_live {
+                    if ios_pill_button(
+                        ui,
+                        "Đang mở AirPlay · Ngắt",
+                        Color32::from_rgba_unmultiplied(pal.red.r(), pal.red.g(), pal.red.b(), 46),
+                        pal.red,
+                        186.0,
+                        34.0,
+                    )
                     .clicked()
+                    {
+                        intents.push(UiIntent::StopMirror);
+                    }
+                } else if ios_pill_button(
+                    ui,
+                    "Chỉ xem (AirPlay)",
+                    pal.accent,
+                    Color32::WHITE,
+                    168.0,
+                    34.0,
+                )
+                .on_hover_text("Chiếu màn hình qua AirPlay — KHÔNG cần bật Chế độ nhà phát triển")
+                .clicked()
                 {
-                    intents.push(UiIntent::StartMirror(HubMirrorRequest::Demo));
+                    intents.push(UiIntent::StartMirror(HubMirrorRequest::AirPlayViewOnly));
                 }
                 ui.add_space(4.0);
             });
         });
         ui.add_space(12.0);
         ui.label(
-            RichText::new("HƯỚNG DẪN LẦN ĐẦU (3 BƯỚC)")
+            RichText::new("HƯỚNG DẪN LẦN ĐẦU")
                 .size(11.5)
                 .strong()
                 .color(pal.text_tertiary),
@@ -1246,21 +1278,41 @@ fn draw_ios_devices_tab(
         ui.add_space(6.0);
         glass_card_full(ui, pal, |ui| {
             ui.label(
-                RichText::new("1. Cài Apple Devices (Microsoft Store), cắm cáp USB & bấm Tin cậy trên iPhone.")
-                    .size(12.4)
-                    .color(pal.text_primary),
+                RichText::new("Chỉ xem màn hình (không cần Chế độ nhà phát triển):")
+                    .size(12.6)
+                    .strong()
+                    .color(pal.green),
             );
-            ui.add_space(5.0);
+            ui.add_space(2.0);
             ui.label(
-                RichText::new("2. Bắt buộc bật Chế độ nhà phát triển (1 lần duy nhất): Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển → Bật.")
-                    .size(12.4)
-                    .color(pal.text_primary),
-            );
-            ui.add_space(5.0);
-            ui.label(
-                RichText::new("3. Bấm Kết nối (và Ghép đôi Wi-Fi 1 lần nếu muốn rút cáp dùng không dây).")
-                    .size(12.4)
+                RichText::new("Bấm Chỉ xem (AirPlay) ở trên → mở Trung tâm điều khiển trên iPhone → Phản chiếu màn hình → chọn iDock Desktop.")
+                    .size(12.2)
                     .color(pal.text_secondary),
+            );
+            ios_hairline(ui, pal, 0.0);
+            ui.label(
+                RichText::new("Điều khiển bằng chuột & bàn phím (chỉ lúc này mới cần bật Chế độ nhà phát triển):")
+                    .size(12.6)
+                    .strong()
+                    .color(pal.text_primary),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("1. Cài Apple Devices (Microsoft Store), cắm cáp USB & bấm Tin cậy trên iPhone.")
+                    .size(12.2)
+                    .color(pal.text_primary),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("2. Bật Chế độ nhà phát triển (1 lần duy nhất): Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển → Bật rồi khởi động lại iPhone.")
+                    .size(12.2)
+                    .color(pal.text_primary),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Mẹo khi iPhone bị ẩn mục này: Apple ẩn mặc định trên máy mới — cắm cáp USB rồi bấm Hiện mục bị ẩn ở bên dưới (không cần cài Xcode).")
+                    .size(12.0)
+                    .color(pal.amber),
             );
         });
         ui.add_space(12.0);
@@ -1423,15 +1475,15 @@ fn draw_ios_devices_tab(
                         14.0,
                         |ui| {
                             ui.label(
-                                RichText::new("Cần bật Chế độ nhà phát triển (1 lần)")
-                                    .size(13.5)
+                                RichText::new("Cần bật Chế độ nhà phát triển để điều khiển từ PC")
+                                    .size(13.3)
                                     .strong()
                                     .color(pal.amber),
                             );
                             ui.add_space(3.0);
                             ui.label(
-                                RichText::new("Vào Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển → Bật rồi khởi động lại iPhone.")
-                                    .size(12.0)
+                                RichText::new("Nếu chỉ muốn xem màn hình, dùng Chỉ xem (AirPlay) bên dưới mà không cần bật. Để điều khiển chuột/phím: bấm Hiện trên iPhone (nếu mục này đang bị Apple ẩn), rồi vào Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển → Bật.")
+                                    .size(11.9)
                                     .color(pal.text_secondary),
                             );
                         },
@@ -1529,34 +1581,113 @@ fn draw_ios_devices_tab(
     ui.add_space(6.0);
 
     let primary = devices.first();
+    let is_airplay_live = phone_live
+        .map(|(_, _, _, _, backend, _, _)| backend.contains("AirPlay"))
+        .unwrap_or(false);
+    let is_wifi_live = phone_live
+        .map(|(_, _, _, _, backend, _, _)| backend.contains("Wi-Fi"))
+        .unwrap_or(false);
+    let dev_mode_state = primary.and_then(|d| d.developer_mode);
+    let is_ddi_mounted = primary.map(|d| d.ddi_mounted).unwrap_or(false);
+    let is_wifi_paired = primary.map(|d| d.wifi_paired).unwrap_or(false);
+
     glass_card_full(ui, pal, |ui| {
         ui.add_enabled_ui(!is_busy, |ui| {
-            // Row 1: Developer Mode status
-            if let Some(dev) = primary {
-                ios_split_row(
-                    ui,
-                    92.0,
-                    14.0,
-                    |ui| {
-                        ui.label(
-                            RichText::new("Chế độ nhà phát triển")
-                                .size(13.8)
-                                .color(pal.text_primary),
-                        );
-                    },
-                    |ui| match dev.developer_mode {
-                        Some(true) => ios_badge(ui, None, "Đã bật", pal.green),
-                        Some(false) => ios_badge(ui, None, "Chưa bật", pal.red),
-                        None => ios_badge(ui, None, "Mở khóa", pal.amber),
-                    },
-                );
-                ios_hairline(ui, pal, 0.0);
-            }
-
-            // Row 2: DDI Mount
+            // Row 1: Developer Mode status + 1-click Reveal when hidden/off
             ios_split_row(
                 ui,
-                92.0,
+                114.0,
+                14.0,
+                |ui| {
+                    ui.label(
+                        RichText::new("Chế độ nhà phát triển")
+                            .size(13.8)
+                            .color(pal.text_primary),
+                    );
+                    let sub = match dev_mode_state {
+                        Some(true) => "Đã bật — sẵn sàng điều khiển chuột & bàn phím từ PC",
+                        _ => "Chỉ cần bật để điều khiển từ PC · Bị ẩn? Cắm USB bấm nút bên phải",
+                    };
+                    ui.label(RichText::new(sub).size(11.6).color(pal.text_secondary));
+                },
+                |ui| {
+                    ui.add_space(4.0);
+                    match dev_mode_state {
+                        Some(true) => {
+                            ios_badge(ui, None, "Đã bật", pal.green);
+                        }
+                        _ => {
+                            if ios_pill_button(
+                                ui,
+                                "Hiện mục bị ẩn",
+                                pal.tile_bg,
+                                pal.accent,
+                                112.0,
+                                28.0,
+                            )
+                            .on_hover_text("Gửi tín hiệu AMFI qua USB để hiện mục Chế độ nhà phát triển bị Apple ẩn trong Cài đặt iPhone (không cần Xcode)")
+                            .clicked()
+                            {
+                                intents.push(UiIntent::RevealDeveloperMode);
+                            }
+                        }
+                    }
+                },
+            );
+            ios_hairline(ui, pal, 0.0);
+
+            // Row 2: AirPlay View-Only (No Developer Mode required)
+            ios_split_row(
+                ui,
+                114.0,
+                14.0,
+                |ui| {
+                    ui.label(
+                        RichText::new("Chỉ xem màn hình (AirPlay)")
+                            .size(13.8)
+                            .color(pal.text_primary),
+                    );
+                    let (sub, sub_col) = if is_airplay_live {
+                        (
+                            "Đang mở — chọn iDock Desktop trong Phản chiếu màn hình trên iPhone",
+                            pal.green,
+                        )
+                    } else {
+                        (
+                            "Không cần bật Chế độ nhà phát triển · Chọn iDock Desktop trên iPhone",
+                            pal.text_secondary,
+                        )
+                    };
+                    ui.label(RichText::new(sub).size(11.6).color(sub_col));
+                },
+                |ui| {
+                    ui.add_space(4.0);
+                    if is_airplay_live {
+                        if ios_pill_button(
+                            ui,
+                            "Đang mở · Ngắt",
+                            Color32::from_rgba_unmultiplied(pal.red.r(), pal.red.g(), pal.red.b(), 44),
+                            pal.red,
+                            112.0,
+                            28.0,
+                        )
+                        .clicked()
+                        {
+                            intents.push(UiIntent::StopMirror);
+                        }
+                    } else if ios_pill_button(ui, "Mở AirPlay", pal.tile_bg, pal.text_primary, 112.0, 28.0)
+                        .clicked()
+                    {
+                        intents.push(UiIntent::StartMirror(HubMirrorRequest::AirPlayViewOnly));
+                    }
+                },
+            );
+            ios_hairline(ui, pal, 0.0);
+
+            // Row 3: DDI Mount (synced badge when already mounted)
+            ios_split_row(
+                ui,
+                114.0,
                 14.0,
                 |ui| {
                     ui.label(
@@ -1564,15 +1695,18 @@ fn draw_ios_devices_tab(
                             .size(13.8)
                             .color(pal.text_primary),
                     );
-                    let sub = match primary {
-                        Some(d) if d.ddi_mounted => "Đã mount — sẵn sàng Zero-WDA 60fps",
-                        _ => "Cần mount 1 lần sau khi khởi động lại iPhone",
+                    let sub = if is_ddi_mounted {
+                        "Đã mount — sẵn sàng Zero-WDA 60fps"
+                    } else {
+                        "Cần mount 1 lần sau khi khởi động lại iPhone"
                     };
                     ui.label(RichText::new(sub).size(11.8).color(pal.text_secondary));
                 },
                 |ui| {
                     ui.add_space(4.0);
-                    if ios_pill_button(ui, "Mount DDI", pal.tile_bg, pal.text_primary, 90.0, 28.0)
+                    if is_ddi_mounted {
+                        ios_badge(ui, None, "Đã mount", pal.green);
+                    } else if ios_pill_button(ui, "Mount DDI", pal.tile_bg, pal.text_primary, 112.0, 28.0)
                         .clicked()
                     {
                         intents.push(UiIntent::MountDdi);
@@ -1581,10 +1715,10 @@ fn draw_ios_devices_tab(
             );
             ios_hairline(ui, pal, 0.0);
 
-            // Row 3: Wireless Pairing
+            // Row 4: Wireless Pairing (synced live/paired badge vs action button)
             ios_split_row(
                 ui,
-                92.0,
+                114.0,
                 14.0,
                 |ui| {
                     ui.label(
@@ -1592,46 +1726,25 @@ fn draw_ios_devices_tab(
                             .size(13.8)
                             .color(pal.text_primary),
                     );
-                    let sub = match primary {
-                        Some(d) if d.wifi_paired => "Đã ghép đôi — rút cáp tự chuyển sang Wi-Fi",
-                        _ => "Cắm cáp USB 1 lần để mở khóa Auto Hot-Swap",
+                    let sub = if is_wifi_live {
+                        "Đang kết nối & điều khiển trực tiếp qua Wi-Fi 60fps"
+                    } else if is_wifi_paired {
+                        "Đã ghép đôi — rút cáp tự chuyển sang Wi-Fi 60fps"
+                    } else {
+                        "Cắm cáp USB 1 lần để mở khóa Auto Hot-Swap"
                     };
                     ui.label(RichText::new(sub).size(11.8).color(pal.text_secondary));
                 },
                 |ui| {
                     ui.add_space(4.0);
-                    if ios_pill_button(ui, "Ghép đôi", pal.tile_bg, pal.text_primary, 90.0, 28.0)
+                    if is_wifi_live {
+                        ios_badge(ui, Some(IosIcon::Wifi), "Đang kết nối", pal.green);
+                    } else if is_wifi_paired {
+                        ios_badge(ui, Some(IosIcon::Wifi), "Đã ghép đôi", pal.green);
+                    } else if ios_pill_button(ui, "Ghép đôi", pal.tile_bg, pal.text_primary, 112.0, 28.0)
                         .clicked()
                     {
                         intents.push(UiIntent::WifiPair);
-                    }
-                },
-            );
-            ios_hairline(ui, pal, 0.0);
-
-            // Row 4: Offline 60fps Demo
-            ios_split_row(
-                ui,
-                92.0,
-                14.0,
-                |ui| {
-                    ui.label(
-                        RichText::new("Mô phỏng Demo 60fps")
-                            .size(13.8)
-                            .color(pal.text_primary),
-                    );
-                    ui.label(
-                        RichText::new("Trải nghiệm khung iPhone nổi không cần cắm máy")
-                            .size(11.8)
-                            .color(pal.text_secondary),
-                    );
-                },
-                |ui| {
-                    ui.add_space(4.0);
-                    if ios_pill_button(ui, "Mở Demo", pal.tile_bg, pal.text_primary, 90.0, 28.0)
-                        .clicked()
-                    {
-                        intents.push(UiIntent::StartMirror(HubMirrorRequest::Demo));
                     }
                 },
             );

@@ -516,7 +516,9 @@ pub fn paint_dynamic_island_centered(
             Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 165),
         )
     } else if let Some((fps, backend)) = live_info {
-        let short_link = if backend.contains("Wi-Fi") {
+        let short_link = if backend.contains("AirPlay") {
+            "AirPlay"
+        } else if backend.contains("Wi-Fi") {
             "Wi-Fi"
         } else if backend.contains("USB") {
             "USB"
