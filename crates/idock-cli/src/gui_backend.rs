@@ -4,9 +4,7 @@ use idock_core::{
     ConnectionType, IdockConfig, IdockError, InputBackend, Point, Result, ScreenSize, SessionMode,
     TelemetryTracker,
 };
-use idock_diagnostics::{
-    apply_fix, run_diagnostics_with_registry, CapabilityRegistry, FixAction,
-};
+use idock_diagnostics::{apply_fix, run_diagnostics_with_registry, CapabilityRegistry, FixAction};
 use idock_input::MockInputBackend;
 use idock_ios::{
     discover_wireless_coredevices, inspect_usb_device, list_saved_wireless_meta, mount_ddi_auto,
@@ -144,8 +142,9 @@ impl HubBackendCallbacks for CliHubCallbacks {
                     let dev = self.rt_handle.block_on(async {
                         let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
                         mux.list_devices().await.ok().and_then(|list| {
-                            list.into_iter()
-                                .find(|d| d.connection_type == ConnectionType::Usb && d.udid == udid)
+                            list.into_iter().find(|d| {
+                                d.connection_type == ConnectionType::Usb && d.udid == udid
+                            })
                         })
                     });
                     if let Some(d) = dev {
@@ -154,9 +153,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
                         self.start_wifi_mirror(None, Some(&udid), config)
                     }
                 }
-                ConnectionType::Wifi => {
-                    self.start_wifi_mirror(ip.as_deref(), Some(&udid), config)
-                }
+                ConnectionType::Wifi => self.start_wifi_mirror(ip.as_deref(), Some(&udid), config),
                 ConnectionType::Mock => self.start_airplay_mirror(config),
             },
         }
@@ -171,14 +168,21 @@ impl HubBackendCallbacks for CliHubCallbacks {
                 .find(|d| d.connection_type == ConnectionType::Usb)
                 .ok_or_else(|| {
                     IdockError::DeviceNotFound(
-                        "Không tìm thấy iPhone qua USB. Hãy cắm cáp USB trước khi Mount DDI.".into(),
+                        "Không tìm thấy iPhone qua USB. Hãy cắm cáp USB trước khi Mount DDI."
+                            .into(),
                     )
                 })?;
             let outcome = mount_ddi_auto(&config.usbmuxd_addr, &usb.udid, usb.device_id).await?;
             Ok(if outcome.already_mounted {
-                format!("Developer Disk Image đã được mount sẵn ({}).", outcome.method)
+                format!(
+                    "Developer Disk Image đã được mount sẵn ({}).",
+                    outcome.method
+                )
             } else {
-                format!("Mount Developer Disk Image thành công ({})!", outcome.method)
+                format!(
+                    "Mount Developer Disk Image thành công ({})!",
+                    outcome.method
+                )
             })
         })
     }
@@ -222,9 +226,9 @@ impl HubBackendCallbacks for CliHubCallbacks {
     }
 
     fn run_doctor(&self, config: &IdockConfig) -> HubDoctorSummary {
-        let report = self
-            .rt_handle
-            .block_on(run_diagnostics_with_registry(config, &self.registry, true));
+        let report =
+            self.rt_handle
+                .block_on(run_diagnostics_with_registry(config, &self.registry, true));
         HubDoctorSummary { report }
     }
 
@@ -247,9 +251,9 @@ impl CliHubCallbacks {
     ) -> Result<HubMirrorLaunch> {
         ensure_host_preflight(&self.registry, SessionMode::CoreDeviceUsb)?;
         let telemetry = TelemetryTracker::new();
-        let profile = self
-            .rt_handle
-            .block_on(inspect_usb_device(&config.usbmuxd_addr, udid, device_id))?;
+        let profile =
+            self.rt_handle
+                .block_on(inspect_usb_device(&config.usbmuxd_addr, udid, device_id))?;
 
         if profile.developer_mode_enabled == Some(false) {
             return Err(IdockError::Protocol {
@@ -261,9 +265,9 @@ impl CliHubCallbacks {
         // Auto-mount DDI seamlessly if not yet mounted!
         if !profile.ddi_mounted {
             info!("DDI not mounted yet; auto-mounting before starting Zero-WDA mirror...");
-            let _ = self
-                .rt_handle
-                .block_on(mount_ddi_auto(&config.usbmuxd_addr, udid, device_id))?;
+            let _ =
+                self.rt_handle
+                    .block_on(mount_ddi_auto(&config.usbmuxd_addr, udid, device_id))?;
         }
 
         let session = self.rt_handle.block_on(start_coredevice_mirror_session(
@@ -380,8 +384,8 @@ impl CliHubCallbacks {
             mirror_port: config.airplay_mirror_port,
             ..Default::default()
         };
-        let receiver = AirPlayReceiver::new(airplay_cfg)
-            .with_video_sink(frame_tx, telemetry.clone());
+        let receiver =
+            AirPlayReceiver::new(airplay_cfg).with_video_sink(frame_tx, telemetry.clone());
         self.rt_handle.spawn(async move {
             if let Err(e) = receiver.run(shutdown_rx).await {
                 warn!("AirPlay View-Only receiver stopped: {e}");

@@ -1,5 +1,4 @@
 use crate::inspect::make_usbmuxd_provider;
-use idock_core::{IdockError, Result};
 use idevice::provider::IdeviceProvider;
 use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::cryptexd::{Cryptex1Assets, CryptexInstallRequest, CryptexdClient};
@@ -8,6 +7,7 @@ use idevice::services::mobile_image_mounter::ImageMounter;
 use idevice::services::rsd::RsdHandshake;
 use idevice::tss::{select_cryptex_build_identity, TSSRequest};
 use idevice::{IdeviceService, RsdService};
+use idock_core::{IdockError, Result};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
@@ -349,7 +349,8 @@ async fn try_mount_cryptex1_ddi(
         })?
         .clone();
 
-    let assets = Cryptex1Assets::from_parts(image, trustcache, info_bytes, root_hash, build_identity);
+    let assets =
+        Cryptex1Assets::from_parts(image, trustcache, info_bytes, root_hash, build_identity);
     let nonce_domain = assets.nonce_domain().map_err(|e| IdockError::Protocol {
         stage: "ddi::cryptex_nonce_domain".into(),
         message: e.to_string(),

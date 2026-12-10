@@ -104,7 +104,9 @@ impl RecoveryBudget {
         if self.attempts >= self.max_attempts || self.elapsed >= self.max_elapsed {
             return None;
         }
-        let exp_ms = 500u64.saturating_mul(1u64 << self.attempts.min(3)).min(4000);
+        let exp_ms = 500u64
+            .saturating_mul(1u64 << self.attempts.min(3))
+            .min(4000);
         let delay = Duration::from_millis(exp_ms);
         self.attempts += 1;
         self.elapsed = self.elapsed.saturating_add(delay);

@@ -42,8 +42,12 @@ fn fixture_dir() -> PathBuf {
 
 fn load_manifest() -> FixtureManifest {
     let manifest_path = fixture_dir().join("manifest.json");
-    let raw = fs::read_to_string(&manifest_path)
-        .unwrap_or_else(|e| panic!("failed to read fixture manifest {}: {e}", manifest_path.display()));
+    let raw = fs::read_to_string(&manifest_path).unwrap_or_else(|e| {
+        panic!(
+            "failed to read fixture manifest {}: {e}",
+            manifest_path.display()
+        )
+    });
     serde_json::from_str(&raw).expect("valid fixture manifest JSON")
 }
 
@@ -56,8 +60,8 @@ fn load_and_verify_fixture(codec: &str) -> (FixtureEntry, Vec<u8>) {
         .find(|f| f.codec == codec)
         .unwrap_or_else(|| panic!("missing fixture entry for codec '{codec}'"));
     let path = fixture_dir().join(&entry.file);
-    let data = fs::read(&path)
-        .unwrap_or_else(|e| panic!("missing fixture file {}: {e}", path.display()));
+    let data =
+        fs::read(&path).unwrap_or_else(|e| panic!("missing fixture file {}: {e}", path.display()));
     assert_eq!(
         data.len(),
         entry.bytes,
@@ -117,7 +121,10 @@ fn write_report_if_configured(report: &NativeMediaTestReport) {
     }
 }
 
-fn verify_nv12_pixels(frame: &idock_video::DecodedNv12Frame, entry: &FixtureEntry) -> Result<(), String> {
+fn verify_nv12_pixels(
+    frame: &idock_video::DecodedNv12Frame,
+    entry: &FixtureEntry,
+) -> Result<(), String> {
     if frame.width != entry.expected_width || frame.height != entry.expected_height {
         return Err(format!(
             "dimension mismatch: got {}x{}, expected {}x{}",
@@ -133,7 +140,11 @@ fn verify_nv12_pixels(frame: &idock_video::DecodedNv12Frame, entry: &FixtureEntr
             y_len + uv_len
         ));
     }
-    let y_avg = frame.nv12_data[..y_len].iter().map(|&b| b as u64).sum::<u64>() / y_len as u64;
+    let y_avg = frame.nv12_data[..y_len]
+        .iter()
+        .map(|&b| b as u64)
+        .sum::<u64>()
+        / y_len as u64;
     let mut u_sum = 0u64;
     let mut v_sum = 0u64;
     for pair in frame.nv12_data[y_len..].chunks_exact(2) {
@@ -166,7 +177,11 @@ fn run_native_codec_lane(codec: WmfCodec) {
     let probe_input = if probe.state != DecoderCapabilityState::Available {
         probe.to_native_probe_input(0, 0, 0)
     } else {
-        match WmfVideoDecoder::new_codec_detailed(codec, entry.expected_width, entry.expected_height) {
+        match WmfVideoDecoder::new_codec_detailed(
+            codec,
+            entry.expected_width,
+            entry.expected_height,
+        ) {
             Err(e) => NativeProbeInput::InitFailed {
                 stage: e.stage().to_native_test_stage(),
                 candidate_count: probe.candidate_count.max(1),
@@ -280,8 +295,14 @@ fn media_fixture_manifest_sha256_integrity_verified() {
     let (hevc_entry, hevc_bytes) = load_and_verify_fixture("hevc");
     assert_eq!(h264_entry.expected_width, 64);
     assert_eq!(hevc_entry.expected_width, 64);
-    assert_eq!(split_annex_b_access_units(&h264_bytes, WmfCodec::H264).len(), 2);
-    assert_eq!(split_annex_b_access_units(&hevc_bytes, WmfCodec::Hevc).len(), 2);
+    assert_eq!(
+        split_annex_b_access_units(&h264_bytes, WmfCodec::H264).len(),
+        2
+    );
+    assert_eq!(
+        split_annex_b_access_units(&hevc_bytes, WmfCodec::Hevc).len(),
+        2
+    );
 }
 
 /// Deterministic portable fault-injection test (V04): verifies strict/advisory disposition contract without real WMF.

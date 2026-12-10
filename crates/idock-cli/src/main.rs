@@ -268,7 +268,10 @@ fn main() -> Result<()> {
                 println!("No iOS devices found via USB (usbmuxd) or Wi-Fi (mDNS).");
                 println!("Tip: Run `idock doctor` to automatically diagnose USB/AMDS/Wi-Fi issues, or `idock demo` to test the GPU mirror window.");
             } else {
-                println!("{:<22} {:<26} {:<8} {:<16} {:<12}", "NAME", "UDID", "LINK", "ADDRESS", "STATE");
+                println!(
+                    "{:<22} {:<26} {:<8} {:<16} {:<12}",
+                    "NAME", "UDID", "LINK", "ADDRESS", "STATE"
+                );
                 println!("{}", "-".repeat(88));
                 for d in devices {
                     println!(
@@ -310,9 +313,7 @@ fn main() -> Result<()> {
                         } else {
                             print!(
                                 "Apply [{}] {} ({})? [y/N]: ",
-                                action.id,
-                                action.description,
-                                action.command_preview
+                                action.id, action.description, action.command_preview
                             );
                             io::stdout().flush()?;
                             let mut line = String::new();
@@ -342,7 +343,9 @@ fn main() -> Result<()> {
                 .into_iter()
                 .find(|d| d.connection_type == ConnectionType::Usb)
                 .ok_or_else(|| {
-                    anyhow::anyhow!("No USB iPhone detected via usbmuxd. Connect via USB cable first.")
+                    anyhow::anyhow!(
+                        "No USB iPhone detected via usbmuxd. Connect via USB cable first."
+                    )
                 })?;
 
             let profile = rt.block_on(inspect_usb_device(
@@ -357,7 +360,10 @@ fn main() -> Result<()> {
                 println!("iDock Live iPhone Profile");
                 println!("{}", "=".repeat(72));
                 println!("Device Name          : {}", profile.device_name);
-                println!("Model                : {} ({})", profile.marketing_model, profile.product_type);
+                println!(
+                    "Model                : {} ({})",
+                    profile.marketing_model, profile.product_type
+                );
                 println!(
                     "iOS Version          : {} (Build {})",
                     profile.ios_version,
@@ -375,18 +381,27 @@ fn main() -> Result<()> {
                     "Developer Mode (AMFI): {}",
                     match profile.developer_mode_enabled {
                         Some(true) => "ENABLED",
-                        Some(false) => "DISABLED (Turn ON in Settings -> Privacy & Security -> Developer Mode)",
+                        Some(false) =>
+                            "DISABLED (Turn ON in Settings -> Privacy & Security -> Developer Mode)",
                         None => "Unknown (unlock iPhone screen)",
                     }
                 );
                 println!(
                     "Developer Disk Image : {} ({} mounted image(s))",
-                    if profile.ddi_mounted { "MOUNTED" } else { "NOT MOUNTED" },
+                    if profile.ddi_mounted {
+                        "MOUNTED"
+                    } else {
+                        "NOT MOUNTED"
+                    },
                     profile.mounted_images_count
                 );
                 println!(
                     "CoreDevice RSD Tunnel: {} ({} RSD services)",
-                    if profile.coredevice_tunnel_ok { "ONLINE" } else { "Unavailable" },
+                    if profile.coredevice_tunnel_ok {
+                        "ONLINE"
+                    } else {
+                        "Unavailable"
+                    },
                     profile.rsd_service_count
                 );
                 println!(
@@ -409,7 +424,8 @@ fn main() -> Result<()> {
                 println!(
                     "Installed WDA Runners: {}",
                     if profile.installed_wda_bundles.is_empty() {
-                        "NONE (sideload WebDriverAgent.ipa via Sideloadly/AltStore/SideStore)".into()
+                        "NONE (sideload WebDriverAgent.ipa via Sideloadly/AltStore/SideStore)"
+                            .into()
                     } else {
                         profile.installed_wda_bundles.join(", ")
                     }
@@ -425,7 +441,9 @@ fn main() -> Result<()> {
                 .into_iter()
                 .find(|d| d.connection_type == ConnectionType::Usb)
                 .ok_or_else(|| {
-                    anyhow::anyhow!("No USB iPhone detected via usbmuxd. Connect via USB cable first.")
+                    anyhow::anyhow!(
+                        "No USB iPhone detected via usbmuxd. Connect via USB cable first."
+                    )
                 })?;
 
             println!("Mounting Developer Disk Image for UDID {}...", usb_dev.udid);
@@ -454,7 +472,10 @@ fn main() -> Result<()> {
                     )
                 })?;
 
-            println!("Starting one-time Wireless RemotePairing over USB (UDID {})...", usb_dev.udid);
+            println!(
+                "Starting one-time Wireless RemotePairing over USB (UDID {})...",
+                usb_dev.udid
+            );
             println!("-> Unlock your iPhone screen; if prompted to Allow/Trust, tap Allow.");
             let meta = rt.block_on(pair_wireless_over_usb(
                 &config.usbmuxd_addr,
@@ -463,13 +484,24 @@ fn main() -> Result<()> {
             ))?;
             println!();
             println!("Wireless Zero-WDA Pairing Ready!");
-            println!("  Device      : {} ({}, iOS {})", meta.device_name, meta.model, meta.ios_version);
+            println!(
+                "  Device      : {} ({}, iOS {})",
+                meta.device_name, meta.model, meta.ios_version
+            );
             println!("  Host ID     : {}", meta.host_name);
             println!("  Key Storage : {}", wireless_store_dir().display());
             println!("Scanning Wi-Fi LAN for `_remotepairing._tcp`...");
             let found = rt.block_on(discover_wireless_coredevices(Duration::from_secs(2)));
-            if let Some(w) = found.iter().find(|d| d.matched_meta.as_ref().map(|m| m.udid == meta.udid).unwrap_or(false)) {
-                println!("  Wi-Fi Status: ONLINE at {}:{} (cryptographic authTag verified!)", w.ip, w.port);
+            if let Some(w) = found.iter().find(|d| {
+                d.matched_meta
+                    .as_ref()
+                    .map(|m| m.udid == meta.udid)
+                    .unwrap_or(false)
+            }) {
+                println!(
+                    "  Wi-Fi Status: ONLINE at {}:{} (cryptographic authTag verified!)",
+                    w.ip, w.port
+                );
             } else {
                 println!(
                     "  Wi-Fi Status: Found {} `_remotepairing._tcp` endpoint(s) on LAN (make sure PC & iPhone are on the same Wi-Fi).",
@@ -526,8 +558,10 @@ fn main() -> Result<()> {
 
             let (frame_tx, mut frame_rx) = watch::channel(None);
             let (stop_tx, stop_rx) = watch::channel(false);
-            let source: Box<dyn VideoSource> =
-                Box::new(CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry.clone()));
+            let source: Box<dyn VideoSource> = Box::new(CoreDeviceHevcVideoSource::new(
+                session.hevc_rx,
+                telemetry.clone(),
+            ));
 
             rt.spawn(async move {
                 if let Err(e) = source.run(frame_tx, stop_rx).await {
@@ -555,10 +589,19 @@ fn main() -> Result<()> {
                 let _ = session.stop_tx.send(true);
                 let snap = telemetry.snapshot();
                 println!("Zero-WDA CoreDevice Stream Probe ({seconds}s, {transport_desc}):");
-                println!("  Logical Screen : {}x{}", session.screen_size.width, session.screen_size.height);
-                println!("  Decoded Frames : {decoded_frames} (NV12 {}x{})", last_dims.0, last_dims.1);
+                println!(
+                    "  Logical Screen : {}x{}",
+                    session.screen_size.width, session.screen_size.height
+                );
+                println!(
+                    "  Decoded Frames : {decoded_frames} (NV12 {}x{})",
+                    last_dims.0, last_dims.1
+                );
                 println!("  Measured FPS   : {:.1} fps", snap.fps);
-                println!("  Decode Latency : {:.2} ms (p95 {:.2} ms)", snap.decode_ms, snap.decode_p95_ms);
+                println!(
+                    "  Decode Latency : {:.2} ms (p95 {:.2} ms)",
+                    snap.decode_ms, snap.decode_p95_ms
+                );
                 println!("  Bitrate        : {} kbps", snap.bitrate_kbps);
                 println!("  Acceleration   : {}", snap.acceleration_mode);
                 println!("  Input Backend  : {}", session.input.backend_name());
@@ -635,7 +678,10 @@ fn main() -> Result<()> {
 }
 
 fn print_diagnostic_report(report: &DiagnosticReport) {
-    println!("iDock Auto-Diagnostics Report ({} / {})", report.os, report.arch);
+    println!(
+        "iDock Auto-Diagnostics Report ({} / {})",
+        report.os, report.arch
+    );
     println!("{}", "=".repeat(96));
     for check in &report.checks {
         println!(
@@ -985,8 +1031,9 @@ fn run_device_mirror(
             _ => (
                 wda_url_override
                     .unwrap_or_else(|| format!("http://127.0.0.1:{}", config.wda_local_port)),
-                mjpeg_url_override
-                    .unwrap_or_else(|| format!("http://127.0.0.1:{}/", config.wda_mjpeg_local_port)),
+                mjpeg_url_override.unwrap_or_else(|| {
+                    format!("http://127.0.0.1:{}/", config.wda_mjpeg_local_port)
+                }),
                 dev.name,
             ),
         }

@@ -24,3 +24,4 @@ Thư mục này theo dõi toàn bộ quá trình triển khai **Production Readi
 | [IMPLEMENTATION_DECISIONS.md](IMPLEMENTATION_DECISIONS.md) | Các quyết định kỹ thuật, PoC kết quả và đối chiếu ADR-01..ADR-10 |
 | [BLOCKERS.md](BLOCKERS.md) | Danh sách các blocker môi trường, pháp lý, ký số, phần cứng và checkpoint cần owner quyết định |
 | [REGRESSION_REPORT.md](REGRESSION_REPORT.md) | Theo dõi regression build, test, PE imports, tương thích CLI/GUI/TUI và hiệu năng |
+| [CI_TOOLCHAIN_RECOVERY.md](CI_TOOLCHAIN_RECOVERY.md) | Nguyên nhân lỗi rustfmt trên runner, cấu hình đã sửa và kết quả kiểm chứng |

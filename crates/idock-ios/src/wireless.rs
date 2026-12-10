@@ -1,11 +1,11 @@
 use crate::coredevice_stream::{start_coredevice_mirror_over_tunnel, CoreDeviceMirrorSession};
 use crate::inspect::{inspect_usb_device, make_usbmuxd_provider};
-use idock_core::{IdockError, Result, TelemetryTracker};
 use idevice::remote_pairing::{
     connect_tls_psk_tunnel_native, PeerDevice, RemotePairingClient, RemotePairingLockdownService,
     RpPairingFile, RpPairingSocket,
 };
 use idevice::IdeviceService;
+use idock_core::{IdockError, Result, TelemetryTracker};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -158,7 +158,10 @@ pub async fn pair_wireless_over_usb(
 
     let mut rp_file = match RpPairingFile::read_from_file(&rp_path).await {
         Ok(existing) => {
-            info!("Loaded existing wireless pairing record for {}", profile.device_name);
+            info!(
+                "Loaded existing wireless pairing record for {}",
+                profile.device_name
+            );
             existing
         }
         Err(_) => RpPairingFile::generate(&host_name),
@@ -221,11 +224,14 @@ pub async fn pair_wireless_over_usb(
         stage: "wireless::serialize_meta".into(),
         message: e.to_string(),
     })?;
-    idock_core::platform_paths::atomic_write_file(&meta_file_path(&dir, udid), meta_json.as_bytes())
-        .map_err(|e| IdockError::Protocol {
-            stage: "wireless::save_meta".into(),
-            message: e.to_string(),
-        })?;
+    idock_core::platform_paths::atomic_write_file(
+        &meta_file_path(&dir, udid),
+        meta_json.as_bytes(),
+    )
+    .map_err(|e| IdockError::Protocol {
+        stage: "wireless::save_meta".into(),
+        message: e.to_string(),
+    })?;
 
     info!(
         "Wireless pairing saved to {} (alt_irk present: {})",

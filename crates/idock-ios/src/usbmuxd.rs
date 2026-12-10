@@ -89,7 +89,10 @@ impl UsbmuxdClient {
         let mut stream = self.connect_raw().await?;
         let mut req = Dictionary::new();
         req.insert("MessageType".into(), Value::String("ListDevices".into()));
-        req.insert("ClientVersionString".into(), Value::String("iDock-0.1".into()));
+        req.insert(
+            "ClientVersionString".into(),
+            Value::String("iDock-0.1".into()),
+        );
         req.insert("ProgName".into(), Value::String("idock".into()));
 
         send_plist_packet(&mut stream, &Value::Dictionary(req)).await?;
@@ -117,7 +120,10 @@ impl UsbmuxdClient {
         let mut req = Dictionary::new();
         req.insert("MessageType".into(), Value::String("ReadPairRecord".into()));
         req.insert("PairRecordID".into(), Value::String(udid.to_string()));
-        req.insert("ClientVersionString".into(), Value::String("iDock-0.1".into()));
+        req.insert(
+            "ClientVersionString".into(),
+            Value::String("iDock-0.1".into()),
+        );
         req.insert("ProgName".into(), Value::String("idock".into()));
 
         send_plist_packet(&mut stream, &Value::Dictionary(req)).await?;
@@ -132,11 +138,7 @@ impl UsbmuxdClient {
     }
 
     /// Opens a direct raw TCP tunnel to `device_port` on the given iOS `device_id`.
-    pub async fn connect_device_port(
-        &self,
-        device_id: u32,
-        device_port: u16,
-    ) -> Result<TcpStream> {
+    pub async fn connect_device_port(&self, device_id: u32, device_port: u16) -> Result<TcpStream> {
         let mut stream = self.connect_raw().await?;
         let mut req = Dictionary::new();
         req.insert("MessageType".into(), Value::String("Connect".into()));
@@ -144,7 +146,10 @@ impl UsbmuxdClient {
         // Apple usbmuxd expects the TCP port in network byte order (big-endian u16 stored as integer).
         let port_be = u16::from_be(device_port);
         req.insert("PortNumber".into(), Value::Integer((port_be as i64).into()));
-        req.insert("ClientVersionString".into(), Value::String("iDock-0.1".into()));
+        req.insert(
+            "ClientVersionString".into(),
+            Value::String("iDock-0.1".into()),
+        );
         req.insert("ProgName".into(), Value::String("idock".into()));
 
         send_plist_packet(&mut stream, &Value::Dictionary(req)).await?;
@@ -168,7 +173,9 @@ impl UsbmuxdClient {
             };
             return Err(IdockError::Protocol {
                 stage: "usbmuxd::connect".into(),
-                message: format!("connect to device {device_id}:{device_port} failed (code {code}: {reason})"),
+                message: format!(
+                    "connect to device {device_id}:{device_port} failed (code {code}: {reason})"
+                ),
             });
         }
 

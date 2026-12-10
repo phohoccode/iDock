@@ -1,4 +1,3 @@
-use idock_core::{IdockError, Result};
 use idevice::provider::{IdeviceProvider, UsbmuxdProvider};
 use idevice::services::amfi::AmfiClient;
 use idevice::services::core_device_proxy::CoreDeviceProxy;
@@ -8,6 +7,7 @@ use idevice::services::mobile_image_mounter::ImageMounter;
 use idevice::services::rsd::RsdHandshake;
 use idevice::usbmuxd::UsbmuxdAddr;
 use idevice::IdeviceService;
+use idock_core::{IdockError, Result};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -42,12 +42,10 @@ pub fn make_usbmuxd_provider(
     udid: &str,
     device_id: u32,
 ) -> Result<Arc<UsbmuxdProvider>> {
-    let sock: SocketAddr = usbmuxd_addr
-        .parse()
-        .map_err(|e| IdockError::Protocol {
-            stage: "usbmuxd::addr".into(),
-            message: format!("invalid usbmuxd socket address '{usbmuxd_addr}': {e}"),
-        })?;
+    let sock: SocketAddr = usbmuxd_addr.parse().map_err(|e| IdockError::Protocol {
+        stage: "usbmuxd::addr".into(),
+        message: format!("invalid usbmuxd socket address '{usbmuxd_addr}': {e}"),
+    })?;
 
     Ok(Arc::new(UsbmuxdProvider {
         addr: UsbmuxdAddr::TcpSocket(sock),
@@ -122,7 +120,10 @@ pub async fn inspect_usb_device(
         .and_then(|v| v.as_string().map(ToOwned::to_owned));
 
     let battery_percent = lockdown
-        .get_value(Some("BatteryCurrentCapacity"), Some("com.apple.mobile.battery"))
+        .get_value(
+            Some("BatteryCurrentCapacity"),
+            Some("com.apple.mobile.battery"),
+        )
         .await
         .ok()
         .and_then(|v| v.as_unsigned_integer())
@@ -271,13 +272,16 @@ async fn probe_coredevice_rsd(provider: &dyn IdeviceProvider) -> (bool, bool, bo
                 use idevice::services::cryptexd::CryptexdClient;
                 use idevice::RsdService;
                 let fut = async {
-                    if let Ok(client) = CryptexdClient::connect_rsd(&mut handle, &mut handshake).await {
+                    if let Ok(client) =
+                        CryptexdClient::connect_rsd(&mut handle, &mut handshake).await
+                    {
                         client
                             .copy_installed()
                             .await
                             .map(|list| {
-                                list.iter()
-                                    .any(|c| c.identifier.to_ascii_lowercase().contains("developer"))
+                                list.iter().any(|c| {
+                                    c.identifier.to_ascii_lowercase().contains("developer")
+                                })
                             })
                             .unwrap_or(false)
                     } else {
@@ -336,12 +340,13 @@ pub async fn reveal_developer_mode_ui(
     device_id: u32,
 ) -> Result<()> {
     let provider = make_usbmuxd_provider(usbmuxd_addr, udid, device_id)?;
-    let mut amfi = AmfiClient::connect(provider.as_ref())
-        .await
-        .map_err(|e| IdockError::Protocol {
-            stage: "amfi::connect".into(),
-            message: e.to_string(),
-        })?;
+    let mut amfi =
+        AmfiClient::connect(provider.as_ref())
+            .await
+            .map_err(|e| IdockError::Protocol {
+                stage: "amfi::connect".into(),
+                message: e.to_string(),
+            })?;
     amfi.reveal_developer_mode_option_in_ui()
         .await
         .map_err(|e| IdockError::Protocol {

@@ -4,30 +4,50 @@
 .EXAMPLE
     .\scripts\verify-build-env.ps1
     .\scripts\verify-build-env.ps1 -BinaryPath target\release\idock.exe -ForbidImports mfplat.dll
+.EXAMPLE
+    .\scripts\verify-build-env.ps1 -PeOnly -BinaryPath dist\idock-v0.2.0-windows-x64.exe -ForbidImports mfplat.dll
 #>
 [CmdletBinding()]
 param(
     [string]$ExpectedTarget = "x86_64-pc-windows-gnu",
     [string]$BinaryPath = "",
     [string[]]$ForbidImports = @(),
-    [switch]$RequireIscc
+    [switch]$RequireIscc,
+    [switch]$PeOnly
 )
 
 $ErrorActionPreference = "Stop"
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-Push-Location $repoRoot
+function Invoke-ToolDiagnostic {
+    param([string]$Tool, [string[]]$Arguments)
 
-try {
-    Write-Host "==> Verifying iDock Build Environment Contract (GNU)" -ForegroundColor Cyan
+    Write-Host "  > $Tool $($Arguments -join ' ')"
+    $lines = & $Tool @Arguments
+    $code = $LASTEXITCODE
+    $lines | ForEach-Object { Write-Host $_ }
+    if ($code -ne 0) {
+        throw "$Tool $($Arguments -join ' ') failed (exit $code)."
+    }
+    $lines
+}
 
-    if ($env:ImageVersion) {
-        Write-Host "  Runner ImageVersion : $($env:ImageVersion)"
-    } else {
-        Write-Host "  Runner ImageVersion : local-host"
+function Assert-BuildEnvironment {
+    param([string]$RepoRoot, [string]$ExpectedTarget, [switch]$RequireIscc)
+
+    $toolchainFile = Get-Content (Join-Path $repoRoot "rust-toolchain.toml") -Raw
+    if ($toolchainFile -notmatch '(?m)^channel\s*=\s*"(\d+\.\d+\.\d+)-(x86_64-pc-windows-gnu)"\s*$') {
+        throw "rust-toolchain.toml must pin an exact Windows x64 GNU host toolchain."
+    }
+    $expectedVersion = $Matches[1]
+    $expectedHost = $Matches[2]
+    $expectedToolchain = "$expectedVersion-$expectedHost"
+    if ($ExpectedTarget -ne "x86_64-pc-windows-gnu") {
+        throw "The validated production compilation target is x86_64-pc-windows-gnu (requested $ExpectedTarget)."
     }
 
-    $requiredTools = @("rustc", "cargo", "gcc", "windres", "objdump")
+    $linker = if ($env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER) { $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER } else { "gcc" }
+    $windres = if ($env:IDOCK_WINDRES) { $env:IDOCK_WINDRES } else { "windres" }
+    $requiredTools = @("rustup", "rustc", "cargo", $linker, $windres, "objdump")
     foreach ($tool in $requiredTools) {
         $cmd = Get-Command $tool -ErrorAction SilentlyContinue
         if (-not $cmd) {
@@ -36,18 +56,39 @@ try {
         Write-Host ("  Tool {0,-10} : {1}" -f $tool, $cmd.Source)
     }
 
-    $rustcInfo = (& rustc -vV) -join "`n"
-    if ($LASTEXITCODE -ne 0) { throw "rustc -vV failed" }
-    Write-Host $rustcInfo
+    Invoke-ToolDiagnostic rustup @("show") | Out-Null
+    $active = Invoke-ToolDiagnostic rustup @("show", "active-toolchain") | Select-Object -First 1
+    $components = @(Invoke-ToolDiagnostic rustup @("component", "list", "--installed"))
+    $targets = @(Invoke-ToolDiagnostic rustup @("target", "list", "--installed"))
+    $rustcInfo = (Invoke-ToolDiagnostic rustc @("-vV")) -join "`n"
+    $cargoVersion = Invoke-ToolDiagnostic cargo @("--version") | Select-Object -First 1
+    if (($active -split '\s+')[0] -ne $expectedToolchain) {
+        throw "Active Rust toolchain '$active' differs from the repository pin '$expectedToolchain'. Check Rustup overrides."
+    }
+    $versionPattern = [regex]::Escape($expectedVersion)
+    if ($rustcInfo -notmatch "(?m)^release: $versionPattern\s*$" -or
+        $rustcInfo -notmatch "(?m)^host: $([regex]::Escape($expectedHost))\s*$" -or
+        $cargoVersion -notmatch "^cargo $versionPattern(?:\s|$)") {
+        throw "rustc and Cargo must both be from $expectedToolchain. Check the executable paths above."
+    }
+    if ($ExpectedTarget -notin $targets) {
+        throw "Rust standard library for $ExpectedTarget is missing from $expectedToolchain."
+    }
+    foreach ($component in @("rustfmt", "clippy")) {
+        if ("$component-$expectedHost" -notin $components) {
+            throw "Rust component '$component' is missing from $expectedToolchain."
+        }
+    }
+    Invoke-ToolDiagnostic cargo @("fmt", "--version") | Out-Null
+    Invoke-ToolDiagnostic cargo @("clippy", "--version") | Out-Null
 
-    $cargoVer = (& cargo -V).Trim()
-    if ($LASTEXITCODE -ne 0) { throw "cargo -V failed" }
-    Write-Host "  $cargoVer"
-
-    $gccVer = (& gcc --version | Select-Object -First 1).Trim()
-    $windresVer = (& windres --version | Select-Object -First 1).Trim()
-    Write-Host "  GCC     : $gccVer"
-    Write-Host "  windres : $windresVer"
+    $gccTarget = Invoke-ToolDiagnostic $linker @("-dumpmachine") | Select-Object -First 1
+    if ($gccTarget -ne "x86_64-w64-mingw32") {
+        throw "The configured GNU linker must be a Windows x64 MinGW GCC (reported '$gccTarget')."
+    }
+    Invoke-ToolDiagnostic $linker @("--version") | Out-Null
+    Invoke-ToolDiagnostic $windres @("--version") | Out-Null
+    Invoke-ToolDiagnostic objdump @("--version") | Out-Null
 
     if ($RequireIscc) {
         $isccCmd = Get-Command "iscc" -ErrorAction SilentlyContinue
@@ -63,7 +104,33 @@ try {
         Write-Host "  ISCC    : $isccPath"
     }
 
-    # Verify Cargo.toml SemVer & lockfile consistency
+    & cargo metadata --locked --format-version 1 --filter-platform $ExpectedTarget | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Locked Cargo dependency resolution failed for $ExpectedTarget." }
+    Write-Host "  [OK] Cargo.lock verified (--locked)" -ForegroundColor Green
+}
+
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+Push-Location $repoRoot
+
+try {
+    $checkName = if ($PeOnly) { "Verifying iDock Artifact Contract" } else { "Verifying iDock Build Environment Contract (GNU)" }
+    Write-Host "==> $checkName" -ForegroundColor Cyan
+
+    if ($env:ImageVersion) {
+        Write-Host "  Runner ImageVersion : $($env:ImageVersion)"
+    } else {
+        Write-Host "  Runner ImageVersion : local-host"
+    }
+
+    if ($PeOnly) {
+        if (-not $BinaryPath -or $RequireIscc) {
+            throw "PeOnly requires BinaryPath and is incompatible with RequireIscc."
+        }
+    } else {
+        Assert-BuildEnvironment -RepoRoot $repoRoot -ExpectedTarget $ExpectedTarget -RequireIscc:$RequireIscc
+    }
+
+    # Read the expected version for the PE metadata check.
     $cargoToml = Get-Content (Join-Path $repoRoot "Cargo.toml") -Raw
     if ($cargoToml -notmatch '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"') {
         throw "Failed to parse workspace SemVer from Cargo.toml"
@@ -71,12 +138,6 @@ try {
     $expectedVer = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
     $expectedFileVer = "$expectedVer.0"
     Write-Host "  Workspace Version : $expectedVer (target=$ExpectedTarget)"
-
-    & cargo metadata --locked --no-deps --format-version 1 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "cargo metadata --locked failed (Cargo.lock is out of sync with workspace manifests)."
-    }
-    Write-Host "  [OK] Cargo.lock verified (--locked)" -ForegroundColor Green
 
     if ($BinaryPath) {
         $resolvedBin = (Resolve-Path $BinaryPath).Path
@@ -109,13 +170,17 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "objdump -p failed on $resolvedBin"
         }
+        if (-not ($objOut -match 'file format pei-x86-64\s*$')) {
+            throw "Expected an x64 Windows PE executable: $resolvedBin"
+        }
         $dlls = @()
         foreach ($line in $objOut) {
             if ($line -match '^\s*DLL Name:\s*(.+)$') {
                 $dlls += $Matches[1].Trim()
             }
         }
-        $dlls = $dlls | Sort-Object -Unique
+        $dlls = @($dlls | Sort-Object -Unique)
+        if ($dlls.Count -eq 0) { throw "Could not read any PE direct imports: $resolvedBin" }
         Write-Host ("  Direct PE DLL Imports ({0}): {1}" -f $dlls.Count, ($dlls -join ", "))
 
         # Never unexpectedly ship runtime dependencies on MinGW libgcc/libstdc++ or MSVC runtime DLLs in GNU build

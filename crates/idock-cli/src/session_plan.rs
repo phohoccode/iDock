@@ -113,7 +113,10 @@ mod tests {
             1,
             vec![
                 cap(CapabilityKind::GpuRenderer, CapabilityState::Available),
-                cap(CapabilityKind::MediaFoundationPlatform, CapabilityState::Available),
+                cap(
+                    CapabilityKind::MediaFoundationPlatform,
+                    CapabilityState::Available,
+                ),
                 cap(CapabilityKind::DecoderH264, CapabilityState::Available),
                 cap(CapabilityKind::DecoderHevc, CapabilityState::RequiresSetup),
             ],

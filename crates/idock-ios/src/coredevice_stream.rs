@@ -1,8 +1,5 @@
 use crate::inspect::make_usbmuxd_provider;
 use async_trait::async_trait;
-use idock_core::{
-    HardwareButton, IdockError, InputBackend, Point, Result, ScreenSize, TelemetryTracker,
-};
 use idevice::services::core_device::display_stream::{
     build_frame_ack, build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
     build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
@@ -16,6 +13,9 @@ use idevice::services::core_device::hid::{
 use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::rsd::RsdHandshake;
 use idevice::{IdeviceService, ReadWrite, RsdService};
+use idock_core::{
+    HardwareButton, IdockError, InputBackend, Point, Result, ScreenSize, TelemetryTracker,
+};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch, Mutex};
@@ -324,7 +324,6 @@ pub async fn start_coredevice_mirror_over_tunnel(
     keepalive: Option<Box<dyn std::any::Any + Send>>,
     telemetry: TelemetryTracker,
 ) -> Result<CoreDeviceMirrorSession> {
-
     let rsd_stream = handle
         .connect(rsd_port)
         .await
@@ -416,7 +415,9 @@ pub async fn start_coredevice_mirror_over_tunnel(
     let video_resp = display_client
         .start_media_stream(video_params)
         .await
-        .map_err(|e| IdockError::Video(format!("CoreDevice start_media_stream(video) failed: {e}")))?;
+        .map_err(|e| {
+            IdockError::Video(format!("CoreDevice start_media_stream(video) failed: {e}"))
+        })?;
     info!(
         "CoreDevice HEVC video stream active on tunnel UDP port {}",
         video_udp.local_port()
@@ -430,7 +431,11 @@ pub async fn start_coredevice_mirror_over_tunnel(
 
     match uhid.list_connected_services().await {
         Ok(surfaces) => {
-            info!("CoreDevice HID connected surfaces ({}): {:?}", surfaces.len(), surfaces);
+            info!(
+                "CoreDevice HID connected surfaces ({}): {:?}",
+                surfaces.len(),
+                surfaces
+            );
         }
         Err(e) => {
             warn!("Could not list CoreDevice HID surfaces: {e}");
@@ -621,12 +626,18 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                         record_hid_result(ok, &mut consecutive_hid_errors);
                                     }
                                 } else {
-                                    let (ux, uy) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, up_pt);
+                                    let (ux, uy) =
+                                        CoreDeviceInputBackend::to_hid_xy_with_size(sz, up_pt);
                                     let mut u = uhid_w.lock().await;
                                     let ok = matches!(
                                         tokio::time::timeout(
                                             Duration::from_millis(800),
-                                            u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, ux, uy, None),
+                                            u.send_touchscreen(
+                                                TOUCHSCREEN_STATE_RELEASE,
+                                                ux,
+                                                uy,
+                                                None
+                                            ),
                                         )
                                         .await,
                                         Ok(Ok(()))
@@ -934,7 +945,10 @@ fn extract_display_logical_size(val: &plist::Value) -> Option<ScreenSize> {
     let h = first.get("height").and_then(|v| v.as_unsigned_integer())? as u32;
     let scale = first
         .get("scale")
-        .and_then(|v| v.as_real().or_else(|| v.as_unsigned_integer().map(|n| n as f64)))
+        .and_then(|v| {
+            v.as_real()
+                .or_else(|| v.as_unsigned_integer().map(|n| n as f64))
+        })
         .unwrap_or(3.0);
     if w > 600 && scale > 1.0 {
         Some(ScreenSize::new(

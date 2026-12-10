@@ -32,10 +32,14 @@ jobs:
           targets: x86_64-pc-windows-gnu
           components: rustfmt, clippy
 
+      - name: Provision pinned MinGW compiler and binutils
+        shell: pwsh
+        run: .\scripts\install-ci-windows-tools.ps1
+
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
-          key: windows-2022-gnu-1.100.1
+          key: windows-2022-gnu-${{ hashFiles('rust-toolchain.toml', 'scripts/install-ci-windows-tools.ps1') }}
 
       - name: Verify build environment & lockfile contract
         shell: pwsh
@@ -53,6 +57,10 @@ jobs:
       - name: Run portable workspace unit tests (codec-independent)
         shell: pwsh
         run: cargo test --locked --workspace --lib --target x86_64-pc-windows-gnu
+
+      - name: Run CLI tests
+        shell: pwsh
+        run: cargo test --locked --bin idock --target x86_64-pc-windows-gnu
 
       - name: Run portable media harness & fault-injection tests (V04)
         shell: pwsh

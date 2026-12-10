@@ -65,10 +65,7 @@ pub async fn discover_wifi_devices(scan_duration: Duration) -> Result<Vec<Device
 }
 
 /// Discovers both USB/Network devices via `usbmuxd` and LAN Wi-Fi devices via mDNS.
-pub async fn discover_all_devices(
-    usbmuxd_addr: &str,
-    wifi_scan: Duration,
-) -> Vec<DeviceInfo> {
+pub async fn discover_all_devices(usbmuxd_addr: &str, wifi_scan: Duration) -> Vec<DeviceInfo> {
     let mut devices = Vec::new();
     let client = UsbmuxdClient::new(usbmuxd_addr);
 

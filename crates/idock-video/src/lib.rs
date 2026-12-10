@@ -22,7 +22,7 @@ pub use native_test_schema::{
     NativeTestOutcome, NativeTestPolicy, NativeTestStage, NATIVE_MEDIA_TEST_SCHEMA_V1,
 };
 pub use wmf::{
-    crop_nv12_planes, crop_nv12_planes_checked, probe_wmf_codec, DecodedNv12Frame,
-    DecoderInitInfo, WmfCodec, WmfCodecProbeStatus, WmfH264Decoder, WmfVideoDecoder,
+    crop_nv12_planes, crop_nv12_planes_checked, probe_wmf_codec, DecodedNv12Frame, DecoderInitInfo,
+    WmfCodec, WmfCodecProbeStatus, WmfH264Decoder, WmfVideoDecoder,
 };
 pub use wmf_platform::{WmfPlatform, WmfPlatformError};

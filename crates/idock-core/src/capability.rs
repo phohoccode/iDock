@@ -220,7 +220,10 @@ pub fn evaluate_feature_decisions(results: &[CapabilityResult]) -> Vec<FeatureDe
             mode: SessionMode::CoreDeviceUsb,
             state: mode_state,
             blocking_keys: blocking,
-            optional_keys: vec![CapabilityKind::DeveloperMode, CapabilityKind::CoreDeviceTunnel],
+            optional_keys: vec![
+                CapabilityKind::DeveloperMode,
+                CapabilityKind::CoreDeviceTunnel,
+            ],
             alternatives,
             user_message,
         });
@@ -471,7 +474,10 @@ mod tests {
             1,
             vec![
                 cap(CapabilityKind::GpuRenderer, CapabilityState::Available),
-                cap(CapabilityKind::MediaFoundationPlatform, CapabilityState::Available),
+                cap(
+                    CapabilityKind::MediaFoundationPlatform,
+                    CapabilityState::Available,
+                ),
                 cap(CapabilityKind::DecoderH264, CapabilityState::Available),
                 cap(CapabilityKind::DecoderHevc, CapabilityState::RequiresSetup),
                 cap(CapabilityKind::UsbmuxdEndpoint, CapabilityState::Available),
@@ -488,7 +494,10 @@ mod tests {
             2,
             vec![
                 cap(CapabilityKind::GpuRenderer, CapabilityState::Available),
-                cap(CapabilityKind::MediaFoundationPlatform, CapabilityState::Available),
+                cap(
+                    CapabilityKind::MediaFoundationPlatform,
+                    CapabilityState::Available,
+                ),
                 cap(CapabilityKind::DecoderH264, CapabilityState::Available),
                 cap(CapabilityKind::DecoderHevc, CapabilityState::RequiresSetup),
                 cap(CapabilityKind::UsbmuxdEndpoint, CapabilityState::Available),
@@ -505,16 +514,35 @@ mod tests {
             1,
             vec![
                 cap(CapabilityKind::GpuRenderer, CapabilityState::Available),
-                cap(CapabilityKind::MediaFoundationPlatform, CapabilityState::RequiresSetup),
+                cap(
+                    CapabilityKind::MediaFoundationPlatform,
+                    CapabilityState::RequiresSetup,
+                ),
                 cap(CapabilityKind::DecoderH264, CapabilityState::Unavailable),
                 cap(CapabilityKind::DecoderHevc, CapabilityState::Unavailable),
                 cap(CapabilityKind::UsbmuxdEndpoint, CapabilityState::Available),
                 cap(CapabilityKind::WdaRunner, CapabilityState::Available),
             ],
         );
-        assert!(snap.decision(SessionMode::MockDemo).unwrap().state.is_usable());
-        assert!(snap.decision(SessionMode::WdaMjpegUsb).unwrap().state.is_usable());
-        assert!(!snap.decision(SessionMode::CoreDeviceUsb).unwrap().state.is_usable());
-        assert!(!snap.decision(SessionMode::AirPlayViewOnly).unwrap().state.is_usable());
+        assert!(snap
+            .decision(SessionMode::MockDemo)
+            .unwrap()
+            .state
+            .is_usable());
+        assert!(snap
+            .decision(SessionMode::WdaMjpegUsb)
+            .unwrap()
+            .state
+            .is_usable());
+        assert!(!snap
+            .decision(SessionMode::CoreDeviceUsb)
+            .unwrap()
+            .state
+            .is_usable());
+        assert!(!snap
+            .decision(SessionMode::AirPlayViewOnly)
+            .unwrap()
+            .state
+            .is_usable());
     }
 }

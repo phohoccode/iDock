@@ -1,7 +1,5 @@
 use crate::wmf::{WmfCodec, WmfVideoDecoder};
-use idock_core::{
-    IdockError, PixelFormat, Result, SessionState, TelemetryTracker, VideoFrame,
-};
+use idock_core::{IdockError, PixelFormat, Result, SessionState, TelemetryTracker, VideoFrame};
 use sha2::{Digest, Sha512};
 use shairplay::{
     AudioFormat, AudioHandler, AudioSession, PacketKind, RaopServer, VideoHandler, VideoPacket,
@@ -140,7 +138,10 @@ pub fn parse_hvcc_vps_sps_pps(record: &[u8]) -> Vec<u8> {
 }
 
 /// Derives the AirPlay Mirroring AES-128-CTR key and IV from the FairPlay AES key & stream ID.
-pub fn derive_mirror_aes_key_iv(fairplay_key: &[u8; 16], stream_conn_id: u64) -> ([u8; 16], [u8; 16]) {
+pub fn derive_mirror_aes_key_iv(
+    fairplay_key: &[u8; 16],
+    stream_conn_id: u64,
+) -> ([u8; 16], [u8; 16]) {
     let mut h_key = Sha512::new();
     h_key.update(format!("AirPlayStreamKey{stream_conn_id}").as_bytes());
     h_key.update(fairplay_key);
@@ -237,7 +238,10 @@ impl AirPlayReceiver {
             }
         }
 
-        info!("Stopping AirPlay receiver '{}'...", self.config.display_name);
+        info!(
+            "Stopping AirPlay receiver '{}'...",
+            self.config.display_name
+        );
         server.stop().await;
         Ok(())
     }
@@ -332,7 +336,11 @@ fn run_airplay_decoder_loop(
         match msg {
             DecodeMsg::AvcC(cfg) => {
                 let sps_pps = parse_avcc_sps_pps(&cfg);
-                info!("AirPlay received H.264 AvcC config ({} bytes -> {} bytes Annex-B)", cfg.len(), sps_pps.len());
+                info!(
+                    "AirPlay received H.264 AvcC config ({} bytes -> {} bytes Annex-B)",
+                    cfg.len(),
+                    sps_pps.len()
+                );
                 if !sps_pps.is_empty() {
                     param_sets = sps_pps;
                 }
@@ -344,7 +352,10 @@ fn run_airplay_decoder_loop(
                         decoder = Some(ActiveDecoder::H264(d));
                     }
                     Err(e) => {
-                        let msg = format!("[CAPABILITY:{}] AirPlay H.264 decoder init failed: {e}", e.reason_code());
+                        let msg = format!(
+                            "[CAPABILITY:{}] AirPlay H.264 decoder init failed: {e}",
+                            e.reason_code()
+                        );
                         warn!("{msg}");
                         if let Some(tel) = &telemetry {
                             tel.record_error(msg);
@@ -355,7 +366,11 @@ fn run_airplay_decoder_loop(
             }
             DecodeMsg::HvcC(cfg) => {
                 let vps_sps_pps = parse_hvcc_vps_sps_pps(&cfg);
-                info!("AirPlay received HEVC HvcC config ({} bytes -> {} bytes Annex-B)", cfg.len(), vps_sps_pps.len());
+                info!(
+                    "AirPlay received HEVC HvcC config ({} bytes -> {} bytes Annex-B)",
+                    cfg.len(),
+                    vps_sps_pps.len()
+                );
                 if !vps_sps_pps.is_empty() {
                     param_sets = vps_sps_pps;
                 }
@@ -367,7 +382,10 @@ fn run_airplay_decoder_loop(
                         decoder = Some(ActiveDecoder::Hevc(d));
                     }
                     Err(e) => {
-                        let msg = format!("[CAPABILITY:{}] AirPlay HEVC decoder init failed: {e}", e.reason_code());
+                        let msg = format!(
+                            "[CAPABILITY:{}] AirPlay HEVC decoder init failed: {e}",
+                            e.reason_code()
+                        );
                         warn!("{msg}");
                         if let Some(tel) = &telemetry {
                             tel.record_error(msg);
@@ -390,11 +408,16 @@ fn run_airplay_decoder_loop(
 
                 // Prepend SPS/PPS before IDR keyframes so WMF always locks cleanly
                 let is_idr = match active {
-                    ActiveDecoder::H264(_) => annex_b.get(4).map(|b| (b & 0x1F) == 5).unwrap_or(false),
-                    ActiveDecoder::Hevc(_) => annex_b.get(4).map(|b| {
-                        let t = (b >> 1) & 0x3F;
-                        t == 19 || t == 20 || t == 21
-                    }).unwrap_or(false),
+                    ActiveDecoder::H264(_) => {
+                        annex_b.get(4).map(|b| (b & 0x1F) == 5).unwrap_or(false)
+                    }
+                    ActiveDecoder::Hevc(_) => annex_b
+                        .get(4)
+                        .map(|b| {
+                            let t = (b >> 1) & 0x3F;
+                            t == 19 || t == 20 || t == 21
+                        })
+                        .unwrap_or(false),
                 };
 
                 let input_buf = if is_idr && !param_sets.is_empty() {
@@ -453,8 +476,7 @@ mod tests {
     #[test]
     fn converts_avcc_nals_to_annex_b() {
         let avcc = [
-            0x00, 0x00, 0x00, 0x03, 0x67, 0x42, 0x00,
-            0x00, 0x00, 0x00, 0x02, 0x68, 0xCE,
+            0x00, 0x00, 0x00, 0x03, 0x67, 0x42, 0x00, 0x00, 0x00, 0x00, 0x02, 0x68, 0xCE,
         ];
         let annex = avcc_to_annex_b(&avcc);
         assert_eq!(
@@ -487,8 +509,16 @@ mod tests {
             .expect("shairplay server should build cleanly");
         let svc = server.service_info();
         assert_eq!(svc.airplay_name, "iDock Desktop");
-        let has_ap = |k: &str| svc.airplay_txt.iter().any(|(key, val)| key == k && !val.is_empty());
-        let has_raop = |k: &str| svc.raop_txt.iter().any(|(key, val)| key == k && !val.is_empty());
+        let has_ap = |k: &str| {
+            svc.airplay_txt
+                .iter()
+                .any(|(key, val)| key == k && !val.is_empty())
+        };
+        let has_raop = |k: &str| {
+            svc.raop_txt
+                .iter()
+                .any(|(key, val)| key == k && !val.is_empty())
+        };
         assert!(has_ap("pk"), "missing Ed25519 pk in _airplay._tcp TXT");
         assert!(has_ap("pi"), "missing pairing UUID pi in _airplay._tcp TXT");
         assert!(has_ap("features"), "missing features in _airplay._tcp TXT");

@@ -227,7 +227,10 @@ pub fn ios_hairline(ui: &mut Ui, pal: IosPalette, inset_left: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 11.0), Sense::hover());
     let y = rect.center().y;
     ui.painter().line_segment(
-        [Pos2::new(rect.left() + inset_left, y), Pos2::new(rect.right(), y)],
+        [
+            Pos2::new(rect.left() + inset_left, y),
+            Pos2::new(rect.right(), y),
+        ],
         Stroke::new(0.85_f32, pal.hairline),
     );
 }
@@ -248,7 +251,8 @@ pub fn ios_switch(ui: &mut Ui, on: &mut bool, pal: IosPalette) -> Response {
     };
     let bg = lerp_color(off_col, pal.green, how_on);
     let r = rect.height() * 0.5;
-    ui.painter().rect_filled(rect, CornerRadius::same(r as u8), bg);
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(r as u8), bg);
 
     let thumb_r = r - 2.5;
     let cx = egui::lerp((rect.left() + r)..=(rect.right() - r), how_on);
@@ -273,11 +277,7 @@ pub fn ios_pill_button(
     height: f32,
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-    let fill = if resp.hovered() {
-        brighten(bg, 14)
-    } else {
-        bg
-    };
+    let fill = if resp.hovered() { brighten(bg, 14) } else { bg };
     let r = (height * 0.5).round() as u8;
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(r), fill);
@@ -317,7 +317,11 @@ pub fn ios_circle_icon_button(
     };
     let p = ui.painter();
     p.circle_filled(rect.center(), size * 0.5, bg);
-    p.circle_stroke(rect.center(), size * 0.5, Stroke::new(0.8_f32, pal.card_border));
+    p.circle_stroke(
+        rect.center(),
+        size * 0.5,
+        Stroke::new(0.8_f32, pal.card_border),
+    );
     paint_icon(p, rect.shrink(size * 0.24), icon, icon_col);
     resp.on_hover_text(tooltip)
 }
@@ -338,7 +342,11 @@ pub fn ios_control_tile(
 
     let (fill, stroke_col, icon_col, text_col) = if active {
         (
-            if hovered { pal.accent_hover } else { pal.accent },
+            if hovered {
+                pal.accent_hover
+            } else {
+                pal.accent
+            },
             Color32::from_rgba_unmultiplied(255, 255, 255, 70),
             Color32::WHITE,
             Color32::WHITE,
@@ -358,7 +366,11 @@ pub fn ios_control_tile(
     } else {
         (
             if hovered { pal.tile_hover } else { pal.tile_bg },
-            if hovered { pal.shell_border } else { pal.card_border },
+            if hovered {
+                pal.shell_border
+            } else {
+                pal.card_border
+            },
             pal.text_primary,
             pal.text_secondary,
         )
@@ -643,9 +655,8 @@ pub fn paint_floating_tab_bar<T: Copy + PartialEq>(
     let gap = 4.0;
     let pad_x = 6.0;
     let pad_y = 5.0;
-    let dock_w = items.len() as f32 * item_w
-        + (items.len().saturating_sub(1) as f32) * gap
-        + pad_x * 2.0;
+    let dock_w =
+        items.len() as f32 * item_w + (items.len().saturating_sub(1) as f32) * gap + pad_x * 2.0;
     let dock_h = item_h + pad_y * 2.0;
 
     let (row_rect, _) =
@@ -690,7 +701,11 @@ pub fn paint_floating_tab_bar<T: Copy + PartialEq>(
             );
         }
 
-        let icon_col = if active { pal.accent } else { pal.text_secondary };
+        let icon_col = if active {
+            pal.accent
+        } else {
+            pal.text_secondary
+        };
         let text_col = if active {
             if pal.is_dark {
                 Color32::WHITE

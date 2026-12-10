@@ -228,7 +228,12 @@ pub struct DecoderProbeReport {
 }
 
 impl DecoderProbeReport {
-    pub fn to_native_probe_input(&self, frames_decoded: u32, width: u32, height: u32) -> NativeProbeInput {
+    pub fn to_native_probe_input(
+        &self,
+        frames_decoded: u32,
+        width: u32,
+        height: u32,
+    ) -> NativeProbeInput {
         match self.state {
             DecoderCapabilityState::Unsupported => NativeProbeInput::UnsupportedPlatform,
             DecoderCapabilityState::Absent => NativeProbeInput::Absent {

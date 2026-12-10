@@ -72,6 +72,9 @@ try {
     & cargo test --locked --workspace --lib @targetArgs
     if ($LASTEXITCODE -ne 0) { throw "Portable workspace unit tests failed (exit $LASTEXITCODE)" }
 
+    & cargo test --locked --bin idock @targetArgs
+    if ($LASTEXITCODE -ne 0) { throw "CLI tests failed (exit $LASTEXITCODE)" }
+
     & cargo test --locked -p idock-video --test native_media @targetArgs
     if ($LASTEXITCODE -ne 0) { throw "Portable media harness tests failed (exit $LASTEXITCODE)" }
 
@@ -92,11 +95,10 @@ try {
             }
         }
     } else {
-        $exeSrc = if ($Target) {
-            Join-Path $repoRoot "target\$Target\release\idock.exe"
-        } else {
-            Join-Path $repoRoot "target\release\idock.exe"
-        }
+        $metadata = & cargo metadata --locked --no-deps --format-version 1
+        if ($LASTEXITCODE -ne 0) { throw "Could not resolve Cargo's target directory (exit $LASTEXITCODE)." }
+        $targetDir = ($metadata | ConvertFrom-Json).target_directory
+        $exeSrc = Join-Path $targetDir "$Target\release\idock.exe"
     }
 
     if (-not $exeSrc -or -not (Test-Path $exeSrc)) {

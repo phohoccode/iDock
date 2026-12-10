@@ -185,11 +185,7 @@ pub fn redact_sensitive(input: &str) -> String {
 }
 
 fn is_private_ipv4(s: &str) -> bool {
-    let clean = s
-        .trim_end_matches('.')
-        .split(':')
-        .next()
-        .unwrap_or(s);
+    let clean = s.trim_end_matches('.').split(':').next().unwrap_or(s);
     if let Ok(ip) = clean.parse::<std::net::Ipv4Addr>() {
         ip.is_private() || ip.is_link_local()
     } else {
@@ -230,8 +226,7 @@ fn looks_like_user_path(s: &str) -> bool {
 }
 
 fn looks_like_url_with_query_or_creds(s: &str) -> bool {
-    (s.starts_with("http://") || s.starts_with("https://"))
-        && (s.contains('?') || s.contains('@'))
+    (s.starts_with("http://") || s.starts_with("https://")) && (s.contains('?') || s.contains('@'))
 }
 
 fn redact_url(s: &str) -> String {
@@ -273,13 +268,41 @@ mod tests {
     #[test]
     fn privacy_gauntlet_redacts_ipv6_paths_emails_urls_and_keys() {
         let cases = [
-            ("Device IP fe80::1a2b:3c4d:5e6f:7890%12 online", "fe80::", "<IPV6-ADDR>"),
-            ("Saved at C:\\Users\\Alice\\AppData\\Local\\iDock\\config.json", "Alice", "<USER-PATH>"),
-            ("Apple ID user.name@icloud.com detected", "icloud.com", "<EMAIL>"),
-            ("Endpoint https://admin:s3cr3t@192.168.1.9:8100/status?token=abc123", "s3cr3t", "<REDACTED-CREDS>"),
-            ("-----BEGIN PRIVATE KEY----- MIIEvA...", "MIIEvA", "<REDACTED-SECRET-MATERIAL>"),
-            ("Pairing contains alt_irk=deadbeef", "deadbeef", "<REDACTED-SECRET-MATERIAL>"),
-            ("Peer (10.0.0.55) paired with (00008110-001A2B3C4D5E6F7A).", "10.0.0.55", "<LAN-IP>"),
+            (
+                "Device IP fe80::1a2b:3c4d:5e6f:7890%12 online",
+                "fe80::",
+                "<IPV6-ADDR>",
+            ),
+            (
+                "Saved at C:\\Users\\Alice\\AppData\\Local\\iDock\\config.json",
+                "Alice",
+                "<USER-PATH>",
+            ),
+            (
+                "Apple ID user.name@icloud.com detected",
+                "icloud.com",
+                "<EMAIL>",
+            ),
+            (
+                "Endpoint https://admin:s3cr3t@192.168.1.9:8100/status?token=abc123",
+                "s3cr3t",
+                "<REDACTED-CREDS>",
+            ),
+            (
+                "-----BEGIN PRIVATE KEY----- MIIEvA...",
+                "MIIEvA",
+                "<REDACTED-SECRET-MATERIAL>",
+            ),
+            (
+                "Pairing contains alt_irk=deadbeef",
+                "deadbeef",
+                "<REDACTED-SECRET-MATERIAL>",
+            ),
+            (
+                "Peer (10.0.0.55) paired with (00008110-001A2B3C4D5E6F7A).",
+                "10.0.0.55",
+                "<LAN-IP>",
+            ),
         ];
         for (input, forbidden, expected_marker) in cases {
             let masked = redact_sensitive(input);

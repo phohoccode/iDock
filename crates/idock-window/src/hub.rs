@@ -286,8 +286,9 @@ impl HubGpuSurface {
                 last_gpu_err = Some(format!("empty surface capabilities on {backends:?}"));
                 continue;
             }
-            match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
-            {
+            match pollster::block_on(
+                adapter.request_device(&wgpu::DeviceDescriptor::default(), None),
+            ) {
                 Ok((device, queue)) => {
                     selected = Some((surface, adapter, device, queue, caps));
                     break;
@@ -702,7 +703,14 @@ impl ControlHubApp {
                 UiIntent::PhoneToggleTop => {
                     if let Some(phone) = &mut self.phone {
                         let on = phone.toggle_always_on_top();
-                        self.show_toast(false, if on { "Đã bật Ghim nổi" } else { "Đã tắt Ghim nổi" });
+                        self.show_toast(
+                            false,
+                            if on {
+                                "Đã bật Ghim nổi"
+                            } else {
+                                "Đã tắt Ghim nổi"
+                            },
+                        );
                     }
                 }
                 UiIntent::PhoneRotate => {
@@ -1000,7 +1008,11 @@ pub(crate) fn draw_ios_control_hub(
 ) {
     // Outer transparent frame -> paints the 28px rounded Apple Liquid Glass window shell
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(Color32::TRANSPARENT).inner_margin(Margin::same(5)))
+        .frame(
+            Frame::new()
+                .fill(Color32::TRANSPARENT)
+                .inner_margin(Margin::same(5)),
+        )
         .show(ctx, |ui| {
             Frame::new()
                 .fill(pal.shell_bg)
@@ -1134,7 +1146,9 @@ pub(crate) fn draw_ios_control_hub(
                     let body_h = (ui.available_height() - tab_bar_reserve).max(120.0);
                     ui.allocate_ui(Vec2::new(ui.available_width(), body_h), |ui| {
                         egui::ScrollArea::vertical()
-                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            )
                             .auto_shrink([false, false])
                             .show(ui, |ui| match *tab {
                                 HubTab::Devices => draw_ios_devices_tab(
@@ -1176,9 +1190,13 @@ pub(crate) fn draw_ios_control_hub(
                         let resp = ui
                             .add(
                                 egui::Label::new(
-                                    RichText::new(concat!("iDock v", env!("CARGO_PKG_VERSION"), " · by phohoccode"))
-                                        .size(11.0)
-                                        .color(pal.text_tertiary),
+                                    RichText::new(concat!(
+                                        "iDock v",
+                                        env!("CARGO_PKG_VERSION"),
+                                        " · by phohoccode"
+                                    ))
+                                    .size(11.0)
+                                    .color(pal.text_tertiary),
                                 )
                                 .sense(Sense::click()),
                             )
@@ -1205,34 +1223,99 @@ fn draw_ios_mini_bar(
         let tile_h = 62.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Home, "Home", false, false, pal).clicked() {
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Home, "Home", false, false, pal)
+                .clicked()
+            {
                 intents.push(UiIntent::PhoneButton(HardwareButton::Home));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::AppSwitcher, "Đa nhiệm", false, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::AppSwitcher,
+                "Đa nhiệm",
+                false,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneButton(HardwareButton::AppSwitcher));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Lock, "Khóa", false, false, pal).clicked() {
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Lock, "Khóa", false, false, pal)
+                .clicked()
+            {
                 intents.push(UiIntent::PhoneButton(HardwareButton::Lock));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Rotate, "Xoay", *is_land, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Rotate,
+                "Xoay",
+                *is_land,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneRotate);
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Camera, "Chụp", false, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Camera,
+                "Chụp",
+                false,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneScreenshot);
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Pin, "Ghim", *on_top, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Pin,
+                "Ghim",
+                *on_top,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneToggleTop);
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Disconnect, "Ngắt", false, true, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Disconnect,
+                "Ngắt",
+                false,
+                true,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::StopMirror);
             }
         });
     } else {
         glass_card_full(ui, pal, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Chưa kết nối iPhone").color(pal.text_secondary).size(13.5));
+                ui.label(
+                    RichText::new("Chưa kết nối iPhone")
+                        .color(pal.text_secondary)
+                        .size(13.5),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ios_pill_button(ui, "Kết nối", pal.accent, Color32::WHITE, 88.0, 32.0).clicked() {
+                    if ios_pill_button(ui, "Kết nối", pal.accent, Color32::WHITE, 88.0, 32.0)
+                        .clicked()
+                    {
                         intents.push(UiIntent::StartMirror(HubMirrorRequest::AutoBest));
                     }
                 });
@@ -1404,7 +1487,12 @@ fn draw_ios_devices_tab(
                                         } else if live_is_wifi {
                                             ios_badge(ui, Some(IosIcon::Wifi), "Wi-Fi", pal.green);
                                         } else if live_is_airplay {
-                                            ios_badge(ui, Some(IosIcon::AirPlay), "AirPlay", pal.accent);
+                                            ios_badge(
+                                                ui,
+                                                Some(IosIcon::AirPlay),
+                                                "AirPlay",
+                                                pal.accent,
+                                            );
                                         }
                                     } else {
                                         if dev.has_usb {
@@ -1425,9 +1513,7 @@ fn draw_ios_devices_tab(
                                     format!("{} · iOS {}", dev.model, dev.ios_version)
                                 };
                                 ui.label(
-                                    RichText::new(subtitle)
-                                        .size(12.2)
-                                        .color(pal.text_secondary),
+                                    RichText::new(subtitle).size(12.2).color(pal.text_secondary),
                                 );
                             });
                         });
@@ -1583,9 +1669,11 @@ fn draw_ios_devices_tab(
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
-                    RichText::new(format!("{backend} · {fps:.1} fps · {dec_ms:.1} ms · {kbps} kbps"))
-                        .size(11.5)
-                        .color(pal.text_secondary),
+                    RichText::new(format!(
+                        "{backend} · {fps:.1} fps · {dec_ms:.1} ms · {kbps} kbps"
+                    ))
+                    .size(11.5)
+                    .color(pal.text_secondary),
                 );
             });
         });
@@ -1597,34 +1685,111 @@ fn draw_ios_devices_tab(
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Home, "Home", false, false, pal).clicked() {
+            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Home, "Home", false, false, pal)
+                .clicked()
+            {
                 intents.push(UiIntent::PhoneButton(HardwareButton::Home));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::AppSwitcher, "Đa nhiệm", false, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::AppSwitcher,
+                "Đa nhiệm",
+                false,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneButton(HardwareButton::AppSwitcher));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Lock, "Khóa máy", false, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Lock,
+                "Khóa máy",
+                false,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneButton(HardwareButton::Lock));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Camera, "Chụp ảnh", false, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Camera,
+                "Chụp ảnh",
+                false,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneScreenshot);
             }
         });
         ui.add_space(gap);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Pin, "Ghim nổi", *on_top, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Pin,
+                "Ghim nổi",
+                *on_top,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneToggleTop);
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::ZoomOut, "Thu nhỏ", false, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::ZoomOut,
+                "Thu nhỏ",
+                false,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneScale(-65.0));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::ZoomIn, "Phóng to", false, false, pal).clicked() {
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::ZoomIn,
+                "Phóng to",
+                false,
+                false,
+                pal,
+            )
+            .clicked()
+            {
                 intents.push(UiIntent::PhoneScale(65.0));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Rotate, "Xoay 90°", *is_land, false, pal)
-                .on_hover_text("Xoay khung iPhone 90° (Ctrl+Shift+R)")
-                .clicked()
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Rotate,
+                "Xoay 90°",
+                *is_land,
+                false,
+                pal,
+            )
+            .on_hover_text("Xoay khung iPhone 90° (Ctrl+Shift+R)")
+            .clicked()
             {
                 intents.push(UiIntent::PhoneRotate);
             }
@@ -1992,7 +2157,11 @@ fn draw_ios_settings_tab(
     glass_card_full(ui, pal, |ui| {
         // Theme segmented pill (iOS Dark Liquid Glass / iOS Light)
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Giao diện").size(13.8).color(pal.text_primary));
+            ui.label(
+                RichText::new("Giao diện")
+                    .size(13.8)
+                    .color(pal.text_primary),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let light_bg = if config.ui_theme == UiThemeMode::Light {
                     pal.accent
@@ -2116,7 +2285,11 @@ fn draw_ios_settings_tab(
                     ui,
                     lbl,
                     if active { pal.accent } else { pal.tile_bg },
-                    if active { Color32::WHITE } else { pal.text_secondary },
+                    if active {
+                        Color32::WHITE
+                    } else {
+                        pal.text_secondary
+                    },
                     82.0,
                     28.0,
                 )
@@ -2131,7 +2304,11 @@ fn draw_ios_settings_tab(
         ios_hairline(ui, pal, 0.0);
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Tốc độ khung hình").size(13.5).color(pal.text_primary));
+            ui.label(
+                RichText::new("Tốc độ khung hình")
+                    .size(13.5)
+                    .color(pal.text_primary),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 for (fps, lbl) in [(30u32, "30 FPS"), (60u32, "60 FPS")] {
                     let active = config.target_fps == fps;
@@ -2139,7 +2316,11 @@ fn draw_ios_settings_tab(
                         ui,
                         lbl,
                         if active { pal.accent } else { pal.tile_bg },
-                        if active { Color32::WHITE } else { pal.text_secondary },
+                        if active {
+                            Color32::WHITE
+                        } else {
+                            pal.text_secondary
+                        },
                         70.0,
                         26.0,
                     )
@@ -2216,7 +2397,11 @@ fn draw_ios_settings_tab(
             82.0,
             14.0,
             |ui| {
-                ui.label(RichText::new("Mã nguồn mở").size(13.5).color(pal.text_primary));
+                ui.label(
+                    RichText::new("Mã nguồn mở")
+                        .size(13.5)
+                        .color(pal.text_primary),
+                );
                 ui.label(
                     RichText::new("github.com/phohoccode/iDock · MIT / Apache-2.0")
                         .size(11.6)
@@ -2274,7 +2459,10 @@ pub(crate) fn configure_vietnamese_fonts(ctx: &egui::Context) {
                 .entry(FontFamily::Monospace)
                 .or_default()
                 .push("vietnamese_ui".to_owned());
-            info!("Loaded native Vietnamese UI font from {} + bundled Lucide Icons TTF", path.display());
+            info!(
+                "Loaded native Vietnamese UI font from {} + bundled Lucide Icons TTF",
+                path.display()
+            );
             break;
         }
     }

@@ -157,6 +157,9 @@ mod tests {
         let app = app_data_dir();
         assert!(app.is_absolute(), "app_data_dir must be absolute: {app:?}");
         let shots = screenshots_dir();
-        assert!(shots.is_absolute(), "screenshots_dir must be absolute: {shots:?}");
+        assert!(
+            shots.is_absolute(),
+            "screenshots_dir must be absolute: {shots:?}"
+        );
     }
 }

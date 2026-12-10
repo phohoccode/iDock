@@ -29,8 +29,8 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowAttributes, WindowId, WindowLevel};
 
 pub use hub::{
-    run_control_hub_app, HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary,
-    HubMirrorLaunch, HubMirrorRequest,
+    run_control_hub_app, HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary, HubMirrorLaunch,
+    HubMirrorRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -72,9 +72,12 @@ pub fn run_mirror_window(
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let proxy = event_loop.create_proxy();
-    spawn_frame_wakeup(&rt_handle, frame_rx.clone(), shutdown_tx.subscribe(), move || {
-        proxy.send_event(()).is_ok()
-    });
+    spawn_frame_wakeup(
+        &rt_handle,
+        frame_rx.clone(),
+        shutdown_tx.subscribe(),
+        move || proxy.send_event(()).is_ok(),
+    );
 
     let mut app = StandaloneMirrorApp {
         pending: Some((options, frame_rx, shutdown_tx, input, telemetry, rt_handle)),
@@ -201,8 +204,14 @@ impl PhoneWindow {
             orientation,
             last_frame_landscape: false,
             frame_portrait_size: ScreenSize::new(
-                options.ios_logical_size.width.min(options.ios_logical_size.height),
-                options.ios_logical_size.width.max(options.ios_logical_size.height),
+                options
+                    .ios_logical_size
+                    .width
+                    .min(options.ios_logical_size.height),
+                options
+                    .ios_logical_size
+                    .width
+                    .max(options.ios_logical_size.height),
             ),
             long_edge_logical: init_long,
             options,
@@ -299,7 +308,10 @@ impl PhoneWindow {
         };
         let out_dir = idock_core::platform_paths::screenshots_dir();
         if let Err(e) = std::fs::create_dir_all(&out_dir) {
-            warn!("Failed to create screenshots directory {}: {e}", out_dir.display());
+            warn!(
+                "Failed to create screenshots directory {}: {e}",
+                out_dir.display()
+            );
             return None;
         }
         let out_path = out_dir.join(format!(
@@ -395,8 +407,8 @@ impl PhoneWindow {
             // so AirPlay / CoreDevice frames fill the OLED cutout with zero stretching or margins.
             let short_px = frame.width.min(frame.height).max(2);
             let long_px = frame.width.max(frame.height).max(2);
-            let cur_aspect =
-                self.frame_portrait_size.width as f64 / self.frame_portrait_size.height.max(1) as f64;
+            let cur_aspect = self.frame_portrait_size.width as f64
+                / self.frame_portrait_size.height.max(1) as f64;
             let new_aspect = short_px as f64 / long_px as f64;
             let aspect_changed = (new_aspect - cur_aspect).abs() > 0.005;
             if aspect_changed {
@@ -450,7 +462,11 @@ impl PhoneWindow {
                 self.cursor_pos = (position.x, position.y);
 
                 let hit = self.hit_test(position.x, position.y);
-                let new_hover_close = if hit == ChassisHit::CloseButton { 1.0 } else { 0.0 };
+                let new_hover_close = if hit == ChassisHit::CloseButton {
+                    1.0
+                } else {
+                    0.0
+                };
                 let new_hover_button = match hit {
                     ChassisHit::VolumeUp => 1.0,
                     ChassisHit::VolumeDown => 2.0,
@@ -562,7 +578,8 @@ impl PhoneWindow {
                         self.window.request_redraw();
                     }
                     if let Some(press) = self.left_press.take() {
-                        let end_pt = self.window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1);
+                        let end_pt =
+                            self.window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1);
                         let dx = self.cursor_pos.0 - press.win_start.0;
                         let dy = self.cursor_pos.1 - press.win_start.1;
                         let dist = (dx * dx + dy * dy).sqrt();
@@ -734,7 +751,10 @@ impl PhoneWindow {
                                 if let Ok(text) = input.get_clipboard().await {
                                     if !text.is_empty() {
                                         let _ = DesktopClipboard::set_text(&text);
-                                        info!("Synced clipboard iPhone -> PC ({} chars)", text.len());
+                                        info!(
+                                            "Synced clipboard iPhone -> PC ({} chars)",
+                                            text.len()
+                                        );
                                     }
                                 }
                             });

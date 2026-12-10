@@ -434,7 +434,9 @@ impl GpuRenderer {
                     break;
                 }
                 Err(e) => {
-                    tracing::warn!("GPU request_device failed on {backends:?}: {e}; trying next backend");
+                    tracing::warn!(
+                        "GPU request_device failed on {backends:?}: {e}; trying next backend"
+                    );
                     last_gpu_err = Some(format!("request_device on {backends:?}: {e}"));
                 }
             }
@@ -446,11 +448,7 @@ impl GpuRenderer {
             ))
         })?;
         let info = adapter.get_info();
-        tracing::info!(
-            "GPU adapter: {} ({:?})",
-            info.name,
-            info.backend
-        );
+        tracing::info!("GPU adapter: {} ({:?})", info.name, info.backend);
         let format = caps
             .formats
             .iter()
@@ -735,7 +733,12 @@ impl GpuRenderer {
                 0.0
             },
             hover_close,
-            body_rect: [layout.body_x0, layout.body_y0, layout.body_x1, layout.body_y1],
+            body_rect: [
+                layout.body_x0,
+                layout.body_y0,
+                layout.body_x1,
+                layout.body_y1,
+            ],
             screen_rect: [
                 layout.screen_x0,
                 layout.screen_y0,
@@ -841,7 +844,12 @@ fn create_frame_textures(
         })
     };
 
-    let rgba_tex = make_tex("idock_rgba", width, height, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let rgba_tex = make_tex(
+        "idock_rgba",
+        width,
+        height,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    );
     let y_tex = make_tex("idock_nv12_y", width, height, wgpu::TextureFormat::R8Unorm);
     let uv_tex = make_tex(
         "idock_nv12_uv",

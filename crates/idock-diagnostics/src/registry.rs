@@ -66,8 +66,9 @@ pub fn probe_gpu_renderer_capability() -> GpuProbeSummary {
 
         for adapter in adapters {
             let info = adapter.get_info();
-            match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
-            {
+            match pollster::block_on(
+                adapter.request_device(&wgpu::DeviceDescriptor::default(), None),
+            ) {
                 Ok((_device, _queue)) => {
                     return GpuProbeSummary {
                         state: CapabilityState::Available,
@@ -197,18 +198,10 @@ impl CapabilityRegistry {
         let hevc_ms = t_hevc.elapsed().as_millis() as u64;
 
         let mf_result = derive_mf_platform_capability(generation, &h264_rep, &hevc_rep);
-        let h264_result = map_decoder_report(
-            generation,
-            CapabilityKind::DecoderH264,
-            &h264_rep,
-            h264_ms,
-        );
-        let hevc_result = map_decoder_report(
-            generation,
-            CapabilityKind::DecoderHevc,
-            &hevc_rep,
-            hevc_ms,
-        );
+        let h264_result =
+            map_decoder_report(generation, CapabilityKind::DecoderH264, &h264_rep, h264_ms);
+        let hevc_result =
+            map_decoder_report(generation, CapabilityKind::DecoderHevc, &hevc_rep, hevc_ms);
         let gpu_result = CapabilityResult {
             key: CapabilityKey::host(CapabilityKind::GpuRenderer),
             generation,
@@ -354,7 +347,10 @@ pub fn map_decoder_report(
         ),
         DecoderCapabilityState::Unknown => (
             CapabilityState::Unknown,
-            format!("Could not determine {codec_label} decoder status ({}).", rep.reason_code),
+            format!(
+                "Could not determine {codec_label} decoder status ({}).",
+                rep.reason_code
+            ),
             vec![],
         ),
         DecoderCapabilityState::Unsupported => (
@@ -406,8 +402,16 @@ mod tests {
             codec: codec.to_string(),
             state,
             stage: DecoderStage::Enumerate,
-            candidate_count: if state == DecoderCapabilityState::Available { 1 } else { 0 },
-            sync_candidates: if state == DecoderCapabilityState::Available { 1 } else { 0 },
+            candidate_count: if state == DecoderCapabilityState::Available {
+                1
+            } else {
+                0
+            },
+            sync_candidates: if state == DecoderCapabilityState::Available {
+                1
+            } else {
+                0
+            },
             async_or_hw_candidates: 0,
             acceleration: AccelerationEvidence::Unknown,
             reason_code: reason.to_string(),
@@ -424,8 +428,14 @@ mod tests {
             hevc: fake_report("hevc", DecoderCapabilityState::Absent, "CODEC_ABSENT"),
         }));
         let snap = reg.get_host_snapshot(true);
-        assert_eq!(snap.state_of(CapabilityKind::DecoderH264), CapabilityState::Available);
-        assert_eq!(snap.state_of(CapabilityKind::DecoderHevc), CapabilityState::RequiresSetup);
+        assert_eq!(
+            snap.state_of(CapabilityKind::DecoderH264),
+            CapabilityState::Available
+        );
+        assert_eq!(
+            snap.state_of(CapabilityKind::DecoderHevc),
+            CapabilityState::RequiresSetup
+        );
         assert_eq!(
             snap.state_of(CapabilityKind::MediaFoundationPlatform),
             CapabilityState::Available
@@ -438,6 +448,9 @@ mod tests {
             hevc: fake_report("hevc", DecoderCapabilityState::Unknown, "MFT_ENUM_FAILED"),
         }));
         let snap_unk = reg_unk.get_host_snapshot(true);
-        assert_eq!(snap_unk.state_of(CapabilityKind::DecoderHevc), CapabilityState::Unknown);
+        assert_eq!(
+            snap_unk.state_of(CapabilityKind::DecoderHevc),
+            CapabilityState::Unknown
+        );
     }
 }

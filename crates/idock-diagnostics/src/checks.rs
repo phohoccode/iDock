@@ -78,16 +78,32 @@ pub async fn run_diagnostics_with_registry(
     all_caps.push(simple_cap(
         gen,
         CapabilityKey::host(CapabilityKind::AppleMobileDeviceRuntime),
-        if amds_ok { CapabilityState::Available } else { CapabilityState::RequiresSetup },
+        if amds_ok {
+            CapabilityState::Available
+        } else {
+            CapabilityState::RequiresSetup
+        },
         "amds_probe",
-        if amds_ok { "AMDS_RUNNING" } else { "AMDS_MISSING" },
+        if amds_ok {
+            "AMDS_RUNNING"
+        } else {
+            "AMDS_MISSING"
+        },
     ));
     all_caps.push(simple_cap(
         gen,
         CapabilityKey::host(CapabilityKind::UsbmuxdEndpoint),
-        if usbmuxd_ok { CapabilityState::Available } else { CapabilityState::Unavailable },
+        if usbmuxd_ok {
+            CapabilityState::Available
+        } else {
+            CapabilityState::Unavailable
+        },
         "usbmuxd_ping",
-        if usbmuxd_ok { "USBMUXD_OK" } else { "USBMUXD_UNREACHABLE" },
+        if usbmuxd_ok {
+            "USBMUXD_OK"
+        } else {
+            "USBMUXD_UNREACHABLE"
+        },
     ));
     all_caps.push(simple_cap(
         gen,
@@ -120,19 +136,35 @@ pub async fn run_diagnostics_with_registry(
             CapabilityState::RequiresSetup
         },
         "wda_http_probe",
-        if wda_live_ok { "WDA_HTTP_READY" } else { "WDA_NOT_RUNNING" },
+        if wda_live_ok {
+            "WDA_HTTP_READY"
+        } else {
+            "WDA_NOT_RUNNING"
+        },
     ));
     all_caps.push(simple_cap(
         gen,
         CapabilityKey::host(CapabilityKind::FirewallMdns),
-        if fw_ok { CapabilityState::Available } else { CapabilityState::RequiresSetup },
+        if fw_ok {
+            CapabilityState::Available
+        } else {
+            CapabilityState::RequiresSetup
+        },
         "firewall_probe",
-        if fw_ok { "FIREWALL_RULE_OK" } else { "FIREWALL_RULE_MISSING" },
+        if fw_ok {
+            "FIREWALL_RULE_OK"
+        } else {
+            "FIREWALL_RULE_MISSING"
+        },
     ));
     all_caps.push(simple_cap(
         gen,
         CapabilityKey::host(CapabilityKind::LocalNetwork),
-        if lan_ok { CapabilityState::Available } else { CapabilityState::Unavailable },
+        if lan_ok {
+            CapabilityState::Available
+        } else {
+            CapabilityState::Unavailable
+        },
         "lan_probe",
         if lan_ok { "LAN_OK" } else { "LAN_UNAVAILABLE" },
     ));
@@ -196,7 +228,9 @@ fn check_apple_mobile_device_service() -> DiagnosticCheck {
                     layer: CheckLayer::L1UsbAndAppleServices,
                     title: "Apple Mobile Device Runtime (AMDS)".into(),
                     status: CheckStatus::Pass,
-                    summary: "Apple Devices (Store) runtime `AppleMobileDeviceProcess.exe` is RUNNING.".into(),
+                    summary:
+                        "Apple Devices (Store) runtime `AppleMobileDeviceProcess.exe` is RUNNING."
+                            .into(),
                     details: None,
                     remediation: None,
                     fix_action: None,
@@ -347,7 +381,9 @@ async fn check_devices_and_pairing(
                 status: CheckStatus::Skipped,
                 summary: "Skipped USB discovery because usbmuxd is unavailable.".into(),
                 details: None,
-                remediation: Some("Fix E101/E102 first, or use Wi-Fi mode if iPhone WDA IP is known.".into()),
+                remediation: Some(
+                    "Fix E101/E102 first, or use Wi-Fi mode if iPhone WDA IP is known.".into(),
+                ),
                 fix_action: None,
                 duration_ms: start.elapsed().as_millis() as u64,
             },
@@ -482,7 +518,9 @@ fn check_developer_mode(
             status: CheckStatus::Warn,
             summary: "Device is not paired yet; cannot query AMFI Developer Mode.".into(),
             details: None,
-            remediation: Some("Trust this PC on the iPhone first, then enable Developer Mode.".into()),
+            remediation: Some(
+                "Trust this PC on the iPhone first, then enable Developer Mode.".into(),
+            ),
             fix_action: None,
             duration_ms: start.elapsed().as_millis() as u64,
         };
@@ -558,7 +596,11 @@ fn check_coredevice_tunnel_readiness(
         };
         let summary = format!(
             "CoreDeviceProxy RSD: {} ({} services) | DDI mounted: {} ({} image(s)).",
-            if p.coredevice_tunnel_ok { "ONLINE" } else { "unavailable" },
+            if p.coredevice_tunnel_ok {
+                "ONLINE"
+            } else {
+                "unavailable"
+            },
             p.rsd_service_count,
             if p.ddi_mounted { "YES" } else { "NO" },
             p.mounted_images_count
@@ -695,7 +737,13 @@ fn check_mdns_and_firewall(rtsp_port: u16) -> DiagnosticCheck {
     #[cfg(target_os = "windows")]
     {
         let fw_out = Command::new("netsh")
-            .args(["advfirewall", "firewall", "show", "rule", "name=iDock AirPlay"])
+            .args([
+                "advfirewall",
+                "firewall",
+                "show",
+                "rule",
+                "name=iDock AirPlay",
+            ])
             .output();
         let has_rule = fw_out
             .map(|o| {
@@ -756,7 +804,11 @@ fn check_mdns_and_firewall(rtsp_port: u16) -> DiagnosticCheck {
             code: "E601".into(),
             layer: CheckLayer::L6FirewallAndMdns,
             title: "Firewall & mDNS (AirPlay/Wi-Fi)".into(),
-            status: if mdns_bind_ok { CheckStatus::Pass } else { CheckStatus::Warn },
+            status: if mdns_bind_ok {
+                CheckStatus::Pass
+            } else {
+                CheckStatus::Warn
+            },
             summary: format!("UDP networking ready for AirPlay (RTSP {rtsp_port})."),
             details: None,
             remediation: None,
@@ -841,7 +893,10 @@ fn project_gpu_check(snap: &CapabilitySnapshot) -> DiagnosticCheck {
         summary: cap.summary.clone(),
         details: cap.detail.clone(),
         remediation: if status == CheckStatus::Fail {
-            Some("Update your Windows GPU drivers (Vulkan / DirectX 12) and re-run `idock doctor`.".into())
+            Some(
+                "Update your Windows GPU drivers (Vulkan / DirectX 12) and re-run `idock doctor`."
+                    .into(),
+            )
         } else {
             None
         },

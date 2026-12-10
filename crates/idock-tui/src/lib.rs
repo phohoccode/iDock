@@ -89,12 +89,14 @@ pub async fn run_tui_dashboard(config: &IdockConfig) -> Result<TuiAction> {
                     KeyCode::Char('3') => state.tab = ActiveTab::Help,
                     KeyCode::Down | KeyCode::Char('j') => match state.tab {
                         ActiveTab::Devices if !state.devices.is_empty() => {
-                            state.selected_device = (state.selected_device + 1) % state.devices.len();
+                            state.selected_device =
+                                (state.selected_device + 1) % state.devices.len();
                         }
                         ActiveTab::Diagnostics => {
                             if let Some(rep) = &state.report {
                                 if !rep.checks.is_empty() {
-                                    state.selected_check = (state.selected_check + 1) % rep.checks.len();
+                                    state.selected_check =
+                                        (state.selected_check + 1) % rep.checks.len();
                                 }
                             }
                         }
@@ -104,22 +106,26 @@ pub async fn run_tui_dashboard(config: &IdockConfig) -> Result<TuiAction> {
                         if state.tab == ActiveTab::Diagnostics {
                             if let Some(rep) = &state.report {
                                 if !rep.checks.is_empty() {
-                                    state.selected_check = (state.selected_check + rep.checks.len() - 1) % rep.checks.len();
+                                    state.selected_check =
+                                        (state.selected_check + rep.checks.len() - 1)
+                                            % rep.checks.len();
                                 }
                             }
                         }
                     }
                     KeyCode::Up => {
                         if state.tab == ActiveTab::Devices && !state.devices.is_empty() {
-                            state.selected_device =
-                                (state.selected_device + state.devices.len() - 1) % state.devices.len();
+                            state.selected_device = (state.selected_device + state.devices.len()
+                                - 1)
+                                % state.devices.len();
                         }
                     }
                     KeyCode::Char('r') => {
                         state.status_line = "Refreshing USB & Wi-Fi devices...".into();
                         terminal.draw(|f| draw_ui(f, &state))?;
                         state.devices =
-                            discover_all_devices(&config.usbmuxd_addr, Duration::from_millis(450)).await;
+                            discover_all_devices(&config.usbmuxd_addr, Duration::from_millis(450))
+                                .await;
                         state.selected_device = 0;
                         state.status_line = format!("Found {} device(s).", state.devices.len());
                     }
@@ -164,23 +170,26 @@ fn draw_ui(f: &mut Frame, state: &AppState) {
         ])
         .split(f.area());
 
-    let titles = ["[1] Devices", "[2] Auto-Diagnostics (8 Layers)", "[3] Controls & Setup"]
-        .iter()
-        .map(|t| Line::from(Span::styled(*t, Style::default().fg(Color::Cyan))))
-        .collect::<Vec<_>>();
+    let titles = [
+        "[1] Devices",
+        "[2] Auto-Diagnostics (8 Layers)",
+        "[3] Controls & Setup",
+    ]
+    .iter()
+    .map(|t| Line::from(Span::styled(*t, Style::default().fg(Color::Cyan))))
+    .collect::<Vec<_>>();
 
-    let tabs = Tabs::new(titles)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" iDock v0.1 — Local iOS Mirror & Desktop Control (Windows-First, Pure Rust) "),
-        )
-        .select(state.tab as usize)
-        .highlight_style(
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        );
+    let tabs =
+        Tabs::new(titles)
+            .block(Block::default().borders(Borders::ALL).title(
+                " iDock v0.1 — Local iOS Mirror & Desktop Control (Windows-First, Pure Rust) ",
+            ))
+            .select(state.tab as usize)
+            .highlight_style(
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            );
     f.render_widget(tabs, chunks[0]);
 
     match state.tab {
@@ -190,7 +199,13 @@ fn draw_ui(f: &mut Frame, state: &AppState) {
     }
 
     let footer = Paragraph::new(Line::from(vec![
-        Span::styled(" STATUS: ", Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " STATUS: ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(format!(" {}", state.status_line)),
     ]))
     .block(Block::default().borders(Borders::ALL));
@@ -203,8 +218,11 @@ fn draw_devices_tab(f: &mut Frame, state: &AppState, area: Rect) {
         .constraints([Constraint::Min(6), Constraint::Length(5)])
         .split(area);
 
-    let header = Row::new(["Name", "UDID", "Transport", "IP", "State"])
-        .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD));
+    let header = Row::new(["Name", "UDID", "Transport", "IP", "State"]).style(
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    );
 
     let rows: Vec<Row> = if state.devices.is_empty() {
         vec![Row::new([
@@ -222,7 +240,10 @@ fn draw_devices_tab(f: &mut Frame, state: &AppState, area: Rect) {
             .enumerate()
             .map(|(i, d)| {
                 let style = if i == state.selected_device {
-                    Style::default().bg(Color::DarkGray).fg(Color::White).add_modifier(Modifier::BOLD)
+                    Style::default()
+                        .bg(Color::DarkGray)
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default()
                 };
@@ -230,7 +251,11 @@ fn draw_devices_tab(f: &mut Frame, state: &AppState, area: Rect) {
                     Cell::from(d.name.clone()),
                     Cell::from(d.short_udid()),
                     Cell::from(d.connection.to_string()),
-                    Cell::from(d.ip_address.clone().unwrap_or_else(|| "127.0.0.1 (USB)".into())),
+                    Cell::from(
+                        d.ip_address
+                            .clone()
+                            .unwrap_or_else(|| "127.0.0.1 (USB)".into()),
+                    ),
                     Cell::from(d.state.to_string()),
                 ])
                 .style(style)
@@ -249,7 +274,11 @@ fn draw_devices_tab(f: &mut Frame, state: &AppState, area: Rect) {
         ],
     )
     .header(header)
-    .block(Block::default().borders(Borders::ALL).title(" Connected iOS Devices "));
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Connected iOS Devices "),
+    );
     f.render_widget(table, cols[0]);
 
     let summary_text = if let Some(rep) = &state.report {
@@ -266,7 +295,11 @@ fn draw_devices_tab(f: &mut Frame, state: &AppState, area: Rect) {
 
     let box_widget = Paragraph::new(summary_text)
         .wrap(Wrap { trim: true })
-        .block(Block::default().borders(Borders::ALL).title(" Quick Actions "));
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Quick Actions "),
+        );
     f.render_widget(box_widget, cols[1]);
 }
 
@@ -277,14 +310,20 @@ fn draw_diagnostics_tab(f: &mut Frame, state: &AppState, area: Rect) {
         .split(area);
 
     let Some(report) = &state.report else {
-        let p = Paragraph::new("No diagnostic report yet. Press [d] to run.")
-            .block(Block::default().borders(Borders::ALL).title(" Diagnostics "));
+        let p = Paragraph::new("No diagnostic report yet. Press [d] to run.").block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Diagnostics "),
+        );
         f.render_widget(p, area);
         return;
     };
 
-    let header = Row::new(["Code", "Status", "Layer / Check", "Summary", "ms"])
-        .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD));
+    let header = Row::new(["Code", "Status", "Layer / Check", "Summary", "ms"]).style(
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    );
 
     let rows: Vec<Row> = report
         .checks
@@ -304,7 +343,11 @@ fn draw_diagnostics_tab(f: &mut Frame, state: &AppState, area: Rect) {
             };
             Row::new([
                 Cell::from(c.code.clone()),
-                Cell::from(c.status.to_string()).style(Style::default().fg(status_color).add_modifier(Modifier::BOLD)),
+                Cell::from(c.status.to_string()).style(
+                    Style::default()
+                        .fg(status_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Cell::from(c.title.clone()),
                 Cell::from(c.summary.clone()),
                 Cell::from(format!("{}", c.duration_ms)),
@@ -324,21 +367,40 @@ fn draw_diagnostics_tab(f: &mut Frame, state: &AppState, area: Rect) {
         ],
     )
     .header(header)
-    .block(Block::default().borders(Borders::ALL).title(" 8-Layer Connection Diagnostics (Up/Down to inspect remediation) "));
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" 8-Layer Connection Diagnostics (Up/Down to inspect remediation) "),
+    );
     f.render_widget(table, split[0]);
 
     let detail_lines = if let Some(sel) = report.checks.get(state.selected_check) {
         vec![
             Line::from(vec![
-                Span::styled("Layer: ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "Layer: ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(sel.layer.label()),
             ]),
             Line::from(vec![
-                Span::styled("Details: ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "Details: ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(sel.details.as_deref().unwrap_or("None")),
             ]),
             Line::from(vec![
-                Span::styled("Remediation: ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "Remediation: ",
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(sel.remediation.as_deref().unwrap_or("No action needed.")),
             ]),
         ]
@@ -348,13 +410,22 @@ fn draw_diagnostics_tab(f: &mut Frame, state: &AppState, area: Rect) {
 
     let detail = Paragraph::new(detail_lines)
         .wrap(Wrap { trim: true })
-        .block(Block::default().borders(Borders::ALL).title(" Selected Check Details & Fix Guidance "));
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Selected Check Details & Fix Guidance "),
+        );
     f.render_widget(detail, split[1]);
 }
 
 fn draw_help_tab(f: &mut Frame, area: Rect) {
     let lines = vec![
-        Line::from(Span::styled("Mirror Window Controls (Native GPU Window)", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled(
+            "Mirror Window Controls (Native GPU Window)",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )),
         Line::from("  Left Click             -> iOS Tap"),
         Line::from("  Left Drag              -> iOS Swipe / Drag"),
         Line::from("  Mouse Wheel            -> Vertical / Horizontal Scroll"),
@@ -367,7 +438,12 @@ fn draw_help_tab(f: &mut Frame, area: Rect) {
         Line::from("  Ctrl+Shift+Up / Down   -> Volume Up / Volume Down"),
         Line::from("  Ctrl+Shift+S           -> Save Local PNG Screenshot"),
         Line::from(""),
-        Line::from(Span::styled("CLI Quick Reference", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled(
+            "CLI Quick Reference",
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )),
         Line::from("  idock                  -> Open this TUI Dashboard"),
         Line::from("  idock doctor [--fix]   -> Run 8-layer auto-diagnostics & safe fixes"),
         Line::from("  idock doctor --json    -> Export privacy-redacted diagnostics JSON"),
@@ -376,8 +452,10 @@ fn draw_help_tab(f: &mut Frame, area: Rect) {
         Line::from("  idock demo             -> Launch 60fps interactive Mock iPhone window"),
     ];
 
-    let p = Paragraph::new(lines)
-        .wrap(Wrap { trim: true })
-        .block(Block::default().borders(Borders::ALL).title(" Controls & CLI Reference "));
+    let p = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Controls & CLI Reference "),
+    );
     f.render_widget(p, area);
 }

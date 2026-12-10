@@ -54,7 +54,9 @@ impl WmfPlatformError {
             Self::StartupFailed { hresult, .. } => Some(format!("0x{hresult:08X}")),
             Self::LibraryNotFound { win32_error, .. }
             | Self::AccessDenied { win32_error, .. }
-            | Self::LibraryLoadFailed { win32_error, .. } => Some(format!("WIN32:0x{win32_error:08X}")),
+            | Self::LibraryLoadFailed { win32_error, .. } => {
+                Some(format!("WIN32:0x{win32_error:08X}"))
+            }
             _ => None,
         }
     }
@@ -106,14 +108,13 @@ mod imp {
     use super::WmfPlatformError;
     use std::ffi::c_void;
     use std::sync::OnceLock;
-    use windows::core::{GUID, HRESULT, Interface, PCSTR, PCWSTR};
+    use windows::core::{Interface, GUID, HRESULT, PCSTR, PCWSTR};
     use windows::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_MOD_NOT_FOUND, ERROR_PATH_NOT_FOUND,
-        FreeLibrary, GetLastError, HMODULE,
+        FreeLibrary, GetLastError, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_MOD_NOT_FOUND,
+        ERROR_PATH_NOT_FOUND, HMODULE,
     };
     use windows::Win32::Media::MediaFoundation::{
-        IMFActivate, IMFMediaBuffer, IMFMediaType, IMFSample, MFT_ENUM_FLAG,
-        MFT_REGISTER_TYPE_INFO,
+        IMFActivate, IMFMediaBuffer, IMFMediaType, IMFSample, MFT_ENUM_FLAG, MFT_REGISTER_TYPE_INFO,
     };
     use windows::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -156,12 +157,13 @@ mod imp {
         symbol_nul: &'static [u8],
     ) -> Result<T, WmfPlatformError> {
         let sym_name = std::str::from_utf8(&symbol_nul[..symbol_nul.len() - 1]).unwrap_or("?");
-        let proc = GetProcAddress(module, PCSTR::from_raw(symbol_nul.as_ptr())).ok_or_else(|| {
-            WmfPlatformError::ExportMissing {
-                library: library.to_string(),
-                symbol: sym_name.to_string(),
-            }
-        })?;
+        let proc =
+            GetProcAddress(module, PCSTR::from_raw(symbol_nul.as_ptr())).ok_or_else(|| {
+                WmfPlatformError::ExportMissing {
+                    library: library.to_string(),
+                    symbol: sym_name.to_string(),
+                }
+            })?;
         Ok(std::mem::transmute_copy(&proc))
     }
 
@@ -200,26 +202,28 @@ mod imp {
                     Ok(m) => m,
                     Err(e) => {
                         let code = GetLastError().0;
-                        return Err(if code == ERROR_MOD_NOT_FOUND.0
-                            || code == ERROR_FILE_NOT_FOUND.0
-                            || code == ERROR_PATH_NOT_FOUND.0
-                        {
-                            WmfPlatformError::LibraryNotFound {
-                                library: library.to_string(),
-                                win32_error: code,
-                            }
-                        } else if code == ERROR_ACCESS_DENIED.0 {
-                            WmfPlatformError::AccessDenied {
-                                library: library.to_string(),
-                                win32_error: code,
-                            }
-                        } else {
-                            WmfPlatformError::LibraryLoadFailed {
-                                library: library.to_string(),
-                                win32_error: code,
-                                detail: e.to_string(),
-                            }
-                        });
+                        return Err(
+                            if code == ERROR_MOD_NOT_FOUND.0
+                                || code == ERROR_FILE_NOT_FOUND.0
+                                || code == ERROR_PATH_NOT_FOUND.0
+                            {
+                                WmfPlatformError::LibraryNotFound {
+                                    library: library.to_string(),
+                                    win32_error: code,
+                                }
+                            } else if code == ERROR_ACCESS_DENIED.0 {
+                                WmfPlatformError::AccessDenied {
+                                    library: library.to_string(),
+                                    win32_error: code,
+                                }
+                            } else {
+                                WmfPlatformError::LibraryLoadFailed {
+                                    library: library.to_string(),
+                                    win32_error: code,
+                                    detail: e.to_string(),
+                                }
+                            },
+                        );
                     }
                 };
 

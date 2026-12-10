@@ -141,7 +141,8 @@ impl RunningPump {
         let (ended_tx, ended_rx) = oneshot::channel();
 
         let source: Box<dyn VideoSource> = Box::new(
-            CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry).with_seq_counter(seq_counter),
+            CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry)
+                .with_seq_counter(seq_counter),
         );
 
         tokio::spawn(async move {

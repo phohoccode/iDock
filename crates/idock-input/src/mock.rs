@@ -6,8 +6,15 @@ use tracing::info;
 #[derive(Debug, Clone)]
 pub enum MockInputEvent {
     Tap(Point),
-    Drag { from: Point, to: Point, duration_ms: u64 },
-    Pinch { center: Point, scale: f64 },
+    Drag {
+        from: Point,
+        to: Point,
+        duration_ms: u64,
+    },
+    Pinch {
+        center: Point,
+        scale: f64,
+    },
     TypeText(String),
     Button(HardwareButton),
     ClipboardSet(String),
@@ -101,7 +108,10 @@ impl InputBackend for MockInputBackend {
     }
 
     async fn pinch(&self, center: Point, scale: f64, _velocity: f64) -> Result<()> {
-        info!("[Mock] Pinch at ({:.1},{:.1}) scale={scale:.2}", center.x, center.y);
+        info!(
+            "[Mock] Pinch at ({:.1},{:.1}) scale={scale:.2}",
+            center.x, center.y
+        );
         self.record(MockInputEvent::Pinch { center, scale });
         Ok(())
     }
@@ -119,11 +129,7 @@ impl InputBackend for MockInputBackend {
     }
 
     async fn get_clipboard(&self) -> Result<String> {
-        Ok(self
-            .clipboard
-            .lock()
-            .map(|c| c.clone())
-            .unwrap_or_default())
+        Ok(self.clipboard.lock().map(|c| c.clone()).unwrap_or_default())
     }
 
     async fn set_clipboard(&self, text: &str) -> Result<()> {

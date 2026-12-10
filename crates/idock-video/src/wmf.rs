@@ -86,10 +86,10 @@ mod imp {
         MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_LOCALMFT,
         MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH,
         MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
-        MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_INFO, MFT_REGISTER_TYPE_INFO,
-        MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
-        MF_LOW_LATENCY, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_GEOMETRIC_APERTURE,
-        MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC,
+        MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_INFO, MFT_REGISTER_TYPE_INFO, MF_E_NOTACCEPTING,
+        MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY,
+        MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_GEOMETRIC_APERTURE, MF_MT_MAJOR_TYPE,
+        MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC,
         MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
     };
     use windows::Win32::System::Com::{
@@ -315,8 +315,7 @@ mod imp {
             initial_width: u32,
             initial_height: u32,
         ) -> std::result::Result<(Self, DecoderInitInfo), DecoderError> {
-            let platform =
-                WmfPlatform::try_load().map_err(DecoderError::PlatformUnavailable)?;
+            let platform = WmfPlatform::try_load().map_err(DecoderError::PlatformUnavailable)?;
             let session = ComMfSession::start(platform)?;
 
             let subtype = match codec {
@@ -376,52 +375,53 @@ mod imp {
             let mut saw_async_only = false;
 
             // Helper closure to test activating, configuring, and starting a candidate MFT.
-            let try_activate_and_configure =
-                |mft: IMFTransform,
-                 idx: u32,
-                 is_async: bool|
-                 -> std::result::Result<(IMFTransform, (u32, u32, u32, u32, u32, u32, u32)), CandidateAttempt> {
-                    unsafe {
-                        if let Ok(attrs) = mft.GetAttributes() {
-                            if is_async {
-                                let _ = attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1);
-                            }
-                            let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
+            let try_activate_and_configure = |mft: IMFTransform,
+                                              idx: u32,
+                                              is_async: bool|
+             -> std::result::Result<
+                (IMFTransform, (u32, u32, u32, u32, u32, u32, u32)),
+                CandidateAttempt,
+            > {
+                unsafe {
+                    if let Ok(attrs) = mft.GetAttributes() {
+                        if is_async {
+                            let _ = attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1);
                         }
+                        let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
+                    }
 
-                        // Configure input type
-                        let in_type = match platform.mf_create_media_type() {
-                            Ok(t) => t,
-                            Err(e) => {
-                                return Err(CandidateAttempt {
-                                    index: idx,
-                                    is_async,
-                                    stage: DecoderStage::ConfigureInput,
-                                    hresult: Some(hr_hex(&e)),
-                                    detail: format!("MFCreateMediaType(in): {e}"),
-                                });
-                            }
-                        };
-                        let packed_size = ((init_w as u64) << 32) | (init_h as u64);
-                        if let Err(e) = in_type
-                            .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
-                            .and_then(|_| in_type.SetGUID(&MF_MT_SUBTYPE, &subtype))
-                            .and_then(|_| in_type.SetUINT64(&MF_MT_FRAME_SIZE, packed_size))
-                            .and_then(|_| mft.SetInputType(0, &in_type, 0))
-                        {
+                    // Configure input type
+                    let in_type = match platform.mf_create_media_type() {
+                        Ok(t) => t,
+                        Err(e) => {
                             return Err(CandidateAttempt {
                                 index: idx,
                                 is_async,
                                 stage: DecoderStage::ConfigureInput,
                                 hresult: Some(hr_hex(&e)),
-                                detail: format!("SetInputType({codec:?}): {e}"),
+                                detail: format!("MFCreateMediaType(in): {e}"),
                             });
                         }
+                    };
+                    let packed_size = ((init_w as u64) << 32) | (init_h as u64);
+                    if let Err(e) = in_type
+                        .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+                        .and_then(|_| in_type.SetGUID(&MF_MT_SUBTYPE, &subtype))
+                        .and_then(|_| in_type.SetUINT64(&MF_MT_FRAME_SIZE, packed_size))
+                        .and_then(|_| mft.SetInputType(0, &in_type, 0))
+                    {
+                        return Err(CandidateAttempt {
+                            index: idx,
+                            is_async,
+                            stage: DecoderStage::ConfigureInput,
+                            hresult: Some(hr_hex(&e)),
+                            detail: format!("SetInputType({codec:?}): {e}"),
+                        });
+                    }
 
-                        // Configure NV12 output type
-                        let geom = match Self::configure_nv12_output_for_mft(
-                            codec, &mft, init_w, init_h,
-                        ) {
+                    // Configure NV12 output type
+                    let geom =
+                        match Self::configure_nv12_output_for_mft(codec, &mft, init_w, init_h) {
                             Ok(g) => g,
                             Err((hr, detail)) => {
                                 return Err(CandidateAttempt {
@@ -434,23 +434,23 @@ mod imp {
                             }
                         };
 
-                        // Notify streaming start
-                        if let Err(e) = mft
-                            .ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)
-                            .and_then(|_| mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0))
-                        {
-                            return Err(CandidateAttempt {
-                                index: idx,
-                                is_async,
-                                stage: DecoderStage::StartStreaming,
-                                hresult: Some(hr_hex(&e)),
-                                detail: format!("ProcessMessage(START_STREAM): {e}"),
-                            });
-                        }
-
-                        Ok((mft, geom))
+                    // Notify streaming start
+                    if let Err(e) = mft
+                        .ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)
+                        .and_then(|_| mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0))
+                    {
+                        return Err(CandidateAttempt {
+                            index: idx,
+                            is_async,
+                            stage: DecoderStage::StartStreaming,
+                            hresult: Some(hr_hex(&e)),
+                            detail: format!("ProcessMessage(START_STREAM): {e}"),
+                        });
                     }
-                };
+
+                    Ok((mft, geom))
+                }
+            };
 
             // Pass 1: Sync/local MFTs first (ADR-01 primary synchronous path)
             // Pass 2: Full list (including hardware/async if sync pass had no usable candidate)
@@ -572,7 +572,9 @@ mod imp {
                                 is_async: false,
                                 stage: DecoderStage::Activate,
                                 hresult: Some(hr_hex(&e)),
-                                detail: format!("CoCreateInstance(CLSID_CMS_H264_DECODER_MFT): {e}"),
+                                detail: format!(
+                                    "CoCreateInstance(CLSID_CMS_H264_DECODER_MFT): {e}"
+                                ),
                             });
                         }
                     }
@@ -647,12 +649,8 @@ mod imp {
             if has_aperture {
                 let off_x = i16::from_le_bytes([area_blob[2], area_blob[3]]).max(0) as u32;
                 let off_y = i16::from_le_bytes([area_blob[6], area_blob[7]]).max(0) as u32;
-                let cx = i32::from_le_bytes([
-                    area_blob[8],
-                    area_blob[9],
-                    area_blob[10],
-                    area_blob[11],
-                ]);
+                let cx =
+                    i32::from_le_bytes([area_blob[8], area_blob[9], area_blob[10], area_blob[11]]);
                 let cy = i32::from_le_bytes([
                     area_blob[12],
                     area_blob[13],
@@ -681,7 +679,8 @@ mod imp {
             mft: &IMFTransform,
             fallback_w: u32,
             fallback_h: u32,
-        ) -> std::result::Result<(u32, u32, u32, u32, u32, u32, u32), (Option<String>, String)> {
+        ) -> std::result::Result<(u32, u32, u32, u32, u32, u32, u32), (Option<String>, String)>
+        {
             let mut idx = 0u32;
             loop {
                 match mft.GetOutputAvailableType(0, idx) {
@@ -794,27 +793,28 @@ mod imp {
                         annex_b.len(),
                     );
                 }
-                buf.SetCurrentLength(input_len_u32).map_err(|e| {
-                    DecoderError::DecodeFailed {
+                buf.SetCurrentLength(input_len_u32)
+                    .map_err(|e| DecoderError::DecodeFailed {
                         stage: DecoderStage::Decode,
                         hresult: Some(hr_hex(&e)),
                         detail: format!("SetCurrentLength: {e}"),
-                    }
-                })?;
+                    })?;
 
                 let sample: IMFSample =
-                    self.platform.mf_create_sample().map_err(|e| {
-                        DecoderError::DecodeFailed {
+                    self.platform
+                        .mf_create_sample()
+                        .map_err(|e| DecoderError::DecodeFailed {
                             stage: DecoderStage::Decode,
                             hresult: Some(hr_hex(&e)),
                             detail: format!("MFCreateSample: {e}"),
-                        }
+                        })?;
+                sample
+                    .AddBuffer(&buf)
+                    .map_err(|e| DecoderError::DecodeFailed {
+                        stage: DecoderStage::Decode,
+                        hresult: Some(hr_hex(&e)),
+                        detail: format!("AddBuffer: {e}"),
                     })?;
-                sample.AddBuffer(&buf).map_err(|e| DecoderError::DecodeFailed {
-                    stage: DecoderStage::Decode,
-                    hresult: Some(hr_hex(&e)),
-                    detail: format!("AddBuffer: {e}"),
-                })?;
                 let _ = sample.SetSampleTime(pts_100ns);
 
                 let mut latest: Option<DecodedNv12Frame> = None;
@@ -854,11 +854,12 @@ mod imp {
             for _change_iter in 0..=MAX_STREAM_CHANGES {
                 let mft = self.mft()?.clone();
                 let stream_info: MFT_OUTPUT_STREAM_INFO =
-                    mft.GetOutputStreamInfo(0).map_err(|e| DecoderError::DecodeFailed {
-                        stage: DecoderStage::Decode,
-                        hresult: Some(hr_hex(&e)),
-                        detail: format!("GetOutputStreamInfo: {e}"),
-                    })?;
+                    mft.GetOutputStreamInfo(0)
+                        .map_err(|e| DecoderError::DecodeFailed {
+                            stage: DecoderStage::Decode,
+                            hresult: Some(hr_hex(&e)),
+                            detail: format!("GetOutputStreamInfo: {e}"),
+                        })?;
 
                 let mft_provides_samples = (stream_info.dwFlags & 0x0000_0100) != 0
                     || (stream_info.dwFlags & 0x0000_0200) != 0;
@@ -894,13 +895,13 @@ mod imp {
                             detail: format!("out MFCreateSample: {e}"),
                         }
                     })?;
-                    out_sample.AddBuffer(&out_buf).map_err(|e| {
-                        DecoderError::DecodeFailed {
+                    out_sample
+                        .AddBuffer(&out_buf)
+                        .map_err(|e| DecoderError::DecodeFailed {
                             stage: DecoderStage::Decode,
                             hresult: Some(hr_hex(&e)),
                             detail: format!("out AddBuffer: {e}"),
-                        }
-                    })?;
+                        })?;
                     Some(out_sample)
                 };
 
@@ -1153,7 +1154,9 @@ pub fn crop_nv12_planes_checked(
 ) -> std::result::Result<Vec<u8>, DecoderError> {
     if coded_w < 2 || coded_h < 2 || vis_w < 2 || vis_h < 2 {
         return Err(DecoderError::InvalidGeometry {
-            detail: format!("dimensions must be >= 2: coded={coded_w}x{coded_h}, visible={vis_w}x{vis_h}"),
+            detail: format!(
+                "dimensions must be >= 2: coded={coded_w}x{coded_h}, visible={vis_w}x{vis_h}"
+            ),
         });
     }
     if (vis_w & 1) != 0 || (vis_h & 1) != 0 || (crop_x & 1) != 0 || (crop_y & 1) != 0 {
@@ -1287,7 +1290,8 @@ mod tests {
 
     #[test]
     fn crops_strided_nv12_with_nonzero_offset() {
-        let (_cw, ch, st, cx, cy, vw, vh) = (16usize, 16usize, 32usize, 2usize, 2usize, 12usize, 12usize);
+        let (_cw, ch, st, cx, cy, vw, vh) =
+            (16usize, 16usize, 32usize, 2usize, 2usize, 12usize, 12usize);
         let mut src = vec![10u8; st * ch * 3 / 2];
         for y in 0..vh {
             for x in 0..vw {

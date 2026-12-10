@@ -47,7 +47,7 @@ try {
     }
 
     # 1. Verify PE metadata & zero eager mfplat.dll import on standalone EXE
-    & (Join-Path $PSScriptRoot "verify-build-env.ps1") -BinaryPath $standaloneExe -ForbidImports "mfplat.dll"
+    & (Join-Path $PSScriptRoot "verify-build-env.ps1") -PeOnly -BinaryPath $standaloneExe -ForbidImports "mfplat.dll"
     if ($LASTEXITCODE -ne 0) {
         throw "Standalone PE validation failed."
     }

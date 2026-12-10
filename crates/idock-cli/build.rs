@@ -4,11 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn parse_pe_version(pkg_ver: &str) -> (u16, u16, u16) {
-    let core = pkg_ver
-        .split(['-', '+'])
-        .next()
-        .unwrap_or("")
-        .trim();
+    let core = pkg_ver.split(['-', '+']).next().unwrap_or("").trim();
     let parts: Vec<&str> = core.split('.').collect();
     if parts.len() != 3 {
         panic!(
@@ -41,8 +37,7 @@ fn main() {
         return;
     }
 
-    let pkg_ver = env::var("CARGO_PKG_VERSION")
-        .expect("CARGO_PKG_VERSION must be set by Cargo");
+    let pkg_ver = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION must be set by Cargo");
     let (v_maj, v_min, v_pat) = parse_pe_version(&pkg_ver);
     let file_ver_comma = format!("{v_maj},{v_min},{v_pat},0");
     let file_ver_dot = format!("{v_maj}.{v_min}.{v_pat}.0");
@@ -54,7 +49,10 @@ fn main() {
     // Generate crisp 32x32 + 64x64 + 128x128 32-bit RGBA BMP-encoded Windows ICO (zero external crates)
     let ico_bytes = build_windows_ico(&[32, 64, 128]);
     fs::write(&ico_path, &ico_bytes).unwrap_or_else(|e| {
-        panic!("Failed to write Windows icon to {}: {e}", ico_path.display())
+        panic!(
+            "Failed to write Windows icon to {}: {e}",
+            ico_path.display()
+        )
     });
 
     if let Ok(export_ico) = env::var("IDOCK_EXPORT_ICO_PATH") {
@@ -258,7 +256,7 @@ fn build_dib_bgra_image(size: u32) -> Vec<u8> {
             let idx = ((y * size + x) * 4) as usize;
             dib.push(rgba[idx + 2]); // B
             dib.push(rgba[idx + 1]); // G
-            dib.push(rgba[idx]);     // R
+            dib.push(rgba[idx]); // R
             dib.push(rgba[idx + 3]); // A
         }
     }

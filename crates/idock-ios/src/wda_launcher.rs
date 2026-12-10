@@ -1,8 +1,8 @@
 use crate::inspect::make_usbmuxd_provider;
-use idock_core::{IdockError, Result};
 use idevice::services::dvt::xctest::{TestConfig, WdaBridgedRunHandle, XCUITestService};
 use idevice::services::installation_proxy::InstallationProxyClient;
 use idevice::IdeviceService;
+use idock_core::{IdockError, Result};
 use std::time::Duration;
 use tracing::info;
 
@@ -79,7 +79,10 @@ pub async fn launch_wda_session(
             })?
     };
 
-    info!("Auto-launching WDA runner bundle '{}' via XCUITestService...", bundle_id);
+    info!(
+        "Auto-launching WDA runner bundle '{}' via XCUITestService...",
+        bundle_id
+    );
     let cfg = TestConfig::from_installation_proxy(&mut install_proxy, &bundle_id, None)
         .await
         .map_err(|e| IdockError::Wda(format!("TestConfig build failed for '{bundle_id}': {e}")))?;

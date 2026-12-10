@@ -97,8 +97,10 @@ fn readback_rgba_texture(
     let data = slice.get_mapped_range();
     let mut out = vec![0u8; (width * height * 4) as usize];
     for y in 0..height as usize {
-        let src_row = &data[y * bytes_per_row as usize..y * bytes_per_row as usize + bytes_per_row_unpadded as usize];
-        let dst_row = &mut out[y * bytes_per_row_unpadded as usize..(y + 1) * bytes_per_row_unpadded as usize];
+        let src_row = &data[y * bytes_per_row as usize
+            ..y * bytes_per_row as usize + bytes_per_row_unpadded as usize];
+        let dst_row = &mut out
+            [y * bytes_per_row_unpadded as usize..(y + 1) * bytes_per_row_unpadded as usize];
         dst_row.copy_from_slice(src_row);
     }
     drop(data);
@@ -224,11 +226,20 @@ fn render_hub_shot(
         let mut rpass = rpass.forget_lifetime();
         renderer.render(&mut rpass, &tris, &screen_desc);
     }
-    queue.submit(extra_cmds.into_iter().chain(std::iter::once(encoder.finish())));
+    queue.submit(
+        extra_cmds
+            .into_iter()
+            .chain(std::iter::once(encoder.finish())),
+    );
 
     let rgba = readback_rgba_texture(device, queue, &target_tex, px_w, px_h, true);
     image::save_buffer(out_path, &rgba, px_w, px_h, image::ColorType::Rgba8).expect("save hub png");
-    println!("Rendered clean HiDPI screenshot: {} ({}x{})", out_path.display(), px_w, px_h);
+    println!(
+        "Rendered clean HiDPI screenshot: {} ({}x{})",
+        out_path.display(),
+        px_w,
+        px_h
+    );
 }
 
 fn render_iphone_chassis_shot(
@@ -237,7 +248,9 @@ fn render_iphone_chassis_shot(
     src_screen_png: &Path,
     out_path: &Path,
 ) {
-    let img = image::open(src_screen_png).expect("open source screen png").to_rgba8();
+    let img = image::open(src_screen_png)
+        .expect("open source screen png")
+        .to_rgba8();
     let (sw, sh) = img.dimensions();
     // Crop the crisp inner OLED screen from the previous floating screenshot (old layout 0.062..0.938, 0.029..0.971)
     let x0 = (sw as f32 * 0.064).round() as u32;
@@ -386,7 +399,12 @@ fn render_iphone_chassis_shot(
         is_nv12: 0.0,
         surface_is_srgb: 1.0,
         hover_close: 0.0, // Pure hardware look — no close badge overlap!
-        body_rect: [layout.body_x0, layout.body_y0, layout.body_x1, layout.body_y1],
+        body_rect: [
+            layout.body_x0,
+            layout.body_y0,
+            layout.body_x1,
+            layout.body_y1,
+        ],
         screen_rect: [
             layout.screen_x0,
             layout.screen_y0,
@@ -410,11 +428,26 @@ fn render_iphone_chassis_shot(
         label: None,
         layout: &bgl,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&rgba_v) },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-            wgpu::BindGroupEntry { binding: 2, resource: ubuf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&y_v) },
-            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&uv_v) },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&rgba_v),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: ubuf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&y_v),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&uv_v),
+            },
         ],
     });
 
@@ -457,8 +490,14 @@ fn render_iphone_chassis_shot(
     queue.submit(Some(enc.finish()));
 
     let rgba = readback_rgba_texture(device, queue, &target, out_w, out_h, false);
-    image::save_buffer(out_path, &rgba, out_w, out_h, image::ColorType::Rgba8).expect("save chassis png");
-    println!("Rendered clean HiDPI iPhone Pro chassis: {} ({}x{})", out_path.display(), out_w, out_h);
+    image::save_buffer(out_path, &rgba, out_w, out_h, image::ColorType::Rgba8)
+        .expect("save chassis png");
+    println!(
+        "Rendered clean HiDPI iPhone Pro chassis: {} ({}x{})",
+        out_path.display(),
+        out_w,
+        out_h
+    );
 }
 
 #[test]
@@ -513,7 +552,8 @@ fn capture_readme_screenshots() {
                     layer: CheckLayer::L1UsbAndAppleServices,
                     title: "Apple Devices / usbmuxd".into(),
                     status: CheckStatus::Pass,
-                    summary: "AppleMobileDeviceProcess.exe & usbmuxd (127.0.0.1:27015) online.".into(),
+                    summary: "AppleMobileDeviceProcess.exe & usbmuxd (127.0.0.1:27015) online."
+                        .into(),
                     details: None,
                     remediation: None,
                     fix_action: None,
@@ -546,7 +586,8 @@ fn capture_readme_screenshots() {
                     layer: CheckLayer::L6FirewallAndMdns,
                     title: "Windows Firewall & mDNS (AirPlay/Wi-Fi)".into(),
                     status: CheckStatus::Warn,
-                    summary: "No dedicated Windows Firewall inbound rule found for iDock ports.".into(),
+                    summary: "No dedicated Windows Firewall inbound rule found for iDock ports."
+                        .into(),
                     details: None,
                     remediation: Some("Allow iDock on Private networks or click Sửa ngay.".into()),
                     fix_action: Some(FixAction {
@@ -618,7 +659,9 @@ fn capture_readme_screenshots() {
     );
 
     // 4. Floating Transparent iPhone Pro Chassis (NEW 3D Titanium side buttons + clean top-right!)
-    let src_screen = Path::new(r"C:\Users\Pho\.gemini\antigravity\brain\b9c4c438-25c7-436e-a2c2-edc8d668623e\scratch\iphone_src.png");
+    let src_screen = Path::new(
+        r"C:\Users\Pho\.gemini\antigravity\brain\b9c4c438-25c7-436e-a2c2-edc8d668623e\scratch\iphone_src.png",
+    );
     if src_screen.exists() {
         render_iphone_chassis_shot(
             &device,

@@ -87,10 +87,18 @@ jobs:
           targets: x86_64-pc-windows-gnu
           components: rustfmt, clippy
 
+      - name: Provision pinned MinGW and Inno Setup compilers
+        shell: pwsh
+        run: .\scripts\install-ci-windows-tools.ps1 -IncludeInnoSetup
+
       - name: Cache Cargo dependencies (build job only)
         uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
-          key: release-windows-2022-gnu-1.100.1
+          key: release-windows-2022-gnu-${{ hashFiles('rust-toolchain.toml', 'scripts/install-ci-windows-tools.ps1') }}
+
+      - name: Verify build environment, lockfile and installer compiler
+        shell: pwsh
+        run: .\scripts\verify-build-env.ps1 -ExpectedTarget x86_64-pc-windows-gnu -RequireIscc
 
       - name: Check formatting & static analysis
         shell: pwsh
@@ -157,6 +165,10 @@ jobs:
           name: idock-candidate-${{ needs.build-and-validate.outputs.release_tag }}-${{ needs.build-and-validate.outputs.source_sha }}
           path: dist
 
+      - name: Provision pinned binutils for artifact verification
+        shell: pwsh
+        run: .\scripts\install-ci-windows-tools.ps1
+
       - name: Re-verify artifact digests, manifest SHA & compliance gate before tagging
         shell: pwsh
         env:
@@ -175,9 +187,13 @@ jobs:
           .\scripts\validate-release-artifacts.ps1 -DistDir dist -ExpectedVersion $env:REL_VER -RequireInstaller
 
           # Verify tag still does not exist right before atomic creation
-          & git ls-remote --tags origin "refs/tags/$($env:REL_TAG)" | Select-String -Pattern "refs/tags/$($env:REL_TAG)" -Quiet
-          if ($?) {
+          & git ls-remote --exit-code --tags origin "refs/tags/$($env:REL_TAG)" | Out-Null
+          $tagLookupExit = $LASTEXITCODE
+          if ($tagLookupExit -eq 0) {
             throw "Remote tag $($env:REL_TAG) already exists; aborting to prevent overwrite."
+          }
+          if ($tagLookupExit -ne 2) {
+            throw "Could not verify remote tag absence (git ls-remote exited $tagLookupExit)."
           }
 
           git config user.name "github-actions[bot]"
