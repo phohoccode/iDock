@@ -275,17 +275,24 @@ impl ApplicationHandler for MirrorApp {
                                     (1.0 - (dist / 220.0)).max(0.35)
                                 };
                                 self.rt_handle.spawn(async move {
-                                    let _ = input.pinch(press.ios_start, scale, 1.0).await;
+                                    if let Err(e) = input.pinch(press.ios_start, scale, 1.0).await {
+                                        warn!("Input pinch failed: {e}");
+                                    }
                                 });
                             } else if dist < 8.0 && elapsed_ms < 250 {
                                 self.rt_handle.spawn(async move {
-                                    let _ = input.tap(press.ios_start).await;
+                                    if let Err(e) = input.tap(press.ios_start).await {
+                                        warn!("Input tap failed: {e}");
+                                    }
                                 });
                             } else {
                                 self.rt_handle.spawn(async move {
-                                    let _ = input
+                                    if let Err(e) = input
                                         .drag(press.ios_start, end_pt, elapsed_ms.clamp(60, 1200))
-                                        .await;
+                                        .await
+                                    {
+                                        warn!("Input drag failed: {e}");
+                                    }
                                 });
                             }
                         }

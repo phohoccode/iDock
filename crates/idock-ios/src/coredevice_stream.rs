@@ -28,6 +28,16 @@ pub struct CoreDeviceInputBackend {
     telemetry: TelemetryTracker,
 }
 
+impl CoreDeviceInputBackend {
+    /// Converts logical screen coordinates `(0..width, 0..height)` into `mainTouchscreen`'s
+    /// normalized 16-bit HID digitizer coordinate space `(0..65535, 0..65535)`.
+    fn to_hid_xy(&self, point: Point) -> (u16, u16) {
+        let nx = (point.x / self.screen_size.width.max(1) as f64).clamp(0.0, 1.0);
+        let ny = (point.y / self.screen_size.height.max(1) as f64).clamp(0.0, 1.0);
+        ((nx * 65535.0).round() as u16, (ny * 65535.0).round() as u16)
+    }
+}
+
 #[async_trait]
 impl InputBackend for CoreDeviceInputBackend {
     fn backend_name(&self) -> &'static str {
@@ -48,8 +58,11 @@ impl InputBackend for CoreDeviceInputBackend {
 
     async fn tap(&self, point: Point) -> Result<()> {
         let t0 = Instant::now();
-        let x = (point.x.round() as i64).clamp(0, u16::MAX as i64) as u16;
-        let y = (point.y.round() as i64).clamp(0, u16::MAX as i64) as u16;
+        let (x, y) = self.to_hid_xy(point);
+        debug!(
+            "CoreDevice HID tap logical=({:.1},{:.1}) -> hid16=({x},{y})",
+            point.x, point.y
+        );
         let mut uhid = self.uhid.lock().await;
         uhid.tap(x, y)
             .await
@@ -61,12 +74,13 @@ impl InputBackend for CoreDeviceInputBackend {
 
     async fn drag(&self, from: Point, to: Point, duration_ms: u64) -> Result<()> {
         let t0 = Instant::now();
-        let x1 = (from.x.round() as i64).clamp(0, u16::MAX as i64) as u16;
-        let y1 = (from.y.round() as i64).clamp(0, u16::MAX as i64) as u16;
-        let x2 = (to.x.round() as i64).clamp(0, u16::MAX as i64) as u16;
-        let y2 = (to.y.round() as i64).clamp(0, u16::MAX as i64) as u16;
-        let steps = ((duration_ms / 16).clamp(4, 30)) as u32;
-        let delay = (duration_ms / steps as u64).clamp(4, 25);
+        let (x1, y1) = self.to_hid_xy(from);
+        let (x2, y2) = self.to_hid_xy(to);
+        let steps = ((duration_ms / 16).clamp(6, 30)) as u32;
+        let delay = (duration_ms / steps as u64).clamp(6, 25);
+        debug!(
+            "CoreDevice HID drag hid16=({x1},{y1})->({x2},{y2}) steps={steps} delay={delay}ms"
+        );
 
         let mut uhid = self.uhid.lock().await;
         uhid.drag(x1, y1, x2, y2, steps, delay)
@@ -87,35 +101,39 @@ impl InputBackend for CoreDeviceInputBackend {
         for i in 0..=steps {
             let t = i as f64 / steps as f64;
             let off = start_off + (end_off - start_off) * t;
+            let (x1, y1) = self.to_hid_xy(Point::new(center.x - off, center.y));
+            let (x2, y2) = self.to_hid_xy(Point::new(center.x + off, center.y));
             let c1 = TouchscreenContact {
                 identity: 0,
                 touching: true,
-                x: (center.x - off).clamp(0.0, u16::MAX as f64) as u16,
-                y: center.y.clamp(0.0, u16::MAX as f64) as u16,
+                x: x1,
+                y: y1,
             };
             let c2 = TouchscreenContact {
                 identity: 1,
                 touching: true,
-                x: (center.x + off).clamp(0.0, u16::MAX as f64) as u16,
-                y: center.y.clamp(0.0, u16::MAX as f64) as u16,
+                x: x2,
+                y: y2,
             };
             uhid.send_multitouch(&[c1, c2], None)
                 .await
                 .map_err(|e| IdockError::Input(format!("CoreDevice HID pinch: {e}")))?;
             tokio::time::sleep(Duration::from_millis(14)).await;
         }
+        let (rx1, ry1) = self.to_hid_xy(Point::new(center.x - end_off, center.y));
+        let (rx2, ry2) = self.to_hid_xy(Point::new(center.x + end_off, center.y));
         let release = [
             TouchscreenContact {
                 identity: 0,
                 touching: false,
-                x: (center.x - end_off).clamp(0.0, u16::MAX as f64) as u16,
-                y: center.y.clamp(0.0, u16::MAX as f64) as u16,
+                x: rx1,
+                y: ry1,
             },
             TouchscreenContact {
                 identity: 1,
                 touching: false,
-                x: (center.x + end_off).clamp(0.0, u16::MAX as f64) as u16,
-                y: center.y.clamp(0.0, u16::MAX as f64) as u16,
+                x: rx2,
+                y: ry2,
             },
         ];
         uhid.send_multitouch(&release, None)
@@ -186,7 +204,7 @@ pub struct CoreDeviceMirrorSession {
     pub screen_size: ScreenSize,
     pub input: Arc<CoreDeviceInputBackend>,
     pub hevc_rx: mpsc::Receiver<Vec<u8>>,
-    _stop_tx: watch::Sender<bool>,
+    pub stop_tx: watch::Sender<bool>,
 }
 
 /// Starts a Zero-WDA Native CoreDevice session (`com.apple.coredevice.displayservice` RTP/HEVC
@@ -312,9 +330,19 @@ pub async fn start_coredevice_mirror_session(
     let initial_peer_port = extract_sender_port(&video_resp);
 
     // 3. Connect authenticated HID channels (`UniversalHidServiceClient` + `IndigoHidClient`)
-    let uhid = UniversalHidServiceClient::connect_rsd(&mut handle, &mut handshake)
+    let mut uhid = UniversalHidServiceClient::connect_rsd(&mut handle, &mut handshake)
         .await
         .map_err(|e| IdockError::Input(format!("UniversalHidServiceClient connect failed: {e}")))?;
+
+    match uhid.list_connected_services().await {
+        Ok(surfaces) => {
+            info!("CoreDevice HID connected surfaces ({}): {:?}", surfaces.len(), surfaces);
+        }
+        Err(e) => {
+            warn!("Could not list CoreDevice HID surfaces: {e}");
+        }
+    }
+
     let indigo = IndigoHidClient::connect_rsd(&mut handle, &mut handshake)
         .await
         .ok();
@@ -349,8 +377,8 @@ pub async fn start_coredevice_mirror_session(
 
         loop {
             tokio::select! {
-                _ = stop_rx.changed() => {
-                    if *stop_rx.borrow() {
+                changed = stop_rx.changed() => {
+                    if changed.is_err() || *stop_rx.borrow() {
                         break;
                     }
                 }
@@ -428,7 +456,7 @@ pub async fn start_coredevice_mirror_session(
         screen_size,
         input,
         hevc_rx,
-        _stop_tx: stop_tx,
+        stop_tx,
     })
 }
 

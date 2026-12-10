@@ -430,6 +430,7 @@ fn main() -> Result<()> {
                     }
                 }
                 let _ = stop_tx.send(true);
+                let _ = session.stop_tx.send(true);
                 let snap = telemetry.snapshot();
                 println!("Zero-WDA CoreDevice Stream Probe ({seconds}s):");
                 println!("  Logical Screen : {}x{}", session.screen_size.width, session.screen_size.height);
@@ -621,6 +622,7 @@ fn run_device_mirror(
                                 telemetry.clone(),
                             )) {
                                 Ok(session) => {
+                                    let _keep_session = session.stop_tx;
                                     let input: Arc<dyn InputBackend> = session.input.clone();
                                     let logical_size = session.screen_size;
                                     let source: Box<dyn VideoSource> = Box::new(
