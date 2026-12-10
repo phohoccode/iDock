@@ -443,46 +443,49 @@ pub async fn start_coredevice_mirror_session(
         let tel_w = telemetry.clone();
         let sz = screen_size;
         tokio::spawn(async move {
-            let mut down_pt: Option<Point> = None;
-            let mut down_at: Option<Instant> = None;
+            let mut down_active = false;
             let mut active_edge = DigitizerEdge::None;
-            let mut last_move_pt: Option<Point> = None;
-            let mut moved_enough_for_edge = false;
 
             let w = sz.width.max(1) as f64;
             let h = sz.height.max(1) as f64;
-            // Approximate pixel scale (3x Retina for iPhone Pro) for IndigoDigitizerEvent
-            let px_scale = 3.0_f64;
+
+            let to_norm = |pt: Point| -> (f64, f64) {
+                ((pt.x / w).clamp(0.0, 1.0), (pt.y / h).clamp(0.0, 1.0))
+            };
 
             while let Some(cmd) = touch_rx.recv().await {
                 match cmd {
                     LiveTouchCmd::Down(pt) => {
                         let t0 = Instant::now();
-                        down_pt = Some(pt);
-                        down_at = Some(t0);
-                        last_move_pt = Some(pt);
-                        moved_enough_for_edge = false;
+                        down_active = true;
 
-                        active_edge = if pt.y >= h * 0.94 {
+                        let (nx, ny) = to_norm(pt);
+                        active_edge = if ny >= 0.95 {
                             DigitizerEdge::Bottom
-                        } else if pt.y <= h * 0.05 {
+                        } else if ny <= 0.05 {
                             DigitizerEdge::Top
-                        } else if pt.x <= w * 0.04 {
+                        } else if nx <= 0.04 {
                             DigitizerEdge::Left
                         } else {
                             DigitizerEdge::None
                         };
 
-                        let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
-                        {
-                            let mut u = uhid_w.lock().await;
-                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
-                        }
                         if active_edge != DigitizerEdge::None {
+                            let start_norm = match active_edge {
+                                DigitizerEdge::Bottom => (nx, 0.995),
+                                DigitizerEdge::Top => (nx, 0.005),
+                                DigitizerEdge::Left => (0.005, ny),
+                                DigitizerEdge::Right => (0.995, ny),
+                                DigitizerEdge::None => (nx, ny),
+                            };
+                            debug!(
+                                "Indigo edge Start edge={:?} norm=({:.3},{:.3})",
+                                active_edge, start_norm.0, start_norm.1
+                            );
                             if let Some(ind) = indigo_w.lock().await.as_mut() {
                                 let _ = ind
                                     .send_digitizer(
-                                        (pt.x * px_scale, pt.y * px_scale),
+                                        start_norm,
                                         None,
                                         DigitizerEventType::Start,
                                         active_edge,
@@ -490,109 +493,103 @@ pub async fn start_coredevice_mirror_session(
                                     )
                                     .await;
                             }
+                        } else {
+                            let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
+                            let mut u = uhid_w.lock().await;
+                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
                         }
                         tel_w.record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
                     }
                     LiveTouchCmd::Move(mut pt) => {
-                        // Coalesce backlog so cursor never lags behind if burst arrives
+                        // Coalesce move backlog while preserving any trailing Up event
+                        let mut deferred_up: Option<Point> = None;
                         while let Ok(next) = touch_rx.try_recv() {
                             match next {
                                 LiveTouchCmd::Move(newer) => pt = newer,
-                                other => {
-                                    // Process current move then immediately handle Up/Down
-                                    let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
-                                    {
-                                        let mut u = uhid_w.lock().await;
-                                        let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
-                                    }
-                                    if let LiveTouchCmd::Up(up_pt) = other {
-                                        let (ux, uy) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, up_pt);
-                                        {
-                                            let mut u = uhid_w.lock().await;
-                                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, ux, uy, None).await;
-                                        }
-                                        if active_edge == DigitizerEdge::Bottom {
-                                            if let Some(dpt) = down_pt {
-                                                if dpt.y - up_pt.y >= h * 0.10 {
-                                                    let dur = down_at.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
-                                                    trigger_home_or_switcher(&indigo_w, dur >= 320).await;
-                                                }
-                                            }
-                                        }
-                                        down_pt = None;
-                                        down_at = None;
-                                        active_edge = DigitizerEdge::None;
-                                    }
-                                    pt = last_move_pt.unwrap_or(pt);
+                                LiveTouchCmd::Up(up_pt) => {
+                                    deferred_up = Some(up_pt);
+                                    break;
+                                }
+                                LiveTouchCmd::Down(d_pt) => {
+                                    pt = d_pt;
                                     break;
                                 }
                             }
                         }
 
-                        if down_pt.is_none() {
-                            continue;
-                        }
-                        last_move_pt = Some(pt);
-                        if let Some(dpt) = down_pt {
-                            if (dpt.y - pt.y).abs() >= h * 0.08 || (pt.x - dpt.x).abs() >= w * 0.08 {
-                                moved_enough_for_edge = true;
+                        if down_active {
+                            if active_edge != DigitizerEdge::None {
+                                let norm = to_norm(pt);
+                                if let Some(ind) = indigo_w.lock().await.as_mut() {
+                                    let _ = ind
+                                        .send_digitizer(
+                                            norm,
+                                            None,
+                                            DigitizerEventType::Position,
+                                            active_edge,
+                                            DigitizerTarget::MainScreen,
+                                        )
+                                        .await;
+                                }
+                            } else {
+                                let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
+                                let mut u = uhid_w.lock().await;
+                                let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
                             }
                         }
 
-                        let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
-                        {
-                            let mut u = uhid_w.lock().await;
-                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None).await;
-                        }
-                        if active_edge != DigitizerEdge::None {
-                            if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                let _ = ind
-                                    .send_digitizer(
-                                        (pt.x * px_scale, pt.y * px_scale),
-                                        None,
-                                        DigitizerEventType::Position,
-                                        active_edge,
-                                        DigitizerTarget::MainScreen,
-                                    )
-                                    .await;
+                        if let Some(up_pt) = deferred_up {
+                            if down_active {
+                                if active_edge != DigitizerEdge::None {
+                                    let norm = to_norm(up_pt);
+                                    if let Some(ind) = indigo_w.lock().await.as_mut() {
+                                        let _ = ind
+                                            .send_digitizer(
+                                                norm,
+                                                None,
+                                                DigitizerEventType::End,
+                                                active_edge,
+                                                DigitizerTarget::MainScreen,
+                                            )
+                                            .await;
+                                    }
+                                } else {
+                                    let (ux, uy) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, up_pt);
+                                    let mut u = uhid_w.lock().await;
+                                    let _ = u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, ux, uy, None).await;
+                                }
                             }
+                            down_active = false;
+                            active_edge = DigitizerEdge::None;
                         }
                     }
                     LiveTouchCmd::Up(pt) => {
-                        let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
-                        {
-                            let mut u = uhid_w.lock().await;
-                            let _ = u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, x, y, None).await;
-                        }
-                        if active_edge != DigitizerEdge::None {
-                            if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                let _ = ind
-                                    .send_digitizer(
-                                        (pt.x * px_scale, pt.y * px_scale),
-                                        None,
-                                        DigitizerEventType::End,
-                                        active_edge,
-                                        DigitizerTarget::MainScreen,
-                                    )
-                                    .await;
-                            }
-                        }
-                        // Ensure Home / App Switcher completes reliably when swiping up from the bottom bar
-                        if active_edge == DigitizerEdge::Bottom && moved_enough_for_edge {
-                            if let Some(dpt) = down_pt {
-                                if dpt.y - pt.y >= h * 0.10 {
-                                    let dur = down_at
-                                        .map(|t| t.elapsed().as_millis() as u64)
-                                        .unwrap_or(0);
-                                    trigger_home_or_switcher(&indigo_w, dur >= 320).await;
+                        if down_active {
+                            if active_edge != DigitizerEdge::None {
+                                let norm = to_norm(pt);
+                                debug!(
+                                    "Indigo edge End edge={:?} norm=({:.3},{:.3})",
+                                    active_edge, norm.0, norm.1
+                                );
+                                if let Some(ind) = indigo_w.lock().await.as_mut() {
+                                    let _ = ind
+                                        .send_digitizer(
+                                            norm,
+                                            None,
+                                            DigitizerEventType::End,
+                                            active_edge,
+                                            DigitizerTarget::MainScreen,
+                                        )
+                                        .await;
                                 }
+                            } else {
+                                let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
+                                let mut u = uhid_w.lock().await;
+                                let _ = u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, x, y, None).await;
                             }
                         }
-                        down_pt = None;
-                        down_at = None;
-                        last_move_pt = None;
+                        down_active = false;
                         active_edge = DigitizerEdge::None;
-                        moved_enough_for_edge = false;
                     }
                 }
             }
@@ -772,25 +769,6 @@ pub async fn start_coredevice_mirror_session(
         hevc_rx,
         stop_tx,
     })
-}
-
-async fn trigger_home_or_switcher(
-    indigo: &Arc<Mutex<Option<IndigoHidClient<Box<dyn ReadWrite>>>>>,
-    open_switcher: bool,
-) {
-    let mut guard = indigo.lock().await;
-    let Some(ind) = guard.as_mut() else {
-        return;
-    };
-    let presses = if open_switcher { 2 } else { 1 };
-    for i in 0..presses {
-        let _ = ind.send_button(0x0C, 0x40, ButtonState::Down).await;
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        let _ = ind.send_button(0x0C, 0x40, ButtonState::Up).await;
-        if i + 1 < presses {
-            tokio::time::sleep(Duration::from_millis(90)).await;
-        }
-    }
 }
 
 fn extract_sender_port(resp: &plist::Value) -> Option<u16> {

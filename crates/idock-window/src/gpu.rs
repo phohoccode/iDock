@@ -63,14 +63,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (u_params.is_nv12 > 0.5) {
         let y_val = textureSample(t_y, s_linear, in.uv).r;
         let uv_val = textureSample(t_uv, s_linear, in.uv).rg;
-        // BT.709 limited-range NV12 -> gamma-encoded sRGB
-        let y = (y_val - 0.062745) * 1.164384;
+        // Apple CoreDevice / AirPlay HEVC uses BT.709 Full-Range (0..255, no 16..235 highlight clipping)
+        let y = y_val;
         let u = uv_val.x - 0.5;
         let v = uv_val.y - 0.5;
-        var r = clamp(y + 1.792741 * v, 0.0, 1.0);
-        var g = clamp(y - 0.213249 * u - 0.532909 * v, 0.0, 1.0);
-        var b = clamp(y + 2.112402 * u, 0.0, 1.0);
-        // Convert sRGB -> linear when rendering into an sRGB swapchain to avoid double-gamma washout
+        var r = clamp(y + 1.5748 * v, 0.0, 1.0);
+        var g = clamp(y - 0.187324 * u - 0.468124 * v, 0.0, 1.0);
+        var b = clamp(y + 1.8556 * u, 0.0, 1.0);
+        // Convert sRGB -> linear when rendering into an sRGB swapchain
         if (u_params.surface_is_srgb > 0.5) {
             r = srgb_to_linear_ch(r);
             g = srgb_to_linear_ch(g);
