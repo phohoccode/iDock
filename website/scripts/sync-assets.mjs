@@ -13,12 +13,13 @@ if (fs.existsSync(sourceDir)) {
     const dstPng = path.join(targetDir, file);
     fs.copyFileSync(src, dstPng);
 
-    const webpName = file.replace(/\.png$/i, '.webp');
-    const dstWebp = path.join(targetDir, webpName);
-    await sharp(src)
-      .resize({ width: 720, withoutEnlargement: true })
-      .webp({ quality: 84, effort: 5 })
-      .toFile(dstWebp);
+    const name = file.replace(/\.png$/i, '');
+    await Promise.all([
+      sharp(src).resize({ width: 720, withoutEnlargement: true })
+        .webp({ quality: 84, effort: 5 }).toFile(path.join(targetDir, `${name}.webp`)),
+      sharp(src).resize({ width: 360, withoutEnlargement: true })
+        .webp({ quality: 84, effort: 5 }).toFile(path.join(targetDir, `${name}-360.webp`)),
+    ]);
   }
   console.log('[sync-assets] Synchronized PNG + optimized HiDPI WebP screenshots');
 } else {

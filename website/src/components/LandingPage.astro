@@ -11,6 +11,8 @@ import Footer from '@/components/Footer.astro';
 import { getDictionary, type Locale } from '@/i18n';
 import { loadRepoMetadata } from '@/lib/repo-meta';
 import { getBasePath } from '@/lib/paths';
+import { getCompatibility } from '@/lib/compatibility';
+import { getProductShowcase } from '@/lib/product-showcase';
 
 interface Props {
   locale: Locale;
@@ -20,17 +22,36 @@ const { locale } = Astro.props;
 const dict = getDictionary(locale);
 const repo = loadRepoMetadata();
 const basePath = getBasePath();
+const releaseEndpoint = import.meta.env.PUBLIC_RELEASE_API_URL ||
+  (import.meta.env.DEV || basePath === '/' ? basePath + 'api/release/' : '');
+const compatibility = getCompatibility(locale);
 ---
 
 <BaseLayout dict={dict} repo={repo}>
+  <script is:inline id="idock-release-snapshot" type="application/json" data-endpoint={releaseEndpoint}></script>
+  <script>
+    import { initializeRelease } from '@/lib/release-client';
+    initializeRelease();
+  </script>
   <Navbar dict={dict} repo={repo} />
   <main>
     <Hero dict={dict} repo={repo} />
     <InteractiveShowcase client:visible dict={dict.showcase} locale={locale} />
     <Performance dict={dict.performance} repo={repo} />
-    <ModesShowcase client:visible dict={dict.modes} basePath={basePath} versionTag={repo.tag} />
-    <GettingStarted client:visible dict={dict.gettingStarted} />
-    <DownloadCenter client:visible dict={dict.download} repo={repo} locale={locale} />
+    <ModesShowcase
+      client:visible
+      dict={dict.modes}
+      product={getProductShowcase(locale)}
+      basePath={basePath}
+      sourceBuildUrl={`${repo.repoUrl}#build-từ-mã-nguồn`}
+    />
+    <GettingStarted client:visible dict={dict.gettingStarted} compatibility={compatibility} />
+    <DownloadCenter
+      client:visible
+      dict={dict.download}
+      locale={locale}
+      requirementsLink={compatibility.downloadLink}
+    />
   </main>
   <Footer dict={dict.footer} repo={repo} pwaInstallLabel={dict.pwa.installWebApp} />
 </BaseLayout>

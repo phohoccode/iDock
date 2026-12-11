@@ -3,6 +3,7 @@ import react from '@astrojs/react';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 import { pwaIntegration } from './src/integrations/pwa';
+import { localReleaseApi } from './release/local';
 
 const siteUrl =
   process.env.SITE_URL ||
@@ -34,7 +35,8 @@ export default defineConfig({
     pwaIntegration(),
   ],
   vite: {
-    plugins: [tailwindcss()],
+    plugins: [tailwindcss(), localReleaseApi(normalizedBase)],
+    optimizeDeps: { include: ['lucide-react'] },
     build: {
       cssMinify: true,
     },

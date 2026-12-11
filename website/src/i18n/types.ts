@@ -1,4 +1,12 @@
+import type { NoteGroup, PackageId } from '@/lib/release-data';
+
 export type Locale = 'en' | 'vi';
+
+export interface TerminalOutputStep {
+  delayMs: number;
+  lines: string[];
+  progress?: number;
+}
 
 export interface Dictionary {
   locale: Locale;
@@ -127,34 +135,29 @@ export interface Dictionary {
     architectureLinkText: string;
   };
   modes: {
+    label: string;
     eyebrow: string;
     title: string;
     subtitle: string;
     tabs: {
       gui: {
         label: string;
-        headline: string;
-        description: string;
-        capturesTitle: string;
-        captures: Array<{
-          id: string;
-          title: string;
-          caption: string;
-          image: string;
-        }>;
       };
       cli: {
         label: string;
         headline: string;
         description: string;
-        promptHint: string;
+        sourceBuildLink: string;
+        previewLabel: string;
+        runningLabel: string;
+        progressLabel: string;
         copyBtn: string;
         copiedBtn: string;
         commands: Array<{
           id: string;
           command: string;
           summary: string;
-          output: string[];
+          output: TerminalOutputStep[];
         }>;
       };
     };
@@ -164,26 +167,6 @@ export interface Dictionary {
     title: string;
     subtitle: string;
     requirementsTitle: string;
-    requirements: Array<{
-      title: string;
-      detail: string;
-      badge: string;
-    }>;
-    pathsTitle: string;
-    paths: Array<{
-      id: string;
-      badge: string;
-      title: string;
-      subtitle: string;
-      steps: Array<{ title: string; detail: string }>;
-    }>;
-    compatBtn: string;
-    compatModalTitle: string;
-    compatModalSub: string;
-    compatClose: string;
-    compatColumns: [string, string, string, string, string];
-    compatRows: Array<[string, string, string, string, string]>;
-    compatFootnote: string;
     shortcutsTitle: string;
     shortcuts: Array<{ keys: string; action: string }>;
   };
@@ -209,15 +192,19 @@ export interface Dictionary {
     viewFullChangelog: string;
     changelogModalTitle: string;
     closeBtn: string;
-    packages: Array<{
-      id: 'installer' | 'portable' | 'exe';
-      title: string;
-      subtitle: string;
-      recommended?: boolean;
-      matchPattern: string;
-      fallbackFile: string;
-      bullets: string[];
-    }>;
+    releaseLabel: string;
+    loading: string;
+    noRelease: string;
+    unavailable: string;
+    offlineEmpty: string;
+    assetMissing: string;
+    githubBtn: string;
+    checksumMissing: string;
+    checksumConflict: string;
+    notesEmpty: string;
+    noteGroups: Record<NoteGroup, string>;
+    packages: DownloadPackage[];
+    arm64Package: DownloadPackage;
   };
   footer: {
     tagline: string;
@@ -247,4 +234,12 @@ export interface Dictionary {
     dismissAria: string;
     installWebApp: string;
   };
+}
+
+interface DownloadPackage {
+  id: PackageId;
+  title: string;
+  subtitle: string;
+  recommended?: boolean;
+  bullets: string[];
 }

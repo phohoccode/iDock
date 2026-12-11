@@ -2,6 +2,7 @@
 import type { Dictionary } from '@/i18n/types';
 import type { RepoMetadata } from '@/lib/repo-meta';
 import { withBase } from '@/lib/paths';
+import { showcaseAssets, showcasePreviewWidth } from '@/lib/product-showcase';
 
 interface Props {
   dict: Dictionary;
@@ -10,6 +11,8 @@ interface Props {
 
 const { dict, repo } = Astro.props;
 const isVi = dict.locale === 'vi';
+const dashboard = showcaseAssets.dashboard;
+const dashboardPreview = withBase(`screenshots/${dashboard.image}`);
 ---
 
 <section class="hero-ambient relative overflow-hidden border-b pt-12 pb-16 sm:pt-18 sm:pb-22" style="border-color: var(--divider);">
@@ -23,7 +26,7 @@ const isVi = dict.locale === 'vi';
         <span class="h-1.5 w-1.5 rounded-full animate-pulse-soft" style="background-color: var(--emerald);"></span>
         <span>{dict.hero.badge}</span>
         <span class="opacity-40">/</span>
-        <span class="font-mono" style="color: var(--text-secondary);">{repo.tag}</span>
+        <span class="font-mono" style="color: var(--text-secondary);"><span data-release-tag></span></span>
       </p>
 
       <h1
@@ -100,10 +103,12 @@ const isVi = dict.locale === 'vi';
         <!-- Real Windows 11 iDock Control Hub Window Capture -->
         <figure class="relative w-full max-w-[330px] sm:max-w-[356px]">
           <img
-            src={withBase('screenshots/control-hub-devices.webp')}
+            src={`${dashboardPreview}.webp`}
+            srcset={`${dashboardPreview}-${showcasePreviewWidth}.webp ${showcasePreviewWidth}w, ${dashboardPreview}.webp ${dashboard.previewWidth}w`}
+            sizes="(min-width: 640px) 356px, 330px"
             alt={isVi ? 'Giao diện iDock Control Hub trên Windows 11' : 'iDock Control Hub running natively on Windows 11'}
-            width="456"
-            height="855"
+            width={dashboard.width}
+            height={dashboard.height}
             loading="eager"
             decoding="async"
             fetchpriority="high"

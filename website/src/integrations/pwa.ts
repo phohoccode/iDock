@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { AstroIntegration } from 'astro';
+import { showcaseAssets, showcasePreviewWidth } from '../lib/product-showcase';
 
 function normalizeBase(raw: string): string {
   if (!raw || raw === '/') return '/';
@@ -89,7 +90,8 @@ function shouldPrecache(relPath: string): boolean {
   if (relPath.startsWith('_astro/')) {
     return true;
   }
-  if (relPath.startsWith('screenshots/') && relPath.toLowerCase().endsWith('.webp')) {
+  const heroScreenshot = `screenshots/${showcaseAssets.dashboard.image}`;
+  if (relPath === `${heroScreenshot}.webp` || relPath === `${heroScreenshot}-${showcasePreviewWidth}.webp`) {
     return true;
   }
   if (
@@ -171,6 +173,7 @@ self.addEventListener('fetch', (event) => {
 
   if (
     url.pathname === BASE_PATH + 'sw.js' ||
+    /^\/api\/release\/?$/.test(url.pathname) ||
     url.pathname.endsWith('.webmanifest')
   ) {
     return;

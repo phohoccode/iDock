@@ -28,13 +28,12 @@ const baseScope = getBasePath();
 const softwareLdJson = {
   '@context': 'https://schema.org',
   '@type': 'SoftwareApplication',
+  '@id': canonicalUrl + '#idock',
   name: 'iDock',
   applicationCategory: 'UtilitiesApplication',
   operatingSystem: 'Windows 10, Windows 11 (x64)',
-  softwareVersion: repo.version,
   license: 'https://opensource.org/licenses/MIT',
   url: canonicalUrl,
-  downloadUrl: `${repo.repoUrl}/releases/latest`,
   codeRepository: repo.repoUrl,
   description: dict.meta.description,
   author: {
@@ -102,6 +101,7 @@ const softwareLdJson = {
 
     <!-- Structured Data -->
     <script type="application/ld+json" set:html={JSON.stringify(softwareLdJson)} />
+    <script is:inline id="idock-release-seo" type="application/ld+json" data-app-id={canonicalUrl + '#idock'}>{}</script>
 
     <!-- Anti-FOUC Theme Boot + Motion Opt-In -->
     <script is:inline>

@@ -1,0 +1,88 @@
+import { GitHubError, getLatest } from './github';
+import type { Release, ReleaseState } from '../src/lib/release-data';
+
+export const TTL = 10 * 60 * 1000;
+export const RETENTION = 24 * 60 * 60 * 1000;
+const RETRY = 60 * 1000;
+const cachePath = '/__idock_release_snapshot_v2';
+
+type Entry = {
+  release: Release | null;
+  kind: 'release' | 'absent' | 'error';
+  checked: number;
+  retryAt: number;
+  etag?: string;
+};
+
+type ReleaseCache = Pick<Cache, 'match' | 'put'>;
+
+export function releaseResponse(state: ReleaseState): Response {
+  const status = state.status === 'not-found' ? 404 : state.status === 'unavailable' ? 503 : 200;
+  return Response.json(state, {
+    status,
+    headers: {
+      'Cache-Control': state.status === 'fresh' ? 'public, max-age=30' : 'no-store',
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
+export function createReleaseService(fetcher: typeof fetch = fetch, now = Date.now) {
+  const pending = new Map<string, Promise<Entry>>();
+
+  async function refresh(cache: ReleaseCache, key: string, previous?: Entry): Promise<Entry> {
+    let entry: Entry;
+    try {
+      const result = await getLatest(fetcher, previous?.etag, now);
+      const checked = now();
+      if (result.kind === 'unchanged' && previous?.kind === 'release') {
+        entry = { ...previous, checked, retryAt: checked + TTL };
+      } else if (result.kind === 'release') {
+        entry = { kind: 'release', release: result.release, etag: result.etag, checked,
+          retryAt: checked + (result.complete ? TTL : RETRY) };
+      } else {
+        entry = { kind: 'absent', release: null, checked, retryAt: checked + TTL };
+      }
+    } catch (error) {
+      console.warn('iDock release refresh failed', error instanceof Error ? error.message : String(error));
+      entry = {
+        release: previous?.release ?? null, etag: previous?.etag,
+        checked: previous?.checked ?? now(), kind: 'error',
+        retryAt: Math.max(now() + RETRY, error instanceof GitHubError ? error.retryAt : 0),
+      };
+    }
+    try {
+      await cache.put(key, Response.json(entry, {
+        headers: { 'Cache-Control': 'public, max-age=' + Math.ceil(RETENTION / 1000) },
+      }));
+    } catch {
+      console.warn('Could not store iDock release snapshot');
+    }
+    return entry;
+  }
+
+  return async (cache: ReleaseCache, origin: string, keepAlive?: (promise: Promise<unknown>) => void): Promise<ReleaseState> => {
+    const key = origin + cachePath;
+    let entry: Entry | undefined;
+    try {
+      const stored = await cache.match(key);
+      if (stored) entry = await stored.json() as Entry;
+    } catch {
+      console.warn('Could not read iDock release snapshot');
+    }
+    if (entry && now() - entry.checked >= RETENTION) entry = undefined;
+
+    if (!entry || entry.retryAt <= now()) {
+      let refreshPromise = pending.get(key);
+      if (!refreshPromise) {
+        refreshPromise = refresh(cache, key, entry).finally(() => pending.delete(key));
+        pending.set(key, refreshPromise);
+        keepAlive?.(refreshPromise);
+      }
+      entry = await refreshPromise;
+    }
+    if (entry.release) return { release: entry.release, status: entry.kind === 'error' ? 'cached' : 'fresh' };
+    return { release: null, status: entry.kind === 'absent' ? 'not-found' : 'unavailable' };
+  };
+}

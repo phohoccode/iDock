@@ -24,6 +24,10 @@
     --accent-hover: #0077ed;
     --accent-soft: rgba(10, 132, 255, 0.13);
     --accent-border: rgba(77, 163, 255, 0.36);
+    --selection-background: #253e5c;
+    --selection-foreground: #f5f7fb;
+    --code-selection-background: #304966;
+    --code-selection-foreground: #f5f7ff;
     --emerald: #34d366;
     --emerald-soft: rgba(52, 211, 102, 0.13);
     --emerald-border: rgba(52, 211, 102, 0.32);
@@ -51,6 +55,10 @@
     --accent-hover: #0052a3;
     --accent-soft: rgba(0, 102, 204, 0.09);
     --accent-border: rgba(0, 102, 204, 0.3);
+    --selection-background: #cfe5ff;
+    --selection-foreground: #0b0f17;
+    --code-selection-background: #dae7f8;
+    --code-selection-foreground: #112944;
     --emerald: #15803d;
     --emerald-soft: rgba(21, 128, 61, 0.1);
     --emerald-border: rgba(21, 128, 61, 0.28);
@@ -71,6 +79,10 @@
     text-rendering: optimizeLegibility;
   }
 
+  html:has(:is(#compatibility-dialog, #product-image-dialog)[open]) {
+    overflow: hidden;
+  }
+
   body {
     background-color: var(--bg);
     color: var(--text);
@@ -88,9 +100,22 @@
     font-feature-settings: "calt" 1, "liga" 1;
   }
 
+  :where(code, pre, kbd) {
+    --selection-background: var(--code-selection-background);
+    --selection-foreground: var(--code-selection-foreground);
+  }
+
+  .dark-code-surface {
+    --code-selection-background: #264f78;
+    --code-selection-foreground: #ffffff;
+    --selection-background: var(--code-selection-background);
+    --selection-foreground: var(--code-selection-foreground);
+  }
+
   ::selection {
-    background-color: var(--accent-soft);
-    color: var(--text);
+    background-color: var(--selection-background);
+    color: var(--selection-foreground);
+    text-shadow: none;
   }
 }
 

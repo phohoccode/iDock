@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const bundle = await build({
+  stdin: {
+    contents: "export * from './release/cache'; export * from './release/github'; export * from './src/lib/release-data';",
+    resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+  },
+  bundle: true, format: 'esm', write: false,
+});
+const { createReleaseService, getLatest, TTL, RETENTION, checksumCommand } =
+  await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+
+const repo = 'https://github.com/phohoccode/iDock';
+const hash = 'a'.repeat(64);
+const otherHash = 'b'.repeat(64);
+const notes = '## English\n### New features\n- **Use your phone** from the computer.\n- feat(cli): internal_name\n- <script>alert(1)</script>\n- fix this 76b7b48\n## Tiếng Việt\n### Sửa lỗi\n- Kết nối ổn định hơn.';
+
+function release(tag = 'v8.0.0') {
+  const asset = (name, digest = null) => ({
+    name, digest, size: 12345, state: 'uploaded',
+    browser_download_url: repo + '/releases/download/' + tag + '/' + encodeURIComponent(name),
+  });
+  return {
+    id: 12, tag_name: tag, draft: false, prerelease: false, published_at: '2025-02-03T04:05:06Z',
+    html_url: repo + '/releases/tag/' + tag, body: notes, asset,
+    assets: [asset('iDock-win-amd64-installer.exe', 'sha256:' + hash), asset('iDock-portable-windows-x64.zip'),
+      asset('iDock-win-arm64-setup.exe'), asset('iDock-windows-x64-debug-setup.exe')],
+  };
+}
+
+test('selects renamed packages, parses bilingual notes, validates URLs and reports per-file checksum conflicts', async () => {
+  const data = release();
+  const [installer, portable, arm] = data.assets;
+  data.assets.push(data.asset('SHA256SUMS.txt'), data.asset('artifact-manifest.json'),
+    { ...data.asset('iDock-windows-x64.exe'), browser_download_url: 'https://example.com/wrong.exe' });
+  const result = await getLatest(async url => {
+    if (url.endsWith('/latest')) return Response.json(data);
+    if (url.endsWith('SHA256SUMS.txt')) return new Response(otherHash + ' *' + installer.name + '\n' + hash + '  ' + portable.name);
+    return Response.json({
+      schema: 'idock.release_candidate_manifest.v1', tag: data.tag_name, version: '8.0.0',
+      artifacts: [installer, portable, arm].map(file => ({ name: file.name, bytes: file.size, sha256: hash })),
+    });
+  });
+  assert.equal(result.kind, 'release');
+  const { packages, notes, documents } = result.release;
+  assert.equal(packages.installer.checksumConflict, true);
+  assert.equal(packages.installer.sha256, null);
+  assert.equal(packages.portable.sha256, hash);
+  assert.equal(packages.portable.url, portable.browser_download_url);
+  assert.equal(packages.arm64.sha256, hash);
+  assert.equal(packages.exe, undefined);
+  assert.equal(documents.length, 2);
+  assert.deepEqual(notes, { en: { features: ['Use your phone from the computer.'] }, vi: { fixes: ['Kết nối ổn định hơn.'] } });
+  assert.equal(checksumCommand("file 'a'.zip"), "Get-FileHash -LiteralPath '.\\file ''a''.zip' -Algorithm SHA256");
+});
+
+test('handles missing sums, missing packages, empty notes and unsupported releases', async () => {
+  const data = release();
+  data.body = '';
+  data.assets = data.assets.slice(0, 2);
+  const found = await getLatest(async () => Response.json(data));
+  assert.equal(found.release.packages.installer.sha256, hash);
+  assert.equal(found.release.packages.portable.sha256, null);
+  assert.equal(found.release.packages.arm64, undefined);
+  assert.deepEqual(found.release.notes, { en: {}, vi: {} });
+  for (const change of [{ draft: true }, { prerelease: true }, { tag_name: 'v9.0.0-rc.1' }]) {
+    assert.equal((await getLatest(async () => Response.json({ ...data, ...change }))).kind, 'absent');
+  }
+  await assert.rejects(() => getLatest(async () => Response.json({ ...data, published_at: 'unknown' })), /Invalid GitHub release/);
+});
+
+test('cache deduplicates refresh, renews 304, applies edits and new releases, and clears deleted releases', async () => {
+  const { cache, origin, read, advance } = harness();
+  let requests = 0;
+  let mode = 'ok';
+  let data = release();
+  const check = createReleaseService(async (_, options) => {
+    requests++;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    if (mode === '304') {
+      assert.equal(options.headers.get('If-None-Match'), '"initial"');
+      return new Response(null, { status: 304 });
+    }
+    if (mode === '404') return new Response(null, { status: 404 });
+    return Response.json(data, { headers: { ETag: '"initial"' } });
+  }, read);
+  const get = () => check(cache, origin);
+  assert.ok((await Promise.all(Array.from({ length: 20 }, get))).every(s => s.release.tag === 'v8.0.0'));
+  assert.equal(requests, 1);
+  advance(TTL);
+  mode = '304';
+  await get();
+  await get();
+  assert.equal(requests, 2);
+  advance(TTL);
+  mode = 'ok';
+  data = { ...data, body: '## English\n### Bug fixes\n- The display stays connected.' };
+  assert.deepEqual((await get()).release.notes.en, { fixes: ['The display stays connected.'] });
+  advance(TTL);
+  data = release('v8.1.0');
+  assert.equal((await get()).release.tag, 'v8.1.0');
+  advance(TTL);
+  mode = '404';
+  assert.deepEqual(await get(), { status: 'not-found', release: null });
+  assert.deepEqual(await get(), { status: 'not-found', release: null });
+  assert.equal(requests, 5);
+});
+
+test('serves cached data on timeout, rate limit or network loss, with backoff and expiry', async () => {
+  const { cache, origin, read, advance } = harness();
+  let requests = 0;
+  let mode = 'ok';
+  const check = createReleaseService(async (_, options) => {
+    requests++;
+    assert.ok(options.signal instanceof AbortSignal);
+    if (mode === 'timeout') throw new DOMException('Timed out', 'TimeoutError');
+    if (mode === 'network') throw new TypeError('Network error');
+    if (mode === 'rate') return new Response(null, { status: 429, headers: { 'Retry-After': '120' } });
+    return Response.json(release());
+  }, read);
+  const get = () => check(cache, origin);
+  mode = 'network';
+  assert.equal((await get()).status, 'unavailable');
+  advance(TTL);
+  mode = 'ok';
+  assert.equal((await get()).status, 'fresh');
+  advance(TTL);
+  mode = 'timeout';
+  assert.equal((await get()).status, 'cached');
+  advance(60_000);
+  mode = 'rate';
+  assert.equal((await get()).status, 'cached');
+  advance(60_000);
+  assert.equal((await get()).status, 'cached');
+  assert.equal(requests, 4);
+  advance(RETENTION);
+  assert.equal((await get()).status, 'unavailable');
+});
+
+function harness() {
+  let stored;
+  let clock = Date.now();
+  return {
+    origin: 'https://fixture.test',
+    cache: { match: async () => stored?.clone(), put: async (_, value) => { stored = value.clone(); } },
+    read: () => clock,
+    advance(ms) { clock += ms; },
+  };
+}

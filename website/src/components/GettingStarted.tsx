@@ -1,22 +1,16 @@
-import { useState, useEffect } from 'react';
-import { X, Table2, Keyboard } from 'lucide-react';
+import { useRef } from 'react';
+import { Table2, Keyboard } from 'lucide-react';
 import type { Dictionary } from '@/i18n/types';
+import type { Compatibility } from '@/lib/compatibility';
+import CompatibilityDialog from './CompatibilityDialog';
 
 interface Props {
   dict: Dictionary['gettingStarted'];
+  compatibility: Compatibility;
 }
 
-export default function GettingStarted({ dict }: Props) {
-  const [compatOpen, setCompatOpen] = useState(false);
-
-  useEffect(() => {
-    if (!compatOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCompatOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [compatOpen]);
+export default function GettingStarted({ dict, compatibility }: Props) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
 
   return (
     <section
@@ -46,12 +40,14 @@ export default function GettingStarted({ dict }: Props) {
 
           <button
             type="button"
-            onClick={() => setCompatOpen(true)}
+            aria-haspopup="dialog"
+            aria-controls="compatibility-dialog"
+            onClick={() => dialogRef.current?.showModal()}
             className="btn-press inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 self-start rounded-xl border px-4 text-xs font-semibold hover:bg-[var(--bg-subtle)] md:self-auto"
             style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
           >
             <Table2 className="h-4 w-4" style={{ color: 'var(--accent-text)' }} />
-            <span>{dict.compatBtn}</span>
+            <span>{compatibility.compare}</span>
           </button>
         </div>
 
@@ -64,7 +60,7 @@ export default function GettingStarted({ dict }: Props) {
             {dict.requirementsTitle}
           </h3>
           <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
-            {dict.requirements.map((req, idx) => (
+            {compatibility.requirements.map((req, idx) => (
               <div
                 key={req.title}
                 className={idx > 0 ? 'lg:border-l lg:pl-6' : ''}
@@ -89,7 +85,7 @@ export default function GettingStarted({ dict }: Props) {
           className="mt-12 grid grid-cols-1 gap-10 border-t pt-10 lg:grid-cols-2 lg:gap-14"
           style={{ borderColor: 'var(--divider)' }}
         >
-          {dict.paths.map((pathItem, pIdx) => (
+          {compatibility.guides.map((pathItem, pIdx) => (
             <div
               key={pathItem.id}
               className={pIdx === 1 ? 'lg:border-l lg:pl-14' : ''}
@@ -97,7 +93,7 @@ export default function GettingStarted({ dict }: Props) {
             >
               <div
                 className="text-xs font-semibold uppercase tracking-[0.12em]"
-                style={{ color: pathItem.id === 'zerowda' ? 'var(--accent-text)' : 'var(--emerald)' }}
+                style={{ color: pathItem.id === 'coredevice' ? 'var(--accent-text)' : 'var(--emerald)' }}
               >
                 {pathItem.badge}
               </div>
@@ -105,7 +101,7 @@ export default function GettingStarted({ dict }: Props) {
                 {pathItem.title}
               </h3>
               <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                {pathItem.subtitle}
+                {pathItem.detail}
               </p>
 
               <ol className="mt-8 space-y-6">
@@ -160,90 +156,7 @@ export default function GettingStarted({ dict }: Props) {
         </div>
       </div>
 
-      {/* Compatibility Matrix Modal (Functional Dialog with Smooth Entrance) */}
-      {compatOpen && (
-        <div
-          className="modal-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="compat-modal-title"
-          onClick={() => setCompatOpen(false)}
-        >
-          <div
-            className="modal-panel-enter max-h-[86vh] w-full max-w-4xl overflow-hidden rounded-2xl border shadow-2xl"
-            style={{
-              borderColor: 'var(--border-strong)',
-              backgroundColor: 'var(--bg-elevated)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              className="flex items-start justify-between gap-4 border-b px-6 py-4"
-              style={{ borderColor: 'var(--divider)' }}
-            >
-              <div>
-                <h3 id="compat-modal-title" className="text-lg font-semibold" style={{ color: 'var(--text)' }}>
-                  {dict.compatModalTitle}
-                </h3>
-                <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {dict.compatModalSub}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCompatOpen(false)}
-                aria-label={dict.compatClose}
-                className="btn-press inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)]"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="max-h-[66vh] overflow-auto p-6">
-              <table className="w-full min-w-[680px] border-collapse text-left text-xs">
-                <thead>
-                  <tr
-                    className="border-b text-[11px] font-semibold uppercase tracking-wider"
-                    style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}
-                  >
-                    {dict.compatColumns.map((col) => (
-                      <th key={col} className="px-3.5 py-3 font-semibold">
-                        {col}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y" style={{ borderColor: 'var(--divider)' }}>
-                  {dict.compatRows.map((row) => (
-                    <tr key={row[0]} style={{ borderColor: 'var(--divider)' }}>
-                      <td className="px-3.5 py-3.5 font-semibold" style={{ color: 'var(--text)' }}>
-                        {row[0]}
-                      </td>
-                      <td className="px-3.5 py-3.5 font-mono text-[11px]" style={{ color: 'var(--accent-text)' }}>
-                        {row[1]}
-                      </td>
-                      <td className="px-3.5 py-3.5" style={{ color: 'var(--text-secondary)' }}>
-                        {row[2]}
-                      </td>
-                      <td className="px-3.5 py-3.5" style={{ color: 'var(--text-secondary)' }}>
-                        {row[3]}
-                      </td>
-                      <td className="px-3.5 py-3.5" style={{ color: 'var(--text-secondary)' }}>
-                        {row[4]}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              <p className="mt-6 text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                {dict.compatFootnote}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+      <CompatibilityDialog compatibility={compatibility} dialogRef={dialogRef} />
     </section>
   );
 }

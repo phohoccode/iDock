@@ -11,107 +11,33 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import type { Dictionary } from '@/i18n/types';
-import type { RepoMetadata, ChangelogEntry } from '@/lib/repo-meta';
-
-interface GitHubAsset {
-  name: string;
-  size: number;
-  browser_download_url: string;
-}
-
-interface GitHubRelease {
-  tag_name: string;
-  published_at: string;
-  html_url: string;
-  body: string;
-  assets: GitHubAsset[];
-}
+import { checksumCommand, noteGroups, repository } from '@/lib/release-data';
+import { useRelease } from '@/lib/release-client';
 
 interface Props {
   dict: Dictionary['download'];
-  repo: RepoMetadata;
   locale: 'en' | 'vi';
+  requirementsLink: string;
 }
 
-const EN_HEADING_MAP: Record<string, string> = {
-  'Tính năng mới': 'New Features',
-  'Tính năng nổi bật': 'Highlights',
-  'Tài liệu & Hệ thống': 'Documentation & Tooling',
-  'Sửa lỗi': 'Bug Fixes',
-  'Hiệu năng': 'Performance',
-};
-
-function localizeChangelogHeading(heading: string, locale: 'en' | 'vi'): string {
-  if (locale === 'vi') return heading;
-  return EN_HEADING_MAP[heading] ?? heading;
-}
-
-const CACHE_KEY = 'idock-gh-release-v1';
-const CACHE_TTL_MS = 10 * 60 * 1000;
-
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return '';
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-export default function DownloadCenter({ dict, repo, locale }: Props) {
-  const [liveRelease, setLiveRelease] = useState<GitHubRelease | null>(null);
+export default function DownloadCenter({ dict, locale, requirementsLink }: Props) {
+  const { release, status } = useRelease();
   const [isWindows, setIsWindows] = useState<boolean | null>(null);
   const [isOffline, setIsOffline] = useState(false);
-  const [copiedChecksum, setCopiedChecksum] = useState(false);
+  const [copiedChecksum, setCopiedChecksum] = useState('');
   const [changelogOpen, setChangelogOpen] = useState(false);
 
   useEffect(() => {
-    if (typeof navigator !== 'undefined') {
-      setIsWindows(/Windows/i.test(navigator.userAgent || ''));
-      setIsOffline(navigator.onLine === false);
-    }
-
-    const onOnline = () => setIsOffline(false);
-    const onOffline = () => setIsOffline(true);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-
-    const loadRelease = async () => {
-      try {
-        const cachedRaw = sessionStorage.getItem(CACHE_KEY);
-        if (cachedRaw) {
-          const parsed = JSON.parse(cachedRaw) as { ts: number; data: GitHubRelease };
-          if (Date.now() - parsed.ts < CACHE_TTL_MS && parsed.data?.tag_name) {
-            setLiveRelease(parsed.data);
-            return;
-          }
-        }
-      } catch {
-        // Ignore storage restrictions
-      }
-
-      try {
-        const res = await fetch(
-          `https://api.github.com/repos/${repo.repoOwner}/${repo.repoName}/releases/latest`,
-          { headers: { Accept: 'application/vnd.github+json' } }
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as GitHubRelease;
-        if (data?.tag_name) {
-          setLiveRelease(data);
-          try {
-            sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
-          } catch {
-            // Ignore storage errors
-          }
-        }
-      } catch {
-        // Graceful fallback to build-time metadata
-      }
-    };
-
-    loadRelease();
+    setIsWindows(/Windows/i.test(navigator.userAgent));
+    const update = () => setIsOffline(!navigator.onLine);
+    update();
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
     return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
     };
-  }, [repo.repoOwner, repo.repoName]);
+  }, []);
 
   useEffect(() => {
     if (!changelogOpen) return;
@@ -122,26 +48,34 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [changelogOpen]);
 
-  const activeTag = liveRelease?.tag_name || repo.tag;
-  const activeVersion = activeTag.replace(/^v/, '');
-  const releaseUrl = liveRelease?.html_url || `${repo.releasesUrl}/latest`;
-  const publishedDate = liveRelease?.published_at
-    ? liveRelease.published_at.slice(0, 10)
-    : repo.changelog[0]?.date || '2026-12-11';
-
-  const checksumCmd = `Get-FileHash .\\iDock-v${activeVersion}-windows-x64-setup.exe -Algorithm SHA256`;
-
-  const copyChecksum = async () => {
+  const copyChecksum = async (command: string) => {
     try {
-      await navigator.clipboard.writeText(checksumCmd);
-      setCopiedChecksum(true);
-      window.setTimeout(() => setCopiedChecksum(false), 1600);
+      await navigator.clipboard.writeText(command);
+      setCopiedChecksum(command);
+      window.setTimeout(() => setCopiedChecksum(current => current === command ? '' : current), 1600);
     } catch {
-      // Ignore clipboard failures
+      // The command remains selectable when clipboard permission is unavailable.
     }
   };
 
-  const latestChangelog: ChangelogEntry | undefined = repo.changelog[0];
+  const activeTag = release?.tag;
+  const releaseUrl = release?.url ?? repository.releasesUrl;
+  const publishedDate = release ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(release.date)) : '';
+  const packages = release?.packages.arm64 ? [...dict.packages, dict.arm64Package] : dict.packages;
+  const files = packages.flatMap(pkg => {
+    const asset = release?.packages[pkg.id];
+    return asset ? [asset] : [];
+  });
+  const notes = release?.notes[locale];
+  const sections = noteGroups.flatMap(group => {
+    const items = notes?.[group];
+    return items?.length ? [{ heading: dict.noteGroups[group], items }] : [];
+  });
+  const notices = {
+    fresh: dict.liveSynced, cached: dict.fallbackNotice, loading: dict.loading,
+    'not-found': dict.noRelease, unavailable: dict.unavailable,
+  };
+  const fileNotice = status === 'loading' ? dict.loading : dict.assetMissing;
 
   return (
     <section
@@ -168,25 +102,24 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
             <p className="mt-4 text-base leading-relaxed sm:text-lg" style={{ color: 'var(--text-secondary)' }}>
               {dict.subtitle}
             </p>
+            <a className="mt-2 inline-block text-sm text-[var(--accent-text)] underline underline-offset-4" href="#getting-started">
+              {requirementsLink}
+            </a>
           </div>
 
           <div className="flex flex-col items-start gap-1.5 md:items-end">
             <div className="inline-flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--emerald)' }}>
               <CheckCircle2 className="h-4 w-4" />
               <span>
-                {dict.latestBadge} <span className="font-mono font-semibold">{activeTag}</span>
+                {activeTag ? <>{dict.latestBadge} <span className="font-mono font-semibold">{activeTag}</span></> : dict.releaseLabel}
               </span>
-              <span className="opacity-50">·</span>
-              <span className="font-mono" style={{ color: 'var(--text-muted)' }}>
-                {publishedDate}
-              </span>
+              {publishedDate && <>
+                <span className="opacity-50">·</span>
+                <time className="font-mono" style={{ color: 'var(--text-muted)' }} dateTime={release?.date}>{publishedDate}</time>
+              </>}
             </div>
             <span className="text-xs" style={{ color: isOffline ? 'var(--amber)' : 'var(--text-muted)' }}>
-              {isOffline
-                ? dict.offlineNotice
-                : liveRelease
-                ? dict.liveSynced
-                : dict.fallbackNotice}
+              {isOffline ? (release ? dict.offlineNotice : dict.offlineEmpty) : notices[status]}
             </span>
           </div>
         </div>
@@ -200,13 +133,12 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
 
         {/* 3 Functional Download Choices (Clean, minimal borders, clear primary action) */}
         <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
-          {dict.packages.map((pkg) => {
-            const regex = new RegExp(pkg.matchPattern, 'i');
-            const matchedAsset = liveRelease?.assets?.find((a) => regex.test(a.name));
-            const fileName =
-              matchedAsset?.name || pkg.fallbackFile.replace('{version}', activeVersion);
-            const downloadHref = matchedAsset?.browser_download_url || releaseUrl;
-            const fileSize = matchedAsset ? formatBytes(matchedAsset.size) : '';
+          {packages.map((pkg) => {
+            const matchedAsset = release?.packages[pkg.id];
+            const fileName = matchedAsset?.name ?? fileNotice;
+            const fileSize = matchedAsset
+              ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(matchedAsset.size / 1_000_000) + ' MB'
+              : '';
 
             return (
               <div
@@ -260,7 +192,7 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
                 </div>
 
                 <a
-                  href={downloadHref}
+                  href={matchedAsset?.url ?? releaseUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn-press mt-8 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold"
@@ -270,9 +202,9 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
                     border: pkg.recommended ? 'none' : '1px solid var(--border-strong)',
                   }}
                 >
-                  <Download className="h-4 w-4" />
+                  {matchedAsset ? <Download className="h-4 w-4" /> : <ExternalLink className="h-4 w-4" />}
                   <span>
-                    {dict.downloadBtn} {activeTag}
+                    {matchedAsset ? dict.downloadBtn + ' ' + activeTag : dict.githubBtn}
                   </span>
                 </a>
               </div>
@@ -304,30 +236,42 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
                 {dict.checksumSub}
               </p>
 
-              <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0b0e14] px-4 py-3">
-                <code className="overflow-x-auto text-[11px] text-sky-300">{checksumCmd}</code>
-                <button
-                  type="button"
-                  onClick={copyChecksum}
-                  className="btn-press inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-white/12 bg-white/5 px-2.5 font-mono text-[11px] text-slate-200 hover:bg-white/10"
-                >
-                  {copiedChecksum ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-[#34d366]" />
-                      <span className="text-[#34d366]">{dict.copiedBtn}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>{dict.copyChecksumBtn}</span>
-                    </>
-                  )}
-                </button>
-              </div>
+              {!files.length && <p className="mt-4 text-xs" style={{ color: 'var(--text-muted)' }}>{status === 'loading' ? dict.loading : dict.checksumMissing}</p>}
+              {files.map(file => {
+                const command = checksumCommand(file.name);
+                return (
+                  <div key={file.name} className="mt-4">
+                    <p className="break-all text-xs" style={{ color: 'var(--text-secondary)' }}>{file.name}</p>
+                    <div className="dark-code-surface mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0b0e14] px-4 py-3">
+                      <code className="overflow-x-auto text-[11px] text-sky-300">{command}</code>
+                      <button
+                        type="button"
+                        onClick={() => void copyChecksum(command)}
+                        className="btn-press inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-white/12 bg-white/5 px-2.5 font-mono text-[11px] text-slate-200 hover:bg-white/10"
+                      >
+                        {copiedChecksum === command ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-[#34d366]" />
+                            <span className="text-[#34d366]">{dict.copiedBtn}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>{dict.copyChecksumBtn}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <p className="mt-1.5 break-all font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {file.sha256 ?? (file.checksumConflict ? dict.checksumConflict : dict.checksumMissing)}
+                    </p>
+                  </div>
+                );
+              })}
 
               <div className="mt-4">
                 <a
-                  href={repo.releasesUrl}
+                  href={repository.releasesUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="link-underline inline-flex items-center gap-1.5 text-xs font-semibold"
@@ -345,29 +289,33 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
                 <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text)' }}>
                   <FileText className="h-4 w-4" style={{ color: 'var(--accent-text)' }} />
                   <span>
-                    {dict.changelogTitle} · <span className="font-mono">{latestChangelog?.tag || activeTag}</span>
+                    {dict.changelogTitle}{activeTag && <> · <span className="font-mono">{activeTag}</span></>}
                   </span>
                 </div>
-                <button
+                {sections.length ? <button
                   type="button"
                   onClick={() => setChangelogOpen(true)}
                   className="link-underline cursor-pointer text-xs font-semibold"
                   style={{ color: 'var(--accent-text)' }}
                 >
                   {dict.viewFullChangelog}
-                </button>
+                </button> : <a href={releaseUrl} target="_blank" rel="noopener noreferrer"
+                  className="link-underline text-xs font-semibold" style={{ color: 'var(--accent-text)' }}>
+                  {dict.githubBtn}
+                </a>}
               </div>
 
               <div className="mt-4 space-y-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                {latestChangelog?.sections.slice(0, 2).map((sec) => (
+                {!sections.length && <p>{status === 'loading' ? dict.loading : dict.notesEmpty}</p>}
+                {sections.map((sec) => (
                   <div key={sec.heading}>
                     <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
-                      {localizeChangelogHeading(sec.heading, locale)}
+                      {sec.heading}
                     </div>
                     <ul className="mt-1 space-y-1">
                       {sec.items.slice(0, 3).map((item) => (
                         <li key={item} className="line-clamp-2">
-                          • {item.replace(/\*\*/g, '')}
+                          • {item}
                         </li>
                       ))}
                     </ul>
@@ -380,7 +328,7 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
       </div>
 
       {/* Full Changelog Modal */}
-      {changelogOpen && (
+      {changelogOpen && release && (
         <div
           className="modal-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           role="dialog"
@@ -415,36 +363,37 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
             </div>
 
             <div className="max-h-[68vh] space-y-6 overflow-y-auto p-6">
-              {repo.changelog.map((entry) => (
-                <div
-                  key={entry.tag}
-                  className="border-b pb-5 last:border-b-0 last:pb-0"
-                  style={{ borderColor: 'var(--divider)' }}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-sm font-semibold" style={{ color: 'var(--accent-text)' }}>
-                      {entry.tag}
-                    </span>
-                    <span className="font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {entry.date}
-                    </span>
-                  </div>
-                  <div className="mt-3 space-y-3">
-                    {entry.sections.map((sec) => (
-                      <div key={sec.heading}>
-                        <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
-                          {localizeChangelogHeading(sec.heading, locale)}
-                        </div>
-                        <ul className="mt-1.5 space-y-1.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                          {sec.items.map((item) => (
-                            <li key={item}>• {item.replace(/\*\*/g, '')}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </div>
+              <div
+                className="border-b pb-5 last:border-b-0 last:pb-0"
+                style={{ borderColor: 'var(--divider)' }}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="font-mono text-sm font-semibold" style={{ color: 'var(--accent-text)' }}>
+                    {release.tag}
+                  </span>
+                  <span className="font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {publishedDate}
+                  </span>
                 </div>
-              ))}
+                <div className="mt-3 space-y-3">
+                  {sections.map((sec) => (
+                    <div key={sec.heading}>
+                      <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                        {sec.heading}
+                      </div>
+                      <ul className="mt-1.5 space-y-1.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                        {sec.items.map((item) => (
+                          <li key={item}>• {item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <a href={releaseUrl} target="_blank" rel="noopener noreferrer"
+                className="link-underline inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--accent-text)' }}>
+                {dict.githubBtn}<ExternalLink className="h-3.5 w-3.5" />
+              </a>
             </div>
           </div>
         </div>
