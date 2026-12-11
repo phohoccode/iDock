@@ -1,0 +1,16 @@
+# WASAPI playback: mở, phát và phục hồi
+
+**E09 VERIFIED qua source** và P09 lịch sử E06. Giữ `AudioOutput` Shared mode. Ưu tiên endpoint default hoặc explicit ID ổn định, hiển thị tên UI, default role đề xuất Multimedia. Query mix format, codec PCM rate/layout, chọn f32 internal, convert I16/U16 ở callback khi device yêu cầu. CPAL hiện hỗ trợ output formats tương ứng. Direct WASAPI chỉ xét riêng nếu A07/A08 chứng minh thiếu clock/notification hoặc pressure từ wrapper. [AudioOutput](../../../crates/idock-video/src/audio.rs#L306) · [WASAPI low latency](https://learn.microsoft.com/en-us/windows/win32/coreaudio/low-latency-audio).
+
+| Tình huống | Thiết kế |
+| --- | --- |
+| Startup / preferences | CLI/TUI/GUI gửi cùng config, no audio default. Mở trên owner, chọn endpoint live, chuẩn hóa effective rate/layout và period, prime rồi ramp. Volume app local, không sửa Windows global volume. Mute giữ pipeline và clocks nếu cho phép. Disable hạ decode/playback và tiếp tục drain/liveness đã cần cho video. |
+| Device enumeration | CPAL 0.15.3 có names, ambiguous names phải báo. Stable ID và role notifications nghiên cứu qua MMDevice `IMMNotificationClient`. Hotplug callbacks làm signaled queue nhỏ và open/close ở owner. Nếu không có notifications dùng bounded re-enumeration theo stream error và default polling off callback. |
+| Default change | FollowDefault chuyển route, stop old/cancel PCM generation, rebuild format/resampler, prime chờ deadline, báo state. Explicit ID mất → degraded/silence, chờ chính endpoint hoặc lựa chọn của user. Không phát sang thiết bị khác bất ngờ. |
+| Underrun/overrun | Silence fill, atomic counters/rendered frames. Chờ threshold consecutive hoặc occupancy hysteresis để re-prime. Respect audio epoch. Ramp theo output frames và sample rate, tránh click/partial channels. |
+| Mix layout | Mono duplicate L/R, stereo preserve L/R, stereo-to-mono có headroom, kênh dư zero, mapping layout explicit và tests. Cấm giả định index = speaker position cho multichannel source. Scope v1 mono/stereo, hỗ trợ surround sau fixtures/quality gate. |
+| Resample | Stateful phase-preserving per stream ngoài callback, xử lý sample rate mismatch và drift bằng ratio nhẹ, bounded processing vào preallocated slabs. Test 44,1↔48 kHz và no-op same rate, impulse delay/alias/NaN/clipping. Xem xét rubato nếu quality/latency đạt, linear cũ chỉ phù hợp scope test đã biết. |
+| Clock | CPAL WASAPI có output timestamps từ QPC và padding, hiện iDock bỏ `OutputCallbackInfo`. Kiểm range/epoch, thay đổi endpoint, loopback latency và khả năng ánh xạ QPC. Nếu thiếu precision dùng `IAudioClock::GetPosition/GetFrequency`, correlate counter submitted/padding và QPC. Timestamp playback dự đoán khác đo độ trễ acoustic. |
+| Exclusive mode | Deferred. Optional chỉ khi Shared measured vượt target nhưng exclusive đem lợi ích định lượng với policy user, driver coverage và fallback Shared. Không tự giành endpoint. |
+
+[CPAL 0.15.3 backend](https://docs.rs/crate/cpal/0.15.3/source/src/host/wasapi/stream.rs) · [IAudioClock::GetPosition](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getposition) · [Device events](https://learn.microsoft.com/en-us/windows/win32/coreaudio/device-events) · [A07](18-live-device-poc-plan.md#poc-a07--wasapi-playback).

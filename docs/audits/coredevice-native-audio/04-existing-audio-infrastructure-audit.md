@@ -1,0 +1,16 @@
+# Hạ tầng audio hiện có
+
+| Thành phần | Phân loại tại baseline | Bằng chứng và hướng tái sử dụng |
+| --- | --- | --- |
+| CPAL/WASAPI Shared, owner thread | Đã triển khai, audit chạy lại trên host | `AudioOutput::open_with_config`, output default/name, F32/I16/U16, owner tạo/huỷ stream. P09 hiện tại trên Realtek 48 kHz 2ch ghi occupancy 8 ms, 0 underruns/overruns tại snapshot trên bài thử PCM im lặng, mute. A07 xác nhận route thật/hotplug. |
+| Gain/mute/silence, stats | Đã triển khai, unit/local. Thiết bị thật chưa đủ | Atomic gain, mute, ramp, zero-fill, callback format conversion, counters. Rà ramp theo frame/time và start/stop. Giữ nguyên mô hình. |
+| SPSC ring | Đã triển khai một phần cho production native audio | `UnsafeCell` + acquire/release. API `push_pcm_f32(&self)` và `Send+Sync` có thể cho nhiều caller. Phải cưỡng chế một producer. Cursor dùng `wrapping_sub & mask` nên trạng thái full có thể alias empty nếu cho ghi đủ physical capacity. Tính theo frame, chừa slot hoặc dùng monotonic distance, dùng flush handshake. Code hiện cắt tail samples và docs config nói drop oldest, có nguy cơ lệch kênh. |
+| PCM converter | Đã triển khai, chưa đạt drift correction | Linear interpolation per block, conversion/mapping giản lược, Vec reserve, rounding mỗi block, scratch mutex. Cần phase xuyên block, layout explicit, reuse scratch riêng producer. |
+| Device inventory/recovery | Triển khai một phần | Enum theo tên và lookup tên/default, stream error handler log. Chưa có stable endpoint ID, notification/reopen, endpoint clock telemetry hay kiểm tra hotplug dài. Setup chờ handshake, Drop có join nên giữ ngoài UI. |
+| CoreDevice audio RTP | Observer hoạt động theo log | Đếm PT, log 16/24-byte prefix và delta, đọc RTCP. Không có handoff/decoder/jitter/ring caller. Per-packet snapshot/counter đi chung telemetry mutex, gộp off hot path khi tích hợp. |
+| AirPlay | PCM → output có code, opt-in và compliance HOLD | `IdockAirPlayAudioHandler`. Mặc định `AirPlayConfig.enable_audio=false`. Cấu hình phổ thông `AppConfig.enable_audio=true` đang không định tuyến ở production. Không kế thừa ý nghĩa mặc định này cho CoreDevice. |
+| Capability / UI / CLI / TUI | Một phần/placeholder | Cap audio false với mọi backend hiện hành. GUI Hub hiển thị observer/output, CLI probe in số packet/PT/backend. Không có selector/mute native, TUI chưa có audio route. Không có feature flag riêng cho native audio. |
+| `AvSyncEngine` và trường telemetry sync | Logic thuần và tests, runtime chưa dùng | So source timestamp cùng epoch, giới hạn 33 ms. API chưa giữ mapping ID/anchor quality, chưa nối present/WASAPI. `set_av_sync` chưa có caller. |
+| CoreDevice decoder/depacketization/recovery | Chưa tồn tại | Symphonia và rubato chỉ ở nhánh transitive qua shairplay. Sự hiện diện trong lockfile không làm iDock có native decoder/resampler. |
+
+[E08–E10/E15](02-current-project-state.md#sổ-bằng-chứng) · [Ring](../../../crates/idock-video/src/audio.rs#L60) · [Converter](../../../crates/idock-video/src/audio.rs#L198) · [AudioOutput](../../../crates/idock-video/src/audio.rs#L265) · [Output test](../../../crates/idock-video/src/audio.rs#L664) · [Config](../../../crates/idock-core/src/config.rs#L44) · [Hub](../../../crates/idock-window/src/hub.rs#L2018) · [Telemetry](../../../crates/idock-core/src/telemetry.rs#L337).

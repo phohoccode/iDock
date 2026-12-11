@@ -1,0 +1,18 @@
+# Benchmark A/B và cách đo
+
+## Protocol
+
+- Cùng reference commit, device/iOS build, host/GPU/driver, Windows profile (AC power, refresh/renderer), transport/cáp/USB speed, 60 Hz+ display, endpoint wired/format, volume, workload stimulus (native 60 FPS animated flash + synchronized chirp. Owned stereo music/game riêng). Pin artifact SHA/config/feature tree. Chạy short warm-up 15 s, exclude hoặc ghi riêng startup. Run IDs phải tái hiện được.
+- A = candidate binary audio runtime disabled, giữ negotiation/RR như baseline. B = đúng binary/offer audio enabled. Off-build và historical binary là control bổ sung để tìm feature footprint. So codec dùng C khi chốt new offer, giữ A/B cùng offer. Nếu synced profile dùng audio-master, đánh giá B independent và B synced riêng. Randomize order AB/BA, giữ interval nhiệt, ≥3 paired repetitions mỗi short/medium duration, ≥2 paired soaks nếu lab đủ, ưu tiên 3 trước release. So paired medians và worst repeat kèm CI/bootstrap nếu sample đủ. Log p50/p95/p99/max, count và uncertainty.
+- 10 s bắt startup/motion drop và quick decode. 60 s latency/recovery, packet cadence. 5 phút drift, jitter/overruns/CPU stability. 30 phút thermal, memory slope, RTCP/endpoint stability. Test disconnect/hotplug trong các run có script marker, báo riêng nominal steady-state.
+
+| Metric | Điểm đo và đơn vị |
+| --- | --- |
+| Audio E2E / offset | Shared acquisition clock ghi source pulse (điện thoại physical/controlled stimulus sensor hoặc trusted sender marker có calibration), PC output electrical hoặc calibrated loopback, host video photodiode. Cross-correlate tone. Tính signed audio–video offset mỗi event, min/max/p95 absolute, residual/uncertainty và group delay. Loopback trước Bluetooth/DAC chưa là acoustic latency. Nêu phạm vi timestamp. |
+| Video E2E, decode, FPS | Optical input→display and source presentation markers. Pre/post decode instrumentation, decoded and unique presented frames, display repeats excluded, FPS by validated RTP and separate receive/present. Per-stage latency and decoder transfer mode, unexpected CPU fallback, queue drops reason-specific, pool allocation/high-water and dimensions. |
+| RTP and PCM | RTP sequence after reorder deadline, receiver/transport vs local queue/malformed vs concealment counters, PT/SSRC/rate, RFC jitter + p95 interarrival variation, occupancy and hard cap at each layer, callback underrun/frames, timestamp discontinuity, reopen/resync. Silence counts separately from packet loss. |
+| Clock / HID | Fit sender RTP↔NTP and host/endpoint residuals. Signed ppm and slope, resampler ratio, offset drift over soak. HID event enqueue/send/response p95/p99, release ordering and achieved cadence. Optical end-device response as optional. |
+| CPU/GPU/RAM/USB/power | WPR/ETW process and threads, CPU core-equivalents, GPU video decode/3D engine, working set/private bytes, allocations and context switches, tunnel bytes and USB ETW where available including direction, endpoint period. Temperatures/sample rate, energy only if instrumentation exists. |
+| Artifact/startup | File bytes/native symbols and direct/delay DLL, processes launched. First frame, first audible event and route recovery time. |
+
+Report run table with reason for exclusions, timing resolution ≤5 ms for A/V acceptance, publish fixture hash, target/timestamps, media ground truth & toolkit manifest. If baseline cannot hold 60 fps due to VFR/host, report actual rates and compare on a separately qualified 60 fps workload. Only compare same duration and stages, monitor startup separately from steady state. [Thresholds](23-acceptance-criteria.md).

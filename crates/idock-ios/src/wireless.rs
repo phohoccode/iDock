@@ -173,6 +173,63 @@ pub(crate) async fn ensure_ios_wifi_lockdown_enabled(provider: &dyn IdeviceProvi
     let _ = tokio::time::timeout(Duration::from_secs(2), fut).await;
 }
 
+/// Silently wakes iOS `remotepairingdeviced` over USB using an already-saved `RpPairingFile`
+/// (`attempt_pair_verify` + `validate_pairing` only — NEVER invokes `pair()`, so it never shows
+/// any Trust/Allow prompt on the iPhone). On iOS 17–27, `remotepairingdeviced` often suspends
+/// its Wi-Fi `_remotepairing._tcp` listener after sleep; this silent 600ms USB verification
+/// wakes `_remotepairing._tcp` immediately so unplugging USB transitions seamlessly to Wi-Fi.
+pub async fn wake_ios_remote_pairing_over_usb(
+    usbmuxd_addr: &str,
+    udid: &str,
+    device_id: u32,
+) -> bool {
+    let dir = wireless_store_dir();
+    let rp_path = pairing_file_path(&dir, udid);
+    let Ok(mut rp_file) = RpPairingFile::read_from_file(&rp_path).await else {
+        return false;
+    };
+    let host_name = std::fs::read_to_string(meta_file_path(&dir, udid))
+        .ok()
+        .and_then(|s| serde_json::from_str::<WirelessPairingMeta>(&s).ok())
+        .map(|m| m.host_name)
+        .unwrap_or_else(default_host_name);
+
+    let Ok(provider) = make_usbmuxd_provider(usbmuxd_addr, udid, device_id) else {
+        return false;
+    };
+
+    let fut = async {
+        ensure_ios_wifi_lockdown_enabled(provider.as_ref()).await;
+        let Ok(rp_svc) = RemotePairingLockdownService::connect(provider.as_ref()).await else {
+            return false;
+        };
+        let Ok(mut client) = rp_svc.into_client(&host_name) else {
+            return false;
+        };
+        if client.attempt_pair_verify().await.is_err() {
+            return false;
+        }
+        if client.validate_pairing(&mut rp_file).await.is_err() {
+            return false;
+        }
+        true
+    };
+
+    match tokio::time::timeout(Duration::from_secs(4), fut).await {
+        Ok(true) => {
+            info!(
+                "Woke iOS RemotePairing Wi-Fi listener silently over USB for {} (ready for instant USB -> Wi-Fi hot-swap)",
+                udid
+            );
+            true
+        }
+        _ => {
+            debug!("Silent USB RemotePairing wakeup skipped/unconfirmed for {udid}");
+            false
+        }
+    }
+}
+
 /// Performs one-time USB-assisted Wireless RemotePairing (`com.apple.dt.remotepairingdeviced.lockdown`)
 /// with a connected iPhone and stores the Ed25519 + `alt_irk` pairing keys locally.
 ///
@@ -509,13 +566,13 @@ pub async fn start_wireless_coredevice_mirror_session(
             "Fast-path Wi-Fi connect to cached endpoint {} ({}:{})...",
             meta_clone.device_name, cached_ip, cached_port
         );
-        match connect_single_wireless_candidate(
+        match Box::pin(connect_single_wireless_candidate(
             &cached_ep,
             &mut rp_clone,
             &meta_clone,
             telemetry.clone(),
             Duration::from_millis(1500),
-        )
+        ))
         .await
         {
             Ok(session) => {
@@ -550,7 +607,8 @@ pub async fn start_wireless_coredevice_mirror_session(
     info!("Scanning Wi-Fi LAN for paired iPhone ({REMOTE_PAIRING_MDNS_TYPE})...");
     let discovered = discover_wireless_coredevices(Duration::from_millis(2400)).await;
     if discovered.is_empty() {
-        // Stage 3: Unicast TCP 62078 Lockdown fallback (bypasses routers/APs that drop UDP multicast 224.0.0.251:5353!)
+        // Stage 2.5 + Stage 3: Unicast mDNS (:5353) + Unicast TCP 62078 Lockdown fallback
+        // (bypasses routers/APs that drop UDP multicast 224.0.0.251:5353!)
         for (rp, meta) in &saved {
             if let Some(u_filter) = target_udid {
                 if meta.udid != u_filter {
@@ -566,12 +624,69 @@ pub async fn start_wireless_coredevice_mirror_session(
             };
             let mut rp_clone = rp.clone();
             let mut meta_clone = meta.clone();
+
+            // Stage 2.5: Direct unicast mDNS query to `ip:5353` for `_remotepairing._tcp.local.`
+            if let Some(fresh_port) =
+                query_unicast_remotepairing_port(ip, Duration::from_millis(700)).await
+            {
+                if tried_fast_addr != Some((ip, fresh_port)) {
+                    info!(
+                        "Unicast mDNS ({}:5353) discovered fresh _remotepairing port {} for {}!",
+                        ip, fresh_port, meta_clone.device_name
+                    );
+                    let ep = DiscoveredWirelessDevice {
+                        instance_name: meta_clone.udid.clone(),
+                        ip,
+                        port: fresh_port,
+                        identifier: meta_clone.remotepairing_udid.clone(),
+                        auth_tag: None,
+                        matched_meta: Some(meta_clone.clone()),
+                    };
+                    match Box::pin(connect_single_wireless_candidate(
+                        &ep,
+                        &mut rp_clone,
+                        &meta_clone,
+                        telemetry.clone(),
+                        Duration::from_millis(2000),
+                    ))
+                    .await
+                    {
+                        Ok(session) => {
+                            meta_clone.last_known_ip = Some(ip.to_string());
+                            meta_clone.last_known_port = Some(fresh_port);
+                            persist_wireless_meta(&meta_clone);
+                            return Ok(WirelessMirrorSession {
+                                udid: meta_clone.udid,
+                                device_name: meta_clone.device_name,
+                                ios_version: meta_clone.ios_version,
+                                ip,
+                                session,
+                            });
+                        }
+                        Err(e) => {
+                            if e.to_string().contains("[DEVICE_BUSY:") {
+                                return Err(e);
+                            }
+                            warn!(
+                                "Unicast mDNS endpoint {}:{} failed ({e}); continuing to Unicast Lockdown...",
+                                ip, fresh_port
+                            );
+                        }
+                    }
+                }
+            }
+
             info!(
                 "mDNS returned 0 endpoints; trying Unicast Wi-Fi Lockdown (TCP {}:62078) for {}...",
                 ip, meta_clone.device_name
             );
-            match connect_via_unicast_lockdown(ip, &mut rp_clone, &meta_clone, telemetry.clone())
-                .await
+            match Box::pin(connect_via_unicast_lockdown(
+                ip,
+                &mut rp_clone,
+                &meta_clone,
+                telemetry.clone(),
+            ))
+            .await
             {
                 Ok(session) => {
                     meta_clone.last_known_ip = Some(ip.to_string());
@@ -585,6 +700,9 @@ pub async fn start_wireless_coredevice_mirror_session(
                     });
                 }
                 Err(e) => {
+                    if e.to_string().contains("[DEVICE_BUSY:") {
+                        return Err(e);
+                    }
                     warn!(
                         "Unicast Wi-Fi Lockdown ({}:62078) failed for {}: {e}",
                         ip, meta_clone.device_name
@@ -654,13 +772,13 @@ pub async fn start_wireless_coredevice_mirror_session(
             "Connecting Wireless CoreDevice to {} at {}:{}...",
             meta.device_name, endpoint.ip, endpoint.port
         );
-        match connect_single_wireless_candidate(
+        match Box::pin(connect_single_wireless_candidate(
             &endpoint,
             &mut rp_file,
             &meta,
             telemetry.clone(),
             Duration::from_secs(4),
-        )
+        ))
         .await
         {
             Ok(session) => {
@@ -820,7 +938,13 @@ async fn connect_single_wireless_candidate(
 
     // Launch the exact same Zero-WDA HEVC 60fps + 120Hz Native HID engine over Wi-Fi!
     // Keep `client` alive for the duration of the session so iOS does not tear down the tunnel.
-    start_coredevice_mirror_over_tunnel(handle, rsd_port, Some(Box::new(client)), telemetry).await
+    Box::pin(start_coredevice_mirror_over_tunnel(
+        handle,
+        rsd_port,
+        Some(Box::new(client)),
+        telemetry,
+    ))
+    .await
 }
 
 #[derive(Debug)]
@@ -891,125 +1015,144 @@ async fn connect_via_unicast_lockdown(
         connect_timeout: Duration::from_secs(3),
     };
 
-    // Attempt A: RemotePairingLockdownService over TCP 62078 -> create_tcp_listener() -> TLS-PSK CdTunnel
-    match tokio::time::timeout(
-        Duration::from_secs(5),
-        RemotePairingLockdownService::connect(&provider),
-    )
-    .await
-    {
-        Ok(Ok(rp_svc)) => {
-            info!(
-                "Unicast Wi-Fi Lockdown connected to com.apple.dt.remotepairingdeviced.lockdown on {ip}:62078!"
-            );
-            let mut client =
-                rp_svc
-                    .into_client(&meta.host_name)
-                    .map_err(|e| IdockError::Protocol {
-                        stage: "wireless::unicast_into_client".into(),
-                        message: e.to_string(),
-                    })?;
+    // Attempt A: RemotePairingLockdownService over TCP 62078 -> create_tcp_listener() -> TLS-PSK CdTunnel.
+    // Wrapped in an inner async block so ANY failure (e.g. pair_verify socket close on iOS 27.3 Wi-Fi)
+    // logs a warning and cleanly falls through to Attempt B (`CoreDeviceProxy` directly over TCP 62078)
+    // instead of returning early.
+    let attempt_a: Result<CoreDeviceMirrorSession> = async {
+        let rp_svc = tokio::time::timeout(
+            Duration::from_secs(5),
+            RemotePairingLockdownService::connect(&provider),
+        )
+        .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "wireless::unicast_rp_connect_timeout".into(),
+            message: format!("Timed out connecting RemotePairingLockdownService on {ip}:62078"),
+        })?
+        .map_err(|e| IdockError::Protocol {
+            stage: "wireless::unicast_rp_connect".into(),
+            message: e.to_string(),
+        })?;
 
-            tokio::time::timeout(Duration::from_secs(4), client.attempt_pair_verify())
+        info!(
+            "Unicast Wi-Fi Lockdown connected to com.apple.dt.remotepairingdeviced.lockdown on {ip}:62078!"
+        );
+        let mut client = rp_svc
+            .into_client(&meta.host_name)
+            .map_err(|e| IdockError::Protocol {
+                stage: "wireless::unicast_into_client".into(),
+                message: e.to_string(),
+            })?;
+
+        tokio::time::timeout(Duration::from_secs(4), client.attempt_pair_verify())
+            .await
+            .map_err(|_| IdockError::Protocol {
+                stage: "wireless::unicast_pair_verify_timeout".into(),
+                message: format!("Timed out pair-verify over {ip}:62078"),
+            })?
+            .map_err(|e| IdockError::Protocol {
+                stage: "wireless::unicast_pair_verify".into(),
+                message: e.to_string(),
+            })?;
+
+        tokio::time::timeout(Duration::from_secs(4), client.validate_pairing(rp_file))
+            .await
+            .map_err(|_| IdockError::Protocol {
+                stage: "wireless::unicast_validate_timeout".into(),
+                message: format!("Timed out validate_pairing over {ip}:62078"),
+            })?
+            .map_err(|e| IdockError::Protocol {
+                stage: "wireless::unicast_validate".into(),
+                message: e.to_string(),
+            })?;
+
+        let tunnel_port =
+            tokio::time::timeout(Duration::from_secs(4), client.create_tcp_listener())
                 .await
                 .map_err(|_| IdockError::Protocol {
-                    stage: "wireless::unicast_pair_verify_timeout".into(),
-                    message: format!("Timed out pair-verify over {ip}:62078"),
+                    stage: "wireless::unicast_listener_timeout".into(),
+                    message: format!("Timed out waiting for CDTunnel listener on {ip}:62078"),
                 })?
                 .map_err(|e| IdockError::Protocol {
-                    stage: "wireless::unicast_pair_verify".into(),
+                    stage: "wireless::unicast_listener".into(),
                     message: e.to_string(),
                 })?;
 
-            tokio::time::timeout(Duration::from_secs(4), client.validate_pairing(rp_file))
-                .await
-                .map_err(|_| IdockError::Protocol {
-                    stage: "wireless::unicast_validate_timeout".into(),
-                    message: format!("Timed out validate_pairing over {ip}:62078"),
-                })?
+        info!(
+            "Unicast Wi-Fi Lockdown opened TLS-PSK CDTunnel listener on {ip}:{tunnel_port}!"
+        );
+        let tunnel_addr = SocketAddr::new(ip, tunnel_port);
+        let tunnel_tcp = tokio::time::timeout(Duration::from_secs(4), TcpStream::connect(tunnel_addr))
+            .await
+            .map_err(|_| IdockError::Protocol {
+                stage: "wireless::unicast_tunnel_timeout".into(),
+                message: format!("Timed out connecting to CDTunnel {tunnel_addr}"),
+            })?
+            .map_err(|e| IdockError::Protocol {
+                stage: "wireless::unicast_tunnel_connect".into(),
+                message: format!("CDTunnel TCP connect {tunnel_addr}: {e}"),
+            })?;
+        let _ = tunnel_tcp.set_nodelay(true);
+
+        let cd_tunnel = tokio::time::timeout(
+            Duration::from_secs(5),
+            connect_tls_psk_tunnel_native(tunnel_tcp, client.encryption_key()),
+        )
+        .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "wireless::unicast_tls_psk_timeout".into(),
+            message: format!("Timed out TLS-PSK CDTunnel handshake on {tunnel_addr}"),
+        })?
+        .map_err(|e| IdockError::Protocol {
+            stage: "wireless::unicast_tls_psk".into(),
+            message: e.to_string(),
+        })?;
+
+        let our_ip: IpAddr = cd_tunnel
+            .info
+            .client_address
+            .parse()
+            .map_err(|e| IdockError::Protocol {
+                stage: "wireless::parse_client_ip".into(),
+                message: format!("invalid tunnel client IP: {e}"),
+            })?;
+        let their_ip: IpAddr =
+            cd_tunnel
+                .info
+                .server_address
+                .parse()
                 .map_err(|e| IdockError::Protocol {
-                    stage: "wireless::unicast_validate".into(),
-                    message: e.to_string(),
+                    stage: "wireless::parse_server_ip".into(),
+                    message: format!("invalid tunnel server IP: {e}"),
                 })?;
+        let mtu = cd_tunnel.info.mtu as usize;
+        let rsd_port = cd_tunnel.info.server_rsd_port;
+        info!(
+            "Unicast Wireless TLS-PSK CDTunnel established ({our_ip} <-> {their_ip}, RSD port {rsd_port}, MTU {mtu})"
+        );
+        let stream = cd_tunnel.into_inner();
+        let mut adapter = idevice::tcp::adapter::Adapter::new(Box::new(stream), our_ip, their_ip);
+        adapter.set_mss(mtu.saturating_sub(60));
+        let handle = adapter.to_async_handle();
+        Box::pin(start_coredevice_mirror_over_tunnel(
+            handle,
+            rsd_port,
+            Some(Box::new(client)),
+            telemetry.clone(),
+        ))
+        .await
+    }
+    .await;
 
-            match tokio::time::timeout(Duration::from_secs(4), client.create_tcp_listener()).await {
-                Ok(Ok(tunnel_port)) => {
-                    info!(
-                        "Unicast Wi-Fi Lockdown opened TLS-PSK CDTunnel listener on {ip}:{tunnel_port}!"
-                    );
-                    let tunnel_addr = SocketAddr::new(ip, tunnel_port);
-                    let tunnel_tcp = tokio::time::timeout(
-                        Duration::from_secs(4),
-                        TcpStream::connect(tunnel_addr),
-                    )
-                    .await
-                    .map_err(|_| IdockError::Protocol {
-                        stage: "wireless::unicast_tunnel_timeout".into(),
-                        message: format!("Timed out connecting to CDTunnel {tunnel_addr}"),
-                    })?
-                    .map_err(|e| IdockError::Protocol {
-                        stage: "wireless::unicast_tunnel_connect".into(),
-                        message: format!("CDTunnel TCP connect {tunnel_addr}: {e}"),
-                    })?;
-                    let _ = tunnel_tcp.set_nodelay(true);
-
-                    let cd_tunnel = tokio::time::timeout(
-                        Duration::from_secs(5),
-                        connect_tls_psk_tunnel_native(tunnel_tcp, client.encryption_key()),
-                    )
-                    .await
-                    .map_err(|_| IdockError::Protocol {
-                        stage: "wireless::unicast_tls_psk_timeout".into(),
-                        message: format!("Timed out TLS-PSK CDTunnel handshake on {tunnel_addr}"),
-                    })?
-                    .map_err(|e| IdockError::Protocol {
-                        stage: "wireless::unicast_tls_psk".into(),
-                        message: e.to_string(),
-                    })?;
-
-                    let our_ip: IpAddr = cd_tunnel.info.client_address.parse().map_err(|e| {
-                        IdockError::Protocol {
-                            stage: "wireless::parse_client_ip".into(),
-                            message: format!("invalid tunnel client IP: {e}"),
-                        }
-                    })?;
-                    let their_ip: IpAddr = cd_tunnel.info.server_address.parse().map_err(|e| {
-                        IdockError::Protocol {
-                            stage: "wireless::parse_server_ip".into(),
-                            message: format!("invalid tunnel server IP: {e}"),
-                        }
-                    })?;
-                    let mtu = cd_tunnel.info.mtu as usize;
-                    let rsd_port = cd_tunnel.info.server_rsd_port;
-                    info!(
-                        "Unicast Wireless TLS-PSK CDTunnel established ({our_ip} <-> {their_ip}, RSD port {rsd_port}, MTU {mtu})"
-                    );
-                    let stream = cd_tunnel.into_inner();
-                    let mut adapter =
-                        idevice::tcp::adapter::Adapter::new(Box::new(stream), our_ip, their_ip);
-                    adapter.set_mss(mtu.saturating_sub(60));
-                    let handle = adapter.to_async_handle();
-                    return start_coredevice_mirror_over_tunnel(
-                        handle,
-                        rsd_port,
-                        Some(Box::new(client)),
-                        telemetry,
-                    )
-                    .await;
-                }
-                Ok(Err(e)) => {
-                    warn!("Unicast Lockdown create_tcp_listener failed ({e}); trying CoreDeviceProxy over Wi-Fi...");
-                }
-                Err(_) => {
-                    warn!("Unicast Lockdown create_tcp_listener timed out; trying CoreDeviceProxy over Wi-Fi...");
-                }
+    match attempt_a {
+        Ok(session) => return Ok(session),
+        Err(e) => {
+            if e.to_string().contains("[DEVICE_BUSY:") {
+                return Err(e);
             }
-        }
-        Ok(Err(e)) => {
-            warn!("Unicast RemotePairingLockdownService on {ip}:62078 failed ({e}); trying CoreDeviceProxy...");
-        }
-        Err(_) => {
-            warn!("Unicast RemotePairingLockdownService on {ip}:62078 timed out; trying CoreDeviceProxy...");
+            warn!(
+                "Unicast RemotePairingLockdownService on {ip}:62078 failed ({e}); falling through to CoreDeviceProxy over Wi-Fi..."
+            );
         }
     }
 
@@ -1033,5 +1176,122 @@ async fn connect_via_unicast_lockdown(
         })?
         .to_async_handle();
     info!("Unicast Wi-Fi CoreDeviceProxy tunnel established on {ip}:62078 (RSD port {rsd_port})!");
-    start_coredevice_mirror_over_tunnel(handle, rsd_port, None, telemetry).await
+    Box::pin(start_coredevice_mirror_over_tunnel(
+        handle, rsd_port, None, telemetry,
+    ))
+    .await
+}
+
+/// Sends an RFC 6762 unicast-response (`QU` bit) mDNS PTR query for `_remotepairing._tcp.local.`
+/// directly to `ip:5353` so routers that drop LAN multicast `224.0.0.251:5353` still yield the
+/// iPhone's live ephemeral RemotePairing TCP port.
+async fn query_unicast_remotepairing_port(ip: IpAddr, timeout: Duration) -> Option<u16> {
+    let bind_addr: SocketAddr = match ip {
+        IpAddr::V4(_) => SocketAddr::from(([0, 0, 0, 0], 0)),
+        IpAddr::V6(_) => SocketAddr::from(([0u16; 8], 0)),
+    };
+    let sock = tokio::net::UdpSocket::bind(bind_addr).await.ok()?;
+    let target = SocketAddr::new(ip, 5353);
+    // DNS header (12B, QDCOUNT=1) + `_remotepairing._tcp.local.` + QTYPE=PTR(12) + QCLASS=IN|QU(0x8001)
+    let query: [u8; 43] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 14, b'_', b'r',
+        b'e', b'm', b'o', b't', b'e', b'p', b'a', b'i', b'r', b'i', b'n', b'g', 4, b'_', b't',
+        b'c', b'p', 5, b'l', b'o', b'c', b'a', b'l', 0, 0x00, 0x0C, 0x80, 0x01,
+    ];
+    let _ = sock.send_to(&query, target).await.ok()?;
+    let mut buf = [0u8; 1500];
+    let (n, _) = tokio::time::timeout(timeout, sock.recv_from(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
+    parse_mdns_srv_port(&buf[..n])
+}
+
+fn skip_dns_name(packet: &[u8], mut off: usize) -> Option<usize> {
+    let mut steps = 0usize;
+    while off < packet.len() && steps < 128 {
+        steps += 1;
+        let len = packet[off];
+        if len == 0 {
+            return Some(off + 1);
+        }
+        if (len & 0xC0) == 0xC0 {
+            return if off + 2 <= packet.len() {
+                Some(off + 2)
+            } else {
+                None
+            };
+        }
+        off += 1 + len as usize;
+    }
+    None
+}
+
+/// Extracts the first non-zero `SRV` (type 33) port from an mDNS response packet.
+fn parse_mdns_srv_port(packet: &[u8]) -> Option<u16> {
+    if packet.len() < 12 {
+        return None;
+    }
+    let qdcount = u16::from_be_bytes([packet[4], packet[5]]) as usize;
+    let ancount = u16::from_be_bytes([packet[6], packet[7]]) as usize;
+    let nscount = u16::from_be_bytes([packet[8], packet[9]]) as usize;
+    let arcount = u16::from_be_bytes([packet[10], packet[11]]) as usize;
+    let mut off = 12usize;
+
+    for _ in 0..qdcount {
+        off = skip_dns_name(packet, off)?;
+        off = off.checked_add(4)?;
+        if off > packet.len() {
+            return None;
+        }
+    }
+
+    let total_rr = ancount.saturating_add(nscount).saturating_add(arcount);
+    for _ in 0..total_rr {
+        off = skip_dns_name(packet, off)?;
+        if off + 10 > packet.len() {
+            return None;
+        }
+        let rtype = u16::from_be_bytes([packet[off], packet[off + 1]]);
+        let rdlen = u16::from_be_bytes([packet[off + 8], packet[off + 9]]) as usize;
+        off += 10;
+        if off + rdlen > packet.len() {
+            return None;
+        }
+        // SRV record: priority (2) + weight (2) + port (2) + target
+        if rtype == 33 && rdlen >= 6 {
+            let port = u16::from_be_bytes([packet[off + 4], packet[off + 5]]);
+            if port > 0 {
+                return Some(port);
+            }
+        }
+        off += rdlen;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_unicast_mdns_srv_port_with_compression_pointer() {
+        // Minimal DNS response: 0 questions, 1 SRV answer using pointer 0xC0 0x0C -> port 51234
+        let mut pkt = vec![
+            0x00, 0x00, 0x84, 0x00, // ID=0, QR=1 AA=1
+            0x00, 0x00, // QDCOUNT=0
+            0x00, 0x01, // ANCOUNT=1
+            0x00, 0x00, // NSCOUNT=0
+            0x00, 0x00, // ARCOUNT=0
+            // Name: "\x03ios\x00"
+            0x03, b'i', b'o', b's', 0x00, // TYPE=SRV (33), CLASS=IN (1)
+            0x00, 0x21, 0x00, 0x01, // TTL=120
+            0x00, 0x00, 0x00, 0x78, // RDLENGTH=8 (prio+weight+port+ptr)
+            0x00, 0x08, // priority=0, weight=0, port=51234 (0xC822), target=ptr(0xC00C)
+            0x00, 0x00, 0x00, 0x00, 0xC8, 0x22, 0xC0, 0x0C,
+        ];
+        assert_eq!(parse_mdns_srv_port(&pkt), Some(51234));
+        pkt.truncate(10);
+        assert_eq!(parse_mdns_srv_port(&pkt), None);
+    }
 }

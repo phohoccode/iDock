@@ -1,0 +1,15 @@
+# Tác động hiệu năng và ngân sách
+
+Baseline đối chiếu gồm log DXVA/Intel và cadence thực, metrics timing tổng hợp từ Advanced Streaming, artifact PE đo mới. Báo cáo 8,72 ms avg/9,58 ms p95, 531 full-res frames/0 drops là **đo lịch sử có báo cáo**. Source FPS 60 xuất hiện với UI motion và 30 fps theo nội dung. 531 frames và zero drop theo counter probe không phải phép chứng minh 60 rendered FPS suốt 10 giây. Fixture 64×64 500/500 GPU frames giúp kiểm mode/correctness, không là đại diện E2E iPhone. [E02/E05/E06](02-current-project-state.md#sổ-bằng-chứng) · [Performance Results](../../implementation/advanced-streaming-engine/PERFORMANCE_RESULTS.md).
+
+| Tài nguyên | Tác động và cách kiểm |
+| --- | --- |
+| CPU, scheduler | Một decoder/jitter/resample worker, một CPAL owner ngoài callback, một worker backend WASAPI do CPAL tạo theo host. Khoảng 100 AU/s nếu one AU/10 ms. 0,25 ms/AU giả định là 2,5% của một logical core. Gate process CPU +≤5 điểm phần trăm của một logical core tính từ CPU-seconds/s. Decode p95 mục tiêu ≤1 ms/AU. Dùng ETW để đo ready time/context switches, phân tách WASAPI audio engine CPU. |
+| GPU / video | Audio CPU-only dự kiến, contention memory scheduling/thermal có thể ảnh hưởng GPU. Đo decode mode, GPU engine VideoDecode/3D, submitted/unique presents, pool allocations và frame times. Mục tiêu p95 decode tăng ≤10% và ≤1 ms. Drop tăng ≤0,1 điểm %, trong 10 s no drops ở workload đã baseline no drop. |
+| RAM / allocations | RTP handoff/jitter cap 256 KiB cộng PCM ring 15.360 B hữu dụng ở stereo 48 kHz ×40 ms, decoder/WASAPI state chưa đo. Estimate thêm ≤16 MiB steady private working set, slope ≤1 MiB/10 phút sau warm-up và không tiến về unbounded. Đếm hot-path allocation/copy, hard zero callback. Producer D3D11 staging/pool counters vẫn trong baseline. |
+| USB/Wi-Fi | E04 active ~361–378 B/packet, tính với 100 pps khoảng 0,29–0,30 Mb/s payload. Ví dụ IPv6+UDP+RTP base +60 B/packet → thêm 48 kb/s ở 100 pps, trước tunnel/link overhead. LPCM stereo s16/48k = 1,536 Mb/s + datagram overhead. Audio-off baseline vẫn nhận RTP theo handshake, nên A/B playback chủ yếu đo processing. Test codec thay đổi là C riêng. |
+| Latency / HID | Không đặt lock/await blocking audio vào RTP/renderer/UI và live touch. So HID p95 input → send ≤2 ms tăng, strict edge order, no stuck touches, pacing target code 120 Hz (~8,33 ms cadence nội bộ). Đo end-device reaction qua video/optical riêng. |
+| Startup / recovery | Đo click→first unique frame và first tone, open WASAPI async. Mục tiêu p95 video startup +≤100 ms khi audio on, audio path recover ≤2 s từ endpoint ready. Reconnect video/hid p95 +≤10% so A. |
+| Binary / power | Delta được đo release cùng toolchain/profile. Mục tiêu +≤2 MiB cho candidate hoặc owner review footprint có rationale. ETW power/energy nếu instrument có, theo AC lock, nhiệt độ, speed/refresh. Không có số power gốc. |
+
+Các trị số ngân sách trong bảng là mục tiêu. Hiệu năng có thể xấu đi do log current status lock, enqueue allocation và timer wakeups. Đo trên machine lower-end, cap queues, batch metrics. Gate và đơn vị chính thức ở [23](23-acceptance-criteria.md).

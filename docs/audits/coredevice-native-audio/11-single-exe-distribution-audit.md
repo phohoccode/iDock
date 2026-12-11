@@ -1,0 +1,17 @@
+# Audit phân phối một file EXE
+
+**E02 VERIFIED mới.** Chạy `scripts/verify-build-env.ps1 -PeOnly -BinaryPath dist/idock.exe -ForbidImports mfplat.dll,d3d11.dll` trên artifact có sẵn. Metadata iDock 0.2.0/0.2.0.0, 22.242.304 byte ≈21,21 MiB, SHA-256 `40ac31dbabc4b5839ac972696e11ee83ca8ad8d1212e2cc15a55eaf229d38f1c`. PASS với 27 direct DLL imports. Có OS UCRT API sets, COM, GPU/render-related `d3dcompiler_47.dll` và `opengl32.dll`. Script kiểm các runtime compiler DLL ngoài contract và forbid list. WMF và D3D11 video dùng System32 runtime load. Dữ liệu không chứng minh absence của delay-loaded/runtime DLL, Windows N support, build reproducibility từ HEAD hay quyền phát hành. [PE script](../../../scripts/verify-build-env.ps1#L149) · [Dynamic WMF](../../../crates/idock-video/src/wmf_platform.rs#L165) · [Dynamic DXVA](../../../crates/idock-video/src/d3d11_dxva.rs#L58).
+
+| Cấu hình đề xuất | Một EXE có thể chạy? | Điều kiện phát hành |
+| --- | --- | --- |
+| LPCM + CPAL Shared | Có thể, không thêm codec binary | OS endpoint, accepted stream, licenses lock/feature và validation |
+| Opus static C/Rust | Có thể, chưa chạy A10 | Build C pinned hoặc Rust vectors, CRT imports sạch, notices + grant review |
+| AAC-LC WMF | Có thể trên host có transform | Probe, Win N degraded theo matrix, no codec DLL bundle, legal review |
+| AAC-LC Symphonia pure Rust | Có thể | MPL notices/source + AAC patent review, feature build |
+| FDK / FDK-derived Rust static | Có thể về kỹ thuật | Native/derivative legal gate, C++ runtime/ABI nếu dùng native |
+| FFmpeg native dynamic hoặc process | Không đạt standalone runtime nếu cần DLL/exe đi kèm | Giữ làm reference lab. Static chỉ xét cùng plan relink và exact source build |
+| Existing `shairplay` binary | Baseline technical PE PASS | FairPlay/LGPL và DDI HOLD vẫn là release blocker |
+
+**A10**. Xây `-locked --release --target x86_64-pc-windows-gnu` vào staging ngoài `dist/idock.exe`, so SHA/size/link map và full feature/source SBOM, kiểm direct/delay import table, runtime loaded modules khi open video/audio với clean PATH. Test máy Win10/11 và Windows N có/thiếu Media Feature Pack, trên target không cài MinGW, CMake hoặc codec pack ứng dụng. Kiểm đường USB với Apple Devices/AMDS, HEVC MFT và DDI đã được cấp quyền. [Ma trận iDock](../../../COMPATIBILITY.md). Xác nhận đúng behavior khi thiếu Apple USB prerequisites, DDI, MF hoặc audio endpoint. Single EXE xác định số file runtime của iDock, kèm yêu cầu chuẩn OS/driver. Notices/SBOM/source offer trên release channel hợp thức và có thể embed notices nếu policy duyệt. Smoke từ thư mục trống. App may write user config/log theo contract, không cần sidecar runtime. So `audio feature build off` và `on`. Kiểm số import gốc và newly added by policy. [Windows N](https://support.microsoft.com/en-us/windows/media-feature-pack-for-windows-n-8622b390-4ce6-43c9-9b42-549e5328e407) · [A10](18-live-device-poc-plan.md#poc-a10--single-exe-distribution).
+
+**CI/release**. Public workflow thêm `-RequireComplianceGate` khi không dry-run. Compliance script fail closed với HOLD relevant khi bật cờ. Kiểm feature-specific SBOM, native BOM, license texts và approval artifacts, ký nếu policy release yêu cầu, test dry run, verify SHA và immutable tag. Không dùng default-off audio hoặc dry-run làm bằng chứng quyền phân phối. [Release workflow](../../../.github/workflows/release.yml#L118) · [Compliance gates](../../../scripts/generate-sbom-and-compliance.ps1#L176).

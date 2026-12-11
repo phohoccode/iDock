@@ -9,7 +9,7 @@ use idock_core::{
 use idock_ios::{
     inspect_usb_device, list_saved_wireless_meta, probe_cached_wireless_endpoint,
     start_coredevice_mirror_session, start_wireless_coredevice_mirror_session,
-    CoreDeviceMirrorSession, UsbmuxdClient,
+    wake_ios_remote_pairing_over_usb, CoreDeviceMirrorSession, UsbmuxdClient,
 };
 use idock_video::CoreDeviceHevcVideoSource;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -223,6 +223,7 @@ pub fn spawn_hotswap_supervisor(
     let rt_handle = rt_handle.clone();
     let _ = std::thread::Builder::new()
         .name("idock-hotswap".to_string())
+        .stack_size(4 * 1024 * 1024)
         .spawn(move || {
             rt_handle.block_on(async move {
         let seq_counter = Arc::new(AtomicU64::new(0));
@@ -233,15 +234,19 @@ pub fn spawn_hotswap_supervisor(
         let mut recovery_budget = RecoveryBudget::default();
         update_telemetry_label(&telemetry, &transport);
 
-        // Background Wi-Fi endpoint pre-warmer: while streaming over USB, quietly refresh
-        // `last_known_ip:last_known_port` in `meta.json` so unplugging USB can connect over
-        // direct TCP fast-path (<500ms) without waiting on cold mDNS discovery.
+        // Background Wi-Fi endpoint pre-warmer: while streaming over USB, quietly wake iOS's
+        // `remotepairingdeviced` Wi-Fi listener via USB (using existing keys, zero popup) and
+        // refresh `last_known_ip:last_known_port` in `meta.json` so unplugging USB connects
+        // over direct TCP fast-path (<500ms) even after overnight iPhone sleep.
         if let ActiveTransport::Usb { ref udid } = transport {
             if !udid.is_empty() && !list_saved_wireless_meta().is_empty() {
                 let prewarm_udid = udid.clone();
+                let prewarm_mux_addr = usbmuxd_addr.clone();
                 let mut prewarm_shutdown = window_shutdown.clone();
                 tokio::spawn(async move {
-                    let mut delay = Duration::from_millis(1500);
+                    let prewarm_mux = UsbmuxdClient::new(&prewarm_mux_addr);
+                    let mut woke_remote_pairing = false;
+                    let mut delay = Duration::from_millis(800);
                     loop {
                         tokio::select! {
                             res = prewarm_shutdown.changed() => {
@@ -250,6 +255,18 @@ pub fn spawn_hotswap_supervisor(
                                 }
                             }
                             _ = tokio::time::sleep(delay) => {
+                                if !woke_remote_pairing {
+                                    if let Some((_, dev_id)) =
+                                        find_usb_device(prewarm_mux.clone(), prewarm_udid.clone()).await
+                                    {
+                                        woke_remote_pairing = wake_ios_remote_pairing_over_usb(
+                                            &prewarm_mux_addr,
+                                            &prewarm_udid,
+                                            dev_id,
+                                        )
+                                        .await;
+                                    }
+                                }
                                 let _ = probe_cached_wireless_endpoint(
                                     &prewarm_udid,
                                     Duration::from_millis(1800),
@@ -636,7 +653,8 @@ pub fn spawn_hotswap_supervisor(
 }
 
 fn summarize_wifi_failover_error(raw: &str) -> String {
-    idock_core::localize_error_str(raw).cli_text()
+    let loc = idock_core::localize_error_str(raw);
+    format!("[{}] {}", loc.code, loc.message_vi)
 }
 
 async fn find_usb_device(mux: UsbmuxdClient, bound_udid: String) -> Option<(String, u32)> {
