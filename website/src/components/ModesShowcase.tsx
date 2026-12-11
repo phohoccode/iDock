@@ -255,7 +255,7 @@ export default function ModesShowcase({ dict, basePath, versionTag }: Props) {
 
                   <div className="min-h-[350px] overflow-x-auto p-5 font-mono font-code-ligatures text-xs leading-relaxed">
                     <div className="mb-3 text-sky-400">
-                      <span className="text-slate-400">PS C:\Users\dev&gt; </span>
+                      <span className="text-slate-400">PS&gt; </span>
                       <span>{currentCommand.command}</span>
                     </div>
                     <pre className="whitespace-pre text-slate-200">

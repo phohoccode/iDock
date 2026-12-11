@@ -301,16 +301,22 @@ export const en: Dictionary = {
       },
       cli: {
         label: 'Command Line',
-        headline: 'Optional PowerShell commands (`idock.exe`)',
+        headline: 'PowerShell commands',
         description:
-          'For power users and developers: automate pairing, run 8-layer health checks, or benchmark stream stability directly from PowerShell.',
+          'Open PowerShell in the folder containing idock.exe. Check the version first. These examples use iDock 0.3.0.',
         promptHint: 'Select a command to preview its output',
         copyBtn: 'Copy',
         copiedBtn: 'Copied',
         commands: [
           {
+            id: 'version',
+            command: '.\\idock.exe --version | Out-Host',
+            summary: 'Check the version of the executable in this folder',
+            output: ['idock 0.3.0'],
+          },
+          {
             id: 'doctor',
-            command: 'idock doctor',
+            command: '.\\idock.exe doctor',
             summary: 'Check all 8 connection and video requirements at once',
             output: [
               'iDock Doctor v0.3.0 — 8-Layer Connection & Media Audit',
@@ -328,9 +334,20 @@ export const en: Dictionary = {
             ],
           },
           {
+            id: 'wifi-pair',
+            command: '.\\idock.exe wifi-pair',
+            summary: 'Pair once with the iPhone connected over USB',
+            output: [
+              '[info] USB device detected: iPhone 14 Pro (iOS 27.3)',
+              '[info] Initiating Apple RemotePairing SRP-6a + Ed25519 handshake...',
+              '[ok]   Trusted wireless pairing record saved locally to %APPDATA%\\iDock',
+              '[ok]   You can now connect over Wi-Fi.',
+            ],
+          },
+          {
             id: 'connect',
-            command: 'idock connect --wifi',
-            summary: 'Start wireless 60fps mirroring and mouse control',
+            command: '.\\idock.exe connect --wifi',
+            summary: 'Discover and connect to an iPhone paired for Zero-WDA Wi-Fi',
             output: [
               '[info] Discovering paired CoreDevice over mDNS (_remoted._tcp)...',
               '[info] TLS-PSK CDTunnel established -> iPhone 14 Pro (192.168.1.42)',
@@ -343,8 +360,8 @@ export const en: Dictionary = {
           },
           {
             id: 'probe',
-            command: 'idock probe-stream --seconds 10 --prod-audio',
-            summary: 'Run a 10-second stream stability & audio sync test',
+            command: '.\\idock.exe probe-stream --seconds 10 --prod-audio',
+            summary: 'Run a 10-second USB stream and audio sync test',
             output: [
               'Probing CoreDevice stream (USB) for 10s with production WASAPI audio...',
               '  resolution       : 1184 x 2576 (Retina NV12)',
@@ -357,19 +374,8 @@ export const en: Dictionary = {
             ],
           },
           {
-            id: 'wifi-pair',
-            command: 'idock wifi-pair',
-            summary: 'One-time USB setup so you can unplug and use Wi-Fi',
-            output: [
-              '[info] USB device detected: iPhone 14 Pro (iOS 27.3)',
-              '[info] Initiating Apple RemotePairing SRP-6a + Ed25519 handshake...',
-              '[ok]   Trusted wireless pairing record saved locally to %APPDATA%\\iDock',
-              '[ok]   You can now unplug USB anytime — Auto Hot-Swap will keep 60fps alive.',
-            ],
-          },
-          {
             id: 'demo',
-            command: 'idock demo',
+            command: '.\\idock.exe demo',
             summary: 'Try the floating iPhone window offline without plugging in a phone',
             output: [
               '[info] Launching synthetic 60fps offline simulator (MockInputBackend)...',
@@ -470,7 +476,7 @@ export const en: Dictionary = {
         'H.264 / HEVC (Windows Media Foundation)',
         'View only (no iPhone Developer Mode needed)',
         'Not supported',
-        'Screen mirroring focus',
+        'Yes — streams to PC speakers (needs FFmpeg in PATH)',
       ],
       [
         'WDA Compatibility Mode (iOS 15+)',

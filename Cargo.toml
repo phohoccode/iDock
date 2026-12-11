@@ -72,3 +72,6 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[patch.crates-io]
+shairplay = { path = "third_party/shairplay" }

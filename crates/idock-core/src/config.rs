@@ -45,6 +45,7 @@ pub struct IdockConfig {
     pub audio_volume: f32,
     pub audio_muted: bool,
     pub audio_output_device: Option<String>,
+    pub auto_mute_iphone_on_connect: bool,
     pub enable_clipboard_sync: bool,
     pub right_click_action: RightClickAction,
     pub default_phone_height: f64,
@@ -80,6 +81,7 @@ impl Default for IdockConfig {
             audio_volume: 0.90,
             audio_muted: false,
             audio_output_device: None,
+            auto_mute_iphone_on_connect: true,
             enable_clipboard_sync: true,
             right_click_action: RightClickAction::EdgeSwipeBack,
             default_phone_height: 820.0,
@@ -130,5 +132,6 @@ mod tests {
         assert!((cfg.audio_volume - 0.90).abs() < 1e-6);
         assert!(!cfg.audio_muted);
         assert!(cfg.audio_output_device.is_none());
+        assert!(cfg.auto_mute_iphone_on_connect);
     }
 }

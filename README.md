@@ -45,7 +45,7 @@ Tải phiên bản mới nhất tại **[GitHub Releases](https://github.com/pho
 - **Khung thân máy iPhone Pro nổi trong suốt (`idock-window`)**:
   - Cửa sổ không viền trong suốt (Vulkan + DWM), viền Titanium 3D, **4 nút cứng bấm được bên hông** (Tắt/Bật âm thanh, Tăng/Giảm âm lượng, Nguồn có hiệu ứng bấm lún), **tự động & thủ công xoay ngang 90°** (`Ctrl+Shift+R` / nút **Xoay 90°**) và tự khớp tỉ lệ màn hình thật của từng dòng iPhone (không méo, không viền thừa).
 - **Chế độ Chỉ xem (AirPlay 2 / FairPlay v3 — Không cần Developer Mode)**:
-  - Tích hợp sẵn bộ thu AirPlay thuần Rust (quảng bá mDNS `_airplay._tcp` & `_raop._tcp` chuẩn iOS 17–27+, bắt tay Ed25519/X25519 + FairPlay v3, giải mã phần cứng WMF H.264/HEVC) cho phép phản chiếu trực tiếp từ Trung tâm điều khiển iPhone (`iDock Desktop`) chỉ với 1 click.
+  - Tích hợp sẵn bộ thu AirPlay thuần Rust (quảng bá mDNS `_airplay._tcp` & `_raop._tcp` chuẩn iOS 17–27+, bắt tay Ed25519/X25519 + FairPlay v3, giải mã phần cứng WMF H.264/HEVC) kèm **phát âm thanh AirPlay (AAC-ELD `ct=8` 44.1 kHz & ALAC → Windows WASAPI)** dùng chung thanh âm lượng, Tắt tiếng và chọn loa đầu ra trong Control Hub.
 - **Chế độ Điều khiển Zero-WDA Native CoreDevice (iOS 17–27+) qua USB & Wi-Fi (Auto Hot-Swap)**:
   - Hỗ trợ mở khóa mục **Chế độ nhà phát triển** bị Apple ẩn bằng 1 click (`AMFI`), tự động tải, ký qua Apple TSS và mount **Developer Disk Image (Cryptex1 / Personalized DDI)** bằng 1 click hoặc lệnh `idock ddi-mount`.
   - Mở khóa trực tiếp **`com.apple.coredevice.displayservice`** (luồng hình ảnh **HEVC 60fps Retina** qua đường hầm userspace — không cần quyền Admin hay driver WinTun) kết hợp **`dtuhidd` / `IndigoHID`** (cảm ứng theo tay 120Hz, bàn phím, nút cứng native) — **không cần sideload WDA hay gia hạn Apple ID mỗi 7 ngày**.
@@ -115,39 +115,47 @@ cargo test --locked -p idock-video --test native_media
 
 ## Sử dụng qua dòng lệnh (CLI & TUI)
 
-Ngoài việc bấm đúp trực tiếp `idock.exe` để mở **Desktop GUI**, bạn vẫn có thể gọi đầy đủ lệnh CLI trong PowerShell:
+Mở PowerShell trong thư mục chứa `idock.exe`. Nếu build từ mã nguồn theo hướng dẫn ở trên, vào thư mục `target\release` từ thư mục gốc của dự án. Các ví dụ dưới đây dùng iDock 0.3.0.
+
+Tiền tố `.\` chạy file trong thư mục hiện tại. Nếu lệnh `idock` gọi nhầm bản cũ, chạy `Get-Command idock -All` để xem PowerShell tìm thấy những bản nào.
 
 ```powershell
+# Kiểm tra phiên bản
+.\idock.exe --version | Out-Host
+
 # Mở Desktop GUI Control Hub (mặc định khi double-click idock.exe)
-idock
+.\idock.exe
 
 # Mở giao diện TUI Dashboard trong terminal
-idock tui
+.\idock.exe tui
 
 # 1. Kiểm tra tự động 8 tầng kết nối (thêm --fix để sửa tự động, --json để xuất báo cáo ẩn danh)
-idock doctor
+.\idock.exe doctor
 
 # 2. Xem thông số thật của iPhone đang cắm (Model, iOS, Pin, AMFI Dev Mode, DDI, RSD services)
-idock inspect
+.\idock.exe inspect
 
 # 3. Tự động tải, ký qua Apple TSS và mount Developer Disk Image
-idock ddi-mount
+.\idock.exe ddi-mount
 
 # 4. Ghép đôi Wi-Fi Zero-WDA 1 lần duy nhất qua USB (sau đó rút cáp vẫn chiếu 60fps & điều khiển được)
-idock wifi-pair
+.\idock.exe wifi-pair
 
 # 5. Kết nối & mở iPhone nổi 60fps Retina (tự chọn USB hoặc Wi-Fi, tự chuyển nóng USB <-> Wi-Fi)
-idock connect
+.\idock.exe connect
 
-# 6. Kết nối trực tiếp qua Wi-Fi Zero-WDA (hoặc truyền IP nếu dùng WDA: idock connect --wifi 192.168.1.50)
-idock connect --wifi
+# 6. Tự tìm iPhone đã ghép đôi Wi-Fi Zero-WDA
+.\idock.exe connect --wifi
+
+# Với WDA, thay IP ví dụ bằng địa chỉ của iPhone
+.\idock.exe connect --wifi 192.168.1.50
 
 # 7. Chạy thử chế độ mô phỏng 60fps không cần cắm iPhone
-idock demo
+.\idock.exe demo
 
 # 8. Đo hiệu năng thực tế luồng Zero-WDA CoreDevice HEVC + giải mã WMF D3D11/DXVA + Audio + A/V Sync
-idock probe-stream --seconds 10 --prod-audio
-idock probe-stream --wifi --seconds 15 --prod-audio --audio-volume 0.8
+.\idock.exe probe-stream --seconds 10 --prod-audio
+.\idock.exe probe-stream --wifi --seconds 15 --prod-audio --audio-volume 0.8
 ```
 
 ---

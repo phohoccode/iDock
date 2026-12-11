@@ -301,16 +301,22 @@ export const vi: Dictionary = {
       },
       cli: {
         label: 'Dòng lệnh (CLI)',
-        headline: 'Tùy chọn dòng lệnh PowerShell (`idock.exe`)',
+        headline: 'Lệnh PowerShell',
         description:
-          'Dành cho người dùng nâng cao hoặc lập trình viên muốn ghép đôi nhanh, kiểm tra lỗi hệ thống hoặc chạy đo hiệu năng tự động.',
+          'Mở PowerShell trong thư mục chứa idock.exe và kiểm tra phiên bản trước. Các ví dụ bên dưới dùng iDock 0.3.0.',
         promptHint: 'Chọn một lệnh bên dưới để xem kết quả mẫu',
         copyBtn: 'Sao chép',
         copiedBtn: 'Đã chép',
         commands: [
           {
+            id: 'version',
+            command: '.\\idock.exe --version | Out-Host',
+            summary: 'Kiểm tra phiên bản của file thực thi trong thư mục hiện tại',
+            output: ['idock 0.3.0'],
+          },
+          {
             id: 'doctor',
-            command: 'idock doctor',
+            command: '.\\idock.exe doctor',
             summary: 'Kiểm tra toàn bộ 8 điều kiện kết nối và giải mã hình ảnh',
             output: [
               'iDock Doctor v0.3.0 — Kiểm tra 8 tầng kết nối & giải mã Media',
@@ -328,9 +334,20 @@ export const vi: Dictionary = {
             ],
           },
           {
+            id: 'wifi-pair',
+            command: '.\\idock.exe wifi-pair',
+            summary: 'Ghép đôi một lần khi iPhone đang cắm cáp USB',
+            output: [
+              '[info] Phát hiện thiết bị USB: iPhone 14 Pro (iOS 27.3)',
+              '[info] Bắt tay Apple RemotePairing SRP-6a + Ed25519...',
+              '[ok]   Đã lưu khóa ghép đôi cục bộ tại %APPDATA%\\iDock',
+              '[ok]   Giờ bạn có thể kết nối qua Wi-Fi.',
+            ],
+          },
+          {
             id: 'connect',
-            command: 'idock connect --wifi',
-            summary: 'Kết nối không dây Wi-Fi 60fps kèm tự động chuyển đổi',
+            command: '.\\idock.exe connect --wifi',
+            summary: 'Tự tìm và kết nối iPhone đã ghép đôi Wi-Fi Zero-WDA',
             output: [
               '[info] Đang tìm CoreDevice đã ghép đôi qua mDNS (_remoted._tcp)...',
               '[info] Thiết lập hầm TLS-PSK CDTunnel -> iPhone 14 Pro (192.168.1.42)',
@@ -343,8 +360,8 @@ export const vi: Dictionary = {
           },
           {
             id: 'probe',
-            command: 'idock probe-stream --seconds 10 --prod-audio',
-            summary: 'Đo độ ổn định khung hình và đồng bộ âm thanh trong 10 giây',
+            command: '.\\idock.exe probe-stream --seconds 10 --prod-audio',
+            summary: 'Đo luồng USB và đồng bộ âm thanh trong 10 giây',
             output: [
               'Đang đo luồng CoreDevice (USB) trong 10 giây kèm âm thanh WASAPI...',
               '  resolution       : 1184 x 2576 (Retina NV12)',
@@ -357,19 +374,8 @@ export const vi: Dictionary = {
             ],
           },
           {
-            id: 'wifi-pair',
-            command: 'idock wifi-pair',
-            summary: 'Ghép đôi Wi-Fi 1 lần qua USB để rút cáp vẫn dùng được',
-            output: [
-              '[info] Phát hiện thiết bị USB: iPhone 14 Pro (iOS 27.3)',
-              '[info] Bắt tay Apple RemotePairing SRP-6a + Ed25519...',
-              '[ok]   Đã lưu khóa ghép đôi cục bộ tại %APPDATA%\\iDock',
-              '[ok]   Giờ bạn có thể rút cáp bất cứ lúc nào — Auto Hot-Swap tự giữ 60fps.',
-            ],
-          },
-          {
             id: 'demo',
-            command: 'idock demo',
+            command: '.\\idock.exe demo',
             summary: 'Mở thử cửa sổ iPhone mô phỏng không cần cắm điện thoại thật',
             output: [
               '[info] Khởi chạy trình mô phỏng 60fps nội bộ (MockInputBackend)...',
@@ -470,7 +476,7 @@ export const vi: Dictionary = {
         'H.264 / HEVC (Windows Media Foundation)',
         'Chỉ xem màn hình (không cần Developer Mode)',
         'Không hỗ trợ',
-        'Tập trung chiếu màn hình',
+        'Có — phát ra loa PC (cần FFmpeg trong PATH)',
       ],
       [
         'Chế độ tương thích WDA (iOS 15+)',

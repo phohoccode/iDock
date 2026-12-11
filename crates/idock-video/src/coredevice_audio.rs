@@ -1338,7 +1338,11 @@ fn ebml_uint_bytes(val: u64) -> Vec<u8> {
     be[first..].to_vec()
 }
 
-fn build_mkv_header(sample_rate_hz: u32, channels: u16, codec_private: &[u8]) -> Vec<u8> {
+pub(crate) fn build_mkv_header(
+    sample_rate_hz: u32,
+    channels: u16,
+    codec_private: &[u8],
+) -> Vec<u8> {
     let mut ebml_body = Vec::new();
     ebml_body.extend_from_slice(&ebml_element(&[0x42, 0x86], &[1]));
     ebml_body.extend_from_slice(&ebml_element(&[0x42, 0xF7], &[1]));
@@ -1384,7 +1388,7 @@ fn build_mkv_header(sample_rate_hz: u32, channels: u16, codec_private: &[u8]) ->
     out
 }
 
-fn build_mkv_cluster_header(timestamp_ms: u64) -> Vec<u8> {
+pub(crate) fn build_mkv_cluster_header(timestamp_ms: u64) -> Vec<u8> {
     let mut out = Vec::with_capacity(24);
     out.extend_from_slice(&[0x1F, 0x43, 0xB6, 0x75]);
     out.extend_from_slice(&[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
@@ -1392,7 +1396,7 @@ fn build_mkv_cluster_header(timestamp_ms: u64) -> Vec<u8> {
     out
 }
 
-fn build_mkv_simple_block(track_num: u8, rel_ts_ms: i16, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn build_mkv_simple_block(track_num: u8, rel_ts_ms: i16, payload: &[u8]) -> Vec<u8> {
     let mut body = Vec::with_capacity(4 + payload.len());
     body.push(0x80 | (track_num & 0x7F));
     body.extend_from_slice(&rel_ts_ms.to_be_bytes());

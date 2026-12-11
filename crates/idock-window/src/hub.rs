@@ -1123,7 +1123,9 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 let audio_changed = config.enable_audio != self.config.enable_audio
                     || (config.audio_volume - self.config.audio_volume).abs() > 0.001
                     || config.audio_muted != self.config.audio_muted
-                    || config.audio_output_device != self.config.audio_output_device;
+                    || config.audio_output_device != self.config.audio_output_device
+                    || config.auto_mute_iphone_on_connect
+                        != self.config.auto_mute_iphone_on_connect;
                 self.tab = tab;
                 self.config = config;
                 if audio_changed {
@@ -2560,6 +2562,34 @@ fn draw_ios_settings_tab(
                     .color(pal.amber),
             );
         }
+
+        ios_hairline(ui, pal, 0.0);
+
+        ui.horizontal(|ui| {
+            let label_color = if config.enable_audio {
+                pal.text_primary
+            } else {
+                pal.text_secondary
+            };
+            ui.label(
+                RichText::new("Tự động tắt loa iPhone khi kết nối")
+                    .size(13.5)
+                    .color(label_color),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ios_switch(ui, &mut config.auto_mute_iphone_on_connect, pal).changed() {
+                    intents.push(UiIntent::SaveConfig);
+                }
+            });
+        });
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(
+                "Hạ loa iPhone về 0% khi phát ra loa PC để tránh vọng tiếng (giữ yên tĩnh khi ngắt kết nối; tự mở lại nếu tắt loa PC).",
+            )
+            .size(11.2)
+            .color(pal.text_tertiary),
+        );
 
         ios_hairline(ui, pal, 0.0);
 

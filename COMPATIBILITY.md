@@ -16,9 +16,9 @@ Tài liệu này mô tả chính xác yêu cầu hệ thống, phạm vi tính n
 
 | Mode | Video Codec & Decoder | Input Capabilities | Clipboard Sync | Audio Playback |
 |---|---|---|---|---|
-| **CoreDevice Zero-WDA (USB / Wi-Fi)** | HEVC Annex-B → Windows Media Foundation HEVC MFT (NV12) | 120Hz Touch/Drag/Pinch, Hardware Buttons, ASCII HID Keyboard | Not supported (no-op; does not overwrite PC clipboard) | Not implemented yet |
-| **WDA / MJPEG Compatibility** | Multipart JPEG → pure-Rust `zune-jpeg` SIMD (RGBA8) | Tap/Drag/Pinch, Full Unicode/IME text entry, Hardware Buttons | Supported (2-way pasteboard via WDA) | Not implemented yet |
-| **AirPlay (View-Only)** | H.264 / HEVC → Windows Media Foundation MFT (NV12) | View-Only (no touch/keyboard injection) | Not supported | Silent handler (not played back yet) |
+| **CoreDevice Zero-WDA (USB / Wi-Fi)** | HEVC Annex-B → Windows Media Foundation HEVC MFT (NV12) | 120Hz Touch/Drag/Pinch, Hardware Buttons, ASCII HID Keyboard | Not supported (no-op; does not overwrite PC clipboard) | Supported (48 kHz stereo AAC-ELD → WASAPI + RTCP-SR A/V sync; needs `ffmpeg.exe` in PATH or optional sidecar) |
+| **WDA / MJPEG Compatibility** | Multipart JPEG → pure-Rust `zune-jpeg` SIMD (RGBA8) | Tap/Drag/Pinch, Full Unicode/IME text entry, Hardware Buttons | Supported (2-way pasteboard via WDA) | Not available in this mode |
+| **AirPlay (View-Only)** | H.264 / HEVC → Windows Media Foundation MFT (NV12) | View-Only (no touch/keyboard injection) | Not supported | Supported (44.1 kHz AAC-ELD `ct=8` & ALAC → WASAPI with live Control Hub volume/mute/device picker; AAC-ELD needs `ffmpeg.exe` in PATH or optional sidecar) |
 | **Offline Demo (`idock demo`)** | Synthetic RGBA8 test pattern | Interactive local simulator | Local mock clipboard | None |
 
 ## 3. Known Limitations & Pending Verification

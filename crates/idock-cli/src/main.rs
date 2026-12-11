@@ -655,6 +655,7 @@ fn run_app() -> Result<()> {
                         volume: audio_volume.clamp(0.0, 1.0),
                         muted: audio_muted,
                         device_name: audio_device,
+                        auto_mute_iphone_on_connect: config.auto_mute_iphone_on_connect,
                     });
                     let handle = rt.block_on(async {
                         spawn_coredevice_audio_engine(
@@ -1010,11 +1011,14 @@ fn run_app() -> Result<()> {
         Commands::Demo { fps } => run_demo_session(&rt, &config, fps),
         Commands::Airplay { name, rtsp_port } => {
             let (_tx, rx) = watch::channel(false);
+            let audio_ctrl = LiveAudioController::from_config(&config);
             let receiver = AirPlayReceiver::new(AirPlayConfig {
                 display_name: name,
                 rtsp_port,
+                enable_audio: config.enable_audio,
                 ..Default::default()
-            });
+            })
+            .with_audio_controller(audio_ctrl);
             rt.block_on(receiver.run(rx))?;
             Ok(())
         }
@@ -1138,16 +1142,19 @@ fn run_device_mirror(
 
         let (frame_tx, frame_rx) = watch::channel(None);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let audio_ctrl = LiveAudioController::from_config(config);
         let airplay_cfg = AirPlayConfig {
             display_name: config.airplay_name.clone(),
             rtsp_port: config.airplay_rtsp_port,
             mirror_port: config.airplay_mirror_port,
+            enable_audio: config.enable_audio,
             ..Default::default()
         };
         let airplay_tel = telemetry.clone();
         rt.spawn(async move {
             if let Err(e) = AirPlayReceiver::new(airplay_cfg)
                 .with_video_sink(frame_tx, airplay_tel)
+                .with_audio_controller(audio_ctrl)
                 .run(shutdown_rx)
                 .await
             {

@@ -14,6 +14,9 @@ pub struct AudioControlState {
     pub muted: bool,
     /// Explicit Windows WASAPI output device name, or `None` for the system default output device.
     pub device_name: Option<String>,
+    /// Automatically lower iPhone physical speaker volume to 0% (via HID `VolumeDown`)
+    /// when CoreDevice PC audio is active, avoiding dual-speaker echo.
+    pub auto_mute_iphone_on_connect: bool,
 }
 
 impl Default for AudioControlState {
@@ -23,6 +26,7 @@ impl Default for AudioControlState {
             volume: 0.90,
             muted: false,
             device_name: None,
+            auto_mute_iphone_on_connect: true,
         }
     }
 }
@@ -34,6 +38,7 @@ impl AudioControlState {
             volume: cfg.audio_volume.clamp(0.0, 1.0),
             muted: cfg.audio_muted,
             device_name: cfg.audio_output_device.clone(),
+            auto_mute_iphone_on_connect: cfg.auto_mute_iphone_on_connect,
         }
     }
 }
@@ -79,6 +84,11 @@ impl LiveAudioController {
         self.tx.send_modify(|s| s.device_name = device_name);
     }
 
+    pub fn set_auto_mute_iphone_on_connect(&self, auto_mute: bool) {
+        self.tx
+            .send_modify(|s| s.auto_mute_iphone_on_connect = auto_mute);
+    }
+
     pub fn apply_config(&self, cfg: &IdockConfig) {
         let next = AudioControlState::from_config(cfg);
         self.tx.send_if_modified(|s| {
@@ -116,5 +126,8 @@ mod tests {
 
         ctrl.set_enabled(false);
         assert!(!rx.borrow_and_update().enabled);
+
+        ctrl.set_auto_mute_iphone_on_connect(false);
+        assert!(!rx.borrow_and_update().auto_mute_iphone_on_connect);
     }
 }

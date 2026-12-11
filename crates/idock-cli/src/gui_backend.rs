@@ -404,14 +404,17 @@ impl CliHubCallbacks {
         let (frame_tx, frame_rx) = watch::channel(None);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
+        let audio_ctrl = LiveAudioController::from_config(config);
         let airplay_cfg = AirPlayConfig {
             display_name: config.airplay_name.clone(),
             rtsp_port: config.airplay_rtsp_port,
             mirror_port: config.airplay_mirror_port,
+            enable_audio: true,
             ..Default::default()
         };
-        let receiver =
-            AirPlayReceiver::new(airplay_cfg).with_video_sink(frame_tx, telemetry.clone());
+        let receiver = AirPlayReceiver::new(airplay_cfg)
+            .with_video_sink(frame_tx, telemetry.clone())
+            .with_audio_controller(audio_ctrl.clone());
         self.rt_handle.spawn(async move {
             if let Err(e) = receiver.run(shutdown_rx).await {
                 warn!("AirPlay View-Only receiver stopped: {e}");
@@ -433,7 +436,7 @@ impl CliHubCallbacks {
             input,
             telemetry,
             retry_wifi_notify: None,
-            audio_ctrl: None,
+            audio_ctrl: Some(audio_ctrl),
         })
     }
 }
