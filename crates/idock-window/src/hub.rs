@@ -1160,7 +1160,7 @@ pub(crate) fn draw_ios_control_hub(
     busy_label: Option<&str>,
     toast: Option<(bool, &str)>,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
-    live_snap: Option<&idock_core::TelemetrySnapshot>,
+    _live_snap: Option<&idock_core::TelemetrySnapshot>,
     recovery_note: Option<&str>,
     connect_error: Option<&idock_core::LocalizedError>,
     can_retry_wifi: bool,
@@ -1322,7 +1322,6 @@ pub(crate) fn draw_ios_control_hub(
                                     devices,
                                     busy_label.is_some(),
                                     phone_live,
-                                    live_snap,
                                     recovery_note,
                                     connect_error,
                                     can_retry_wifi,
@@ -1503,14 +1502,12 @@ fn draw_ios_mini_bar(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn draw_ios_devices_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
     devices: &[MergedDevice],
     is_busy: bool,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
-    live_snap: Option<&idock_core::TelemetrySnapshot>,
     recovery_note: Option<&str>,
     connect_error: Option<&idock_core::LocalizedError>,
     can_retry_wifi: bool,
@@ -1846,7 +1843,7 @@ fn draw_ios_devices_tab(
     }
 
     // 2. iOS Control Center Grid (4x2 glass squircle tiles with crisp vector icons when live)
-    if let Some((_, fps, dec_ms, kbps, backend, on_top, is_land)) = phone_live {
+    if let Some((_, fps, dec_ms, _kbps, backend, on_top, is_land)) = phone_live {
         let is_recovering = is_transient_backend(backend);
         if is_recovering || recovery_note.is_some() {
             glass_card_full(ui, pal, |ui| {
@@ -1893,7 +1890,7 @@ fn draw_ios_devices_tab(
                 let stats_text = if is_recovering {
                     backend.clone()
                 } else {
-                    format!("{backend} · {fps:.1} fps · {dec_ms:.1} ms · {kbps} kbps")
+                    format!("{fps:.0} FPS · {dec_ms:.0} ms")
                 };
                 ui.label(
                     RichText::new(stats_text)
@@ -2076,13 +2073,20 @@ fn draw_ios_devices_tab(
                 });
             });
             if config.enable_audio && ffmpeg_available {
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let mut pct = (config.audio_volume * 100.0).round() as u32;
-                    let slider = egui::Slider::new(&mut pct, 0..=100)
-                        .show_value(false)
-                        .trailing_fill(true);
-                    let resp = ui.add_sized(Vec2::new(ui.available_width() - 44.0, 18.0), slider);
+                    let track_w = (ui.available_width() - 48.0).max(120.0);
+                    let resp = ui
+                        .scope(|ui| {
+                            ui.spacing_mut().slider_width = track_w;
+                            ui.add(
+                                egui::Slider::new(&mut pct, 0..=100)
+                                    .show_value(false)
+                                    .trailing_fill(true),
+                            )
+                        })
+                        .inner;
                     if resp.changed() {
                         config.audio_volume = (pct as f32 / 100.0).clamp(0.0, 1.0);
                         if config.audio_volume > 0.0 && config.audio_muted {
@@ -2092,153 +2096,17 @@ fn draw_ios_devices_tab(
                     if resp.drag_stopped() {
                         intents.push(UiIntent::SaveConfig);
                     }
-                    ui.label(
-                        RichText::new(format!("{pct}%"))
-                            .size(11.8)
-                            .strong()
-                            .color(pal.accent),
-                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{pct}%"))
+                                .size(12.0)
+                                .strong()
+                                .color(pal.accent),
+                        );
+                    });
                 });
             }
         });
-        ui.add_space(8.0);
-
-        // Compact live performance diagnostics bar (T01 / T08 / T13 — honest host metrics + optical '—')
-        if !is_recovering {
-            if let Some(snap) = live_snap {
-                let pressure =
-                    idock_core::classify_instant_pressure(idock_core::RollingPressureSignals {
-                        decode_p95_ms: snap.decode_p95_ms,
-                        queue_wait_p95_ms: snap.queue_wait_p95_ms,
-                        frame_age_p95_ms: snap.frame_age_p95_ms,
-                        compressed_drops_delta: 0,
-                        decoded_drops_delta: 0,
-                        fps: snap.fps,
-                    });
-                let pressure_color = match pressure {
-                    idock_core::PressureClass::Healthy => pal.green,
-                    idock_core::PressureClass::Elevated => pal.amber,
-                    idock_core::PressureClass::High | idock_core::PressureClass::Critical => {
-                        pal.red
-                    }
-                };
-                let clock_lbl = match snap.timestamp_provenance {
-                    idock_core::TimestampProvenance::SourceTicks { clock_hz }
-                        if clock_hz >= 1_000_000 =>
-                    {
-                        format!("Source {}MHz", clock_hz / 1_000_000)
-                    }
-                    idock_core::TimestampProvenance::SourceTicks { clock_hz }
-                        if clock_hz >= 1_000 =>
-                    {
-                        format!("RTP {}kHz", clock_hz / 1_000)
-                    }
-                    idock_core::TimestampProvenance::SourceTicks { .. } => {
-                        "Source Clock".to_string()
-                    }
-                    idock_core::TimestampProvenance::HostMonotonic => "Host Clock".to_string(),
-                    idock_core::TimestampProvenance::Synthetic => "Synthetic".to_string(),
-                    idock_core::TimestampProvenance::Unavailable => "—".to_string(),
-                };
-                let shown_fps = if snap.unique_presented_fps > 0.0 {
-                    snap.unique_presented_fps
-                } else {
-                    snap.fps
-                };
-                let mon_lbl = match snap.monitor_refresh_hz {
-                    Some(hz) if hz > 0.0 => format!(" · Màn {hz:.0}Hz"),
-                    _ => String::new(),
-                };
-                let src_lbl = if snap.source_fps > 0.0 {
-                    format!(" · Nguồn {:.1} fps", snap.source_fps)
-                } else {
-                    String::new()
-                };
-                let low1_lbl = if snap.fps_1pct_low > 0.0 {
-                    format!(" (1% Low {:.0})", snap.fps_1pct_low)
-                } else {
-                    String::new()
-                };
-                let transfer_lbl = if snap.pipeline_transfer_mode.is_empty() {
-                    snap.acceleration_mode.as_str()
-                } else {
-                    snap.pipeline_transfer_mode.as_str()
-                };
-                let audio_lbl = if snap.audio_backend.is_empty() || snap.audio_backend == "disabled"
-                {
-                    if snap.audio_rtp_packets > 0 {
-                        format!(
-                            "RTP PT={} ({} gói)",
-                            snap.audio_rtp_payload_type
-                                .map(|pt| pt.to_string())
-                                .unwrap_or_else(|| "?".to_string()),
-                            snap.audio_rtp_packets
-                        )
-                    } else {
-                        "Tắt".to_string()
-                    }
-                } else {
-                    format!(
-                        "{} ({}Hz/{}ch · {})",
-                        snap.audio_backend,
-                        snap.audio_sample_rate_hz,
-                        snap.audio_channels,
-                        snap.av_sync_state
-                    )
-                };
-                glass_card_full(ui, pal, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("HIỆU NĂNG TRỰC TIẾP")
-                                .size(10.8)
-                                .strong()
-                                .color(pal.text_tertiary),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · Phía PC{}",
-                                    pressure.label_vi(),
-                                    mon_lbl
-                                ))
-                                .size(10.8)
-                                .strong()
-                                .color(pressure_color),
-                            );
-                        });
-                    });
-                    ui.add_space(3.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "Hiển thị {:.1} fps{}{} · Giải mã P95 {:.1} ms · Upload {:.1} ms",
-                            shown_fps, low1_lbl, src_lbl, snap.decode_p95_ms, snap.gpu_upload_ms,
-                        ))
-                        .size(11.3)
-                        .color(pal.text_secondary),
-                    );
-                    ui.label(
-                        RichText::new(format!(
-                            "Pipeline: {} · Độ tuổi {:.1} ms · Rớt C/D: {}/{} · Reconfig: {}",
-                            transfer_lbl,
-                            snap.frame_age_ms,
-                            snap.compressed_drops,
-                            snap.decoded_drops,
-                            snap.surface_reconfigures,
-                        ))
-                        .size(10.8)
-                        .color(pal.text_tertiary),
-                    );
-                    ui.label(
-                        RichText::new(format!(
-                            "Đồng hồ: {} · Âm thanh: {} · Quang học E2E: —",
-                            clock_lbl, audio_lbl,
-                        ))
-                        .size(10.5)
-                        .color(pal.text_tertiary),
-                    );
-                });
-            }
-        }
         ui.add_space(12.0);
     }
 
@@ -2664,7 +2532,7 @@ fn draw_ios_settings_tab(
     intents: &mut Vec<UiIntent>,
 ) {
     ui.label(
-        RichText::new("ÂM THANH HỆ THỐNG (IPHONE → PC)")
+        RichText::new("ÂM THANH")
             .size(11.5)
             .strong()
             .color(pal.text_tertiary),
@@ -2684,19 +2552,11 @@ fn draw_ios_settings_tab(
                 }
             });
         });
-        ui.add_space(3.0);
-        if ffmpeg_available {
+        if !ffmpeg_available {
+            ui.add_space(3.0);
             ui.label(
-                RichText::new(
-                    "CoreDevice AAC-ELD (PT 101, 48 kHz stereo) · FFmpeg ngoài + WASAPI sẵn sàng",
-                )
-                .size(11.1)
-                .color(pal.green),
-            );
-        } else {
-            ui.label(
-                RichText::new("Chưa tìm thấy ffmpeg.exe — cài nhanh: winget install Gyan.FFmpeg (video & điều khiển vẫn hoạt động bình thường)")
-                    .size(11.1)
+                RichText::new("Cần cài FFmpeg để phát âm thanh (video & điều khiển vẫn hoạt động bình thường)")
+                    .size(11.4)
                     .color(pal.amber),
             );
         }
@@ -2704,11 +2564,7 @@ fn draw_ios_settings_tab(
         ios_hairline(ui, pal, 0.0);
 
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Âm lượng đầu ra")
-                    .size(13.5)
-                    .color(pal.text_primary),
-            );
+            ui.label(RichText::new("Âm lượng").size(13.5).color(pal.text_primary));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let mute_bg = if config.audio_muted {
                     pal.red.linear_multiply(0.22)
@@ -2745,14 +2601,19 @@ fn draw_ios_settings_tab(
                 );
             });
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         let mut vol_pct = (config.audio_volume * 100.0).round() as u32;
-        let vol_resp = ui.add_sized(
-            Vec2::new(ui.available_width(), 20.0),
-            egui::Slider::new(&mut vol_pct, 0..=100)
-                .show_value(false)
-                .trailing_fill(true),
-        );
+        let vol_track_w = (ui.available_width() - 8.0).max(140.0);
+        let vol_resp = ui
+            .scope(|ui| {
+                ui.spacing_mut().slider_width = vol_track_w;
+                ui.add(
+                    egui::Slider::new(&mut vol_pct, 0..=100)
+                        .show_value(false)
+                        .trailing_fill(true),
+                )
+            })
+            .inner;
         if vol_resp.changed() {
             config.audio_volume = (vol_pct as f32 / 100.0).clamp(0.0, 1.0);
             if config.audio_volume > 0.0 && config.audio_muted {
@@ -2767,7 +2628,7 @@ fn draw_ios_settings_tab(
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Thiết bị phát Windows (WASAPI)")
+                RichText::new("Loa đầu ra")
                     .size(13.5)
                     .color(pal.text_primary),
             );
@@ -2903,13 +2764,19 @@ fn draw_ios_settings_tab(
                 );
             });
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+        let height_track_w = (ui.available_width() - 8.0).max(140.0);
         if ui
-            .add(
-                egui::Slider::new(&mut config.default_phone_height, 560.0..=1100.0)
-                    .step_by(10.0)
-                    .show_value(false),
-            )
+            .scope(|ui| {
+                ui.spacing_mut().slider_width = height_track_w;
+                ui.add(
+                    egui::Slider::new(&mut config.default_phone_height, 560.0..=1100.0)
+                        .step_by(10.0)
+                        .show_value(false)
+                        .trailing_fill(true),
+                )
+            })
+            .inner
             .drag_stopped()
         {
             intents.push(UiIntent::SaveConfig);
@@ -2962,7 +2829,7 @@ fn draw_ios_settings_tab(
         ios_hairline(ui, pal, 0.0);
 
         ui.label(
-            RichText::new("Chế độ luồng (Streaming Profile)")
+            RichText::new("Chế độ hiển thị")
                 .size(13.5)
                 .color(pal.text_primary),
         );
@@ -2996,23 +2863,21 @@ fn draw_ios_settings_tab(
             }
         });
         ui.add_space(4.0);
-        let plan = idock_core::resolve_effective_profile(
-            config.streaming_profile,
-            config.target_fps,
-            idock_core::SessionMode::CoreDeviceWifi,
+        let profile_desc = match config.streaming_profile {
+            idock_core::StreamingProfile::Auto => "Tự động cân bằng độ mượt và tốc độ phản hồi.",
+            idock_core::StreamingProfile::LowLatency => {
+                "Ưu tiên phản hồi nhanh nhất khi thao tác chuột và phím."
+            }
+            idock_core::StreamingProfile::Balanced => {
+                "Cân bằng giữa hình ảnh mượt mà và độ trễ thấp."
+            }
+            idock_core::StreamingProfile::HighQuality => "Ưu tiên độ nét và độ ổn định hình ảnh.",
+        };
+        ui.label(
+            RichText::new(profile_desc)
+                .size(11.4)
+                .color(pal.text_tertiary),
         );
-        let note = plan.constraint_reason.unwrap_or_else(|| {
-            format!(
-                "Giới hạn đã xác minh: {} FPS · Pacing: {}",
-                plan.effective_max_fps,
-                if plan.prefer_mailbox_present {
-                    "Mailbox (Độ trễ thấp)"
-                } else {
-                    "FIFO (Mượt chống xé hình)"
-                }
-            )
-        });
-        ui.label(RichText::new(note).size(11.1).color(pal.text_tertiary));
 
         ios_hairline(ui, pal, 0.0);
 
