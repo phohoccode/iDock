@@ -1,0 +1,416 @@
+mod events;
+mod screenshot;
+
+use crate::gpu::GpuRenderer;
+use crate::icon::create_winit_icon;
+use crate::input_dispatch::{InputCommand, OrderedInputDispatcher};
+use crate::layout::{ChassisHit, PhoneFrameLayout, PhoneOrientation};
+use crate::scheduler::FrameReadyNotifier;
+use crate::MirrorWindowOptions;
+use idock_core::{
+    HardwareButton, IdockError, InputBackend, MediaId, Point, Result, ScreenSize, TelemetryTracker,
+    VideoFrame, VietnameseInputMode,
+};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::runtime::Handle;
+use tokio::sync::watch;
+use tracing::{info, warn};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::WindowEvent;
+use winit::event_loop::ActiveEventLoop;
+use winit::keyboard::ModifiersState;
+use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
+
+pub(super) struct PressState {
+    win_start: (f64, f64),
+    ios_start: Point,
+    started_at: Instant,
+    last_move_sent: Instant,
+    ctrl_held: bool,
+    pub(super) live_touch_active: bool,
+}
+
+/// Reusable Floating Transparent iPhone Pro Window (shared by standalone CLI mirror and
+/// multi-window iDock Control Hub GUI).
+pub(crate) struct PhoneWindow {
+    pub(crate) options: MirrorWindowOptions,
+    pub(super) layout: PhoneFrameLayout,
+    pub(super) frame_rx: watch::Receiver<Option<VideoFrame>>,
+    pub(super) frame_notifier: FrameReadyNotifier,
+    pub(super) shutdown_tx: watch::Sender<bool>,
+    pub(super) input: Arc<dyn InputBackend>,
+    pub(super) input_dispatcher: OrderedInputDispatcher,
+    pub(crate) telemetry: TelemetryTracker,
+    pub(super) window: Arc<Window>,
+    pub(super) gpu: GpuRenderer,
+    last_frame: Option<VideoFrame>,
+    pub(super) last_uploaded_id: Option<MediaId>,
+    pub(super) pending_present_id: Option<MediaId>,
+    pub(super) pending_present_ingress: Option<Instant>,
+    last_title_update: Instant,
+    pub(super) cursor_pos: (f64, f64),
+    pub(super) modifiers: ModifiersState,
+    left_press: Option<PressState>,
+    pub(crate) always_on_top: bool,
+    pub(crate) orientation: PhoneOrientation,
+    pub(super) last_frame_landscape: bool,
+    pub(super) frame_portrait_size: ScreenSize,
+    pub(super) long_edge_logical: f64,
+    pub(super) hover_close: f32,
+    pub(super) hover_button: f32,
+    pub(super) pressed_button: f32,
+}
+
+impl PhoneWindow {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create(
+        event_loop: &ActiveEventLoop,
+        options: MirrorWindowOptions,
+        frame_rx: watch::Receiver<Option<VideoFrame>>,
+        shutdown_tx: watch::Sender<bool>,
+        input: Arc<dyn InputBackend>,
+        telemetry: TelemetryTracker,
+        rt_handle: Handle,
+        frame_notifier: FrameReadyNotifier,
+    ) -> Result<Self> {
+        let init_long = options.default_height.clamp(520.0, 1180.0);
+        let orientation = PhoneOrientation::Portrait;
+        let (init_w, init_h) = PhoneFrameLayout::window_size_for_orientation(
+            options.ios_logical_size,
+            init_long,
+            orientation,
+        );
+
+        let mut attrs = WindowAttributes::default()
+            .with_title(&options.title)
+            .with_inner_size(LogicalSize::new(init_w, init_h))
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_resizable(true)
+            .with_window_level(if options.always_on_top {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            });
+        if let Some(ic) = create_winit_icon() {
+            attrs = attrs.with_window_icon(Some(ic));
+        }
+
+        let win = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .map_err(|e| IdockError::Window(format!("create phone window: {e}")))?,
+        );
+        // Enable OS-native IME (Windows Vietnamese Telex/VNI, CJK, etc.) alongside UniKey/EVKey.
+        win.set_ime_allowed(true);
+        let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win), options.present_policy))?;
+        telemetry.set_gpu_adapter(gpu.adapter_name());
+        let refresh_hz = win
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz())
+            .map(|mh| mh as f32 / 1000.0);
+        telemetry.set_monitor_refresh_hz(refresh_hz);
+        let input_dispatcher = OrderedInputDispatcher::spawn(
+            &rt_handle,
+            Arc::clone(&input),
+            telemetry.clone(),
+            shutdown_tx.subscribe(),
+        );
+        win.request_redraw();
+        info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)");
+
+        Ok(Self {
+            always_on_top: options.always_on_top,
+            orientation,
+            last_frame_landscape: false,
+            frame_portrait_size: ScreenSize::new(
+                options
+                    .ios_logical_size
+                    .width
+                    .min(options.ios_logical_size.height),
+                options
+                    .ios_logical_size
+                    .width
+                    .max(options.ios_logical_size.height),
+            ),
+            long_edge_logical: init_long,
+            options,
+            layout: PhoneFrameLayout::new(),
+            frame_rx,
+            frame_notifier,
+            shutdown_tx,
+            input,
+            input_dispatcher,
+            telemetry,
+            window: win,
+            gpu,
+            last_frame: None,
+            last_uploaded_id: None,
+            pending_present_id: None,
+            pending_present_ingress: None,
+            last_title_update: Instant::now(),
+            cursor_pos: (0.0, 0.0),
+            modifiers: ModifiersState::empty(),
+            left_press: None,
+            hover_close: 0.0,
+            hover_button: 0.0,
+            pressed_button: 0.0,
+        })
+    }
+
+    pub(crate) fn id(&self) -> WindowId {
+        self.window.id()
+    }
+
+    pub(crate) fn request_redraw(&self) {
+        self.window.request_redraw();
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let _ = self.shutdown_tx.send(true);
+    }
+
+    pub(crate) fn press_hardware_button(&self, button: HardwareButton) {
+        self.input_dispatcher
+            .send(InputCommand::PressButton(button));
+    }
+
+    pub(crate) fn set_vietnamese_input_mode(&self, mode: VietnameseInputMode) {
+        self.input.set_vietnamese_input_mode(mode);
+    }
+
+    pub(crate) fn toggle_always_on_top(&mut self) -> bool {
+        self.always_on_top = !self.always_on_top;
+        self.window.set_window_level(if self.always_on_top {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        });
+        info!("Always-on-top: {}", self.always_on_top);
+        self.always_on_top
+    }
+
+    pub(crate) fn set_orientation(&mut self, new_orient: PhoneOrientation) {
+        if self.orientation == new_orient {
+            return;
+        }
+        self.orientation = new_orient;
+        let (w, h) = PhoneFrameLayout::window_size_for_orientation(
+            self.frame_portrait_size,
+            self.long_edge_logical,
+            new_orient,
+        );
+        info!(
+            "Phone orientation -> {} ({}x{})",
+            new_orient.label_vi(),
+            w,
+            h
+        );
+        let _ = self.window.request_inner_size(LogicalSize::new(w, h));
+        self.window.request_redraw();
+    }
+
+    pub(crate) fn rotate_next(&mut self) -> PhoneOrientation {
+        let next = self.orientation.next_manual();
+        self.set_orientation(next);
+        next
+    }
+
+    pub(crate) fn apply_phone_scale(&mut self, delta_long: f64) {
+        self.long_edge_logical = (self.long_edge_logical + delta_long).clamp(520.0, 1180.0);
+        let (w, h) = PhoneFrameLayout::window_size_for_orientation(
+            self.frame_portrait_size,
+            self.long_edge_logical,
+            self.orientation,
+        );
+        let _ = self.window.request_inner_size(LogicalSize::new(w, h));
+    }
+
+
+    pub(super) fn window_to_ios(&self, wx: f64, wy: f64) -> Option<Point> {
+        let sz = self.window.inner_size();
+        self.layout.window_to_ios(
+            wx,
+            wy,
+            sz.width,
+            sz.height,
+            self.options.ios_logical_size,
+            self.orientation,
+        )
+    }
+
+    pub(super) fn window_to_ios_clamped(&self, wx: f64, wy: f64) -> Point {
+        let sz = self.window.inner_size();
+        self.layout.window_to_ios_clamped(
+            wx,
+            wy,
+            sz.width,
+            sz.height,
+            self.options.ios_logical_size,
+            self.orientation,
+        )
+    }
+
+    pub(super) fn hit_test(&self, wx: f64, wy: f64) -> ChassisHit {
+        let sz = self.window.inner_size();
+        self.layout
+            .hit_test(wx, wy, sz.width, sz.height, self.orientation)
+    }
+
+    pub(super) fn refresh_title(&mut self) {
+        if self.last_title_update.elapsed() < Duration::from_millis(500) {
+            return;
+        }
+        self.last_title_update = Instant::now();
+        let snap = self.telemetry.snapshot();
+        self.window.set_title(&format!(
+            "{} — {:.1} FPS | dec {:.1}ms | {}",
+            self.options.title, snap.fps, snap.decode_ms, snap.active_video_backend
+        ));
+    }
+
+    pub(super) fn poll_latest_frame(&mut self) {
+        // Clear pending wake bit BEFORE sampling the latest watch slot so concurrent
+        // frame arrivals always re-arm a fresh wakeup (T05 zero-missed-wake invariant).
+        self.frame_notifier.acknowledge_wake();
+        let maybe_new = {
+            let borrowed = self.frame_rx.borrow();
+            borrowed.as_ref().and_then(|f| {
+                let candidate_id = if f.meta.id.sequence != 0 {
+                    f.meta.id
+                } else {
+                    MediaId::new(f.meta.id.epoch, f.frame_seq)
+                };
+                match self.last_uploaded_id {
+                    // Reject stale epoch frames or already-uploaded frames (T01 / T02 / T05)
+                    Some(prev) if candidate_id.epoch < prev.epoch => None,
+                    Some(prev) if candidate_id == prev => None,
+                    _ => Some((f.clone(), candidate_id)),
+                }
+            })
+        };
+
+        if let Some((frame, candidate_id)) = maybe_new {
+            if let Some(prev) = self.last_uploaded_id {
+                if candidate_id.epoch == prev.epoch && candidate_id.sequence > prev.sequence + 1 {
+                    self.telemetry
+                        .record_decoded_drop(candidate_id.sequence - prev.sequence - 1);
+                }
+            }
+            self.last_uploaded_id = Some(candidate_id);
+            let now = Instant::now();
+            if let Some(decoded_at) = frame.meta.decoded_at {
+                self.telemetry.record_queue_wait(
+                    now.saturating_duration_since(decoded_at).as_secs_f32() * 1000.0,
+                );
+            }
+            let frame_is_landscape = frame.width > frame.height;
+
+            // Keep chassis aspect ratio locked 1:1 to exact cropped incoming video proportions
+            // so AirPlay / CoreDevice frames fill the OLED cutout with zero stretching or margins.
+            let short_px = frame.width.min(frame.height).max(2);
+            let long_px = frame.width.max(frame.height).max(2);
+            let cur_aspect = self.frame_portrait_size.width as f64
+                / self.frame_portrait_size.height.max(1) as f64;
+            let new_aspect = short_px as f64 / long_px as f64;
+            let aspect_changed = (new_aspect - cur_aspect).abs() > 0.005;
+            if aspect_changed {
+                self.frame_portrait_size = ScreenSize::new(short_px, long_px);
+            }
+
+            let mut resized_for_orient = false;
+            if frame_is_landscape != self.last_frame_landscape {
+                self.last_frame_landscape = frame_is_landscape;
+                if frame_is_landscape && !self.orientation.is_landscape() {
+                    self.set_orientation(PhoneOrientation::LandscapeLeft);
+                    resized_for_orient = true;
+                } else if !frame_is_landscape && self.orientation.is_landscape() {
+                    self.set_orientation(PhoneOrientation::Portrait);
+                    resized_for_orient = true;
+                }
+            }
+            if aspect_changed && !resized_for_orient {
+                let (w, h) = PhoneFrameLayout::window_size_for_orientation(
+                    self.frame_portrait_size,
+                    self.long_edge_logical,
+                    self.orientation,
+                );
+                info!(
+                    "Auto-fitted floating iPhone chassis to video {}x{} -> window {}x{}",
+                    frame.width, frame.height, w, h
+                );
+                let _ = self.window.request_inner_size(LogicalSize::new(w, h));
+            }
+            let upload_t0 = Instant::now();
+            self.gpu.upload_frame(&frame);
+            self.telemetry
+                .record_gpu_upload(upload_t0.elapsed().as_secs_f32() * 1000.0);
+            self.pending_present_id = Some(candidate_id);
+            self.pending_present_ingress = frame.meta.ingress_at.or(frame.meta.decoded_at);
+            self.last_frame = Some(frame);
+        }
+    }
+
+}
+
+pub(crate) struct StandaloneMirrorPending {
+    pub(crate) options: MirrorWindowOptions,
+    pub(crate) frame_rx: watch::Receiver<Option<VideoFrame>>,
+    pub(crate) shutdown_tx: watch::Sender<bool>,
+    pub(crate) input: Arc<dyn InputBackend>,
+    pub(crate) telemetry: TelemetryTracker,
+    pub(crate) rt_handle: Handle,
+    pub(crate) frame_notifier: FrameReadyNotifier,
+}
+
+pub(crate) struct StandaloneMirrorApp {
+    pub(crate) pending: Option<StandaloneMirrorPending>,
+    pub(crate) phone: Option<PhoneWindow>,
+}
+
+impl ApplicationHandler<()> for StandaloneMirrorApp {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
+        if let Some(phone) = &self.phone {
+            phone.request_redraw();
+        }
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.phone.is_some() {
+            return;
+        }
+        if let Some(p) = self.pending.take() {
+            match PhoneWindow::create(
+                event_loop,
+                p.options,
+                p.frame_rx,
+                p.shutdown_tx,
+                p.input,
+                p.telemetry,
+                p.rt_handle,
+                p.frame_notifier,
+            ) {
+                Ok(phone) => self.phone = Some(phone),
+                Err(e) => {
+                    warn!("Failed creating floating iPhone window: {e}");
+                    event_loop.exit();
+                }
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if let Some(phone) = &mut self.phone {
+            if phone.id() == window_id && phone.handle_event(event) {
+                event_loop.exit();
+            }
+        }
+    }
+}
