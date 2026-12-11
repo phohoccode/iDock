@@ -1,0 +1,42 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Navbar from '@/components/Navbar.astro';
+import Hero from '@/components/Hero.astro';
+import InteractiveShowcase from '@/components/InteractiveShowcase';
+import Features from '@/components/Features.astro';
+import Performance from '@/components/Performance.astro';
+import Architecture from '@/components/Architecture.astro';
+import ModesShowcase from '@/components/ModesShowcase';
+import GettingStarted from '@/components/GettingStarted';
+import DownloadCenter from '@/components/DownloadCenter';
+import Community from '@/components/Community.astro';
+import Footer from '@/components/Footer.astro';
+import { getDictionary, type Locale } from '@/i18n';
+import { loadRepoMetadata } from '@/lib/repo-meta';
+import { getBasePath } from '@/lib/paths';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const dict = getDictionary(locale);
+const repo = loadRepoMetadata();
+const basePath = getBasePath();
+---
+
+<BaseLayout dict={dict} repo={repo}>
+  <Navbar dict={dict} repo={repo} />
+  <main>
+    <Hero dict={dict} repo={repo} />
+    <InteractiveShowcase client:visible dict={dict.showcase} locale={locale} />
+    <Features dict={dict.features} />
+    <Performance dict={dict.performance} repo={repo} />
+    <Architecture dict={dict.architecture} repo={repo} />
+    <ModesShowcase client:visible dict={dict.modes} basePath={basePath} versionTag={repo.tag} />
+    <GettingStarted client:visible dict={dict.gettingStarted} />
+    <DownloadCenter client:visible dict={dict.download} repo={repo} locale={locale} />
+    <Community dict={dict.community} repo={repo} />
+  </main>
+  <Footer dict={dict.footer} repo={repo} />
+</BaseLayout>

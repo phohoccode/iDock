@@ -1,0 +1,244 @@
+---
+import type { Dictionary } from '@/i18n/types';
+import type { RepoMetadata } from '@/lib/repo-meta';
+import { withBase } from '@/lib/paths';
+
+interface Props {
+  dict: Dictionary;
+  repo: RepoMetadata;
+}
+
+const { dict, repo } = Astro.props;
+const isVi = dict.locale === 'vi';
+---
+
+<section class="hero-ambient relative overflow-hidden border-b pt-12 pb-16 sm:pt-18 sm:pb-22" style="border-color: var(--divider);">
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <!-- Open Editorial Header (no badge clutter, pure typographic authority) -->
+    <div class="mx-auto max-w-3xl text-center">
+      <p
+        class="hero-enter mb-5 inline-flex items-center gap-2 text-xs font-medium tracking-wide"
+        style="--hero-delay: 0ms; color: var(--text-muted);"
+      >
+        <span class="h-1.5 w-1.5 rounded-full animate-pulse-soft" style="background-color: var(--emerald);"></span>
+        <span>{dict.hero.badge}</span>
+        <span class="opacity-40">/</span>
+        <span class="font-mono" style="color: var(--text-secondary);">{repo.tag}</span>
+      </p>
+
+      <h1
+        class="hero-enter text-4xl font-semibold tracking-[-0.04em] sm:text-6xl lg:text-[72px] lg:leading-[1.03]"
+        style="--hero-delay: 50ms; color: var(--text);"
+      >
+        <span class="block">{dict.hero.titleLine1}</span>
+        <span class="block" style="color: var(--text-secondary);">{dict.hero.titleLine2}</span>
+      </h1>
+
+      <p
+        class="hero-enter mx-auto mt-6 max-w-2xl text-base leading-relaxed sm:text-lg sm:leading-relaxed"
+        style="--hero-delay: 110ms; color: var(--text-secondary);"
+      >
+        {dict.hero.subtitle}
+      </p>
+
+      <!-- Uniform Primary Action Row (h-12 = 48px) -->
+      <div
+        class="hero-enter mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-4"
+        style="--hero-delay: 160ms;"
+      >
+        <a
+          href="#download"
+          class="btn-press inline-flex h-12 w-full items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold text-white sm:w-auto"
+          style="background-color: var(--accent);"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>{dict.hero.primaryCta}</span>
+        </a>
+
+        <a
+          href="#showcase"
+          class="btn-press inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border px-6 text-sm font-semibold hover:bg-[var(--bg-subtle)] sm:w-auto"
+          style="border-color: var(--border-strong); color: var(--text);"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="6 3 20 12 6 21 6 3"></polygon>
+          </svg>
+          <span>{dict.hero.secondaryCta}</span>
+        </a>
+
+        <a
+          href={repo.repoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="link-underline inline-flex h-12 items-center justify-center gap-2 px-3 text-sm font-medium transition-colors hover:text-[var(--text)]"
+          style="color: var(--text-secondary);"
+        >
+          <span>GitHub</span>
+          <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    </div>
+
+    <!-- Open Hero Product Stage: Real Control Hub + Floating Titanium iPhone Pro with CSS Perspective (NO outer card box!) -->
+    <div class="stage-perspective relative mt-12 sm:mt-14">
+      <!-- Soft Ambient Halo Behind Devices (restrained, depth only) -->
+      <div
+        class="pointer-events-none absolute top-1/2 left-1/2 -z-10 h-[360px] w-[min(92%,780px)] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-55 blur-3xl"
+        style="background: radial-gradient(circle at 38% 45%, rgba(0, 119, 237, 0.2), transparent 62%), radial-gradient(circle at 70% 55%, rgba(52, 211, 102, 0.12), transparent 60%);"
+        aria-hidden="true"
+      ></div>
+
+      <div
+        id="hero-product-stage"
+        class="stage-tilt hero-enter mx-auto flex max-w-5xl flex-col items-center justify-center gap-8 lg:flex-row lg:items-center lg:gap-12"
+        style="--hero-delay: 220ms;"
+      >
+        <!-- Real Windows 11 iDock Control Hub Window Capture -->
+        <figure class="relative w-full max-w-[330px] sm:max-w-[356px]">
+          <img
+            src={withBase('screenshots/control-hub-devices.webp')}
+            alt={isVi ? 'Giao diện iDock Control Hub trên Windows 11' : 'iDock Control Hub running natively on Windows 11'}
+            width="356"
+            height="610"
+            loading="eager"
+            decoding="async"
+            fetchpriority="high"
+            class="h-auto w-full rounded-[24px] object-cover"
+            style="box-shadow: var(--shadow-window);"
+          />
+          <figcaption class="mt-3 text-center text-xs" style="color: var(--text-muted);">
+            {dict.hero.controlHubCaption}
+          </figcaption>
+        </figure>
+
+        <!-- Minimal Live Connection Axis (Desktop) -->
+        <div class="hidden flex-col items-center gap-3 lg:flex" aria-hidden="true">
+          <span class="h-12 w-px" style="background: linear-gradient(180deg, transparent, var(--border-strong), transparent);"></span>
+          <span class="font-mono text-[11px] tracking-wider" style="color: var(--emerald);">
+            60.0 FPS
+          </span>
+          <span class="font-mono text-[10px]" style="color: var(--text-muted);">
+            USB ↔ Wi-Fi
+          </span>
+          <span class="h-12 w-px" style="background: linear-gradient(180deg, transparent, var(--border-strong), transparent);"></span>
+        </div>
+
+        <!-- Floating 3D Titanium iPhone Pro Window (Elevated & Prominent) -->
+        <div class="relative flex flex-col items-center">
+          <div class="titanium-bezel relative w-[256px] rounded-[46px] p-[10px] sm:w-[278px]">
+            <!-- Physical Side Hardware Buttons -->
+            <span class="absolute top-[78px] -left-[3px] h-6 w-[3px] rounded-l bg-slate-400/75" aria-hidden="true"></span>
+            <span class="absolute top-[118px] -left-[3px] h-11 w-[3px] rounded-l bg-slate-400/75" aria-hidden="true"></span>
+            <span class="absolute top-[172px] -left-[3px] h-11 w-[3px] rounded-l bg-slate-400/75" aria-hidden="true"></span>
+            <span class="absolute top-[138px] -right-[3px] h-16 w-[3px] rounded-r bg-slate-400/75" aria-hidden="true"></span>
+
+            <!-- Crisp Retina Display -->
+            <div
+              class="relative aspect-[9/19.3] w-full overflow-hidden rounded-[36px] text-white"
+              style="background: radial-gradient(118% 84% at 20% 8%, #1d4ed8 0%, #0d1629 52%, #070b14 100%);"
+            >
+              <!-- Status Bar + Dynamic Island -->
+              <div class="flex items-center justify-between px-5 pt-3.5 text-[10px] font-semibold">
+                <span class="tabular-nums">13:04</span>
+                <div class="flex h-[22px] w-[84px] items-center justify-end rounded-full bg-black px-2.5">
+                  <span class="h-2 w-2 rounded-full bg-[#34d366]"></span>
+                </div>
+                <div class="flex items-center gap-1 font-mono text-[9px]">
+                  <span>5G</span>
+                  <span class="rounded bg-[#34d366] px-1 text-[8px] font-bold text-black">97</span>
+                </div>
+              </div>
+
+              <!-- Clean Editorial App Surface Inside iPhone -->
+              <div class="px-4 pt-6">
+                <div class="rounded-2xl border border-white/15 bg-white/10 p-3.5 backdrop-blur-md">
+                  <div class="flex items-center justify-between font-mono text-[9px] text-sky-200">
+                    <span>{dict.hero.iphoneScreenBadge}</span>
+                    <span class="text-[#34d366]">●</span>
+                  </div>
+                  <div class="mt-2 text-base font-semibold tracking-tight">{dict.showcase.device.appTitle}</div>
+                  <div class="text-[11px] text-slate-300">{dict.showcase.device.appSubtitle}</div>
+
+                  <div class="mt-4 grid grid-cols-3 gap-2 border-t border-white/10 pt-3 font-mono text-[10px]">
+                    {dict.hero.iphoneMetrics.map((m, idx) => (
+                      <div>
+                        <div class="text-[9px] text-slate-400">{m.label}</div>
+                        <div class={`font-semibold ${idx === 1 ? 'text-[#34d366]' : 'text-white'}`}>{m.value}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <!-- Clean App Grid -->
+                <div class="mt-6 grid grid-cols-4 gap-3 text-center text-[9px] text-slate-200">
+                  <div class="flex flex-col items-center gap-1.5">
+                    <span class="flex h-11 w-11 items-center justify-center rounded-[13px] bg-gradient-to-br from-sky-400 to-blue-600 shadow-md">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                    </span>
+                    <span>Safari</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5">
+                    <span class="flex h-11 w-11 items-center justify-center rounded-[13px] bg-gradient-to-br from-emerald-400 to-green-600 shadow-md">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    </span>
+                    <span>Messages</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5">
+                    <span class="flex h-11 w-11 items-center justify-center rounded-[13px] bg-gradient-to-br from-indigo-400 to-violet-600 shadow-md">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                    </span>
+                    <span>Code</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5">
+                    <span class="flex h-11 w-11 items-center justify-center rounded-[13px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-md">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                    </span>
+                    <span>Music</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- iOS Dock + Home Indicator -->
+              <div class="absolute inset-x-3.5 bottom-3">
+                <div class="flex items-center justify-around rounded-[22px] border border-white/15 bg-white/12 px-2.5 py-2.5 backdrop-blur-md">
+                  <span class="h-9 w-9 rounded-[11px] bg-emerald-500/90"></span>
+                  <span class="h-9 w-9 rounded-[11px] bg-sky-500/90"></span>
+                  <span class="h-9 w-9 rounded-[11px] bg-slate-200/90"></span>
+                  <span class="h-9 w-9 rounded-[11px] bg-slate-700/90"></span>
+                </div>
+                <div class="mx-auto mt-2.5 h-1 w-24 rounded-full bg-white/75"></div>
+              </div>
+            </div>
+          </div>
+          <p class="mt-3 text-center text-xs" style="color: var(--text-muted);">
+            {dict.hero.iphoneCaption}
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Open Editorial Metrics Strip (Hairline Dividers, ZERO stat cards!) -->
+    <div
+      class="mt-12 grid grid-cols-2 gap-y-8 border-t pt-8 sm:mt-14 sm:grid-cols-4 sm:gap-y-0"
+      style="border-color: var(--divider);"
+    >
+      {dict.hero.stats.map((stat, idx) => (
+        <div
+          class={`px-4 text-center sm:text-left ${idx > 0 ? 'sm:border-l' : ''}`}
+          style={idx > 0 ? 'border-color: var(--divider);' : ''}
+        >
+          <div class="font-mono text-2xl font-semibold tracking-tight tabular-nums whitespace-nowrap sm:text-3xl" style="color: var(--text);">
+            {stat.value}
+          </div>
+          <div class="mt-1 text-xs" style="color: var(--text-muted);">
+            {stat.label}
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>

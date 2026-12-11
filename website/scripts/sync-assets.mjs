@@ -1,0 +1,26 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import sharp from 'sharp';
+
+const sourceDir = path.resolve(process.cwd(), '..', 'docs', 'screenshots');
+const targetDir = path.resolve(process.cwd(), 'public', 'screenshots');
+
+if (fs.existsSync(sourceDir)) {
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const file of fs.readdirSync(sourceDir)) {
+    if (!file.toLowerCase().endsWith('.png')) continue;
+    const src = path.join(sourceDir, file);
+    const dstPng = path.join(targetDir, file);
+    fs.copyFileSync(src, dstPng);
+
+    const webpName = file.replace(/\.png$/i, '.webp');
+    const dstWebp = path.join(targetDir, webpName);
+    await sharp(src)
+      .resize({ width: 720, withoutEnlargement: true })
+      .webp({ quality: 84, effort: 5 })
+      .toFile(dstWebp);
+  }
+  console.log('[sync-assets] Synchronized PNG + optimized HiDPI WebP screenshots');
+} else {
+  console.warn('[sync-assets] Source docs/screenshots/ not found; using existing public/screenshots/');
+}

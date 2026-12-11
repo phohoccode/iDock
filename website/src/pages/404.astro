@@ -1,0 +1,60 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Navbar from '@/components/Navbar.astro';
+import Footer from '@/components/Footer.astro';
+import { getDictionary } from '@/i18n';
+import { loadRepoMetadata } from '@/lib/repo-meta';
+import { getLocalePath } from '@/lib/paths';
+
+const dict = getDictionary('en');
+const repo = loadRepoMetadata();
+const enHome = getLocalePath('en');
+const viHome = getLocalePath('vi');
+---
+
+<BaseLayout
+  dict={{
+    ...dict,
+    meta: {
+      ...dict.meta,
+      title: '404 — Page Not Found · iDock',
+    },
+  }}
+  repo={repo}
+>
+  <Navbar dict={dict} repo={repo} />
+  <main class="flex min-h-[65vh] items-center justify-center px-4 py-24">
+    <div class="mx-auto max-w-lg text-center">
+      <div class="font-mono text-xs font-semibold uppercase tracking-[0.16em]" style="color: var(--accent-text);">
+        404 · Not Found
+      </div>
+      <h1 class="mt-3 text-3xl font-semibold tracking-tight sm:text-5xl" style="color: var(--text);">
+        Page not found.
+      </h1>
+      <p class="mt-4 text-sm leading-relaxed sm:text-base" style="color: var(--text-secondary);">
+        The page you requested does not exist or may have moved.
+        <span class="mt-1 block" style="color: var(--text-muted);">
+          Trang bạn tìm không tồn tại hoặc đã được di chuyển.
+        </span>
+      </p>
+
+      <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <a
+          href={enHome}
+          class="btn-press inline-flex h-11 items-center rounded-xl px-5 text-sm font-semibold text-white"
+          style="background-color: var(--accent);"
+        >
+          Back to Home (EN)
+        </a>
+        <a
+          href={viHome}
+          class="btn-press inline-flex h-11 items-center rounded-xl border px-5 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
+          style="border-color: var(--border-strong); color: var(--text);"
+        >
+          Về trang chủ (VI)
+        </a>
+      </div>
+    </div>
+  </main>
+  <Footer dict={dict.footer} repo={repo} />
+</BaseLayout>

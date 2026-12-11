@@ -1,0 +1,136 @@
+@import "tailwindcss";
+@import "./motion.css";
+
+@theme {
+  --font-sans: "Space Grotesk Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Fira Code Variable", "Cascadia Code", Consolas, ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  :root {
+    --bg: #080a0f;
+    --bg-elevated: #0e121a;
+    --bg-surface: #121722;
+    --bg-subtle: rgba(255, 255, 255, 0.045);
+    --bg-glass: rgba(8, 10, 15, 0.82);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --divider: rgba(255, 255, 255, 0.075);
+    --text: #f5f7fb;
+    --text-secondary: #adb7cb;
+    --text-muted: #94a0b5;
+    --accent: #006cd9;
+    --accent-text: #4da3ff;
+    --accent-hover: #0077ed;
+    --accent-soft: rgba(10, 132, 255, 0.13);
+    --accent-border: rgba(77, 163, 255, 0.36);
+    --emerald: #34d366;
+    --emerald-soft: rgba(52, 211, 102, 0.13);
+    --emerald-border: rgba(52, 211, 102, 0.32);
+    --amber: #f5b942;
+    --amber-soft: rgba(245, 185, 66, 0.14);
+    --shadow-device: 0 38px 86px -26px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(255, 255, 255, 0.09);
+    --shadow-window: 0 28px 64px -26px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    color-scheme: dark;
+  }
+
+  [data-theme="light"] {
+    --bg: #fafbfd;
+    --bg-elevated: #ffffff;
+    --bg-surface: #f2f5fa;
+    --bg-subtle: rgba(15, 23, 42, 0.04);
+    --bg-glass: rgba(250, 251, 253, 0.86);
+    --border: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.17);
+    --divider: rgba(15, 23, 42, 0.08);
+    --text: #0b0f17;
+    --text-secondary: #435063;
+    --text-muted: #525f73;
+    --accent: #0066cc;
+    --accent-text: #005bb8;
+    --accent-hover: #0052a3;
+    --accent-soft: rgba(0, 102, 204, 0.09);
+    --accent-border: rgba(0, 102, 204, 0.3);
+    --emerald: #15803d;
+    --emerald-soft: rgba(21, 128, 61, 0.1);
+    --emerald-border: rgba(21, 128, 61, 0.28);
+    --amber: #c27803;
+    --amber-soft: rgba(217, 119, 6, 0.12);
+    --shadow-device: 0 32px 72px -24px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(15, 23, 42, 0.08);
+    --shadow-window: 0 24px 56px -24px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.08);
+    color-scheme: light;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--text);
+    overflow-x: hidden;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  code, pre, kbd, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+  }
+
+  code, pre, .font-code-ligatures {
+    font-variant-ligatures: contextual;
+    font-feature-settings: "calt" 1, "liga" 1;
+  }
+
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--text);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.editorial-divider {
+  border-color: var(--divider);
+}
+
+/* Subtle top ambient lighting for Hero — open canvas, zero boxed border */
+.hero-ambient {
+  background: radial-gradient(58% 42% at 50% 0%, rgba(10, 132, 255, 0.095) 0%, rgba(10, 132, 255, 0) 100%);
+}
+
+[data-theme="light"] .hero-ambient {
+  background: radial-gradient(58% 42% at 50% 0%, rgba(0, 122, 255, 0.075) 0%, rgba(0, 122, 255, 0) 100%);
+}
+
+/* Authentic 3D Titanium iPhone Pro bezel */
+.titanium-bezel {
+  background: linear-gradient(145deg, #686d78 0%, #2f333c 20%, #4a505b 50%, #21252d 82%, #5d636e 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.36),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.65),
+    var(--shadow-device);
+}
+
+/* Scroll Progress Hairline */
+#scroll-progress-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  height: 2px;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, var(--accent), var(--emerald));
+  pointer-events: none;
+  opacity: 0.85;
+}

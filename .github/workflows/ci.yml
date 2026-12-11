@@ -4,9 +4,15 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'website/**'
+      - '.github/workflows/pages.yml'
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - 'website/**'
+      - '.github/workflows/pages.yml'
 
 permissions:
   contents: read

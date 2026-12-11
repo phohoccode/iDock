@@ -1,0 +1,88 @@
+---
+import type { Dictionary } from '@/i18n/types';
+import type { RepoMetadata } from '@/lib/repo-meta';
+
+interface Props {
+  dict: Dictionary['community'];
+  repo: RepoMetadata;
+}
+
+const { dict, repo } = Astro.props;
+---
+
+<section id="community" class="scroll-mt-20 border-b py-16 sm:py-22" style="border-color: var(--divider);">
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <div class="max-w-2xl" data-reveal="mask">
+      <div class="mb-3 text-xs font-semibold uppercase tracking-[0.14em]" style="color: var(--accent-text);">
+        {dict.eyebrow}
+      </div>
+      <h2 class="text-3xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.08]" style="color: var(--text);">
+        {dict.title}
+      </h2>
+      <p class="mt-4 text-base leading-relaxed sm:text-lg" style="color: var(--text-secondary);">
+        {dict.subtitle}
+      </p>
+    </div>
+
+    <!-- Open 3-Column Editorial Community Links (ZERO community cards!) -->
+    <div
+      class="mt-12 grid grid-cols-1 gap-8 border-t pt-10 md:grid-cols-3 md:gap-12"
+      style="border-color: var(--divider);"
+    >
+      {dict.cards.map((card, idx) => (
+        <a
+          href={card.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          class={`group flex flex-col justify-between ${idx > 0 ? 'md:border-l md:pl-10' : ''}`}
+          style={idx > 0 ? 'border-color: var(--divider);' : ''}
+          data-reveal="slide"
+        >
+          <div>
+            <div class="text-xs font-medium" style="color: var(--text-muted);">
+              {card.meta}
+            </div>
+            <h3 class="mt-3 text-xl font-semibold tracking-tight transition-colors group-hover:text-[var(--accent-text)]" style="color: var(--text);">
+              {card.title}
+            </h3>
+            <p class="mt-3 text-sm leading-relaxed" style="color: var(--text-secondary);">
+              {card.description}
+            </p>
+          </div>
+          <div class="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold" style="color: var(--accent-text);">
+            <span class="link-underline">{card.cta}</span>
+            <span class="transition-transform duration-150 group-hover:translate-x-1" aria-hidden="true">→</span>
+          </div>
+        </a>
+      ))}
+    </div>
+
+    <!-- Open Bottom License Strip (ZERO outer bar box!) -->
+    <div
+      class="mt-12 flex flex-col items-start justify-between gap-3 border-t pt-6 text-xs sm:flex-row sm:items-center"
+      style="border-color: var(--divider); color: var(--text-muted);"
+    >
+      <span>{dict.licenseNote}</span>
+      <div class="flex items-center gap-5 font-mono">
+        <a
+          href={`${repo.repoUrl}/blob/main/LICENSE-MIT`}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="link-underline"
+          style="color: var(--text-secondary);"
+        >
+          LICENSE-MIT
+        </a>
+        <a
+          href={`${repo.repoUrl}/blob/main/LICENSE-APACHE`}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="link-underline"
+          style="color: var(--text-secondary);"
+        >
+          LICENSE-APACHE
+        </a>
+      </div>
+    </div>
+  </div>
+</section>

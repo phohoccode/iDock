@@ -1,0 +1,195 @@
+---
+import type { Dictionary } from '@/i18n/types';
+import type { RepoMetadata } from '@/lib/repo-meta';
+
+interface Props {
+  dict: Dictionary['performance'];
+  repo: RepoMetadata;
+}
+
+const { dict, repo } = Astro.props;
+const reportUrl = `${repo.repoUrl}/blob/main/docs/implementation/coredevice-native-audio/PHASE1_TO_5_VALIDATION_SUMMARY.md`;
+
+const kpiMeta = [
+  { target: '60', decimals: '0', prefix: '', suffix: '' },
+  { target: '0', decimals: '0', prefix: '', suffix: '' },
+  { target: '155', decimals: '0', prefix: '~', suffix: '' },
+  { target: '21.8', decimals: '1', prefix: '', suffix: '' },
+];
+
+const barWidths = ['72%', '73%', '73%', '80%', '69%'];
+---
+
+<section id="performance" class="scroll-mt-20 border-b py-16 sm:py-22" style="border-color: var(--divider);">
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <!-- Level 1 Editorial Header -->
+    <div class="max-w-2xl" data-reveal="mask">
+      <div class="mb-3 text-xs font-semibold uppercase tracking-[0.14em]" style="color: var(--accent-text);">
+        {dict.eyebrow}
+      </div>
+      <h2 class="text-3xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.08]" style="color: var(--text);">
+        {dict.title}
+      </h2>
+      <p class="mt-4 text-base leading-relaxed sm:text-lg" style="color: var(--text-secondary);">
+        {dict.subtitle}
+      </p>
+    </div>
+
+    <!-- Level 1 User-Friendly Oversized KPIs (ZERO nested cards, accurate meaning) -->
+    <div
+      class="mt-12 grid grid-cols-1 gap-y-8 border-y py-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-y-0"
+      style="border-color: var(--divider);"
+    >
+      {dict.kpis.map((kpi, idx) => {
+        const c = kpiMeta[idx];
+        return (
+          <div
+            class={`lg:px-5 ${idx === 0 ? 'lg:pl-0' : 'lg:border-l'} ${idx === 3 ? 'lg:pr-0' : ''}`}
+            data-reveal="blur"
+            style={`--reveal-delay: ${idx * 65}ms; ${idx > 0 ? 'border-color: var(--divider);' : ''}`}
+          >
+            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span
+                class="whitespace-nowrap font-mono text-3xl font-semibold tracking-tight tabular-nums xl:text-[42px]"
+                style="color: var(--text);"
+                data-counter-target={c.target}
+                data-counter-decimals={c.decimals}
+                data-counter-prefix={c.prefix}
+                data-counter-suffix={c.suffix}
+              >
+                {kpi.value}
+              </span>
+              <span class="whitespace-nowrap font-mono text-xs font-semibold uppercase" style="color: var(--accent-text);">
+                {kpi.unit}
+              </span>
+            </div>
+            <div class="mt-3 text-sm font-semibold" style="color: var(--text);">
+              {kpi.label}
+            </div>
+            <p class="mt-1 text-xs leading-relaxed" style="color: var(--text-muted);">
+              {kpi.detail}
+            </p>
+          </div>
+        );
+      })}
+    </div>
+
+    <!-- Level 2 / 3 Progressive Disclosure: Full Lab Benchmarks & Technical Pipeline -->
+    <details class="group mt-10">
+      <summary
+        class="inline-flex cursor-pointer list-none items-center gap-2 text-sm font-semibold select-none hover:opacity-80"
+        style="color: var(--accent-text);"
+      >
+        <span>{dict.detailsToggle}</span>
+        <svg
+          class="h-4 w-4 transition-transform group-open:rotate-180"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </summary>
+      <p class="mt-1.5 text-xs" style="color: var(--text-muted);">
+        {dict.detailsSubtitle}
+      </p>
+
+      <!-- Hardware Pipeline Flow -->
+      <div class="mt-10 border-t pt-10" style="border-color: var(--divider);">
+        <div class="flex flex-wrap items-baseline justify-between gap-4">
+          <h3 class="text-lg font-semibold tracking-tight" style="color: var(--text);">
+            {dict.pipelineTitle}
+          </h3>
+          <span class="font-mono text-xs" style="color: var(--emerald);">
+            D3D11 / DXVA · Vulkan · WASAPI
+          </span>
+        </div>
+
+        <div class="relative mt-5 h-px w-full overflow-hidden" style="background-color: var(--divider);" aria-hidden="true">
+          <div
+            class="pipeline-beam absolute inset-y-0 left-0 w-1/4"
+            style="background: linear-gradient(90deg, transparent, var(--accent-text), var(--emerald), transparent);"
+          ></div>
+        </div>
+
+        <div class="mt-8 grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
+          {dict.pipelineSteps.map((step) => (
+            <div>
+              <div class="text-xs font-semibold" style="color: var(--accent-text);">
+                {step.stage}
+              </div>
+              <div class="mt-1.5 text-base font-semibold tracking-tight" style="color: var(--text);">
+                {step.tech}
+              </div>
+              <p class="mt-2 text-xs leading-relaxed sm:text-sm" style="color: var(--text-secondary);">
+                {step.detail}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <!-- Benchmark Matrix Table -->
+      <div class="mt-12 border-t pt-10" style="border-color: var(--divider);">
+        <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+          <div>
+            <h3 class="text-lg font-semibold tracking-tight" style="color: var(--text);">
+              {dict.tableTitle}
+            </h3>
+            <p class="mt-1.5 text-xs sm:text-sm" style="color: var(--text-muted);">
+              {dict.tableSubtitle}
+            </p>
+          </div>
+          <a
+            href={reportUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="link-underline shrink-0 text-xs font-semibold"
+            style="color: var(--accent-text);"
+          >
+            {dict.methodologyLinkText} →
+          </a>
+        </div>
+
+        <div class="mt-6 overflow-x-auto">
+          <table class="w-full min-w-[700px] border-collapse text-left text-xs sm:text-[13px]">
+            <thead>
+              <tr class="border-b text-[11px] font-semibold uppercase tracking-wider" style="border-color: var(--border-strong); color: var(--text-muted);">
+                {dict.tableHeaders.map((head, i) => (
+                  <th class={`py-3.5 font-semibold ${i === 0 ? 'pr-4' : 'px-4'}`}>{head}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody class="divide-y" style="border-color: var(--divider);">
+              {dict.tableRows.map((row, rIdx) => (
+                <tr class="transition-colors hover:bg-[var(--bg-subtle)]" style="border-color: var(--divider);">
+                  <td class="py-4 pr-4 font-medium" style="color: var(--text);">{row.scenario}</td>
+                  <td class="px-4 py-4">
+                    <div class="font-mono tabular-nums" style="color: var(--accent-text);">{row.dxvaP95}</div>
+                    <div class="mt-1.5 h-1 w-24 overflow-hidden rounded-full" style="background-color: var(--bg-subtle);" aria-hidden="true">
+                      <div
+                        class="h-full rounded-full"
+                        style={`width: ${barWidths[rIdx] || '72%'}; background-color: var(--accent-text);`}
+                      ></div>
+                    </div>
+                  </td>
+                  <td class="px-4 py-4 font-mono tabular-nums" style="color: var(--emerald);">{row.drops}</td>
+                  <td class="px-4 py-4 font-mono tabular-nums" style="color: var(--text-secondary);">{row.resources}</td>
+                  <td class="px-4 py-4 text-xs" style="color: var(--text-secondary);">{row.audioSync}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <p class="mt-5 max-w-4xl text-xs leading-relaxed" style="color: var(--text-muted);">
+          {dict.methodologyNote}
+        </p>
+      </div>
+    </details>
+  </div>
+</section>
