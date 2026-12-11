@@ -24,8 +24,9 @@ pub use inspect::{
 pub use usbmuxd::{UsbmuxdClient, UsbmuxdDevice};
 pub use wda_launcher::{launch_wda_session, LaunchedWdaSession};
 pub use wireless::{
-    discover_wireless_coredevices, forget_wireless_pairing, list_saved_wireless_meta,
-    pair_wireless_over_usb, probe_cached_wireless_endpoint,
-    start_wireless_coredevice_mirror_session, wake_ios_remote_pairing_over_usb, wireless_store_dir,
-    DiscoveredWirelessDevice, WirelessMirrorSession, WirelessPairingMeta,
+    discover_wireless_coredevices, forget_wireless_pairing, is_wifi_pairing_revoked_error,
+    list_saved_wireless_meta, pair_wireless_over_usb, probe_cached_wireless_endpoint,
+    start_wireless_coredevice_mirror_session, verify_wireless_pairing_over_usb,
+    wake_ios_remote_pairing_over_usb, wireless_store_dir, DiscoveredWirelessDevice,
+    WirelessMirrorSession, WirelessPairingMeta, WirelessPairingStatus, WIFI_PAIRING_REVOKED_MARKER,
 };

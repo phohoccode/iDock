@@ -2407,10 +2407,28 @@ fn draw_ios_devices_tab(
                 },
                 |ui| {
                     ui.add_space(4.0);
+                    let has_usb_link = primary.map(|d| d.has_usb).unwrap_or(false);
                     if is_wifi_live {
                         ios_badge(ui, Some(IosIcon::Wifi), "Đang kết nối", pal.green);
                     } else if is_wifi_paired {
-                        ios_badge(ui, Some(IosIcon::Wifi), "Đã ghép đôi", pal.green);
+                        ui.vertical_centered(|ui| {
+                            ios_badge(ui, Some(IosIcon::Wifi), "Đã ghép đôi", pal.green);
+                            if has_usb_link {
+                                ui.add_space(4.0);
+                                if ios_pill_button(
+                                    ui,
+                                    "Ghép lại",
+                                    pal.tile_bg,
+                                    pal.text_secondary,
+                                    88.0,
+                                    22.0,
+                                )
+                                .clicked()
+                                {
+                                    intents.push(UiIntent::WifiPair);
+                                }
+                            }
+                        });
                     } else if ios_pill_button(ui, "Ghép đôi", pal.tile_bg, pal.text_primary, 112.0, 28.0)
                         .clicked()
                     {

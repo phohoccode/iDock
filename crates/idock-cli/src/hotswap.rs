@@ -8,9 +8,10 @@ use idock_core::{
     VietnameseInputMode,
 };
 use idock_ios::{
-    inspect_usb_device, list_saved_wireless_meta, probe_cached_wireless_endpoint,
-    start_coredevice_mirror_session, start_wireless_coredevice_mirror_session,
-    wake_ios_remote_pairing_over_usb, CoreDeviceMirrorSession, UsbmuxdClient,
+    inspect_usb_device, is_wifi_pairing_revoked_error, list_saved_wireless_meta,
+    probe_cached_wireless_endpoint, start_coredevice_mirror_session,
+    start_wireless_coredevice_mirror_session, wake_ios_remote_pairing_over_usb,
+    CoreDeviceMirrorSession, UsbmuxdClient,
 };
 use idock_video::{
     is_any_audio_decoder_available, spawn_coredevice_audio_engine, CoreDeviceHevcVideoSource,
@@ -676,6 +677,7 @@ pub fn spawn_hotswap_supervisor(
                 recovery_budget.reset();
                 let mut recovered = false;
                 let mut in_standby = false;
+                let mut wifi_revoked = false;
                 let mut standby_ticks: u32 = 0;
                 let mut last_wifi_err: Option<String> = None;
 
@@ -727,8 +729,8 @@ pub fn spawn_hotswap_supervisor(
 
                     // Otherwise seamlessly fail over to Wireless Zero-WDA for the EXACT same paired UDID.
                     // In low-power standby, probe Wi-Fi on every 2nd tick (~6s) to avoid mDNS spam.
-                    let try_wifi_now = !in_standby || (standby_ticks % 2 == 0);
-                    let has_wifi_pair = !list_saved_wireless_meta().is_empty();
+                    let try_wifi_now = !wifi_revoked && (!in_standby || (standby_ticks % 2 == 0));
+                    let has_wifi_pair = !wifi_revoked && !list_saved_wireless_meta().is_empty();
                     if try_wifi_now && has_wifi_pair {
                         let udid_opt = if target_udid.is_empty() {
                             None
@@ -766,9 +768,24 @@ pub fn spawn_hotswap_supervisor(
                                 break;
                             }
                             Err(e) => {
-                                let concise = summarize_wifi_failover_error(&e.to_string());
+                                let raw_err = e.to_string();
+                                let concise = summarize_wifi_failover_error(&raw_err);
                                 warn!("Wi-Fi failover attempt failed: {e}");
-                                last_wifi_err = Some(concise);
+                                last_wifi_err = Some(concise.clone());
+                                if is_wifi_pairing_revoked_error(&raw_err) {
+                                    warn!(
+                                        "Wi-Fi RemotePairing was revoked by iPhone; stopping Wi-Fi retries until re-paired via USB"
+                                    );
+                                    wifi_revoked = true;
+                                    in_standby = true;
+                                    standby_ticks = 0;
+                                    telemetry.record_error(concise);
+                                    telemetry.set_state(SessionState::Error);
+                                    telemetry.set_backends(
+                                        "Wi-Fi đã bị hủy ghép đôi — Cắm USB để ghép lại",
+                                        "CoreDevice HID 120Hz",
+                                    );
+                                }
                             }
                         }
                     } else if !in_standby && !has_wifi_pair {
@@ -823,6 +840,7 @@ pub fn spawn_hotswap_supervisor(
                             _ = notify.notified() => {
                                 info!("Manual 'Thử lại Wi-Fi ngay' requested -> running immediate recovery burst");
                                 in_standby = false;
+                                wifi_revoked = false;
                                 standby_ticks = 0;
                                 recovery_budget.reset();
                                 telemetry.set_state(SessionState::Recovering);

@@ -9,7 +9,8 @@ use idock_input::MockInputBackend;
 use idock_ios::{
     discover_wireless_coredevices, inspect_usb_device, list_saved_wireless_meta, mount_ddi_auto,
     pair_wireless_over_usb, reveal_developer_mode_ui, start_coredevice_mirror_session,
-    start_wireless_coredevice_mirror_session, UsbmuxdClient,
+    start_wireless_coredevice_mirror_session, verify_wireless_pairing_over_usb, UsbmuxdClient,
+    WirelessPairingStatus,
 };
 use idock_video::{
     is_any_audio_decoder_available, list_audio_output_devices, AirPlayConfig, AirPlayReceiver,
@@ -53,9 +54,23 @@ impl HubBackendCallbacks for CliHubCallbacks {
                     .into_iter()
                     .filter(|d| d.connection_type == ConnectionType::Usb)
                 {
-                    let wifi_paired = wifi_paired_udids.contains(&d.udid);
+                    let mut wifi_paired = wifi_paired_udids.contains(&d.udid);
                     match inspect_usb_device(&config.usbmuxd_addr, &d.udid, d.device_id).await {
                         Ok(p) => {
+                            // Verify saved Wi-Fi pairing over healthy USB link so a pairing revoked
+                            // on the iPhone is detected immediately, cleared from disk, and the GUI
+                            // switches back to showing the "Ghép đôi" button.
+                            if wifi_paired
+                                && verify_wireless_pairing_over_usb(
+                                    &config.usbmuxd_addr,
+                                    &d.udid,
+                                    d.device_id,
+                                )
+                                .await
+                                    == WirelessPairingStatus::Revoked
+                            {
+                                wifi_paired = false;
+                            }
                             entries.push(HubDeviceEntry {
                                 udid: d.udid.clone(),
                                 device_id: Some(d.device_id),

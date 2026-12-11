@@ -277,18 +277,22 @@ pub fn localize_error_str(raw: &str) -> LocalizedError {
         };
     }
 
-    // 13. Wi-Fi pairing expired / rejected / TLS-PSK auth failure
-    if lower.contains("pair verification rejected")
+    // 13. Wi-Fi pairing revoked / expired / rejected / TLS-PSK auth failure
+    if lower.contains("wifi_pairing_revoked")
+        || lower.contains("pairverifyfailed")
+        || lower.contains("pairingrejected")
+        || lower.contains("pair verification rejected")
         || lower.contains("validate_pairing")
         || lower.contains("khóa ghép wi-fi hết hạn")
+        || lower.contains("hủy ghép đôi wi-fi")
         || lower.contains("tls-psk")
         || lower.contains("authentication failed")
         || lower.contains("handshake failed")
     {
         return LocalizedError {
             code: "WIFI-03",
-            short_title: "Khóa ghép Wi-Fi hết hạn",
-            message_vi: "iPhone từ chối khóa ghép Wi-Fi cũ (thường xảy ra sau khi khởi động lại hoặc cập nhật iOS). Hãy cắm cáp USB rồi bấm 'Ghép Wi-Fi' lại 1 lần.".to_string(),
+            short_title: "iPhone đã hủy ghép đôi Wi-Fi",
+            message_vi: "Khóa ghép đôi Wi-Fi đã bị hủy hoặc hết hạn trên iPhone. Hãy cắm cáp USB, mở khóa iPhone rồi bấm 'Ghép Wi-Fi' lại 1 lần.".to_string(),
             action: ErrorAction::WifiPair,
         };
     }

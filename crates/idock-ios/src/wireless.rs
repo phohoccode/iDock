@@ -3,6 +3,7 @@ use crate::inspect::{inspect_usb_device, make_usbmuxd_provider};
 use crate::usbmuxd::UsbmuxdClient;
 use idevice::pairing_file::PairingFile;
 use idevice::provider::IdeviceProvider;
+use idevice::remote_pairing::errors::RemotePairingError;
 use idevice::remote_pairing::{
     connect_tls_psk_tunnel_native, PeerDevice, RemotePairingClient, RemotePairingLockdownService,
     RpPairingFile, RpPairingSocket,
@@ -23,6 +24,48 @@ use tokio::net::TcpStream;
 use tracing::{debug, info, warn};
 
 pub const REMOTE_PAIRING_MDNS_TYPE: &str = "_remotepairing._tcp.local.";
+pub const WIFI_PAIRING_REVOKED_MARKER: &str = "[WIFI_PAIRING_REVOKED]";
+
+/// Result of verifying a locally saved Wi-Fi RemotePairing record against a USB-connected iPhone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WirelessPairingStatus {
+    /// iPhone cryptographically verified the saved pairing key (and woke `_remotepairing._tcp`).
+    Valid,
+    /// iPhone explicitly rejected the saved pairing key (unpaired from iPhone); local stale files were cleared.
+    Revoked,
+    /// Could not confirm right now (iPhone locked, busy, or transient timeout); local files preserved.
+    Indeterminate,
+    /// No local Wi-Fi pairing record exists for this UDID.
+    Missing,
+}
+
+fn is_idevice_pairing_revoked_err(err: &IdeviceError) -> bool {
+    if matches!(
+        err,
+        IdeviceError::RemotePairing(
+            RemotePairingError::PairVerifyFailed | RemotePairingError::PairingRejected(_)
+        )
+    ) {
+        return true;
+    }
+    let s = err.to_string().to_ascii_lowercase();
+    s.contains("pairverifyfailed")
+        || s.contains("pair verify failed")
+        || s.contains("pairingrejected")
+        || s.contains("pairing rejected")
+}
+
+/// Returns `true` if an error string indicates the iPhone cryptographically rejected/revoked
+/// the saved Wi-Fi RemotePairing key (so retrying Wi-Fi without re-pairing via USB is futile).
+pub fn is_wifi_pairing_revoked_error(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("wifi_pairing_revoked")
+        || lower.contains("pairverifyfailed")
+        || lower.contains("pair verify failed")
+        || lower.contains("pairingrejected")
+        || lower.contains("pairing rejected")
+        || lower.contains("pair verification rejected")
+}
 
 /// Saved metadata for a wirelessly paired CoreDevice iPhone.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,20 +216,26 @@ pub(crate) async fn ensure_ios_wifi_lockdown_enabled(provider: &dyn IdeviceProvi
     let _ = tokio::time::timeout(Duration::from_secs(2), fut).await;
 }
 
-/// Silently wakes iOS `remotepairingdeviced` over USB using an already-saved `RpPairingFile`
-/// (`attempt_pair_verify` + `validate_pairing` only — NEVER invokes `pair()`, so it never shows
-/// any Trust/Allow prompt on the iPhone). On iOS 17–27, `remotepairingdeviced` often suspends
-/// its Wi-Fi `_remotepairing._tcp` listener after sleep; this silent 600ms USB verification
-/// wakes `_remotepairing._tcp` immediately so unplugging USB transitions seamlessly to Wi-Fi.
-pub async fn wake_ios_remote_pairing_over_usb(
+/// Verifies a locally saved Wi-Fi `RpPairingFile` over an active USB connection without
+/// triggering any iPhone pairing prompt (`attempt_pair_verify` + `validate_pairing` only).
+///
+/// - `Valid`: iPhone still trusts the saved key (and `_remotepairing._tcp` is woken up).
+/// - `Revoked`: iPhone explicitly rejected the saved key (e.g. user unpaired Mac from iPhone);
+///   stale local `.rppairing.plist` and `.meta.json` are automatically deleted so the UI immediately
+///   offers fresh re-pairing.
+/// - `Indeterminate`: USB/lockdown transient failure or locked screen; local files are preserved.
+pub async fn verify_wireless_pairing_over_usb(
     usbmuxd_addr: &str,
     udid: &str,
     device_id: u32,
-) -> bool {
+) -> WirelessPairingStatus {
     let dir = wireless_store_dir();
     let rp_path = pairing_file_path(&dir, udid);
+    if !rp_path.exists() {
+        return WirelessPairingStatus::Missing;
+    }
     let Ok(mut rp_file) = RpPairingFile::read_from_file(&rp_path).await else {
-        return false;
+        return WirelessPairingStatus::Missing;
     };
     let host_name = std::fs::read_to_string(meta_file_path(&dir, udid))
         .ok()
@@ -195,39 +244,67 @@ pub async fn wake_ios_remote_pairing_over_usb(
         .unwrap_or_else(default_host_name);
 
     let Ok(provider) = make_usbmuxd_provider(usbmuxd_addr, udid, device_id) else {
-        return false;
+        return WirelessPairingStatus::Indeterminate;
     };
 
     let fut = async {
         ensure_ios_wifi_lockdown_enabled(provider.as_ref()).await;
         let Ok(rp_svc) = RemotePairingLockdownService::connect(provider.as_ref()).await else {
-            return false;
+            return WirelessPairingStatus::Indeterminate;
         };
         let Ok(mut client) = rp_svc.into_client(&host_name) else {
-            return false;
+            return WirelessPairingStatus::Indeterminate;
         };
-        if client.attempt_pair_verify().await.is_err() {
-            return false;
+        if let Err(e) = client.attempt_pair_verify().await {
+            return if is_idevice_pairing_revoked_err(&e) {
+                WirelessPairingStatus::Revoked
+            } else {
+                WirelessPairingStatus::Indeterminate
+            };
         }
-        if client.validate_pairing(&mut rp_file).await.is_err() {
-            return false;
+        match client.validate_pairing(&mut rp_file).await {
+            Ok(()) => WirelessPairingStatus::Valid,
+            Err(e) if is_idevice_pairing_revoked_err(&e) => WirelessPairingStatus::Revoked,
+            Err(_) => WirelessPairingStatus::Indeterminate,
         }
-        true
     };
 
     match tokio::time::timeout(Duration::from_secs(4), fut).await {
-        Ok(true) => {
+        Ok(WirelessPairingStatus::Valid) => {
             info!(
-                "Woke iOS RemotePairing Wi-Fi listener silently over USB for {} (ready for instant USB -> Wi-Fi hot-swap)",
+                "Verified & woke iOS RemotePairing Wi-Fi listener over USB for {}",
                 udid
             );
-            true
+            WirelessPairingStatus::Valid
+        }
+        Ok(WirelessPairingStatus::Revoked) => {
+            warn!(
+                "iPhone revoked saved Wi-Fi RemotePairing record for {}; clearing stale local pairing files",
+                udid
+            );
+            let _ = forget_wireless_pairing(udid);
+            WirelessPairingStatus::Revoked
         }
         _ => {
-            debug!("Silent USB RemotePairing wakeup skipped/unconfirmed for {udid}");
-            false
+            debug!("USB RemotePairing verification indeterminate for {udid}");
+            WirelessPairingStatus::Indeterminate
         }
     }
+}
+
+/// Silently wakes iOS `remotepairingdeviced` over USB using an already-saved `RpPairingFile`
+/// (`attempt_pair_verify` + `validate_pairing` only — NEVER invokes `pair()`, so it never shows
+/// any Trust/Allow prompt on the iPhone). Automatically clears local pairing files if iPhone
+/// explicitly reports the pairing was revoked.
+pub async fn wake_ios_remote_pairing_over_usb(
+    usbmuxd_addr: &str,
+    udid: &str,
+    device_id: u32,
+) -> bool {
+    matches!(
+        verify_wireless_pairing_over_usb(usbmuxd_addr, udid, device_id).await,
+        WirelessPairingStatus::Valid
+    )
 }
 
 /// Performs one-time USB-assisted Wireless RemotePairing (`com.apple.dt.remotepairingdeviced.lockdown`)
@@ -253,47 +330,104 @@ pub async fn pair_wireless_over_usb(
     let host_name = default_host_name();
     let rp_path = pairing_file_path(&dir, udid);
 
-    let mut rp_file = match RpPairingFile::read_from_file(&rp_path).await {
-        Ok(existing) => {
-            info!(
-                "Loaded existing wireless pairing record for {}",
-                profile.device_name
-            );
-            existing
-        }
-        Err(_) => RpPairingFile::generate(&host_name),
-    };
+    // Always clear any stale/revoked local pairing record and generate a brand-new Ed25519
+    // identity so re-pairing after the user unpaired iDock on the iPhone succeeds cleanly.
+    if forget_wireless_pairing(udid).unwrap_or(false) {
+        info!(
+            "Cleared previous wireless pairing record for {} before fresh USB pairing",
+            profile.device_name
+        );
+    }
+    let mut rp_file = RpPairingFile::generate(&host_name);
 
     let provider = make_usbmuxd_provider(usbmuxd_addr, udid, device_id)?;
     ensure_ios_wifi_lockdown_enabled(provider.as_ref()).await;
-    let rp_service = RemotePairingLockdownService::connect(provider.as_ref())
-        .await
-        .map_err(|e| IdockError::Protocol {
-            stage: "wireless::lockdown_connect".into(),
-            message: format!(
-                "Could not connect to com.apple.dt.remotepairingdeviced.lockdown: {e}"
-            ),
-        })?;
-
-    let mut client = rp_service
-        .into_client(&host_name)
-        .map_err(|e| IdockError::Protocol {
-            stage: "wireless::into_client".into(),
-            message: e.to_string(),
-        })?;
 
     info!(
-        "Starting Wireless RemotePairing with {} (iOS {})... If iPhone prompts to Allow/Trust, tap Allow on the iPhone screen.",
+        "Starting fresh Wireless RemotePairing with {} (iOS {})... If iPhone prompts to Allow/Trust, tap Allow on the iPhone screen.",
         profile.device_name, profile.ios_version
     );
 
-    client
-        .connect(&mut rp_file, || async { "000000".to_string() })
-        .await
-        .map_err(|e| IdockError::Protocol {
-            stage: "wireless::pair".into(),
-            message: format!("RemotePairing handshake failed: {e}"),
-        })?;
+    let mut remotepairing_udid: Option<String> = None;
+    let mut last_pair_err: Option<IdockError> = None;
+    for attempt in 1..=2 {
+        let rp_service = match RemotePairingLockdownService::connect(provider.as_ref()).await {
+            Ok(svc) => svc,
+            Err(e) => {
+                last_pair_err = Some(IdockError::Protocol {
+                    stage: "wireless::lockdown_connect".into(),
+                    message: format!(
+                        "Could not connect to com.apple.dt.remotepairingdeviced.lockdown: {e}"
+                    ),
+                });
+                if attempt == 1 {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    continue;
+                }
+                break;
+            }
+        };
+
+        let mut client = match rp_service.into_client(&host_name) {
+            Ok(c) => c,
+            Err(e) => {
+                last_pair_err = Some(IdockError::Protocol {
+                    stage: "wireless::into_client".into(),
+                    message: e.to_string(),
+                });
+                break;
+            }
+        };
+
+        // Attempt 1 runs standard `connect()` (handshake -> verify -> setupManualPairing).
+        // Attempt 2 opens a fresh lockdown socket and goes directly from handshake into `pair()`
+        // in case iOS closed the socket upon rejecting `verifyManualPairing` for a fresh keypair.
+        let pair_res = if attempt == 1 {
+            client
+                .connect(&mut rp_file, || async { "000000".to_string() })
+                .await
+        } else {
+            match client.attempt_pair_verify().await {
+                Ok(_) => {
+                    client
+                        .pair(&mut rp_file, || async { "000000".to_string() })
+                        .await
+                }
+                Err(e) => Err(e),
+            }
+        };
+
+        match pair_res {
+            Ok(()) => {
+                remotepairing_udid = client
+                    .paired_peer_device()
+                    .ok()
+                    .map(|p| p.remotepairing_udid.clone());
+                last_pair_err = None;
+                break;
+            }
+            Err(e) => {
+                warn!(
+                    "USB RemotePairing attempt {attempt}/2 failed for {}: {e}",
+                    profile.device_name
+                );
+                last_pair_err = Some(IdockError::Protocol {
+                    stage: "wireless::pair".into(),
+                    message: format!("RemotePairing handshake failed: {e}"),
+                });
+                if attempt == 1 {
+                    // Generate a fresh keypair and retry once on a clean lockdown socket in case
+                    // `remotepairingdeviced` was still settling after a prior revocation.
+                    rp_file = RpPairingFile::generate(&host_name);
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                }
+            }
+        }
+    }
+
+    if let Some(err) = last_pair_err {
+        return Err(err);
+    }
 
     rp_file
         .write_to_file(&rp_path)
@@ -303,12 +437,7 @@ pub async fn pair_wireless_over_usb(
             message: e.to_string(),
         })?;
 
-    let remotepairing_udid = client
-        .paired_peer_device()
-        .ok()
-        .map(|p| p.remotepairing_udid.clone());
-
-    let meta = WirelessPairingMeta {
+    let mut meta = WirelessPairingMeta {
         udid: udid.to_string(),
         device_name: profile.device_name,
         model: profile.marketing_model,
@@ -332,10 +461,21 @@ pub async fn pair_wireless_over_usb(
         message: e.to_string(),
     })?;
 
+    // Immediately pre-warm the fresh Wi-Fi mDNS endpoint cache so unplugging USB connects
+    // on the very first attempt without stale IP/port residues.
+    if let Some((ip, port)) =
+        probe_cached_wireless_endpoint(udid, Duration::from_millis(1800)).await
+    {
+        meta.last_known_ip = Some(ip.to_string());
+        meta.last_known_port = Some(port);
+    }
+
     info!(
-        "Wireless pairing saved to {} (alt_irk present: {})",
+        "Wireless pairing saved to {} (alt_irk present: {}, cached_wifi={:?}:{:?})",
         rp_path.display(),
-        rp_file.alt_irk.is_some()
+        rp_file.alt_irk.is_some(),
+        meta.last_known_ip,
+        meta.last_known_port
     );
     Ok(meta)
 }
@@ -591,7 +731,9 @@ pub async fn start_wireless_coredevice_mirror_session(
                 // If iOS itself explicitly rejected start_media_stream due to device state
                 // (e.g. CoreDeviceError 9022 active phone/VoIP call or locked screen), return
                 // immediately instead of wasting seconds falling back to mDNS discovery!
-                if e.to_string().contains("[DEVICE_BUSY:") {
+                if e.to_string().contains("[DEVICE_BUSY:")
+                    || is_wifi_pairing_revoked_error(&e.to_string())
+                {
                     return Err(e);
                 }
                 warn!(
@@ -664,7 +806,9 @@ pub async fn start_wireless_coredevice_mirror_session(
                             });
                         }
                         Err(e) => {
-                            if e.to_string().contains("[DEVICE_BUSY:") {
+                            if e.to_string().contains("[DEVICE_BUSY:")
+                                || is_wifi_pairing_revoked_error(&e.to_string())
+                            {
                                 return Err(e);
                             }
                             warn!(
@@ -700,7 +844,9 @@ pub async fn start_wireless_coredevice_mirror_session(
                     });
                 }
                 Err(e) => {
-                    if e.to_string().contains("[DEVICE_BUSY:") {
+                    if e.to_string().contains("[DEVICE_BUSY:")
+                        || is_wifi_pairing_revoked_error(&e.to_string())
+                    {
                         return Err(e);
                     }
                     warn!(
@@ -795,6 +941,11 @@ pub async fn start_wireless_coredevice_mirror_session(
                 });
             }
             Err(e) => {
+                if e.to_string().contains("[DEVICE_BUSY:")
+                    || is_wifi_pairing_revoked_error(&e.to_string())
+                {
+                    return Err(e);
+                }
                 warn!(
                     "Wireless candidate {}:{} ({}) failed: {e}",
                     endpoint.ip, endpoint.port, meta.device_name
@@ -858,9 +1009,25 @@ async fn connect_single_wireless_candidate(
             stage: "wireless::validate_pairing_timeout".into(),
             message: format!("Timed out validating RemotePairing keys with {rp_addr}"),
         })?
-        .map_err(|e| IdockError::Protocol {
-            stage: "wireless::validate_pairing".into(),
-            message: format!("Pair verification rejected (re-run `idock wifi-pair` via USB): {e}"),
+        .map_err(|e| {
+            if is_idevice_pairing_revoked_err(&e) {
+                warn!(
+                    "iPhone {} rejected Wi-Fi pair-verify ({e}); clearing revoked local pairing files",
+                    meta.udid
+                );
+                let _ = forget_wireless_pairing(&meta.udid);
+                IdockError::Protocol {
+                    stage: "wireless::validate_pairing".into(),
+                    message: format!(
+                        "{WIFI_PAIRING_REVOKED_MARKER} Pair verification rejected (re-run `idock wifi-pair` via USB): {e}"
+                    ),
+                }
+            } else {
+                IdockError::Protocol {
+                    stage: "wireless::validate_pairing".into(),
+                    message: format!("Pair verification rejected (re-run `idock wifi-pair` via USB): {e}"),
+                }
+            }
         })?;
 
     // Ask iPhone to open an encrypted wireless CDTunnel TCP listener
@@ -1061,9 +1228,25 @@ async fn connect_via_unicast_lockdown(
                 stage: "wireless::unicast_validate_timeout".into(),
                 message: format!("Timed out validate_pairing over {ip}:62078"),
             })?
-            .map_err(|e| IdockError::Protocol {
-                stage: "wireless::unicast_validate".into(),
-                message: e.to_string(),
+            .map_err(|e| {
+                if is_idevice_pairing_revoked_err(&e) {
+                    warn!(
+                        "iPhone {} rejected unicast Wi-Fi pair-verify ({e}); clearing revoked local pairing files",
+                        meta.udid
+                    );
+                    let _ = forget_wireless_pairing(&meta.udid);
+                    IdockError::Protocol {
+                        stage: "wireless::unicast_validate".into(),
+                        message: format!(
+                            "{WIFI_PAIRING_REVOKED_MARKER} Pair verification rejected over {ip}:62078: {e}"
+                        ),
+                    }
+                } else {
+                    IdockError::Protocol {
+                        stage: "wireless::unicast_validate".into(),
+                        message: e.to_string(),
+                    }
+                }
             })?;
 
         let tunnel_port =
@@ -1147,7 +1330,9 @@ async fn connect_via_unicast_lockdown(
     match attempt_a {
         Ok(session) => return Ok(session),
         Err(e) => {
-            if e.to_string().contains("[DEVICE_BUSY:") {
+            if e.to_string().contains("[DEVICE_BUSY:")
+                || is_wifi_pairing_revoked_error(&e.to_string())
+            {
                 return Err(e);
             }
             warn!(
@@ -1293,5 +1478,18 @@ mod tests {
         assert_eq!(parse_mdns_srv_port(&pkt), Some(51234));
         pkt.truncate(10);
         assert_eq!(parse_mdns_srv_port(&pkt), None);
+    }
+
+    #[test]
+    fn detects_wifi_pairing_revoked_errors_without_false_positives_on_transient_io() {
+        assert!(is_wifi_pairing_revoked_error(WIFI_PAIRING_REVOKED_MARKER));
+        assert!(is_wifi_pairing_revoked_error(
+            "RemotePairing error: PairVerifyFailed"
+        ));
+        assert!(is_wifi_pairing_revoked_error(
+            "Pair verification rejected (re-run `idock wifi-pair` via USB)"
+        ));
+        assert!(!is_wifi_pairing_revoked_error("device socket io failed"));
+        assert!(!is_wifi_pairing_revoked_error("TCP connect timed out"));
     }
 }
