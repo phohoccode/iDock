@@ -193,11 +193,15 @@ try {
         $hash = (Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant()
         $name = Split-Path -Leaf $art
         $size = (Get-Item $art).Length
+        $role = if ($art -eq $portableZipPath) { "portable" }
+                elseif ($art -eq $standaloneExePath) { "exe" }
+                else { "installer" }
         $shaLines.Add("$hash  $name")
         $manifestArtifacts.Add([ordered]@{
             name   = $name
             bytes  = $size
             sha256 = $hash
+            role   = $role
         })
     }
     $shaPath = Join-Path $distDir "SHA256SUMS.txt"

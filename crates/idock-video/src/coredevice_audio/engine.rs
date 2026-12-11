@@ -9,8 +9,8 @@ use crate::audio::{AudioOutput, AudioOutputConfig};
 use crate::libavcodec_eld::is_experimental_libavcodec_available;
 use crate::poc_audio::COREDEVICE_AUDIO_PT;
 use idock_core::{
-    AudioControlState, AvSyncTracker, CoreDeviceAudioPacket, LiveAudioController,
-    StreamingProfile, TelemetryTracker,
+    AudioControlState, AvSyncTracker, CoreDeviceAudioPacket, LiveAudioController, StreamingProfile,
+    TelemetryTracker,
 };
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -293,7 +293,6 @@ pub fn spawn_coredevice_audio_engine(
 // =============================================================================
 // Minimal Streaming Matroska (EBML) Writer (same proven wire format as PoC)
 // =============================================================================
-
 
 #[cfg(test)]
 mod tests {

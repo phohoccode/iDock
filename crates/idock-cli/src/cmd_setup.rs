@@ -6,7 +6,11 @@ use idock_ios::{
 };
 use std::time::Duration;
 
-pub(crate) fn run_devices(rt: &tokio::runtime::Runtime, config: &IdockConfig, json: bool) -> Result<()> {
+pub(crate) fn run_devices(
+    rt: &tokio::runtime::Runtime,
+    config: &IdockConfig,
+    json: bool,
+) -> Result<()> {
     let devices = rt.block_on(discover_all_devices(
         &config.usbmuxd_addr,
         Duration::from_millis(600),
@@ -43,9 +47,7 @@ pub(crate) fn run_ddi_mount(rt: &tokio::runtime::Runtime, config: &IdockConfig) 
         .into_iter()
         .find(|d| d.connection_type == ConnectionType::Usb)
         .ok_or_else(|| {
-            anyhow::anyhow!(
-                "No USB iPhone detected via usbmuxd. Connect via USB cable first."
-            )
+            anyhow::anyhow!("No USB iPhone detected via usbmuxd. Connect via USB cable first.")
         })?;
 
     println!("Mounting Developer Disk Image for UDID {}...", usb_dev.udid);

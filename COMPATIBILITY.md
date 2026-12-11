@@ -1,28 +1,25 @@
-# iDock · Windows Compatibility & Feature Prerequisites Matrix
+# iDock · Chọn chế độ và kiểm tra yêu cầu hệ thống
 
-Tài liệu này mô tả chính xác yêu cầu hệ thống, phạm vi tính năng theo chế độ và các giới hạn hiện tại của iDock (cập nhật theo Production Readiness Blueprint / F11 / F31).
+Bảng này mô tả phiên bản **iDock v0.4.0** trên [GitHub Releases](https://github.com/phohoccode/iDock/releases). Mỗi bản phát hành đều đính kèm `artifact-manifest.json` và `SHA256SUMS.txt` ghi lại mã nguồn, cấu hình build và mã kiểm tra của bộ cài, ZIP và file EXE chạy trực tiếp.
 
-## 1. Supported Operating Systems
+## So sánh các chế độ
 
-| Edition / Environment | Startup (GUI / CLI / Doctor / Demo) | WDA / MJPEG Mode | AirPlay View-Only | CoreDevice Zero-WDA (HEVC + HID) |
+| Chế độ | iPhone và kết nối | Điều khiển | Sao chép văn bản | Âm thanh trên PC |
 |---|---|---|---|---|
-| **Windows 11 x64 (Standard)** | Supported (Vulkan / DX12 GPU) | Requires signed WDA on iPhone | Requires WMF H.264/HEVC MFT | Requires WMF HEVC MFT (HEVC Video Extensions) + Apple Devices |
-| **Windows 11 x64 N / KN (No Media Feature Pack)** | Designed to launch without `mfplat.dll` (dynamic System32 load; clean VM test pending V03) | Supported (pure-Rust `zune-jpeg`, no WMF required) | Requires installing Windows Media Feature Pack + restart | Requires Media Feature Pack + HEVC Video Extensions + restart |
-| **Windows 10 x64 (Serviced 22H2 / ESU)** | Supported (Vulkan / DX12 GPU; clean VM test pending) | Requires signed WDA on iPhone | Requires WMF H.264/HEVC MFT | Requires WMF HEVC MFT + Apple Devices |
+| **Điều khiển đầy đủ** | iOS 17+, USB hoặc Wi-Fi sau khi ghép đôi qua USB (có phát hiện & ghép lại khi khóa Wi-Fi bị hủy) | Chuột, thu phóng hai ngón, nút cứng, **gõ tiếng Việt có dấu (VNI/Telex + UniKey/EVKey/IME)** và phím tắt soạn thảo qua CoreDevice Native HID | **Hai chiều** qua CoreDevice Pasteboard (`Ctrl+C/V/X`) | **Có** qua Windows WASAPI + **tự động giảm âm loa iPhone** (tùy chọn trong Cài đặt) |
+| **AirPlay — Chỉ xem** | Cùng mạng Wi-Fi (iOS 17 trở lên) | Chỉ chiếu màn hình | Không hỗ trợ | **Có** (giải mã AAC-ELD & ALAC → Windows WASAPI, dùng chung âm lượng/tắt tiếng/chọn loa) |
+| **Chế độ tương thích** | iOS 15+, USB hoặc Wi-Fi với WebDriverAgent (WDA) đã ký và cấu hình | Chuột, thu phóng, nhập Unicode và IME | Hai chiều với văn bản | Không hỗ trợ |
+| **Trải nghiệm thử** | `idock demo` chạy trên PC, không cần iPhone | Màn hình và điều khiển mô phỏng | Không đồng bộ với thiết bị | Không hỗ trợ |
 
-> **Lưu ý:** iDock **không** đóng gói sẵn Microsoft Media Feature Pack, Microsoft HEVC Video Extensions, Apple Devices / AMDS, hay file IPA WebDriverAgent. Người dùng cài đặt các thành phần hệ thống này qua kênh chính thức của Microsoft / Apple.
+## Yêu cầu máy và iPhone
 
-## 2. Mode Prerequisites & Input/Media Capabilities
+- **Windows 10 hoặc 11 x64** cần GPU và driver hỗ trợ DirectX 12 hoặc Vulkan để mở giao diện đồ họa. Phạm vi trên mô tả yêu cầu của ứng dụng. Kết quả kiểm thử theo máy được ghi trong [báo cáo kiểm chứng](docs/implementation/production-readiness/VALIDATION_RESULTS.md).
+- **Cáp USB** cần driver và dịch vụ kết nối từ Apple Devices. Với điều khiển đầy đủ, bật Chế độ nhà phát triển trên iPhone và tin cậy máy tính. Với WDA ký để phát triển, bật Chế độ nhà phát triển từ iOS 16. AirPlay và chế độ thử không dùng thiết lập này. [Hướng dẫn của Apple](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/).
+- **Video** dùng Windows Media Foundation cho HEVC ở chế độ điều khiển đầy đủ và H.264 hoặc HEVC với AirPlay. Cài HEVC Video Extensions nếu Windows thiếu bộ giải mã cần thiết. Trên Windows N thiếu Media Foundation, cài Media Feature Pack và khởi động lại. WDA dùng bộ giải mã JPEG tích hợp và demo tạo hình ảnh tại chỗ. [Hướng dẫn Media Feature Pack](https://support.microsoft.com/en-au/windows/experience/platform-variants/media-feature-pack-for-windows-10-11-n-february-2023).
+- **Tăng tốc video** dùng D3D11/DXVA khi phần cứng và driver phù hợp. Đường giảm sao chép vẫn đọc khung hình qua bộ đệm trung gian và có thể chuyển sang đường giải mã phần mềm.
 
-| Mode | Video Codec & Decoder | Input Capabilities | Clipboard Sync | Audio Playback |
-|---|---|---|---|---|
-| **CoreDevice Zero-WDA (USB / Wi-Fi)** | HEVC Annex-B → Windows Media Foundation HEVC MFT (NV12) | 120Hz Touch/Drag/Pinch, Hardware Buttons, ASCII HID Keyboard | Not supported (no-op; does not overwrite PC clipboard) | Supported (48 kHz stereo AAC-ELD → WASAPI + RTCP-SR A/V sync; needs `ffmpeg.exe` in PATH or optional sidecar) |
-| **WDA / MJPEG Compatibility** | Multipart JPEG → pure-Rust `zune-jpeg` SIMD (RGBA8) | Tap/Drag/Pinch, Full Unicode/IME text entry, Hardware Buttons | Supported (2-way pasteboard via WDA) | Not available in this mode |
-| **AirPlay (View-Only)** | H.264 / HEVC → Windows Media Foundation MFT (NV12) | View-Only (no touch/keyboard injection) | Not supported | Supported (44.1 kHz AAC-ELD `ct=8` & ALAC → WASAPI with live Control Hub volume/mute/device picker; AAC-ELD needs `ffmpeg.exe` in PATH or optional sidecar) |
-| **Offline Demo (`idock demo`)** | Synthetic RGBA8 test pattern | Interactive local simulator | Local mock clipboard | None |
+## Âm thanh, gõ tiếng Việt và bộ giải mã
 
-## 3. Known Limitations & Pending Verification
-
-- **Hardware decode acceleration (`D3D11VA` / `DXVA`):** Hiện dùng đường WMF synchronous đã kiểm chứng decode NV12 qua fixture tổng hợp; tăng tốc phần cứng D3D11/async đang ở trạng thái Pending PoC (ADR-01).
-- **AirPlay distribution compliance (F25):** Thành phần `shairplay` (`LGPL-3.0-or-later`, có FairPlay v3) đang trong hàng đợi thẩm định pháp lý trước khi phát hành nhị phân công khai (`docs/release/third-party-policy.md`).
-- **Physical iPhone & Clean VM matrix:** Các trường hợp kiểm thử vật lý (V08, V09, V11), Windows 11 N sạch (V03), cài đặt ký số sạch (V12) và lab hiệu năng (V16) yêu cầu môi trường lab chuyên biệt trước khi mở khóa phát hành production.
+- **Âm thanh hệ thống & AirPlay**: Bản đóng gói chính thức của v0.4.0 nhúng bộ giải mã AAC-ELD `libavcodec` qua cờ `experimental-libavcodec-static`, giúp phát âm thanh qua Windows WASAPI ở cả **Điều khiển đầy đủ (CoreDevice)** lẫn **Chỉ xem (AirPlay)** ngay khi mở mà không cần cài thêm phần mềm. FFmpeg bên ngoài (`ffmpeg.exe` cạnh file thực thi hoặc trên `PATH`) dùng làm phương án dự phòng khi tự build từ mã nguồn không nhúng `libavcodec`.
+- **Tự động giảm âm loa iPhone**: Khi phát âm thanh CoreDevice trên Windows, iDock tự hạ âm lượng loa vật lý của iPhone theo cơ chế pre-fader (không tắt luồng âm thanh trên PC) để tránh tiếng vọng; khi tắt âm thanh trên PC, âm lượng iPhone được khôi phục lại. Có thể bật/tắt trong tab **Cài đặt**.
+- **Gõ tiếng Việt & Clipboard CoreDevice**: Ở chế độ Điều khiển đầy đủ, iDock hỗ trợ gõ đủ 134 ký tự tiếng Việt có dấu qua HID (chế độ **VNI mặc định** hoặc **Telex**, chọn trong Cài đặt, tương thích tốt với bàn phím tiếng Việt trên iOS và UniKey/EVKey trên Windows) cùng đồng bộ Clipboard 2 chiều qua dịch vụ Pasteboard của CoreDevice.

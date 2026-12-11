@@ -49,10 +49,12 @@ Tải phiên bản mới nhất tại **[GitHub Releases](https://github.com/pho
 - **Chế độ Điều khiển Zero-WDA Native CoreDevice (iOS 17–27+) qua USB & Wi-Fi (Auto Hot-Swap)**:
   - Hỗ trợ mở khóa mục **Chế độ nhà phát triển** bị Apple ẩn bằng 1 click (`AMFI`), tự động tải, ký qua Apple TSS và mount **Developer Disk Image (Cryptex1 / Personalized DDI)** bằng 1 click hoặc lệnh `idock ddi-mount`.
   - Mở khóa trực tiếp **`com.apple.coredevice.displayservice`** (luồng hình ảnh **HEVC 60fps Retina** qua đường hầm userspace — không cần quyền Admin hay driver WinTun) kết hợp **`dtuhidd` / `IndigoHID`** (cảm ứng theo tay 120Hz, bàn phím, nút cứng native) — **không cần sideload WDA hay gia hạn Apple ID mỗi 7 ngày**.
-  - **Zero-WDA qua Wi-Fi (`idock wifi-pair`) + Tự phục hồi luồng**: Ghép đôi 1 lần qua USB (Apple RemotePairing + TLS-PSK CDTunnel thuần Rust), rút cáp tự chuyển nóng sang **Wi-Fi 60.0 FPS Retina**; tự phát hiện rớt gói RTP / xin IDR keyframe tức thì và tự nối lại nếu hầm Wi-Fi bị nghẽn.
+  - **Zero-WDA qua Wi-Fi (`idock wifi-pair`) + Tự phục hồi luồng**: Ghép đôi 1 lần qua USB (Apple RemotePairing + TLS-PSK CDTunnel thuần Rust), rút cáp tự chuyển nóng sang **Wi-Fi 60.0 FPS Retina**; tự phát hiện rớt gói RTP / xin IDR keyframe tức thì, tự phát hiện khóa Wi-Fi bị hủy trên iPhone (`Ghép lại` 1 click qua USB) và dừng thử lại vô ích.
   - **Chuyển nóng tự động & phục hồi HID/Audio (Auto Hot-Swap USB ↔ Wi-Fi)**: Rút cáp khi đang chạy → tự động hủy ngay lệnh HID bị treo trên socket USB cũ, chuyển mượt sang Wi-Fi mà không tắt cửa sổ và **tự động nối lại cả Video, Âm thanh hệ thống và điều khiển HID** (chạm, kéo, thu phóng, bàn phím, nút cứng); cắm cáp lại → tự động nâng cấp lên USB.
-- **Âm thanh hệ thống iPhone → PC (CoreDevice Native Audio + RTCP-SR A/V Sync)**:
+  - **Gõ tiếng Việt VNI/Telex & Clipboard 2 chiều CoreDevice**: Hỗ trợ gõ đủ 134 ký tự tiếng Việt có dấu trực tiếp qua HID (VNI mặc định hoặc Telex trong Cài đặt, tương thích mượt với UniKey/EVKey/Windows IME), đầy đủ phím tắt soạn thảo (`Ctrl+A/C/V/X/Z/Shift+Z`, phím mũi tên, Delete, Tab) và đồng bộ Clipboard 2 chiều qua CoreDevice `PasteboardService`.
+- **Âm thanh hệ thống iPhone → PC (CoreDevice Native Audio + RTCP-SR A/V Sync + Tự giảm âm loa iPhone)**:
   - Thu trực tiếp luồng RTP **AAC-ELD (`PT 101`, 48 kHz stereo)** từ CoreDevice qua cả **USB và Wi-Fi** và phát độ trễ thấp qua **Windows WASAPI Shared** (lock-free SPSC ring, pre-roll `30 ms`, stale-packet drain loại bỏ startup overrun, drift-trim ổn định).
+  - **Tự động giảm âm loa iPhone khi kết nối**: Tự hạ âm lượng loa vật lý iPhone theo cơ chế pre-fader khi phát âm thanh ra PC để tránh tiếng vọng/phát song song hai thiết bị, và tự khôi phục khi tắt âm thanh PC (bật/tắt trong Cài đặt).
   - **Đồng bộ hình–tiếng bằng clock thật (RFC 3550 RTCP Sender Report)**: tự động khóa độ lệch A/V dựa trên NTP↔RTP chung miền giữa luồng Video (`24 kHz`) và Audio (`48 kHz`).
   - **Điều khiển trực tiếp trong GUI**: Bật/Tắt âm thanh hệ thống, Tắt tiếng (Mute), kéo âm lượng, chuyển nóng thiết bị loa đầu ra Windows WASAPI mà không cần ngắt kết nối iPhone.
   - **2 cơ chế giải mã linh hoạt**:
@@ -65,8 +67,7 @@ Tải phiên bản mới nhất tại **[GitHub Releases](https://github.com/pho
     - Shader GPU chuyển đổi **BT.709 Full-Range NV12 → sRGB/Linear**, 4 **Streaming Profiles** (*Auto / Low Latency / Balanced / High Quality*) và bộ điều phối khung hình thích ứng phía receiver.
     - Hỗ trợ chọn độc lập từng nguồn (1 producer / cửa sổ): **CoreDevice HEVC**, **AirPlay Chỉ xem (`shairplay`)**, hoặc **WDA MJPEG** (`zune-jpeg` SIMD).
 - **Giới hạn hiện tại (xem chi tiết tại [COMPATIBILITY.md](COMPATIBILITY.md))**:
-    - Âm thanh hệ thống CoreDevice bản công khai mặc định (thuần MIT) cần `ffmpeg.exe` có sẵn trong `PATH` (hoặc dynamic sidecar); backend nhúng trực tiếp `libavcodec` (`experimental-libavcodec-static`) chỉ dành cho phát triển/kiểm thử nội bộ và giữ cổng phân phối công khai theo yêu cầu LGPL v2.1 §6 & bằng sáng chế AAC-ELD.
-    - Gõ bàn phím ở chế độ CoreDevice Zero-WDA hỗ trợ phím ASCII HID; nhập Unicode/IME và đồng bộ Clipboard 2 chiều khả dụng ở chế độ **WDA**.
+    - Âm thanh hệ thống CoreDevice & AirPlay ở bản tự build thuần MIT cần `ffmpeg.exe` có sẵn trong `PATH` (hoặc dynamic sidecar); bản đóng gói phát hành nhúng trực tiếp Minimal LGPL `libavcodec` (`experimental-libavcodec-static`).
     - Luồng CoreDevice Zero-WDA yêu cầu **Microsoft HEVC Video Extensions** trên Windows (chưa đóng gói bộ giải mã HEVC nội bộ).
 - **Tự động chẩn đoán lỗi kết nối 8 tầng (`idock doctor`)**:
   - Tự kiểm tra toàn chuỗi: `Apple Devices / AMDS` (`E101`), `usbmuxd` (`E102`), Pairing (`E202`), Developer Mode thật qua `AMFI` (`E301`), CoreDevice RSD & DDI (`E401`), WDA Runner (`E501`), Windows Firewall & mDNS (`E601`), mạng LAN (`E701`), GPU `wgpu` & Windows Media Foundation (`E801–E802`).
@@ -111,52 +112,70 @@ cargo test --locked -p idock-video --test native_media
 .\scripts\test-native-media.ps1 -Policy strict -Codecs h264,hevc
 ```
 
+Để dùng lệnh `idock` từ bất kỳ thư mục nào, cài CLI một lần từ thư mục gốc dự án. Cargo sẽ thay bản iDock cũ do Cargo quản lý nếu đã cài trước đó.
+
+```powershell
+cargo install --locked --force --path .\crates\idock-cli
+idock --version | Out-Host
+```
+
 ---
 
 ## Sử dụng qua dòng lệnh (CLI & TUI)
 
-Mở PowerShell trong thư mục chứa `idock.exe`. Nếu build từ mã nguồn theo hướng dẫn ở trên, vào thư mục `target\release` từ thư mục gốc của dự án. Các ví dụ dưới đây dùng iDock 0.3.0.
+Các ví dụ dùng iDock 0.4.0 từ `PATH`. Khi dùng bộ cài Windows, bật tùy chọn **Add iDock CLI (idock.exe) to current user PATH**, rồi mở cửa sổ PowerShell mới. Khi cài từ mã nguồn, dùng `cargo install` theo hướng dẫn bên trên.
 
-Tiền tố `.\` chạy file trong thư mục hiện tại. Nếu lệnh `idock` gọi nhầm bản cũ, chạy `Get-Command idock -All` để xem PowerShell tìm thấy những bản nào.
+Nếu lệnh `idock` gọi nhầm bản cũ, chạy `Get-Command idock -All` để xem PowerShell tìm thấy những bản nào.
+
+Tab **Dòng lệnh (CLI)** trên landing page mô phỏng phiên PowerShell. Chọn lệnh để xem từng bước, đổi lệnh để dừng phiên đang phát, hoặc bấm **Sao chép** để lấy lệnh đầy đủ. Số đo của `probe-stream` để trống trong bản mô phỏng và được thu khi chạy với iPhone thật. Xem [cách chạy landing page ở máy local](website/README.md#local-development).
 
 ```powershell
 # Kiểm tra phiên bản
-.\idock.exe --version | Out-Host
+idock --version | Out-Host
 
 # Mở Desktop GUI Control Hub (mặc định khi double-click idock.exe)
-.\idock.exe
+idock
 
 # Mở giao diện TUI Dashboard trong terminal
-.\idock.exe tui
+idock tui
 
 # 1. Kiểm tra tự động 8 tầng kết nối (thêm --fix để sửa tự động, --json để xuất báo cáo ẩn danh)
-.\idock.exe doctor
+idock doctor
 
 # 2. Xem thông số thật của iPhone đang cắm (Model, iOS, Pin, AMFI Dev Mode, DDI, RSD services)
-.\idock.exe inspect
+idock inspect
 
 # 3. Tự động tải, ký qua Apple TSS và mount Developer Disk Image
-.\idock.exe ddi-mount
+idock ddi-mount
 
 # 4. Ghép đôi Wi-Fi Zero-WDA 1 lần duy nhất qua USB (sau đó rút cáp vẫn chiếu 60fps & điều khiển được)
-.\idock.exe wifi-pair
+idock wifi-pair
 
 # 5. Kết nối & mở iPhone nổi 60fps Retina (tự chọn USB hoặc Wi-Fi, tự chuyển nóng USB <-> Wi-Fi)
-.\idock.exe connect
+idock connect
 
 # 6. Tự tìm iPhone đã ghép đôi Wi-Fi Zero-WDA
-.\idock.exe connect --wifi
+idock connect --wifi
 
 # Với WDA, thay IP ví dụ bằng địa chỉ của iPhone
-.\idock.exe connect --wifi 192.168.1.50
+idock connect --wifi 192.168.1.50
 
 # 7. Chạy thử chế độ mô phỏng 60fps không cần cắm iPhone
-.\idock.exe demo
+idock demo
 
 # 8. Đo hiệu năng thực tế luồng Zero-WDA CoreDevice HEVC + giải mã WMF D3D11/DXVA + Audio + A/V Sync
-.\idock.exe probe-stream --seconds 10 --prod-audio
-.\idock.exe probe-stream --wifi --seconds 15 --prod-audio --audio-volume 0.8
+idock probe-stream --seconds 10 --prod-audio
+idock probe-stream --wifi --seconds 15 --prod-audio --audio-volume 0.8
 ```
+
+### Kiểm chứng tự động iDock 0.4.0 trên Windows
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| `idock --version` | Trả về `idock 0.4.0`. |
+| `cargo test --locked --workspace --lib` | Đạt `72/72` unit test (bỏ qua 2 test phần cứng thủ công). |
+| `cargo test --locked --bin idock` | Đạt `8/8` unit test (`hotswap`, `auto_silence`, `session_recovery`, `session_plan`). |
+| `cargo fmt --all -- --check` & `cargo check --workspace --all-targets` | Sạch `0 warnings`. |
 
 ---
 
@@ -179,8 +198,8 @@ Tiền tố `.\` chạy file trong thư mục hiện tại. Nếu lệnh `idock`
 | **`Ctrl+Shift+R`** | Xoay khung iPhone 90° (Dọc ↔ Ngang Trái ↔ Ngang Phải) |
 | **`Ctrl+Shift+T`** | Bật/tắt ghim luôn nổi trên cùng (Always on Top) |
 | **`Ctrl+Shift+S`** | Lưu ảnh chụp màn hình PNG tại máy tính |
-| **Gõ phím / Windows IME** | Nhập văn bản (ASCII HID ở CoreDevice; Unicode/IME đầy đủ ở chế độ WDA) |
-| **`Ctrl+C` / `Ctrl+V`** | Đồng bộ Clipboard 2 chiều (chế độ WDA; không ghi đè clipboard PC khi dùng CoreDevice) |
+| **Gõ phím / Tiếng Việt (UniKey, EVKey, Windows IME)** | Nhập tiếng Việt có dấu (VNI mặc định hoặc Telex) & phím tắt soạn thảo ở CoreDevice; Unicode/IME ở WDA |
+| **`Ctrl+C` / `Ctrl+V` / `Ctrl+X`** | Đồng bộ Clipboard 2 chiều trên cả **CoreDevice** (Pasteboard) lẫn **WDA** |
 | **`Ctrl+Q` / nút `×` góc trên-phải** | Đóng cửa sổ |
 
 ---

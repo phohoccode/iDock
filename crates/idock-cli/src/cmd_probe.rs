@@ -98,9 +98,7 @@ pub(crate) fn run_inspect(
         .into_iter()
         .find(|d| d.connection_type == ConnectionType::Usb)
         .ok_or_else(|| {
-            anyhow::anyhow!(
-                "No USB iPhone detected via usbmuxd. Connect via USB cable first."
-            )
+            anyhow::anyhow!("No USB iPhone detected via usbmuxd. Connect via USB cable first.")
         })?;
 
     let profile = rt.block_on(inspect_usb_device(
@@ -179,8 +177,7 @@ pub(crate) fn run_inspect(
         println!(
             "Installed WDA Runners: {}",
             if profile.installed_wda_bundles.is_empty() {
-                "NONE (sideload WebDriverAgent.ipa via Sideloadly/AltStore/SideStore)"
-                    .into()
+                "NONE (sideload WebDriverAgent.ipa via Sideloadly/AltStore/SideStore)".into()
             } else {
                 profile.installed_wda_bundles.join(", ")
             }
@@ -253,12 +250,7 @@ pub(crate) fn run_probe_stream(
                 ..Default::default()
             };
             Some(rt.block_on(async {
-                spawn_poc_coredevice_audio_pipeline(
-                    audio_rx,
-                    audio_shutdown,
-                    audio_tel,
-                    audio_cfg,
-                )
+                spawn_poc_coredevice_audio_pipeline(audio_rx, audio_shutdown, audio_tel, audio_cfg)
             })?)
         } else {
             None
@@ -522,16 +514,7 @@ pub(crate) fn run_probe_audio_masks(
     println!("=== PoC-A02 Audio Bitmask Probe Results ===");
     println!(
         "{:<26} {:<10} {:<5} {:<6} {:<5} {:<5} {:<9} {:<10} {:<10} {}",
-        "TRIAL",
-        "MASK",
-        "OK",
-        "TX_PT",
-        "MODE",
-        "SRTP",
-        "RTP/RTCP",
-        "OBS_PT/DT",
-        "LEN",
-        "HEAD/ERR"
+        "TRIAL", "MASK", "OK", "TX_PT", "MODE", "SRTP", "RTP/RTCP", "OBS_PT/DT", "LEN", "HEAD/ERR"
     );
     for t in &report.trials {
         let pt_dt = format!(

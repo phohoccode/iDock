@@ -228,7 +228,6 @@ impl PhoneWindow {
         let _ = self.window.request_inner_size(LogicalSize::new(w, h));
     }
 
-
     pub(super) fn window_to_ios(&self, wx: f64, wy: f64) -> Option<Point> {
         let sz = self.window.inner_size();
         self.layout.window_to_ios(
@@ -352,7 +351,6 @@ impl PhoneWindow {
             self.last_frame = Some(frame);
         }
     }
-
 }
 
 pub(crate) struct StandaloneMirrorPending {

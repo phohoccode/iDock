@@ -139,7 +139,9 @@ impl<'a> MediaBufferLock<'a> {
         })
     }
 
-    pub(super) unsafe fn lock_read(buffer: &'a IMFMediaBuffer) -> std::result::Result<Self, DecoderError> {
+    pub(super) unsafe fn lock_read(
+        buffer: &'a IMFMediaBuffer,
+    ) -> std::result::Result<Self, DecoderError> {
         let mut ptr = std::ptr::null_mut();
         let mut cur_len = 0u32;
         buffer

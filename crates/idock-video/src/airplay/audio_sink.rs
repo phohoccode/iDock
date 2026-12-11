@@ -43,7 +43,12 @@ pub fn airplay_aac_eld_asc(sample_rate_hz: u32, channels: u8) -> [u8; 4] {
         _ => 4,
     };
     let ch = channels.clamp(1, 2);
-    [0xF8, 0xE0 | ((sf_idx & 0x0F) << 1), ((ch & 0x07) << 5) | 0x10, 0x00]
+    [
+        0xF8,
+        0xE0 | ((sf_idx & 0x0F) << 1),
+        ((ch & 0x07) << 5) | 0x10,
+        0x00,
+    ]
 }
 
 fn airplay_db_to_linear(db: f32) -> f32 {
@@ -436,7 +441,9 @@ fn open_airplay_eld_decoder(
                 });
             }
             Err(e) => {
-                warn!("AirPlay direct libavcodec AAC-ELD init failed ({e}); falling back to FFmpeg");
+                warn!(
+                    "AirPlay direct libavcodec AAC-ELD init failed ({e}); falling back to FFmpeg"
+                );
             }
         }
     }

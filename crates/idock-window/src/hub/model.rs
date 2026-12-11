@@ -155,7 +155,6 @@ pub(super) struct DynamicToast {
     pub(super) expires_at: Instant,
 }
 
-
 pub(crate) enum UiIntent {
     DragWindow,
     MinimizeWindow,

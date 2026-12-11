@@ -98,7 +98,6 @@ impl CoreDeviceAudioMetricsHandle {
     }
 }
 
-
 enum ActiveDecoderBackend {
     DirectLibavcodec(Box<DirectLibavcodecPipeline>),
     ExternalFfmpeg(Box<ActiveAudioPipeline>),

@@ -9,10 +9,10 @@ use crate::ios_ui::{
 };
 use devices::draw_ios_devices_tab;
 use doctor::draw_ios_doctor_tab;
-pub(crate) use settings::configure_vietnamese_fonts;
-use settings::draw_ios_settings_tab;
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
 use idock_core::{HardwareButton, IdockConfig};
+pub(crate) use settings::configure_vietnamese_fonts;
+use settings::draw_ios_settings_tab;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_ios_control_hub(

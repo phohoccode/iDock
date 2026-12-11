@@ -41,7 +41,11 @@ pub(crate) fn run_airplay(
     Ok(())
 }
 
-pub(crate) fn run_demo_session(rt: &tokio::runtime::Runtime, config: &IdockConfig, fps: u32) -> Result<()> {
+pub(crate) fn run_demo_session(
+    rt: &tokio::runtime::Runtime,
+    config: &IdockConfig,
+    fps: u32,
+) -> Result<()> {
     let telemetry = TelemetryTracker::new();
     let last_touch: Arc<Mutex<Option<Point>>> = Arc::new(Mutex::new(None));
     let logical_size = ScreenSize::new(390, 844);

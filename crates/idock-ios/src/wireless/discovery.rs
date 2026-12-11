@@ -1,7 +1,7 @@
 use super::store::{load_saved_wireless_pairings, meta_file_path, wireless_store_dir};
-use super::{DiscoveredWirelessDevice, WirelessPairingMeta, REMOTE_PAIRING_MDNS_TYPE};
 #[cfg(test)]
 use super::{is_wifi_pairing_revoked_error, WIFI_PAIRING_REVOKED_MARKER};
+use super::{DiscoveredWirelessDevice, WirelessPairingMeta, REMOTE_PAIRING_MDNS_TYPE};
 use idevice::remote_pairing::{PeerDevice, RpPairingFile};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use std::collections::HashMap;
@@ -174,7 +174,6 @@ pub async fn probe_cached_wireless_endpoint(
     Some((found.ip, found.port))
 }
 
-
 /// Sends an RFC 6762 unicast-response (`QU` bit) mDNS PTR query for `_remotepairing._tcp.local.`
 /// directly to `ip:5353` so routers that drop LAN multicast `224.0.0.251:5353` still yield the
 /// iPhone's live ephemeral RemotePairing TCP port.
@@ -262,7 +261,6 @@ fn parse_mdns_srv_port(packet: &[u8]) -> Option<u16> {
     }
     None
 }
-
 
 #[cfg(test)]
 mod tests {

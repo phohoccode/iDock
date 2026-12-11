@@ -46,7 +46,6 @@ impl PhoneWindow {
             }
         }
     }
-
 }
 
 pub(super) fn nv12_to_rgba8(nv12: &[u8], width: u32, height: u32) -> Vec<u8> {

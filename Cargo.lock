@@ -2134,7 +2134,7 @@ dependencies = [
 
 [[package]]
 name = "idock-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2155,7 +2155,7 @@ dependencies = [
 
 [[package]]
 name = "idock-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -2166,7 +2166,7 @@ dependencies = [
 
 [[package]]
 name = "idock-diagnostics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "idock-core",
@@ -2182,7 +2182,7 @@ dependencies = [
 
 [[package]]
 name = "idock-input"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "arboard",
  "async-trait",
@@ -2197,7 +2197,7 @@ dependencies = [
 
 [[package]]
 name = "idock-ios"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "idevice",
@@ -2214,7 +2214,7 @@ dependencies = [
 
 [[package]]
 name = "idock-tui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "crossterm",
  "idock-core",
@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "idock-video"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes 0.8.4",
  "async-trait",
@@ -2250,7 +2250,7 @@ dependencies = [
 
 [[package]]
 name = "idock-window"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "chrono",

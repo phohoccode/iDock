@@ -20,7 +20,6 @@ use idevice::IdeviceError;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
-
 pub const REMOTE_PAIRING_MDNS_TYPE: &str = "_remotepairing._tcp.local.";
 pub const WIFI_PAIRING_REVOKED_MARKER: &str = "[WIFI_PAIRING_REVOKED]";
 

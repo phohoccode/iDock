@@ -5,8 +5,8 @@ mod usb_ios;
 use media::{project_gpu_check, project_media_foundation_check};
 use network::{check_local_network, check_mdns_and_firewall, check_wda_endpoint};
 use usb_ios::{
-    check_apple_mobile_device_service, check_coredevice_tunnel_readiness,
-    check_developer_mode, check_devices_and_pairing, check_usbmuxd_socket,
+    check_apple_mobile_device_service, check_coredevice_tunnel_readiness, check_developer_mode,
+    check_devices_and_pairing, check_usbmuxd_socket,
 };
 
 use crate::model::{CheckStatus, DiagnosticReport, REPORT_SCHEMA_V2};

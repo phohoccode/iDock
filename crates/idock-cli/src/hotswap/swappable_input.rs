@@ -169,8 +169,7 @@ impl InputBackend for SwappableInputBackend {
     }
 
     fn set_vietnamese_input_mode(&self, mode: VietnameseInputMode) {
-        self.vietnamese_mode
-            .store(mode.to_u8(), Ordering::Release);
+        self.vietnamese_mode.store(mode.to_u8(), Ordering::Release);
         self.current().set_vietnamese_input_mode(mode);
     }
 
@@ -258,7 +257,6 @@ impl InputBackend for SwappableInputBackend {
         .await
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -366,5 +364,4 @@ mod tests {
         swappable.press_button(HardwareButton::Home).await.unwrap();
         swappable.press_button(HardwareButton::Lock).await.unwrap();
     }
-
 }

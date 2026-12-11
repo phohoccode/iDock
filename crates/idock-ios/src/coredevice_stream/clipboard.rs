@@ -47,8 +47,7 @@ impl CoreDeviceInputBackend {
         };
 
         let my_gen = {
-            let mut pb_guard =
-                lock_hid(&self.pasteboard, &mut stop_rx, "paste_unicode_pb").await?;
+            let mut pb_guard = lock_hid(&self.pasteboard, &mut stop_rx, "paste_unicode_pb").await?;
             let Some(pb) = pb_guard.as_mut() else {
                 return Err(IdockError::Input(
                     "PasteboardServiceClient not connected".into(),

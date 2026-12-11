@@ -338,7 +338,6 @@ pub async fn start_wireless_coredevice_mirror_session(
     }))
 }
 
-
 async fn connect_single_wireless_candidate(
     endpoint: &DiscoveredWirelessDevice,
     rp_file: &mut RpPairingFile,

@@ -34,7 +34,6 @@ const CLSID_CMS_H264_DECODER_MFT: GUID = GUID::from_values(
     [0xB1, 0x5D, 0x45, 0x28, 0x31, 0xA8, 0x7D, 0x9D],
 );
 
-
 /// MUST be declared before `_session` so COM transforms and D3D11 resources are released
 /// BEFORE `MFShutdown()` and `CoUninitialize()`.
 pub struct WmfVideoDecoder {
@@ -178,10 +177,9 @@ impl WmfVideoDecoder {
                 let mut dxva_bound = false;
                 if d3d11_aware {
                     if let Some(dx) = dxva_opt {
-                        match mft.ProcessMessage(
-                            MFT_MESSAGE_SET_D3D_MANAGER,
-                            dx.manager_unknown_ptr(),
-                        ) {
+                        match mft
+                            .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, dx.manager_unknown_ptr())
+                        {
                             Ok(()) => {
                                 dxva_bound = true;
                                 debug!(
@@ -231,19 +229,18 @@ impl WmfVideoDecoder {
                 }
 
                 // Configure NV12 output type
-                let geom =
-                    match Self::configure_nv12_output_for_mft(codec, &mft, init_w, init_h) {
-                        Ok(g) => g,
-                        Err((hr, detail)) => {
-                            return Err(CandidateAttempt {
-                                index: idx,
-                                is_async,
-                                stage: DecoderStage::ConfigureOutput,
-                                hresult: hr,
-                                detail,
-                            });
-                        }
-                    };
+                let geom = match Self::configure_nv12_output_for_mft(codec, &mft, init_w, init_h) {
+                    Ok(g) => g,
+                    Err((hr, detail)) => {
+                        return Err(CandidateAttempt {
+                            index: idx,
+                            is_async,
+                            stage: DecoderStage::ConfigureOutput,
+                            hresult: hr,
+                            detail,
+                        });
+                    }
+                };
 
                 // Notify streaming start
                 if let Err(e) = mft
@@ -430,9 +427,7 @@ impl WmfVideoDecoder {
                             is_async: false,
                             stage: DecoderStage::Activate,
                             hresult: Some(hr_hex(&e)),
-                            detail: format!(
-                                "CoCreateInstance(CLSID_CMS_H264_DECODER_MFT): {e}"
-                            ),
+                            detail: format!("CoCreateInstance(CLSID_CMS_H264_DECODER_MFT): {e}"),
                         });
                     }
                 }
@@ -507,14 +502,9 @@ impl WmfVideoDecoder {
         if has_aperture {
             let off_x = i16::from_le_bytes([area_blob[2], area_blob[3]]).max(0) as u32;
             let off_y = i16::from_le_bytes([area_blob[6], area_blob[7]]).max(0) as u32;
-            let cx =
-                i32::from_le_bytes([area_blob[8], area_blob[9], area_blob[10], area_blob[11]]);
-            let cy = i32::from_le_bytes([
-                area_blob[12],
-                area_blob[13],
-                area_blob[14],
-                area_blob[15],
-            ]);
+            let cx = i32::from_le_bytes([area_blob[8], area_blob[9], area_blob[10], area_blob[11]]);
+            let cy =
+                i32::from_le_bytes([area_blob[12], area_blob[13], area_blob[14], area_blob[15]]);
             if cx >= 16 && cy >= 16 {
                 let cw = (cx as u32).min(coded_w.saturating_sub(off_x));
                 let ch = (cy as u32).min(coded_h.saturating_sub(off_y));
@@ -537,8 +527,7 @@ impl WmfVideoDecoder {
         mft: &IMFTransform,
         fallback_w: u32,
         fallback_h: u32,
-    ) -> std::result::Result<(u32, u32, u32, u32, u32, u32, u32), (Option<String>, String)>
-    {
+    ) -> std::result::Result<(u32, u32, u32, u32, u32, u32, u32), (Option<String>, String)> {
         let mut idx = 0u32;
         loop {
             match mft.GetOutputAvailableType(0, idx) {
@@ -570,9 +559,7 @@ impl WmfVideoDecoder {
                 Err(e) => {
                     return Err((
                         Some(hr_hex(&e)),
-                        format!(
-                            "Media Foundation {codec:?} MFT did not expose NV12 output type"
-                        ),
+                        format!("Media Foundation {codec:?} MFT did not expose NV12 output type"),
                     ));
                 }
             }
@@ -684,13 +671,14 @@ impl WmfVideoDecoder {
                         hresult: Some(hr_hex(&e)),
                         detail: format!("MFCreateMemoryBuffer: {e}"),
                     })?;
-                let s: IMFSample = self.platform.mf_create_sample().map_err(|e| {
-                    DecoderError::DecodeFailed {
-                        stage: DecoderStage::Decode,
-                        hresult: Some(hr_hex(&e)),
-                        detail: format!("MFCreateSample: {e}"),
-                    }
-                })?;
+                let s: IMFSample =
+                    self.platform
+                        .mf_create_sample()
+                        .map_err(|e| DecoderError::DecodeFailed {
+                            stage: DecoderStage::Decode,
+                            hresult: Some(hr_hex(&e)),
+                            detail: format!("MFCreateSample: {e}"),
+                        })?;
                 s.AddBuffer(&b).map_err(|e| DecoderError::DecodeFailed {
                     stage: DecoderStage::Decode,
                     hresult: Some(hr_hex(&e)),
@@ -700,11 +688,7 @@ impl WmfVideoDecoder {
             };
             {
                 let mut locked = MediaBufferLock::lock_mut(&buf, annex_b.len())?;
-                std::ptr::copy_nonoverlapping(
-                    annex_b.as_ptr(),
-                    locked.as_mut_ptr(),
-                    annex_b.len(),
-                );
+                std::ptr::copy_nonoverlapping(annex_b.as_ptr(), locked.as_mut_ptr(), annex_b.len());
             }
             buf.SetCurrentLength(input_len_u32)
                 .map_err(|e| DecoderError::DecodeFailed {
@@ -785,13 +769,14 @@ impl WmfVideoDecoder {
                         hresult: Some(hr_hex(&e)),
                         detail: format!("out MFCreateMemoryBuffer: {e}"),
                     })?;
-                let out_sample: IMFSample = self.platform.mf_create_sample().map_err(|e| {
-                    DecoderError::DecodeFailed {
-                        stage: DecoderStage::Decode,
-                        hresult: Some(hr_hex(&e)),
-                        detail: format!("out MFCreateSample: {e}"),
-                    }
-                })?;
+                let out_sample: IMFSample =
+                    self.platform
+                        .mf_create_sample()
+                        .map_err(|e| DecoderError::DecodeFailed {
+                            stage: DecoderStage::Decode,
+                            hresult: Some(hr_hex(&e)),
+                            detail: format!("out MFCreateSample: {e}"),
+                        })?;
                 out_sample
                     .AddBuffer(&out_buf)
                     .map_err(|e| DecoderError::DecodeFailed {
@@ -861,12 +846,13 @@ impl WmfVideoDecoder {
                             }
                         }
 
-                        let contig: IMFMediaBuffer = sample
-                            .ConvertToContiguousBuffer()
-                            .map_err(|e| DecoderError::DecodeFailed {
-                                stage: DecoderStage::Decode,
-                                hresult: Some(hr_hex(&e)),
-                                detail: format!("ConvertToContiguousBuffer: {e}"),
+                        let contig: IMFMediaBuffer =
+                            sample.ConvertToContiguousBuffer().map_err(|e| {
+                                DecoderError::DecodeFailed {
+                                    stage: DecoderStage::Decode,
+                                    hresult: Some(hr_hex(&e)),
+                                    detail: format!("ConvertToContiguousBuffer: {e}"),
+                                }
                             })?;
                         let locked = MediaBufferLock::lock_read(&contig)?;
                         let nv12_data = if self.enable_buffer_pool {

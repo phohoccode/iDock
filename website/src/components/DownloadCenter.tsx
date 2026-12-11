@@ -7,7 +7,6 @@ import {
   ShieldCheck,
   FileText,
   X,
-  CheckCircle2,
   ChevronDown,
 } from 'lucide-react';
 import type { Dictionary } from '@/i18n/types';
@@ -23,20 +22,11 @@ interface Props {
 export default function DownloadCenter({ dict, locale, requirementsLink }: Props) {
   const { release, status } = useRelease();
   const [isWindows, setIsWindows] = useState<boolean | null>(null);
-  const [isOffline, setIsOffline] = useState(false);
   const [copiedChecksum, setCopiedChecksum] = useState('');
   const [changelogOpen, setChangelogOpen] = useState(false);
 
   useEffect(() => {
     setIsWindows(/Windows/i.test(navigator.userAgent));
-    const update = () => setIsOffline(!navigator.onLine);
-    update();
-    window.addEventListener('online', update);
-    window.addEventListener('offline', update);
-    return () => {
-      window.removeEventListener('online', update);
-      window.removeEventListener('offline', update);
-    };
   }, []);
 
   useEffect(() => {
@@ -58,7 +48,6 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
     }
   };
 
-  const activeTag = release?.tag;
   const releaseUrl = release?.url ?? repository.releasesUrl;
   const publishedDate = release ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(release.date)) : '';
   const packages = release?.packages.arm64 ? [...dict.packages, dict.arm64Package] : dict.packages;
@@ -71,10 +60,6 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
     const items = notes?.[group];
     return items?.length ? [{ heading: dict.noteGroups[group], items }] : [];
   });
-  const notices = {
-    fresh: dict.liveSynced, cached: dict.fallbackNotice, loading: dict.loading,
-    'not-found': dict.noRelease, unavailable: dict.unavailable,
-  };
   const fileNotice = status === 'loading' ? dict.loading : dict.assetMissing;
 
   return (
@@ -84,44 +69,25 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
       style={{ borderColor: 'var(--divider)' }}
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        {/* Heading + Inline Release Status */}
-        <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-          <div className="max-w-2xl">
-            <div
-              className="mb-3 text-xs font-semibold uppercase tracking-[0.14em]"
-              style={{ color: 'var(--accent-text)' }}
-            >
-              {dict.eyebrow}
-            </div>
-            <h2
-              className="text-3xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.08]"
-              style={{ color: 'var(--text)' }}
-            >
-              {dict.title}
-            </h2>
-            <p className="mt-4 text-base leading-relaxed sm:text-lg" style={{ color: 'var(--text-secondary)' }}>
-              {dict.subtitle}
-            </p>
-            <a className="mt-2 inline-block text-sm text-[var(--accent-text)] underline underline-offset-4" href="#getting-started">
-              {requirementsLink}
-            </a>
+        <div className="max-w-2xl">
+          <div
+            className="mb-3 text-xs font-semibold uppercase tracking-[0.14em]"
+            style={{ color: 'var(--accent-text)' }}
+          >
+            {dict.eyebrow}
           </div>
-
-          <div className="flex flex-col items-start gap-1.5 md:items-end">
-            <div className="inline-flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--emerald)' }}>
-              <CheckCircle2 className="h-4 w-4" />
-              <span>
-                {activeTag ? <>{dict.latestBadge} <span className="font-mono font-semibold">{activeTag}</span></> : dict.releaseLabel}
-              </span>
-              {publishedDate && <>
-                <span className="opacity-50">·</span>
-                <time className="font-mono" style={{ color: 'var(--text-muted)' }} dateTime={release?.date}>{publishedDate}</time>
-              </>}
-            </div>
-            <span className="text-xs" style={{ color: isOffline ? 'var(--amber)' : 'var(--text-muted)' }}>
-              {isOffline ? (release ? dict.offlineNotice : dict.offlineEmpty) : notices[status]}
-            </span>
-          </div>
+          <h2
+            className="text-3xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.08]"
+            style={{ color: 'var(--text)' }}
+          >
+            {dict.title}
+          </h2>
+          <p className="mt-4 text-base leading-relaxed sm:text-lg" style={{ color: 'var(--text-secondary)' }}>
+            {dict.subtitle}
+          </p>
+          <a className="mt-2 inline-block text-sm text-[var(--accent-text)] underline underline-offset-4" href="#getting-started">
+            {requirementsLink}
+          </a>
         </div>
 
         {/* Subtle OS Detection Note (plain inline text, no extra banner box) */}
@@ -204,7 +170,7 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
                 >
                   {matchedAsset ? <Download className="h-4 w-4" /> : <ExternalLink className="h-4 w-4" />}
                   <span>
-                    {matchedAsset ? dict.downloadBtn + ' ' + activeTag : dict.githubBtn}
+                    {matchedAsset ? dict.downloadBtn + ' ' + release?.tag : dict.githubBtn}
                   </span>
                 </a>
               </div>
@@ -289,7 +255,7 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
                 <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text)' }}>
                   <FileText className="h-4 w-4" style={{ color: 'var(--accent-text)' }} />
                   <span>
-                    {dict.changelogTitle}{activeTag && <> · <span className="font-mono">{activeTag}</span></>}
+                    {dict.changelogTitle}{release?.tag && <> · <span className="font-mono">{release.tag}</span></>}
                   </span>
                 </div>
                 {sections.length ? <button

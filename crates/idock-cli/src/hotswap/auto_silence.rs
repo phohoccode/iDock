@@ -13,7 +13,6 @@ pub(super) const IPHONE_AUTO_SILENCE_STEP_GAP: Duration = Duration::from_millis(
 pub(super) const IPHONE_SILENCE_VOL_DOWN_STEPS: usize = 16;
 pub(super) const IPHONE_RESTORE_VOL_UP_STEPS: usize = 6;
 
-
 async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
     loop {
         if *shutdown.borrow_and_update() {
@@ -33,7 +32,10 @@ async fn ramp_iphone_volume(
     window_shutdown: &mut watch::Receiver<bool>,
 ) -> usize {
     debug_assert!(
-        matches!(button, HardwareButton::VolumeDown | HardwareButton::VolumeUp),
+        matches!(
+            button,
+            HardwareButton::VolumeDown | HardwareButton::VolumeUp
+        ),
         "CoreDevice auto-silence must never send HardwareButton::Mute"
     );
     let mut sent = 0usize;
@@ -164,7 +166,6 @@ pub(super) async fn run_iphone_speaker_auto_silence(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,7 +256,10 @@ mod tests {
         ctrl.set_volume(0.5);
         ctrl.set_muted(true);
         tokio::time::sleep(Duration::from_millis(30)).await;
-        assert_eq!(recorded.lock().unwrap().len(), IPHONE_SILENCE_VOL_DOWN_STEPS);
+        assert_eq!(
+            recorded.lock().unwrap().len(),
+            IPHONE_SILENCE_VOL_DOWN_STEPS
+        );
 
         // Turning PC audio OFF mid-session restores iPhone speaker (~6 VolumeUp steps)
         ctrl.set_enabled(false);
@@ -335,7 +339,10 @@ mod tests {
         // Turning auto_mute ON mid-session silences iPhone
         ctrl2.set_auto_mute_iphone_on_connect(true);
         wait_until_len(&recorded, IPHONE_SILENCE_VOL_DOWN_STEPS).await;
-        assert_eq!(recorded.lock().unwrap().len(), IPHONE_SILENCE_VOL_DOWN_STEPS);
+        assert_eq!(
+            recorded.lock().unwrap().len(),
+            IPHONE_SILENCE_VOL_DOWN_STEPS
+        );
 
         // Turning auto_mute OFF mid-session restores iPhone
         ctrl2.set_auto_mute_iphone_on_connect(false);

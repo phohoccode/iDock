@@ -86,7 +86,6 @@ pub fn list_saved_wireless_meta() -> Vec<WirelessPairingMeta> {
     out
 }
 
-
 pub(super) fn persist_wireless_meta(meta: &WirelessPairingMeta) {
     let dir = wireless_store_dir();
     if let Ok(json) = serde_json::to_string_pretty(meta) {

@@ -59,7 +59,6 @@ impl Default for AirPlayConfig {
     }
 }
 
-
 /// Full AirPlay Screen Mirroring Receiver (Zero Developer Mode required).
 ///
 /// Uses pure-Rust `shairplay` (with `video` + `fairplay` + `ap2` features) for:
@@ -100,23 +99,22 @@ impl AirPlayReceiver {
 
     pub async fn run(self, mut shutdown: watch::Receiver<bool>) -> Result<()> {
         let mac = parse_mac_bytes(&self.config.device_id);
-        let audio_handler: Arc<dyn AudioHandler> = if self.config.enable_audio
-            || self.audio_ctrl.is_some()
-        {
-            let ctrl = self.audio_ctrl.unwrap_or_else(|| {
-                LiveAudioController::new(AudioControlState {
-                    enabled: self.config.enable_audio,
-                    ..Default::default()
+        let audio_handler: Arc<dyn AudioHandler> =
+            if self.config.enable_audio || self.audio_ctrl.is_some() {
+                let ctrl = self.audio_ctrl.unwrap_or_else(|| {
+                    LiveAudioController::new(AudioControlState {
+                        enabled: self.config.enable_audio,
+                        ..Default::default()
+                    })
+                });
+                Arc::new(IdockAirPlayAudioHandler {
+                    telemetry: self.telemetry.clone(),
+                    audio_ctrl: ctrl,
+                    airplay_gain_bits: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
                 })
-            });
-            Arc::new(IdockAirPlayAudioHandler {
-                telemetry: self.telemetry.clone(),
-                audio_ctrl: ctrl,
-                airplay_gain_bits: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
-            })
-        } else {
-            Arc::new(SilentAudioHandler)
-        };
+            } else {
+                Arc::new(SilentAudioHandler)
+            };
         let video_handler = Arc::new(IdockAirPlayVideoHandler {
             frame_tx: self.frame_tx,
             telemetry: self.telemetry,

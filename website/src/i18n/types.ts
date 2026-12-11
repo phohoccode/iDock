@@ -30,6 +30,7 @@ export interface Dictionary {
     langSwitchLabel: string;
     langSwitchAria: string;
     menuAria: string;
+    navAria: string;
   };
   hero: {
     badge: string;
@@ -71,9 +72,14 @@ export interface Dictionary {
       mute: string;
       unmute: string;
       volumeLabel: string;
+      modeGroupAria: string;
     };
     device: {
       name: string;
+      screenAria: string;
+      screenDotAria: string;
+      liveBadge: string;
+      offLabel: string;
       statusHotSwapping: string;
       initialEvent: string;
       controlHintEvent: string;
@@ -174,10 +180,6 @@ export interface Dictionary {
     eyebrow: string;
     title: string;
     subtitle: string;
-    latestBadge: string;
-    liveSynced: string;
-    fallbackNotice: string;
-    offlineNotice: string;
     detectedOsWindows: string;
     detectedOsOther: string;
     recommendedTag: string;
@@ -192,11 +194,9 @@ export interface Dictionary {
     viewFullChangelog: string;
     changelogModalTitle: string;
     closeBtn: string;
-    releaseLabel: string;
     loading: string;
     noRelease: string;
     unavailable: string;
-    offlineEmpty: string;
     assetMissing: string;
     githubBtn: string;
     checksumMissing: string;

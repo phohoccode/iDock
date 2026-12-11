@@ -1,7 +1,7 @@
 use super::clipboard::SavedClipboardState;
 use super::{
-    lock_hid, run_hid_op, HID_MOD_LEFT_GUI, HID_MOD_LEFT_SHIFT, HID_SINGLE_OP_TIMEOUT,
-    HID_STEP_OP_TIMEOUT, LiveTouchCmd,
+    lock_hid, run_hid_op, LiveTouchCmd, HID_MOD_LEFT_GUI, HID_MOD_LEFT_SHIFT,
+    HID_SINGLE_OP_TIMEOUT, HID_STEP_OP_TIMEOUT,
 };
 use async_trait::async_trait;
 use idevice::services::core_device::hid::{
@@ -272,7 +272,8 @@ impl InputBackend for CoreDeviceInputBackend {
             }
             match run {
                 TextRun::AsciiHid(ascii) => {
-                    let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "type_text").await?;
+                    let mut indigo_guard =
+                        lock_hid(&self.indigo, &mut stop_rx, "type_text").await?;
                     let Some(indigo) = indigo_guard.as_mut() else {
                         return Err(IdockError::Input("IndigoHidClient not connected".into()));
                     };
@@ -437,7 +438,6 @@ impl InputBackend for CoreDeviceInputBackend {
         .await
     }
 }
-
 
 async fn send_ascii_hid_run(
     indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
@@ -742,9 +742,18 @@ mod tests {
 
     #[test]
     fn maps_key_actions_to_expected_usb_hid_combos() {
-        assert_eq!(key_action_to_hid(KeyAction::Paste), (&[HID_MOD_LEFT_GUI][..], 0x19));
-        assert_eq!(key_action_to_hid(KeyAction::Copy), (&[HID_MOD_LEFT_GUI][..], 0x06));
-        assert_eq!(key_action_to_hid(KeyAction::SelectAll), (&[HID_MOD_LEFT_GUI][..], 0x04));
+        assert_eq!(
+            key_action_to_hid(KeyAction::Paste),
+            (&[HID_MOD_LEFT_GUI][..], 0x19)
+        );
+        assert_eq!(
+            key_action_to_hid(KeyAction::Copy),
+            (&[HID_MOD_LEFT_GUI][..], 0x06)
+        );
+        assert_eq!(
+            key_action_to_hid(KeyAction::SelectAll),
+            (&[HID_MOD_LEFT_GUI][..], 0x04)
+        );
         assert_eq!(
             key_action_to_hid(KeyAction::Redo),
             (&[HID_MOD_LEFT_GUI, HID_MOD_LEFT_SHIFT][..], 0x1D)

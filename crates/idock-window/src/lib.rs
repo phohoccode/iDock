@@ -23,7 +23,6 @@ pub use hub::{
     HubMirrorRequest,
 };
 
-
 #[derive(Debug, Clone)]
 pub struct MirrorWindowOptions {
     pub title: String,
@@ -127,7 +126,6 @@ pub(crate) fn spawn_frame_wakeup<F>(
         }
     });
 }
-
 
 pub(crate) fn wake_proxy<T: 'static>(proxy: &EventLoopProxy<T>, event: T) -> bool {
     proxy.send_event(event).is_ok()

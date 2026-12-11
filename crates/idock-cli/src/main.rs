@@ -219,7 +219,6 @@ enum Commands {
     },
 }
 
-
 fn main() {
     if let Err(e) = run_app() {
         tracing::error!("iDock exited with error: {e:#}");

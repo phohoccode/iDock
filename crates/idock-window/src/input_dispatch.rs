@@ -351,7 +351,10 @@ async fn run_ordered_input_worker(
                     {
                         if !text.is_empty() {
                             let _ = DesktopClipboard::set_text(&text);
-                            info!("Synced clipboard iPhone -> PC ({} chars)", text.chars().count());
+                            info!(
+                                "Synced clipboard iPhone -> PC ({} chars)",
+                                text.chars().count()
+                            );
                         }
                     }
                 }
@@ -644,10 +647,7 @@ mod tests {
             'life1: 'async_trait,
             Self: 'async_trait,
         {
-            self.events
-                .lock()
-                .unwrap()
-                .push(format!("set_clip:{text}"));
+            self.events.lock().unwrap().push(format!("set_clip:{text}"));
             ready(Ok(()))
         }
     }

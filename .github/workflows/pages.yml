@@ -7,7 +7,6 @@ on:
     paths:
       - 'website/**'
       - 'Cargo.toml'
-      - 'CHANGELOG.md'
       - 'docs/screenshots/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
@@ -49,7 +48,12 @@ jobs:
         env:
           SITE_URL: ${{ steps.pages.outputs.origin }}
           BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          PUBLIC_RELEASE_API_URL: ${{ vars.PUBLIC_RELEASE_API_URL }}
         run: npm run build
+
+      - name: Test release synchronization fixtures
+        working-directory: website
+        run: npm test
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1

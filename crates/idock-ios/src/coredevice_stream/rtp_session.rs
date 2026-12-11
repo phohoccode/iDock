@@ -23,7 +23,6 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch, Mutex};
 use tracing::{debug, info, warn};
 
-
 /// Active Zero-WDA Native CoreDevice Display + HID session.
 pub struct CoreDeviceMirrorSession {
     pub screen_size: ScreenSize,
@@ -341,7 +340,6 @@ pub async fn start_coredevice_mirror_over_tunnel(
     let (touch_tx, touch_rx) = mpsc::unbounded_channel::<LiveTouchCmd>();
     let (stop_tx, stop_rx) = watch::channel(false);
 
-
     spawn_live_touch_worker(
         Arc::clone(&uhid),
         Arc::clone(&indigo),
@@ -375,7 +373,6 @@ pub async fn start_coredevice_mirror_over_tunnel(
     let av_sync = AvSyncTracker::new(telemetry.snapshot().session_epoch.max(1));
     let av_sync_stream = av_sync.clone();
     let stream_telemetry = telemetry;
-
 
     spawn_rtp_av_pump(
         keepalive,
@@ -476,7 +473,6 @@ fn extract_display_logical_size(val: &plist::Value) -> Option<ScreenSize> {
         None
     }
 }
-
 
 /// Classifies raw Apple `CoreDeviceError` / `DisplayService` responses into a concise Vietnamese
 /// message without dumping multi-kilobyte `userInfoWithNSSecureCoding` plist byte arrays to the UI.

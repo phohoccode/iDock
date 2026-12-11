@@ -346,7 +346,7 @@ export default function InteractiveShowcase({ dict, locale }: Props) {
           <div className="order-1 lg:sticky lg:top-24 lg:order-2 lg:col-span-7">
             {/* Plain-Language Connection Mode Switcher */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4" style={{ borderColor: 'var(--divider)' }}>
-              <div className="inline-flex flex-wrap items-center gap-1" role="group" aria-label="Connection mode">
+              <div className="inline-flex flex-wrap items-center gap-1" role="group" aria-label={dict.controls.modeGroupAria}>
                 {(['usb', 'wifi', 'airplay'] as TransportMode[]).map((m) => {
                   const active = mode === m;
                   const Icon = m === 'usb' ? Usb : m === 'wifi' ? Wifi : Cast;
@@ -449,7 +449,7 @@ export default function InteractiveShowcase({ dict, locale }: Props) {
                   onPointerDown={handlePointerDown}
                   onPointerUp={handlePointerUp}
                   role="application"
-                  aria-label="Interactive iPhone Display"
+                  aria-label={dict.device.screenAria}
                   className="relative w-full cursor-crosshair overflow-hidden rounded-[35px] text-white"
                   style={{
                     aspectRatio: landscape ? '19.4 / 9.2' : '9 / 19.2',
@@ -508,7 +508,7 @@ export default function InteractiveShowcase({ dict, locale }: Props) {
                         <div className={landscape ? 'grid grid-cols-2 items-center gap-3' : 'space-y-4'}>
                           <div className="rounded-2xl border border-white/15 bg-white/10 p-3.5 backdrop-blur-md">
                             <div className="flex items-center justify-between font-mono text-[9px] text-sky-200">
-                              <span>{mode === 'airplay' ? 'AIRPLAY' : '60 FPS LIVE'}</span>
+                              <span>{mode === 'airplay' ? 'AIRPLAY' : dict.device.liveBadge}</span>
                               <span className="text-[#34d366]">{mode.toUpperCase()}</span>
                             </div>
                             <div className="mt-1.5 text-sm font-semibold">{dict.device.appTitle}</div>
@@ -556,7 +556,7 @@ export default function InteractiveShowcase({ dict, locale }: Props) {
                         <div className="rounded-2xl border border-white/15 bg-black/45 p-3.5 backdrop-blur-md">
                           <div className="flex items-center justify-between text-[10px] font-semibold text-emerald-300">
                             <span>{isVi ? 'LOA MÁY TÍNH' : 'PC SPEAKERS'}</span>
-                            <span className="font-mono">{muted || !audioEnabled || mode === 'airplay' ? 'OFF' : `${volume}%`}</span>
+                            <span className="font-mono">{muted || !audioEnabled || mode === 'airplay' ? dict.device.offLabel : `${volume}%`}</span>
                           </div>
                           <div className="mt-4 flex h-14 items-end justify-between gap-1 px-1">
                             {[38, 72, 92, 54, 84, 96, 62, 78, 48, 86, 56, 74].map((bar, i) => (
@@ -589,7 +589,7 @@ export default function InteractiveShowcase({ dict, locale }: Props) {
                             <button
                               key={dot}
                               type="button"
-                              aria-label={`Screen ${dot + 1}`}
+                              aria-label={dict.device.screenDotAria.replace('{n}', String(dot + 1))}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setActiveScreen(dot as 0 | 1 | 2);
