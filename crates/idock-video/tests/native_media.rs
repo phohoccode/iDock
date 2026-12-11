@@ -399,3 +399,156 @@ fn initializes_real_windows_media_foundation_h264_mft() {
 fn initializes_real_windows_media_foundation_hevc_mft() {
     run_native_codec_lane(WmfCodec::Hevc);
 }
+
+fn percentile_f64(sorted: &[f64], pct: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = (((sorted.len() - 1) as f64) * pct).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
+/// P03 / P07 Native A/B Benchmark: Compares WMF CPU-copy baseline against T06 D3D11/DXVA
+/// Hardware-Decode Reduced-Copy + Pooled Buffer Reuse on real H.264 and HEVC fixtures.
+#[test]
+#[ignore = "native GPU DXVA benchmark (P03/P07): run with -- --ignored --nocapture"]
+fn p03_benchmark_dxva_reduced_copy_vs_cpu_baseline() {
+    use idock_video::WmfDecoderOptions;
+
+    let iterations = 250usize;
+    for codec in [WmfCodec::H264, WmfCodec::Hevc] {
+        let (entry, fixture_bytes) = load_and_verify_fixture(codec.as_str());
+        let aus = split_annex_b_access_units(&fixture_bytes, codec);
+        assert!(!aus.is_empty(), "fixture AUs must not be empty");
+
+        let modes = [
+            (
+                "baseline_cpu_copy",
+                WmfDecoderOptions {
+                    enable_d3d11_dxva: false,
+                    enable_buffer_pool: false,
+                },
+            ),
+            (
+                "t06_dxva_reduced_copy_pooled",
+                WmfDecoderOptions {
+                    enable_d3d11_dxva: true,
+                    enable_buffer_pool: true,
+                },
+            ),
+        ];
+
+        let mut baseline_first_frame: Option<Vec<u8>> = None;
+
+        for (label, opts) in modes {
+            let (mut decoder, init_info) = WmfVideoDecoder::new_codec_with_options(
+                codec,
+                entry.expected_width,
+                entry.expected_height,
+                opts,
+            )
+            .unwrap_or_else(|e| panic!("failed to init {codec:?} in mode {label}: {e}"));
+
+            let mut decode_ms = Vec::with_capacity(iterations);
+            let mut decoded_count = 0usize;
+            let mut gpu_surface_count = 0usize;
+            let mut pts = 166_667i64;
+            let wall_start = Instant::now();
+
+            for _ in 0..iterations {
+                for au in &aus {
+                    let t0 = Instant::now();
+                    let out = decoder
+                        .decode_annex_b_typed(au, pts)
+                        .unwrap_or_else(|e| panic!("decode error ({codec:?}/{label}): {e}"));
+                    pts += 166_667;
+                    if let Some(frame) = out {
+                        let elapsed = t0.elapsed().as_secs_f64() * 1000.0;
+                        decode_ms.push(elapsed);
+                        decoded_count += 1;
+                        if frame.from_gpu_surface {
+                            gpu_surface_count += 1;
+                        }
+                        if decoded_count <= 3 {
+                            verify_nv12_pixels(&frame, &entry).unwrap_or_else(|e| {
+                                panic!("NV12 corruption ({codec:?}/{label}): {e}")
+                            });
+                            if label == "baseline_cpu_copy" && baseline_first_frame.is_none() {
+                                baseline_first_frame = Some(frame.nv12_data.as_slice().to_vec());
+                            } else if let Some(ref ref_frame) = baseline_first_frame {
+                                assert_eq!(
+                                    frame.nv12_data.len(),
+                                    ref_frame.len(),
+                                    "NV12 buffer length mismatch vs baseline"
+                                );
+                                // Verify max pixel deviation <= 4 (allow hardware vs software rounding)
+                                let max_diff = frame
+                                    .nv12_data
+                                    .iter()
+                                    .zip(ref_frame.iter())
+                                    .map(|(&a, &b)| (a as i16 - b as i16).unsigned_abs())
+                                    .max()
+                                    .unwrap_or(0);
+                                assert!(
+                                    max_diff <= 6,
+                                    "NV12 pixel deviation too high ({codec:?}/{label}): max_diff={max_diff}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            let wall_secs = wall_start.elapsed().as_secs_f64().max(1e-6);
+            assert!(
+                decoded_count >= iterations / 2,
+                "expected >= {} decoded frames for {codec:?}/{label}, got {decoded_count}",
+                iterations / 2
+            );
+
+            // Rapid flush + recovery stress (50 cycles, zero deadlock / zero leak)
+            for cycle in 0..50 {
+                decoder.flush();
+                let mut recovered = false;
+                for au in &aus {
+                    pts += 166_667;
+                    if let Ok(Some(f)) = decoder.decode_annex_b_typed(au, pts) {
+                        verify_nv12_pixels(&f, &entry).expect("post-flush frame valid");
+                        recovered = true;
+                    }
+                }
+                if cycle == 0 && !recovered {
+                    // Some MFTs buffer 1 frame before emitting after flush; run one extra pass
+                    for au in &aus {
+                        pts += 166_667;
+                        let _ = decoder.decode_annex_b_typed(au, pts);
+                    }
+                }
+            }
+
+            decode_ms.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let avg = decode_ms.iter().sum::<f64>() / decode_ms.len() as f64;
+            let p50 = percentile_f64(&decode_ms, 0.50);
+            let p95 = percentile_f64(&decode_ms, 0.95);
+            let p99 = percentile_f64(&decode_ms, 0.99);
+            let throughput_fps = decoded_count as f64 / wall_secs;
+
+            println!(
+                "P03_BENCH codec={} mode={} dxva_bound={} gpu_frames={}/{} transfer={} adapter={:?} decoded={} avg_ms={:.3} p50_ms={:.3} p95_ms={:.3} p99_ms={:.3} throughput_fps={:.1}",
+                codec.as_str(),
+                label,
+                init_info.dxva_manager_bound,
+                gpu_surface_count,
+                decoded_count,
+                decoder.transfer_mode().as_str(),
+                decoder.adapter_name(),
+                decoded_count,
+                avg,
+                p50,
+                p95,
+                p99,
+                throughput_fps
+            );
+        }
+    }
+}

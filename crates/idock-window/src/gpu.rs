@@ -385,6 +385,7 @@ pub struct GpuRenderer {
     tex_size: (u32, u32),
     active_format: PixelFormat,
     premultiplied: bool,
+    adapter_name: String,
 }
 
 impl GpuRenderer {
@@ -449,7 +450,8 @@ impl GpuRenderer {
             ))
         })?;
         let info = adapter.get_info();
-        tracing::info!("GPU adapter: {} ({:?})", info.name, info.backend);
+        let adapter_name = format!("{} ({:?})", info.name, info.backend);
+        tracing::info!("GPU adapter: {}", adapter_name);
         let format = caps
             .formats
             .iter()
@@ -594,7 +596,12 @@ impl GpuRenderer {
             tex_size: (2, 2),
             active_format: PixelFormat::Rgba8,
             premultiplied,
+            adapter_name,
         })
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.adapter_name
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {

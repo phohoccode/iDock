@@ -10,6 +10,10 @@ use std::time::Instant;
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
+/// Apple CoreDevice AVConference HEVC (`pt=100`) uses a 24 kHz RTP timestamp clock
+/// (`400` ticks per frame at 60 FPS, empirically verified on iPhone 14 Pro iOS 27.3).
+pub const COREDEVICE_VIDEO_RTP_CLOCK_HZ: u32 = 24_000;
+
 /// Codec-safe HEVC discontinuity recovery gate (T03 / A02 / S02).
 ///
 /// After RTP sequence loss or bounded compressed-queue overflow (`discontinuity = true`),
@@ -107,7 +111,9 @@ impl VideoSource for CoreDeviceHevcVideoSource {
         let seq_counter = self.seq_counter;
         let session_epoch = self.session_epoch;
         telemetry.set_session_epoch(session_epoch);
-        telemetry.set_timestamp_provenance(TimestampProvenance::SourceTicks { clock_hz: 90_000 });
+        telemetry.set_timestamp_provenance(TimestampProvenance::SourceTicks {
+            clock_hz: COREDEVICE_VIDEO_RTP_CLOCK_HZ,
+        });
 
         tokio::task::spawn_blocking(move || -> Result<()> {
             let (mut decoder, init_info) =
@@ -123,9 +129,23 @@ impl VideoSource for CoreDeviceHevcVideoSource {
             let mut got_first_frame = false;
             let mut recovery_gate = HevcRecoveryGate::default();
 
+            if let Some(ref adapter) = init_info.adapter_name {
+                telemetry.set_gpu_adapter(adapter.clone());
+            }
+            telemetry.set_pipeline_transfer_mode(init_info.transfer_mode.as_str());
+            telemetry.set_acceleration_mode(if init_info.dxva_manager_bound {
+                "WMF D3D11 DXVA (Pending GPU surface proof)"
+            } else {
+                "WMF Sync NV12 (Pooled)"
+            });
+
             info!(
-                "CoreDevice HEVC -> WMF NV12 dedicated decoder thread started (epoch={}, candidate #{}/{})",
-                session_epoch, init_info.selected_index, init_info.candidate_count
+                "CoreDevice HEVC -> WMF NV12 dedicated decoder thread started (epoch={}, candidate #{}/{}, dxva={}, mode={:?})",
+                session_epoch,
+                init_info.selected_index,
+                init_info.candidate_count,
+                init_info.dxva_manager_bound,
+                init_info.transfer_mode
             );
 
             while let Some(au) = hevc_rx.blocking_recv() {
@@ -137,6 +157,9 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                     break;
                 }
                 telemetry.record_ingress();
+                if let Some(rtp_ts) = au.rtp_timestamp {
+                    telemetry.record_source_timestamp(rtp_ts, COREDEVICE_VIDEO_RTP_CLOCK_HZ);
+                }
 
                 match recovery_gate.on_access_unit(&au) {
                     RecoveryDecision::DropUntilKeyframe { flush_first } => {
@@ -160,13 +183,21 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                         if !got_first_frame {
                             got_first_frame = true;
                             telemetry.set_state(SessionState::Streaming);
+                            telemetry.set_pipeline_transfer_mode(decoder.transfer_mode().as_str());
+                            telemetry.set_acceleration_mode(if decoded.from_gpu_surface {
+                                "WMF D3D11 DXVA Hardware (Reduced-Copy Pool)"
+                            } else {
+                                "WMF Sync NV12 (Pooled Reduced-Copy)"
+                            });
                         }
                         let decoded_at = Instant::now();
                         let dec_ms = decoded_at.duration_since(t0).as_secs_f32() * 1000.0;
                         let seq = seq_counter.fetch_add(1, Ordering::Relaxed) + 1;
                         telemetry.record_frame(decoded.width, decoded.height, raw_len, dec_ms);
                         let provenance = if au.rtp_timestamp.is_some() {
-                            TimestampProvenance::SourceTicks { clock_hz: 90_000 }
+                            TimestampProvenance::SourceTicks {
+                                clock_hz: COREDEVICE_VIDEO_RTP_CLOCK_HZ,
+                            }
                         } else {
                             TimestampProvenance::HostMonotonic
                         };
@@ -184,7 +215,7 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                                 decoded_at: Some(decoded_at),
                                 is_keyframe: au.is_keyframe,
                             },
-                            data: Arc::new(decoded.nv12_data),
+                            data: decoded.nv12_data,
                         };
                         let _ = tx.send(Some(frame));
                     }

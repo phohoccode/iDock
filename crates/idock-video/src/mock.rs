@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use idock_core::{
-    FrameMeta, MediaId, PixelFormat, Point, Result, SessionState, TelemetryTracker,
+    FrameMeta, MediaId, PixelFormat, Point, PooledBytes, Result, SessionState, TelemetryTracker,
     TimestampProvenance, VideoFrame, VideoSource,
 };
 use std::sync::{Arc, Mutex};
@@ -85,7 +85,7 @@ impl VideoSource for MockVideoSource {
                     decoded_at: Some(decoded_at),
                     is_keyframe: true,
                 },
-                data: Arc::new(pixels),
+                data: PooledBytes::from_vec(pixels),
             };
             let _ = tx.send(Some(frame));
 

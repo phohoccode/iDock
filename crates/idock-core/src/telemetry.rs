@@ -39,13 +39,25 @@ pub struct TelemetrySnapshot {
     pub active_video_backend: String,
     pub active_input_backend: String,
     pub acceleration_mode: String,
+    pub pipeline_transfer_mode: String,
+    pub gpu_adapter: String,
+    pub monitor_refresh_hz: Option<f32>,
     pub timestamp_provenance: TimestampProvenance,
+    /// Upstream source frame rate derived strictly from real source timestamp deltas (T09 / P06).
+    pub source_fps: f32,
+    /// Host AU arrival rate on monotonic host clock.
+    pub received_fps: f32,
     /// Decoded throughput FPS (existing metric retained for backward compatibility).
     pub fps: f32,
     /// Unique newly decoded video frames presented to the swapchain per second (T01 / S03).
     pub unique_presented_fps: f32,
+    /// 1% Low FPS derived from the 99th-percentile inter-present frame time (`1000 / frame_time_p99_ms`).
+    pub fps_1pct_low: f32,
     /// Total swapchain redraw rate including repeated UI/chrome redraws.
     pub redraw_rate_hz: f32,
+    pub frame_time_ms: f32,
+    pub frame_time_p95_ms: f32,
+    pub frame_time_p99_ms: f32,
     pub decode_ms: f32,
     pub decode_p50_ms: f32,
     pub decode_p95_ms: f32,
@@ -86,6 +98,15 @@ pub struct TelemetrySnapshot {
     pub reconnect_count: u32,
     pub first_frame_ms: Option<u64>,
     pub last_presented_seq: u64,
+    pub audio_backend: String,
+    pub audio_sample_rate_hz: u32,
+    pub audio_channels: u16,
+    pub audio_buffer_ms: f32,
+    pub audio_underruns: u64,
+    pub audio_rtp_packets: u64,
+    pub audio_rtp_payload_type: Option<u8>,
+    pub av_sync_state: String,
+    pub av_offset_ms: Option<f32>,
     /// Optical end-to-end capture-to-display latency requires a calibrated optical rig.
     pub capture_to_display_confidence: MetricConfidence,
     /// Optical end-to-end input-to-photon latency requires a calibrated optical rig.
@@ -101,10 +122,19 @@ impl Default for TelemetrySnapshot {
             active_video_backend: "none".to_string(),
             active_input_backend: "none".to_string(),
             acceleration_mode: "unknown".to_string(),
+            pipeline_transfer_mode: "unknown".to_string(),
+            gpu_adapter: "unknown".to_string(),
+            monitor_refresh_hz: None,
             timestamp_provenance: TimestampProvenance::Unavailable,
+            source_fps: 0.0,
+            received_fps: 0.0,
             fps: 0.0,
             unique_presented_fps: 0.0,
+            fps_1pct_low: 0.0,
             redraw_rate_hz: 0.0,
+            frame_time_ms: 0.0,
+            frame_time_p95_ms: 0.0,
+            frame_time_p99_ms: 0.0,
             decode_ms: 0.0,
             decode_p50_ms: 0.0,
             decode_p95_ms: 0.0,
@@ -139,6 +169,15 @@ impl Default for TelemetrySnapshot {
             reconnect_count: 0,
             first_frame_ms: None,
             last_presented_seq: 0,
+            audio_backend: "disabled".to_string(),
+            audio_sample_rate_hz: 0,
+            audio_channels: 0,
+            audio_buffer_ms: 0.0,
+            audio_underruns: 0,
+            audio_rtp_packets: 0,
+            audio_rtp_payload_type: None,
+            av_sync_state: "independent_unverified".to_string(),
+            av_offset_ms: None,
             capture_to_display_confidence: MetricConfidence::Unavailable,
             input_to_photon_confidence: MetricConfidence::Unavailable,
             last_error: None,
@@ -156,6 +195,12 @@ struct InnerTelemetry {
     present_window_start: Instant,
     present_window_unique: u32,
     present_window_redraws: u32,
+    ingress_window_start: Instant,
+    ingress_window_count: u32,
+    last_source_ts: Option<(u32, u32)>,
+    last_unique_present_at: Option<Instant>,
+    source_delta_ms_samples: VecDeque<f32>,
+    frame_time_samples_ms: VecDeque<f32>,
     decode_samples_ms: VecDeque<f32>,
     upload_samples_ms: VecDeque<f32>,
     queue_wait_samples_ms: VecDeque<f32>,
@@ -188,6 +233,12 @@ impl TelemetryTracker {
                 present_window_start: now,
                 present_window_unique: 0,
                 present_window_redraws: 0,
+                ingress_window_start: now,
+                ingress_window_count: 0,
+                last_source_ts: None,
+                last_unique_present_at: None,
+                source_delta_ms_samples: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                frame_time_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 decode_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 upload_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 queue_wait_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
@@ -210,8 +261,11 @@ impl TelemetryTracker {
     pub fn reset_live_metrics(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             let now = Instant::now();
+            guard.snapshot.source_fps = 0.0;
+            guard.snapshot.received_fps = 0.0;
             guard.snapshot.fps = 0.0;
             guard.snapshot.unique_presented_fps = 0.0;
+            guard.snapshot.fps_1pct_low = 0.0;
             guard.snapshot.redraw_rate_hz = 0.0;
             guard.snapshot.decode_ms = 0.0;
             guard.snapshot.bitrate_kbps = 0;
@@ -221,6 +275,10 @@ impl TelemetryTracker {
             guard.present_window_unique = 0;
             guard.present_window_redraws = 0;
             guard.present_window_start = now;
+            guard.ingress_window_count = 0;
+            guard.ingress_window_start = now;
+            guard.last_source_ts = None;
+            guard.last_unique_present_at = None;
         }
     }
 
@@ -258,9 +316,85 @@ impl TelemetryTracker {
         }
     }
 
+    pub fn set_pipeline_transfer_mode(&self, mode: impl Into<String>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.pipeline_transfer_mode = mode.into();
+        }
+    }
+
+    pub fn set_gpu_adapter(&self, adapter: impl Into<String>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.gpu_adapter = adapter.into();
+        }
+    }
+
+    pub fn set_monitor_refresh_hz(&self, hz: Option<f32>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.monitor_refresh_hz = hz;
+        }
+    }
+
+    pub fn set_audio_status(
+        &self,
+        backend: impl Into<String>,
+        sample_rate_hz: u32,
+        channels: u16,
+        buffer_ms: f32,
+        underruns: u64,
+    ) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.audio_backend = backend.into();
+            guard.snapshot.audio_sample_rate_hz = sample_rate_hz;
+            guard.snapshot.audio_channels = channels;
+            guard.snapshot.audio_buffer_ms = buffer_ms;
+            guard.snapshot.audio_underruns = underruns;
+        }
+    }
+
+    pub fn record_audio_rtp_packet(&self, payload_type: u8) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.audio_rtp_packets += 1;
+            guard.snapshot.audio_rtp_payload_type = Some(payload_type);
+        }
+    }
+
+    pub fn set_av_sync(&self, state: impl Into<String>, offset_ms: Option<f32>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.av_sync_state = state.into();
+            guard.snapshot.av_offset_ms = offset_ms;
+        }
+    }
+
+    /// Records a verified upstream source timestamp tick (e.g. 90 kHz RTP) for honest source FPS
+    /// cadence calculation (T09 / P06). Ignores duplicates (delta == 0) and huge gaps (>1s).
+    pub fn record_source_timestamp(&self, timestamp_ticks: u32, clock_hz: u32) {
+        if clock_hz == 0 {
+            return;
+        }
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some((prev_ts, prev_hz)) = guard.last_source_ts {
+                if prev_hz == clock_hz {
+                    let delta = timestamp_ticks.wrapping_sub(prev_ts);
+                    if delta > 0 && delta < clock_hz {
+                        let delta_ms = (delta as f64 / clock_hz as f64) * 1000.0;
+                        push_sample(&mut guard.source_delta_ms_samples, delta_ms as f32);
+                    }
+                }
+            }
+            guard.last_source_ts = Some((timestamp_ticks, clock_hz));
+        }
+    }
+
     pub fn record_ingress(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.frames_ingressed += 1;
+            guard.ingress_window_count += 1;
+            let elapsed = guard.ingress_window_start.elapsed().as_secs_f32();
+            if elapsed >= 0.5 {
+                guard.snapshot.received_fps = guard.ingress_window_count as f32 / elapsed;
+                guard.ingress_window_count = 0;
+                guard.ingress_window_start = Instant::now();
+            }
         }
     }
 
@@ -330,6 +464,16 @@ impl TelemetryTracker {
         if let Ok(mut guard) = self.inner.lock() {
             match outcome {
                 RenderOutcome::NewFrameSubmitted(id) => {
+                    let now = Instant::now();
+                    if let Some(prev) = guard.last_unique_present_at {
+                        let dt_ms = now.saturating_duration_since(prev).as_secs_f32() * 1000.0;
+                        if dt_ms > 0.1 && dt_ms < 2000.0 {
+                            guard.snapshot.frame_time_ms =
+                                ewma(guard.snapshot.frame_time_ms, dt_ms, 0.2);
+                            push_sample(&mut guard.frame_time_samples_ms, dt_ms);
+                        }
+                    }
+                    guard.last_unique_present_at = Some(now);
                     guard.snapshot.unique_frames_presented += 1;
                     guard.snapshot.frames_presented += 1;
                     guard.snapshot.frames_rendered = guard.snapshot.unique_frames_presented;
@@ -443,6 +587,16 @@ impl TelemetryTracker {
         snap.frame_age_p95_ms = compute_quantile(&guard.frame_age_samples_ms, 0.95);
         snap.present_p95_ms = compute_quantile(&guard.present_samples_ms, 0.95);
         snap.hid_queue_p95_ms = compute_quantile(&guard.hid_queue_samples_ms, 0.95);
+        let (_, ft95, ft99, _) = compute_quantiles(&guard.frame_time_samples_ms);
+        snap.frame_time_p95_ms = ft95;
+        snap.frame_time_p99_ms = ft99;
+        snap.fps_1pct_low = if ft99 > 0.1 { 1000.0 / ft99 } else { 0.0 };
+        if !guard.source_delta_ms_samples.is_empty() {
+            let median_dt_ms = compute_quantile(&guard.source_delta_ms_samples, 0.50);
+            if median_dt_ms > 0.1 {
+                snap.source_fps = 1000.0 / median_dt_ms;
+            }
+        }
         snap
     }
 }

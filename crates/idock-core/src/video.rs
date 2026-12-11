@@ -1,7 +1,7 @@
+use crate::pool::PooledBytes;
 use crate::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::watch;
 
@@ -86,7 +86,7 @@ pub struct VideoFrame {
     pub pts_us: u64,
     pub frame_seq: u64,
     pub meta: FrameMeta,
-    pub data: Arc<Vec<u8>>,
+    pub data: PooledBytes,
 }
 
 /// Complete compressed Annex-B video access unit passed from network/depacketizer ingress

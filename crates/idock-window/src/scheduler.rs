@@ -147,4 +147,34 @@ mod tests {
             2
         );
     }
+
+    #[test]
+    fn p07_high_fps_unique_presentation_never_inflates_with_repeated_redraws() {
+        use idock_core::{MediaId, RenderOutcome, TelemetryTracker};
+
+        let tel = TelemetryTracker::new();
+        // Simulate 120 FPS source RTP cadence (90_000 Hz / 120 = 750 ticks per unique frame)
+        let mut rtp = 90_000u32;
+        for frame_idx in 1..=60u64 {
+            rtp = rtp.wrapping_add(750);
+            tel.record_source_timestamp(rtp, 90_000);
+            tel.record_render_outcome(
+                RenderOutcome::NewFrameSubmitted(MediaId::new(1, frame_idx)),
+                0.8,
+            );
+            // Inject 3 repeated GUI redraws per unique video frame (e.g., hover/resize repaint)
+            for _ in 0..3 {
+                tel.record_render_outcome(RenderOutcome::RepeatedRedraw, 0.2);
+            }
+        }
+        let snap = tel.snapshot();
+        assert_eq!(snap.unique_frames_presented, 60);
+        assert_eq!(snap.duplicate_presents, 180);
+        // Source FPS derived strictly from RTP 90 kHz deltas must accurately read ~120 FPS
+        assert!(
+            (snap.source_fps - 120.0).abs() < 2.0,
+            "expected ~120.0 source_fps from 90kHz ticks, got {}",
+            snap.source_fps
+        );
+    }
 }

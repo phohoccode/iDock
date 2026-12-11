@@ -293,16 +293,18 @@ pub fn localize_error_str(raw: &str) -> LocalizedError {
         };
     }
 
-    // 14. Wi-Fi iPhone not found on mDNS / LAN
+    // 14. Wi-Fi iPhone not found on mDNS / LAN or asleep during unicast pair-verify
     if lower.contains("_remotepairing")
         || lower.contains("không tìm thấy iphone trên wi-fi")
         || lower.contains("chưa thấy iphone phát wi-fi")
         || lower.contains("mdns")
+        || lower.contains("wireless::")
+        || lower.contains("device socket io failed")
     {
         return LocalizedError {
             code: "WIFI-02",
             short_title: "Chưa thấy iPhone trên Wi-Fi",
-            message_vi: "Chưa tìm thấy tín hiệu Wi-Fi (_remotepairing) từ iPhone. Hãy mở sáng màn hình iPhone, đảm bảo chung mạng Wi-Fi với PC và bật quyền mạng nội bộ.".to_string(),
+            message_vi: "Chưa kết nối được iPhone qua Wi-Fi (màn hình iPhone có thể đang tắt/ngủ hoặc khác mạng Wi-Fi). Hãy mở sáng màn hình iPhone, đảm bảo chung mạng Wi-Fi rồi bấm Quét lại.".to_string(),
             action: ErrorAction::RescanDevices,
         };
     }

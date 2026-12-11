@@ -1974,10 +1974,68 @@ fn draw_ios_devices_tab(
                     }
                 };
                 let clock_lbl = match snap.timestamp_provenance {
-                    idock_core::TimestampProvenance::SourceTicks { .. } => "RTP 90kHz",
-                    idock_core::TimestampProvenance::HostMonotonic => "Host Clock",
-                    idock_core::TimestampProvenance::Synthetic => "Synthetic",
-                    idock_core::TimestampProvenance::Unavailable => "—",
+                    idock_core::TimestampProvenance::SourceTicks { clock_hz }
+                        if clock_hz >= 1_000_000 =>
+                    {
+                        format!("Source {}MHz", clock_hz / 1_000_000)
+                    }
+                    idock_core::TimestampProvenance::SourceTicks { clock_hz }
+                        if clock_hz >= 1_000 =>
+                    {
+                        format!("RTP {}kHz", clock_hz / 1_000)
+                    }
+                    idock_core::TimestampProvenance::SourceTicks { .. } => {
+                        "Source Clock".to_string()
+                    }
+                    idock_core::TimestampProvenance::HostMonotonic => "Host Clock".to_string(),
+                    idock_core::TimestampProvenance::Synthetic => "Synthetic".to_string(),
+                    idock_core::TimestampProvenance::Unavailable => "—".to_string(),
+                };
+                let shown_fps = if snap.unique_presented_fps > 0.0 {
+                    snap.unique_presented_fps
+                } else {
+                    snap.fps
+                };
+                let mon_lbl = match snap.monitor_refresh_hz {
+                    Some(hz) if hz > 0.0 => format!(" · Màn {hz:.0}Hz"),
+                    _ => String::new(),
+                };
+                let src_lbl = if snap.source_fps > 0.0 {
+                    format!(" · Nguồn {:.1} fps", snap.source_fps)
+                } else {
+                    String::new()
+                };
+                let low1_lbl = if snap.fps_1pct_low > 0.0 {
+                    format!(" (1% Low {:.0})", snap.fps_1pct_low)
+                } else {
+                    String::new()
+                };
+                let transfer_lbl = if snap.pipeline_transfer_mode.is_empty() {
+                    snap.acceleration_mode.as_str()
+                } else {
+                    snap.pipeline_transfer_mode.as_str()
+                };
+                let audio_lbl = if snap.audio_backend.is_empty() || snap.audio_backend == "disabled"
+                {
+                    if snap.audio_rtp_packets > 0 {
+                        format!(
+                            "RTP PT={} ({} gói)",
+                            snap.audio_rtp_payload_type
+                                .map(|pt| pt.to_string())
+                                .unwrap_or_else(|| "?".to_string()),
+                            snap.audio_rtp_packets
+                        )
+                    } else {
+                        "Tắt".to_string()
+                    }
+                } else {
+                    format!(
+                        "{} ({}Hz/{}ch · {})",
+                        snap.audio_backend,
+                        snap.audio_sample_rate_hz,
+                        snap.audio_channels,
+                        snap.av_sync_state
+                    )
                 };
                 glass_card_full(ui, pal, |ui| {
                     ui.horizontal(|ui| {
@@ -1989,38 +2047,44 @@ fn draw_ios_devices_tab(
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
-                                RichText::new(format!("{} · Phía PC", pressure.label_vi()))
-                                    .size(10.8)
-                                    .strong()
-                                    .color(pressure_color),
+                                RichText::new(format!(
+                                    "{} · Phía PC{}",
+                                    pressure.label_vi(),
+                                    mon_lbl
+                                ))
+                                .size(10.8)
+                                .strong()
+                                .color(pressure_color),
                             );
                         });
                     });
                     ui.add_space(3.0);
                     ui.label(
                         RichText::new(format!(
-                            "Hiển thị {:.1} fps · Giải mã P95 {:.1} ms · Upload {:.1} ms · Độ tuổi {:.1} ms",
-                            if snap.unique_presented_fps > 0.0 {
-                                snap.unique_presented_fps
-                            } else {
-                                snap.fps
-                            },
-                            snap.decode_p95_ms,
-                            snap.gpu_upload_ms,
-                            snap.frame_age_ms,
+                            "Hiển thị {:.1} fps{}{} · Giải mã P95 {:.1} ms · Upload {:.1} ms",
+                            shown_fps, low1_lbl, src_lbl, snap.decode_p95_ms, snap.gpu_upload_ms,
                         ))
                         .size(11.3)
                         .color(pal.text_secondary),
                     );
                     ui.label(
                         RichText::new(format!(
-                            "Rớt khung C/D: {}/{} · Reconfig: {} · Đồng hồ: {} · Quang học E2E: —",
+                            "Pipeline: {} · Độ tuổi {:.1} ms · Rớt C/D: {}/{} · Reconfig: {}",
+                            transfer_lbl,
+                            snap.frame_age_ms,
                             snap.compressed_drops,
                             snap.decoded_drops,
                             snap.surface_reconfigures,
-                            clock_lbl,
                         ))
                         .size(10.8)
+                        .color(pal.text_tertiary),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "Đồng hồ: {} · Âm thanh: {} · Quang học E2E: —",
+                            clock_lbl, audio_lbl,
+                        ))
+                        .size(10.5)
                         .color(pal.text_tertiary),
                     );
                 });

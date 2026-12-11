@@ -222,6 +222,12 @@ impl PhoneWindow {
                 .map_err(|e| IdockError::Window(format!("create phone window: {e}")))?,
         );
         let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win), options.present_policy))?;
+        telemetry.set_gpu_adapter(gpu.adapter_name());
+        let refresh_hz = win
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz())
+            .map(|mh| mh as f32 / 1000.0);
+        telemetry.set_monitor_refresh_hz(refresh_hz);
         let input_dispatcher = OrderedInputDispatcher::spawn(
             &rt_handle,
             Arc::clone(&input),

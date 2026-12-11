@@ -1,5 +1,7 @@
 use crate::decoder::{CandidateAttempt, DecoderError};
 use crate::native_test_schema::AccelerationEvidence;
+use idock_core::{FrameBufferPool, PooledBytes};
+use serde::{Deserialize, Serialize};
 
 /// Maximum Annex-B access unit size accepted by `WmfVideoDecoder` (16 MiB guard against OOM / u32 truncation).
 pub const MAX_ANNEX_B_INPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -48,6 +50,46 @@ impl WmfCodec {
     }
 }
 
+/// Honest transfer pipeline classification (T06 / P03 / A03 / A04).
+/// Reduced-copy is NEVER mislabeled as Zero-Copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineTransferMode {
+    /// WMF hardware DXVA D3D11 decode into GPU surface + cached staging readback into recycled buffer pool.
+    HardwareDecodeReducedCopy,
+    /// WMF synchronous decode with reusable input/output buffers and recycled frame buffer pool.
+    SoftwareDecodeReducedCopy,
+    /// Legacy unpooled CPU copy baseline.
+    #[default]
+    CpuCopy,
+}
+
+impl PipelineTransferMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HardwareDecodeReducedCopy => "hardware_decode_reduced_copy",
+            Self::SoftwareDecodeReducedCopy => "software_decode_reduced_copy",
+            Self::CpuCopy => "cpu_copy",
+        }
+    }
+}
+
+/// Decoder construction options (enables paired A/B benchmarking in P03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WmfDecoderOptions {
+    pub enable_d3d11_dxva: bool,
+    pub enable_buffer_pool: bool,
+}
+
+impl Default for WmfDecoderOptions {
+    fn default() -> Self {
+        Self {
+            enable_d3d11_dxva: true,
+            enable_buffer_pool: true,
+        }
+    }
+}
+
 /// Initialization evidence returned by `WmfVideoDecoder::new_codec_detailed`.
 #[derive(Debug, Clone)]
 pub struct DecoderInitInfo {
@@ -56,7 +98,10 @@ pub struct DecoderInitInfo {
     pub async_or_hw_candidates: u32,
     pub selected_index: u32,
     pub selected_is_async: bool,
+    pub dxva_manager_bound: bool,
+    pub adapter_name: Option<String>,
     pub acceleration: AccelerationEvidence,
+    pub transfer_mode: PipelineTransferMode,
     pub attempts: Vec<CandidateAttempt>,
 }
 
@@ -65,31 +110,37 @@ pub struct DecoderInitInfo {
 pub struct DecodedNv12Frame {
     pub width: u32,
     pub height: u32,
-    pub nv12_data: Vec<u8>,
+    pub nv12_data: PooledBytes,
+    /// True iff this frame was read directly from a hardware D3D11 `IMFDXGIBuffer` GPU surface.
+    pub from_gpu_surface: bool,
 }
 
 #[cfg(target_os = "windows")]
 mod imp {
     use super::{
-        DecodedNv12Frame, DecoderInitInfo, WmfCodec, MAX_ANNEX_B_INPUT_BYTES, MAX_STREAM_CHANGES,
+        DecodedNv12Frame, DecoderInitInfo, PipelineTransferMode, WmfCodec, WmfDecoderOptions,
+        MAX_ANNEX_B_INPUT_BYTES, MAX_STREAM_CHANGES,
     };
+    use crate::d3d11_dxva::D3d11DxvaContext;
     use crate::decoder::{CandidateAttempt, DecoderError, DecoderStage};
     use crate::native_test_schema::AccelerationEvidence;
     use crate::wmf_platform::WmfPlatform;
-    use idock_core::{IdockError, Result};
+    use idock_core::{FrameBufferPool, IdockError, PooledBytes, Result};
     use std::mem::ManuallyDrop;
-    use tracing::{debug, info};
-    use windows::core::GUID;
+    use tracing::{debug, info, warn};
+    use windows::core::{Interface, GUID};
+    use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
     use windows::Win32::Media::MediaFoundation::{
-        IMFActivate, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MFMediaType_Video,
-        MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12, MFT_CATEGORY_VIDEO_DECODER,
-        MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_LOCALMFT,
-        MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH,
-        MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
-        MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_INFO, MFT_REGISTER_TYPE_INFO, MF_E_NOTACCEPTING,
+        IMFActivate, IMFDXGIBuffer, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform,
+        MFMediaType_Video, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
+        MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE,
+        MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
+        MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+        MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
+        MFT_OUTPUT_STREAM_INFO, MFT_REGISTER_TYPE_INFO, MF_E_NOTACCEPTING,
         MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY,
         MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_GEOMETRIC_APERTURE, MF_MT_MAJOR_TYPE,
-        MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC,
+        MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC,
         MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
     };
     use windows::Win32::System::Com::{
@@ -281,12 +332,20 @@ mod imp {
 
     /// Windows Media Foundation H.264 / HEVC Decoder (Low-Latency NV12 output).
     ///
-    /// Note: Field order is significant in Rust Drop order — `mft` MUST be declared before
-    /// `_session` so COM transforms are released BEFORE `MFShutdown()` and `CoUninitialize()`.
+    /// Note: Field order is significant in Rust Drop order — `mft`, reusable samples, and `dxva`
+    /// MUST be declared before `_session` so COM transforms and D3D11 resources are released
+    /// BEFORE `MFShutdown()` and `CoUninitialize()`.
     pub struct WmfVideoDecoder {
         platform: &'static WmfPlatform,
         codec: WmfCodec,
         mft: Option<IMFTransform>,
+        reusable_in_buf: Option<(IMFMediaBuffer, usize)>,
+        reusable_in_sample: Option<IMFSample>,
+        dxva: Option<D3d11DxvaContext>,
+        dxva_bound: bool,
+        verified_gpu_surface: bool,
+        enable_buffer_pool: bool,
+        frame_pool: FrameBufferPool,
         coded_width: u32,
         coded_height: u32,
         stride: u32,
@@ -309,14 +368,34 @@ mod imp {
             })
         }
 
-        /// Typed factory returning both the initialized decoder and full candidate provenance (T05 / F02).
+        /// Typed factory returning both the initialized decoder and full candidate provenance (T05 / T06 / F02).
         pub fn new_codec_detailed(
             codec: WmfCodec,
             initial_width: u32,
             initial_height: u32,
         ) -> std::result::Result<(Self, DecoderInitInfo), DecoderError> {
+            Self::new_codec_with_options(
+                codec,
+                initial_width,
+                initial_height,
+                WmfDecoderOptions::default(),
+            )
+        }
+
+        /// Explicit options factory enabling paired A/B P03 benchmarking (CPU baseline vs D3D11 DXVA Reduced-Copy).
+        pub fn new_codec_with_options(
+            codec: WmfCodec,
+            initial_width: u32,
+            initial_height: u32,
+            options: WmfDecoderOptions,
+        ) -> std::result::Result<(Self, DecoderInitInfo), DecoderError> {
             let platform = WmfPlatform::try_load().map_err(DecoderError::PlatformUnavailable)?;
             let session = ComMfSession::start(platform)?;
+            let mut dxva = if options.enable_d3d11_dxva {
+                D3d11DxvaContext::try_create(platform)
+            } else {
+                None
+            };
 
             let subtype = match codec {
                 WmfCodec::H264 => MFVideoFormat_H264,
@@ -377,17 +456,47 @@ mod imp {
             // Helper closure to test activating, configuring, and starting a candidate MFT.
             let try_activate_and_configure = |mft: IMFTransform,
                                               idx: u32,
-                                              is_async: bool|
+                                              is_async: bool,
+                                              dxva_opt: Option<&D3d11DxvaContext>|
              -> std::result::Result<
-                (IMFTransform, (u32, u32, u32, u32, u32, u32, u32)),
+                (IMFTransform, (u32, u32, u32, u32, u32, u32, u32), bool),
                 CandidateAttempt,
             > {
                 unsafe {
+                    let mut d3d11_aware = false;
                     if let Ok(attrs) = mft.GetAttributes() {
                         if is_async {
                             let _ = attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1);
                         }
                         let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
+                        d3d11_aware = attrs.GetUINT32(&MF_SA_D3D11_AWARE).unwrap_or(0) != 0;
+                    }
+
+                    // Bind D3D11 DXGI Device Manager BEFORE media type configuration when MFT is D3D11-aware (T06 / P03)
+                    let mut dxva_bound = false;
+                    if d3d11_aware {
+                        if let Some(dx) = dxva_opt {
+                            match mft.ProcessMessage(
+                                MFT_MESSAGE_SET_D3D_MANAGER,
+                                dx.manager_unknown_ptr(),
+                            ) {
+                                Ok(()) => {
+                                    dxva_bound = true;
+                                    debug!(
+                                        "Bound IMFDXGIDeviceManager to {:?} MFT #{} on '{}'",
+                                        codec,
+                                        idx,
+                                        dx.adapter_name()
+                                    );
+                                }
+                                Err(e) => {
+                                    debug!(
+                                        "MFT #{} declined MFT_MESSAGE_SET_D3D_MANAGER ({e}); falling back to CPU WMF path",
+                                        idx
+                                    );
+                                }
+                            }
+                        }
                     }
 
                     // Configure input type
@@ -448,7 +557,7 @@ mod imp {
                         });
                     }
 
-                    Ok((mft, geom))
+                    Ok((mft, geom, dxva_bound))
                 }
             };
 
@@ -489,12 +598,25 @@ mod imp {
                         saw_async_only = true;
                     }
 
-                    match try_activate_and_configure(mft, idx, is_async) {
-                        Ok((ready_mft, geom)) => {
+                    match try_activate_and_configure(mft, idx, is_async, dxva.as_ref()) {
+                        Ok((ready_mft, geom, dxva_bound)) => {
                             let (coded_w, coded_h, stride, crop_x, crop_y, vis_w, vis_h) = geom;
+                            let adapter_name = if dxva_bound {
+                                dxva.as_ref().map(|d| d.adapter_name().to_string())
+                            } else {
+                                dxva = None;
+                                None
+                            };
+                            let transfer_mode = if dxva_bound {
+                                PipelineTransferMode::HardwareDecodeReducedCopy
+                            } else if options.enable_buffer_pool {
+                                PipelineTransferMode::SoftwareDecodeReducedCopy
+                            } else {
+                                PipelineTransferMode::CpuCopy
+                            };
                             debug!(
-                                "Windows Media Foundation {:?} MFT initialized (candidate #{}, async={}, {}x{}, NV12 low-latency)",
-                                codec, idx, is_async, vis_w, vis_h
+                                "Windows Media Foundation {:?} MFT initialized (candidate #{}, async={}, dxva={}, mode={:?}, {}x{}, NV12 low-latency)",
+                                codec, idx, is_async, dxva_bound, transfer_mode, vis_w, vis_h
                             );
                             let info = DecoderInitInfo {
                                 candidate_count: total_candidates.max(1),
@@ -502,14 +624,25 @@ mod imp {
                                 async_or_hw_candidates: async_or_hw_count,
                                 selected_index: idx,
                                 selected_is_async: is_async,
-                                // Hardware acceleration is NEVER claimed without D3D11/DXVA surface proof (ADR-01 / F04)
+                                dxva_manager_bound: dxva_bound,
+                                adapter_name,
+                                // Hardware acceleration is promoted to Verified Hardware once a frame
+                                // arrives on an IMFDXGIBuffer GPU surface (or stays Unknown until proven).
                                 acceleration: AccelerationEvidence::Unknown,
+                                transfer_mode,
                                 attempts,
                             };
                             let decoder = Self {
                                 platform,
                                 codec,
                                 mft: Some(ready_mft),
+                                reusable_in_buf: None,
+                                reusable_in_sample: None,
+                                dxva,
+                                dxva_bound,
+                                verified_gpu_surface: false,
+                                enable_buffer_pool: options.enable_buffer_pool,
+                                frame_pool: FrameBufferPool::default(),
                                 coded_width: coded_w,
                                 coded_height: coded_h,
                                 stride,
@@ -536,22 +669,45 @@ mod imp {
                         CLSCTX_INPROC_SERVER,
                     )
                 } {
-                    Ok(mft) => match try_activate_and_configure(mft, idx, false) {
-                        Ok((ready_mft, geom)) => {
+                    Ok(mft) => match try_activate_and_configure(mft, idx, false, dxva.as_ref()) {
+                        Ok((ready_mft, geom, dxva_bound)) => {
                             let (coded_w, coded_h, stride, crop_x, crop_y, vis_w, vis_h) = geom;
+                            let adapter_name = if dxva_bound {
+                                dxva.as_ref().map(|d| d.adapter_name().to_string())
+                            } else {
+                                dxva = None;
+                                None
+                            };
+                            let transfer_mode = if dxva_bound {
+                                PipelineTransferMode::HardwareDecodeReducedCopy
+                            } else if options.enable_buffer_pool {
+                                PipelineTransferMode::SoftwareDecodeReducedCopy
+                            } else {
+                                PipelineTransferMode::CpuCopy
+                            };
                             let info = DecoderInitInfo {
                                 candidate_count: total_candidates.max(1),
                                 sync_candidates: sync_count.max(1),
                                 async_or_hw_candidates: async_or_hw_count,
                                 selected_index: idx,
                                 selected_is_async: false,
+                                dxva_manager_bound: dxva_bound,
+                                adapter_name,
                                 acceleration: AccelerationEvidence::Unknown,
+                                transfer_mode,
                                 attempts,
                             };
                             let decoder = Self {
                                 platform,
                                 codec,
                                 mft: Some(ready_mft),
+                                reusable_in_buf: None,
+                                reusable_in_sample: None,
+                                dxva,
+                                dxva_bound,
+                                verified_gpu_surface: false,
+                                enable_buffer_pool: options.enable_buffer_pool,
+                                frame_pool: FrameBufferPool::default(),
                                 coded_width: coded_w,
                                 coded_height: coded_h,
                                 stride,
@@ -777,14 +933,69 @@ mod imp {
             let input_len_u32 = annex_b.len() as u32;
 
             unsafe {
-                let buf: IMFMediaBuffer = self
-                    .platform
-                    .mf_create_memory_buffer(input_len_u32)
-                    .map_err(|e| DecoderError::DecodeFailed {
+                // Reuse input IMFMediaBuffer + IMFSample across frames when buffer pooling is enabled (T06)
+                let (buf, sample) = if self.enable_buffer_pool {
+                    let need_new_buf = match &self.reusable_in_buf {
+                        Some((_, cap)) => *cap < annex_b.len(),
+                        None => true,
+                    };
+                    if need_new_buf {
+                        let alloc_cap = annex_b
+                            .len()
+                            .next_power_of_two()
+                            .clamp(64 * 1024, MAX_ANNEX_B_INPUT_BYTES);
+                        let new_buf = self
+                            .platform
+                            .mf_create_memory_buffer(alloc_cap as u32)
+                            .map_err(|e| DecoderError::DecodeFailed {
+                                stage: DecoderStage::Decode,
+                                hresult: Some(hr_hex(&e)),
+                                detail: format!("MFCreateMemoryBuffer: {e}"),
+                            })?;
+                        let new_sample = self.platform.mf_create_sample().map_err(|e| {
+                            DecoderError::DecodeFailed {
+                                stage: DecoderStage::Decode,
+                                hresult: Some(hr_hex(&e)),
+                                detail: format!("MFCreateSample: {e}"),
+                            }
+                        })?;
+                        new_sample
+                            .AddBuffer(&new_buf)
+                            .map_err(|e| DecoderError::DecodeFailed {
+                                stage: DecoderStage::Decode,
+                                hresult: Some(hr_hex(&e)),
+                                detail: format!("AddBuffer: {e}"),
+                            })?;
+                        self.reusable_in_buf = Some((new_buf, alloc_cap));
+                        self.reusable_in_sample = Some(new_sample);
+                    }
+                    (
+                        self.reusable_in_buf.as_ref().unwrap().0.clone(),
+                        self.reusable_in_sample.as_ref().unwrap().clone(),
+                    )
+                } else {
+                    let b: IMFMediaBuffer = self
+                        .platform
+                        .mf_create_memory_buffer(input_len_u32)
+                        .map_err(|e| DecoderError::DecodeFailed {
+                            stage: DecoderStage::Decode,
+                            hresult: Some(hr_hex(&e)),
+                            detail: format!("MFCreateMemoryBuffer: {e}"),
+                        })?;
+                    let s: IMFSample = self.platform.mf_create_sample().map_err(|e| {
+                        DecoderError::DecodeFailed {
+                            stage: DecoderStage::Decode,
+                            hresult: Some(hr_hex(&e)),
+                            detail: format!("MFCreateSample: {e}"),
+                        }
+                    })?;
+                    s.AddBuffer(&b).map_err(|e| DecoderError::DecodeFailed {
                         stage: DecoderStage::Decode,
                         hresult: Some(hr_hex(&e)),
-                        detail: format!("MFCreateMemoryBuffer: {e}"),
+                        detail: format!("AddBuffer: {e}"),
                     })?;
+                    (b, s)
+                };
                 {
                     let mut locked = MediaBufferLock::lock_mut(&buf, annex_b.len())?;
                     std::ptr::copy_nonoverlapping(
@@ -798,22 +1009,6 @@ mod imp {
                         stage: DecoderStage::Decode,
                         hresult: Some(hr_hex(&e)),
                         detail: format!("SetCurrentLength: {e}"),
-                    })?;
-
-                let sample: IMFSample =
-                    self.platform
-                        .mf_create_sample()
-                        .map_err(|e| DecoderError::DecodeFailed {
-                            stage: DecoderStage::Decode,
-                            hresult: Some(hr_hex(&e)),
-                            detail: format!("MFCreateSample: {e}"),
-                        })?;
-                sample
-                    .AddBuffer(&buf)
-                    .map_err(|e| DecoderError::DecodeFailed {
-                        stage: DecoderStage::Decode,
-                        hresult: Some(hr_hex(&e)),
-                        detail: format!("AddBuffer: {e}"),
                     })?;
                 let _ = sample.SetSampleTime(pts_100ns);
 
@@ -918,6 +1113,52 @@ mod imp {
                         let sample_opt = ManuallyDrop::take(&mut out_data[0].pSample);
                         let _ = ManuallyDrop::take(&mut out_data[0].pEvents);
                         if let Some(sample) = sample_opt {
+                            // T06 Hardware DXVA fast path: if the sample wraps a GPU D3D11 texture via IMFDXGIBuffer,
+                            // copy directly through our cached staging texture into the recycled frame buffer pool!
+                            if let (Some(dxva), Ok(buf0)) =
+                                (self.dxva.as_mut(), sample.GetBufferByIndex(0))
+                            {
+                                if let Ok(dxgi_buf) = buf0.cast::<IMFDXGIBuffer>() {
+                                    let mut raw_tex: *mut std::ffi::c_void = std::ptr::null_mut();
+                                    if dxgi_buf
+                                        .GetResource(&ID3D11Texture2D::IID, &mut raw_tex)
+                                        .is_ok()
+                                        && !raw_tex.is_null()
+                                    {
+                                        let gpu_tex = ID3D11Texture2D::from_raw(raw_tex);
+                                        let subres = dxgi_buf.GetSubresourceIndex().unwrap_or(0);
+                                        match dxva.readback_nv12_texture_into(
+                                            &gpu_tex,
+                                            subres,
+                                            self.crop_x,
+                                            self.crop_y,
+                                            self.width,
+                                            self.height,
+                                            &self.frame_pool,
+                                        ) {
+                                            Ok(pooled_bytes) => {
+                                                self.verified_gpu_surface = true;
+                                                return Ok(Some(DecodedNv12Frame {
+                                                    width: self.width,
+                                                    height: self.height,
+                                                    nv12_data: pooled_bytes,
+                                                    from_gpu_surface: true,
+                                                }));
+                                            }
+                                            Err(e) => {
+                                                if dxva.is_device_lost() {
+                                                    warn!("D3D11 DXVA device removed during readback ({e}); falling back to CPU WMF path");
+                                                    self.dxva = None;
+                                                    self.dxva_bound = false;
+                                                } else {
+                                                    debug!("D3D11 staging readback fell back to contiguous lock: {e}");
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             let contig: IMFMediaBuffer = sample
                                 .ConvertToContiguousBuffer()
                                 .map_err(|e| DecoderError::DecodeFailed {
@@ -926,21 +1167,36 @@ mod imp {
                                     detail: format!("ConvertToContiguousBuffer: {e}"),
                                 })?;
                             let locked = MediaBufferLock::lock_read(&contig)?;
-                            let bytes = super::crop_nv12_planes_checked(
-                                locked.as_slice(),
-                                self.coded_width,
-                                self.coded_height,
-                                self.stride,
-                                self.crop_x,
-                                self.crop_y,
-                                self.width,
-                                self.height,
-                            )?;
+                            let nv12_data = if self.enable_buffer_pool {
+                                super::crop_nv12_planes_into(
+                                    locked.as_slice(),
+                                    self.coded_width,
+                                    self.coded_height,
+                                    self.stride,
+                                    self.crop_x,
+                                    self.crop_y,
+                                    self.width,
+                                    self.height,
+                                    &self.frame_pool,
+                                )?
+                            } else {
+                                PooledBytes::from_vec(super::crop_nv12_planes_checked(
+                                    locked.as_slice(),
+                                    self.coded_width,
+                                    self.coded_height,
+                                    self.stride,
+                                    self.crop_x,
+                                    self.crop_y,
+                                    self.width,
+                                    self.height,
+                                )?)
+                            };
                             drop(locked);
                             return Ok(Some(DecodedNv12Frame {
                                 width: self.width,
                                 height: self.height,
-                                nv12_data: bytes,
+                                nv12_data,
+                                from_gpu_surface: false,
                             }));
                         }
                         return Ok(None);
@@ -987,6 +1243,24 @@ mod imp {
 
         pub fn dimensions(&self) -> (u32, u32) {
             (self.width, self.height)
+        }
+
+        pub fn is_hardware_dxva_verified(&self) -> bool {
+            self.verified_gpu_surface && self.dxva_bound
+        }
+
+        pub fn adapter_name(&self) -> Option<&str> {
+            self.dxva.as_ref().map(|d| d.adapter_name())
+        }
+
+        pub fn transfer_mode(&self) -> PipelineTransferMode {
+            if self.verified_gpu_surface && self.dxva_bound {
+                PipelineTransferMode::HardwareDecodeReducedCopy
+            } else if self.enable_buffer_pool {
+                PipelineTransferMode::SoftwareDecodeReducedCopy
+            } else {
+                PipelineTransferMode::CpuCopy
+            }
         }
     }
 
@@ -1098,6 +1372,15 @@ mod imp {
             Err(DecoderError::UnsupportedPlatform)
         }
 
+        pub fn new_codec_with_options(
+            _codec: WmfCodec,
+            _w: u32,
+            _h: u32,
+            _options: super::WmfDecoderOptions,
+        ) -> std::result::Result<(Self, DecoderInitInfo), DecoderError> {
+            Err(DecoderError::UnsupportedPlatform)
+        }
+
         pub fn new_codec(_codec: WmfCodec, _w: u32, _h: u32) -> Result<Self> {
             Err(IdockError::Video(
                 "Windows Media Foundation decoder is only available on Windows".into(),
@@ -1128,6 +1411,18 @@ mod imp {
 
         pub fn dimensions(&self) -> (u32, u32) {
             (0, 0)
+        }
+
+        pub fn is_hardware_dxva_verified(&self) -> bool {
+            false
+        }
+
+        pub fn adapter_name(&self) -> Option<&str> {
+            None
+        }
+
+        pub fn transfer_mode(&self) -> super::PipelineTransferMode {
+            super::PipelineTransferMode::CpuCopy
         }
     }
 
@@ -1244,6 +1539,114 @@ pub fn crop_nv12_planes_checked(
     }
 
     Ok(out)
+}
+
+/// Pooled zero-realloc variant of [`crop_nv12_planes_checked`] (T06 / P03).
+/// Writes the visible tightly-packed NV12 frame into a recycled buffer from `pool`.
+#[allow(clippy::too_many_arguments)]
+pub fn crop_nv12_planes_into(
+    src: &[u8],
+    coded_w: u32,
+    coded_h: u32,
+    stride: u32,
+    crop_x: u32,
+    crop_y: u32,
+    vis_w: u32,
+    vis_h: u32,
+    pool: &FrameBufferPool,
+) -> std::result::Result<PooledBytes, DecoderError> {
+    if coded_w < 2 || coded_h < 2 || vis_w < 2 || vis_h < 2 {
+        return Err(DecoderError::InvalidGeometry {
+            detail: format!(
+                "dimensions must be >= 2: coded={coded_w}x{coded_h}, visible={vis_w}x{vis_h}"
+            ),
+        });
+    }
+    if (vis_w & 1) != 0 || (vis_h & 1) != 0 || (crop_x & 1) != 0 || (crop_y & 1) != 0 {
+        return Err(DecoderError::InvalidGeometry {
+            detail: format!(
+                "NV12 4:2:0 requires even visible/crop bounds: visible={vis_w}x{vis_h} @ ({crop_x},{crop_y})"
+            ),
+        });
+    }
+    let Some(end_x) = crop_x.checked_add(vis_w) else {
+        return Err(DecoderError::InvalidGeometry {
+            detail: "crop_x + vis_w overflow".into(),
+        });
+    };
+    let Some(end_y) = crop_y.checked_add(vis_h) else {
+        return Err(DecoderError::InvalidGeometry {
+            detail: "crop_y + vis_h overflow".into(),
+        });
+    };
+    if end_x > coded_w || end_y > coded_h {
+        return Err(DecoderError::InvalidGeometry {
+            detail: format!(
+                "visible rect ({crop_x},{crop_y})+({vis_w}x{vis_h}) exceeds coded {coded_w}x{coded_h}"
+            ),
+        });
+    }
+
+    let cw = coded_w as usize;
+    let ch = coded_h as usize;
+    let vw = vis_w as usize;
+    let vh = vis_h as usize;
+    let cx = crop_x as usize;
+    let cy = crop_y as usize;
+
+    let checked_nv12_bytes = |row_stride: usize, h: usize| -> Option<usize> {
+        let y_bytes = row_stride.checked_mul(h)?;
+        let uv_rows = h / 2;
+        let uv_bytes = row_stride.checked_mul(uv_rows)?;
+        y_bytes.checked_add(uv_bytes)
+    };
+
+    let req_stride = checked_nv12_bytes(stride as usize, ch);
+    let req_tight = checked_nv12_bytes(cw, ch);
+
+    let st = if (stride as usize) >= cw && req_stride.is_some_and(|n| n <= src.len()) {
+        stride as usize
+    } else if req_tight.is_some_and(|n| n <= src.len()) {
+        cw
+    } else {
+        return Err(DecoderError::InvalidGeometry {
+            detail: format!(
+                "source NV12 buffer too small: len={}, coded={}x{}, stride={}",
+                src.len(),
+                coded_w,
+                coded_h,
+                stride
+            ),
+        });
+    };
+
+    let out_len = checked_nv12_bytes(vw, vh).ok_or_else(|| DecoderError::InvalidGeometry {
+        detail: "output NV12 buffer size overflow".into(),
+    })?;
+
+    let mut out = pool.checkout(out_len);
+    if cx == 0 && cy == 0 && vw == cw && vh == ch && st == cw {
+        out[..out_len].copy_from_slice(&src[..out_len]);
+        return Ok(pool.wrap(out));
+    }
+
+    let y_plane_size = st * ch;
+    let uv_rows = vh / 2;
+    for row in 0..vh {
+        let src_off = (cy + row) * st + cx;
+        let dst_off = row * vw;
+        out[dst_off..dst_off + vw].copy_from_slice(&src[src_off..src_off + vw]);
+    }
+
+    let out_uv_base = vw * vh;
+    let uv_cy = cy / 2;
+    for row in 0..uv_rows {
+        let src_off = y_plane_size + (uv_cy + row) * st + cx;
+        let dst_off = out_uv_base + row * vw;
+        out[dst_off..dst_off + vw].copy_from_slice(&src[src_off..src_off + vw]);
+    }
+
+    Ok(pool.wrap(out))
 }
 
 /// Extracts a tightly-packed visible NV12 buffer (`vis_w * vis_h * 3 / 2`) from a coded/strided

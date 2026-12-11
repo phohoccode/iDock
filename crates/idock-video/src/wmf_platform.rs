@@ -114,7 +114,8 @@ mod imp {
         ERROR_PATH_NOT_FOUND, HMODULE,
     };
     use windows::Win32::Media::MediaFoundation::{
-        IMFActivate, IMFMediaBuffer, IMFMediaType, IMFSample, MFT_ENUM_FLAG, MFT_REGISTER_TYPE_INFO,
+        IMFActivate, IMFDXGIDeviceManager, IMFMediaBuffer, IMFMediaType, IMFSample, MFT_ENUM_FLAG,
+        MFT_REGISTER_TYPE_INFO,
     };
     use windows::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -133,6 +134,8 @@ mod imp {
     type FnMFCreateMediaType = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
     type FnMFCreateMemoryBuffer = unsafe extern "system" fn(u32, *mut *mut c_void) -> HRESULT;
     type FnMFCreateSample = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
+    type FnMFCreateDXGIDeviceManager =
+        unsafe extern "system" fn(*mut u32, *mut *mut c_void) -> HRESULT;
 
     /// Dynamically resolved function table for `mfplat.dll` loaded strictly from `System32`.
     #[derive(Debug, Clone, Copy)]
@@ -143,6 +146,7 @@ mod imp {
         mf_create_media_type: FnMFCreateMediaType,
         mf_create_memory_buffer: FnMFCreateMemoryBuffer,
         mf_create_sample: FnMFCreateSample,
+        mf_create_dxgi_device_manager: Option<FnMFCreateDXGIDeviceManager>,
     }
 
     // SAFETY: Function pointers loaded from a process-lifetime pinned system DLL are immutable and thread-safe.
@@ -243,6 +247,12 @@ mod imp {
                             b"MFCreateMemoryBuffer\0",
                         )?,
                         mf_create_sample: resolve_symbol(module, library, b"MFCreateSample\0")?,
+                        mf_create_dxgi_device_manager: resolve_symbol(
+                            module,
+                            library,
+                            b"MFCreateDXGIDeviceManager\0",
+                        )
+                        .ok(),
                     })
                 })();
 
@@ -314,6 +324,25 @@ mod imp {
             let mut raw: *mut c_void = std::ptr::null_mut();
             (self.mf_create_sample)(&mut raw).ok()?;
             Ok(IMFSample::from_raw(raw))
+        }
+
+        /// Dynamically calls `MFCreateDXGIDeviceManager` from `mfplat.dll` (zero static PE import)
+        /// for D3D11 hardware-accelerated DXVA video decoding (T06 / P03).
+        ///
+        /// # Safety
+        /// Media Foundation must be initialized before invoking this function.
+        pub unsafe fn mf_create_dxgi_device_manager(
+            &self,
+        ) -> Option<windows::core::Result<(u32, IMFDXGIDeviceManager)>> {
+            let func = self.mf_create_dxgi_device_manager?;
+            let mut reset_token = 0u32;
+            let mut raw: *mut c_void = std::ptr::null_mut();
+            let hr = func(&mut reset_token, &mut raw);
+            if hr.is_ok() && !raw.is_null() {
+                Some(Ok((reset_token, IMFDXGIDeviceManager::from_raw(raw))))
+            } else {
+                Some(Err(windows::core::Error::from(hr)))
+            }
         }
     }
 }

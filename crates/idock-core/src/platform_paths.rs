@@ -58,7 +58,7 @@ pub fn system_fonts_dir() -> PathBuf {
         if let Some(root) = non_empty_env("SystemRoot").or_else(|| non_empty_env("WINDIR")) {
             return PathBuf::from(root).join("Fonts");
         }
-        return PathBuf::from(r"C:\Windows\Fonts");
+        PathBuf::from(r"C:\Windows\Fonts")
     }
     #[cfg(not(target_os = "windows"))]
     {

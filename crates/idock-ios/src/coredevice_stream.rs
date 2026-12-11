@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use idevice::services::core_device::display_stream::{
     build_frame_ack, build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
     build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
-    CallInfoBlob, DisplayServiceClient, HevcDepacketizer, ReportBlock, RtpPacket, SenderReport,
+    parse_answer_media_blob, CallInfoBlob, DisplayServiceClient, HevcDepacketizer, ReportBlock,
+    RtpPacket, SenderReport,
 };
 use idevice::services::core_device::hid::{
     ButtonState, DigitizerEdge, DigitizerEventType, DigitizerTarget, IndigoHidClient,
@@ -425,7 +426,10 @@ pub async fn start_coredevice_mirror_over_tunnel(
     )
     .await
     {
-        Ok(Ok(resp)) => debug!("CoreDevice audio stream started: {resp:?}"),
+        Ok(Ok(resp)) => {
+            log_negotiated_answer("audio", &resp);
+            debug!("CoreDevice audio stream started: {resp:?}");
+        }
         Ok(Err(e)) => warn!("CoreDevice audio stream setup warning (continuing to video): {e}"),
         Err(_) => warn!("CoreDevice audio stream setup timed out (continuing to video)"),
     }
@@ -498,6 +502,15 @@ pub async fn start_coredevice_mirror_over_tunnel(
         "CoreDevice HEVC video stream active on tunnel UDP port {}",
         video_udp.local_port()
     );
+    log_negotiated_answer("video", &video_resp);
+    if let Ok(Ok(status)) = tokio::time::timeout(
+        Duration::from_secs(2),
+        display_client.get_media_stream_server_status(),
+    )
+    .await
+    {
+        debug!("CoreDevice DisplayService server status: {status:?}");
+    }
     let initial_peer_port = extract_sender_port(&video_resp);
 
     // 3. Connect authenticated HID channels (`UniversalHidServiceClient` + `IndigoHidClient`)
@@ -852,6 +865,11 @@ pub async fn start_coredevice_mirror_over_tunnel(
         let mut frame_count: u16 = 0;
         let mut fir_seq: u8 = 1;
         let mut last_lsr: u32 = 0;
+        let mut last_audio_ts: Option<u32> = None;
+        let mut logged_audio_active_payload = false;
+        let mut logged_audio_ts_delta = false;
+        let mut last_video_frame_ts: Option<u32> = None;
+        let mut logged_video_ts_samples = 0u32;
         let mut requested_initial_keyframe = false;
         let mut pending_discontinuity = false;
         let mut pending_au: Vec<u8> = Vec::with_capacity(64 * 1024);
@@ -955,6 +973,49 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                 }];
                                 let _ = audio_udp.send_to(ap, build_liveness(our_ssrc + 1, "idock", &blocks)).await;
                             }
+                        } else if let Some(apkt) = RtpPacket::parse(&dg.data) {
+                            // P08 CoreDevice audio discovery probe: observe real RTP audio payload metadata
+                            let prev_pkts = stream_telemetry.snapshot().audio_rtp_packets;
+                            let ts_delta = last_audio_ts.map(|p| apkt.timestamp.wrapping_sub(p));
+                            last_audio_ts = Some(apkt.timestamp);
+                            if prev_pkts == 0 {
+                                let head_hex: String = apkt
+                                    .payload
+                                    .iter()
+                                    .take(16)
+                                    .map(|b| format!("{b:02X}"))
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                info!(
+                                    "P08 CoreDevice audio RTP first: pt={}, ssrc=0x{:08X}, ts={}, payload={}B, head=[{}]",
+                                    apkt.payload_type, apkt.ssrc, apkt.timestamp, apkt.payload.len(), head_hex
+                                );
+                            } else if !logged_audio_ts_delta {
+                                if let Some(dt) = ts_delta {
+                                    if dt > 0 {
+                                        logged_audio_ts_delta = true;
+                                        info!(
+                                            "P08 CoreDevice audio RTP cadence: pt={}, ts_delta={} ticks, payload={}B",
+                                            apkt.payload_type, dt, apkt.payload.len()
+                                        );
+                                    }
+                                }
+                            }
+                            if !logged_audio_active_payload && apkt.payload.len() > 8 {
+                                logged_audio_active_payload = true;
+                                let head_hex: String = apkt
+                                    .payload
+                                    .iter()
+                                    .take(24)
+                                    .map(|b| format!("{b:02X}"))
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                info!(
+                                    "P08 CoreDevice audio ACTIVE payload observed: pt={}, ts_delta={:?}, payload={}B, head=[{}]",
+                                    apkt.payload_type, ts_delta, apkt.payload.len(), head_hex
+                                );
+                            }
+                            stream_telemetry.record_audio_rtp_packet(apkt.payload_type);
                         }
                     }
                 }
@@ -1034,6 +1095,17 @@ pub async fn start_coredevice_mirror_over_tunnel(
 
                         // Marker bit marks end of a video frame: send per-frame ACK & enqueue bounded AU to WMF (T03)
                         if pkt.marker {
+                            if let Some(prev_vts) = last_video_frame_ts {
+                                let vdt = pkt.timestamp.wrapping_sub(prev_vts);
+                                if vdt > 0 && logged_video_ts_samples < 3 {
+                                    logged_video_ts_samples += 1;
+                                    debug!(
+                                        "CoreDevice video RTP frame delta #{}: pt={}, ts_delta={} ticks",
+                                        logged_video_ts_samples, pkt.payload_type, vdt
+                                    );
+                                }
+                            }
+                            last_video_frame_ts = Some(pkt.timestamp);
                             last_video_frame_rx_at = Instant::now();
                             frame_count = frame_count.wrapping_add(1);
                             if let Some(pp) = peer_port {
@@ -1112,6 +1184,42 @@ pub async fn start_coredevice_mirror_over_tunnel(
         hevc_queued_bytes,
         stop_tx,
     })
+}
+
+fn log_negotiated_answer(kind: &str, resp: &plist::Value) {
+    let Some(dict) = resp.as_dictionary() else {
+        return;
+    };
+    let answer_bytes = dict
+        .get("negotiatorAnswer")
+        .or_else(|| dict.get("avcMediaStreamNegotiatorAnswer"))
+        .and_then(|v| v.as_data());
+    if let Some(bytes) = answer_bytes {
+        match parse_answer_media_blob(bytes) {
+            Ok(blob) => {
+                for g in &blob.stream_groups {
+                    for p in &g.payloads {
+                        info!(
+                            "CoreDevice {kind} answer payload: group={}, codec_type={}, rtp_pt={}, sample_rate={}Hz, p_time={}ms, flags=0x{:X}",
+                            g.stream_group, p.codec_type, p.rtp_payload, p.rtp_sample_rate, p.p_time, p.media_flags
+                        );
+                    }
+                }
+                if blob.stream_groups.is_empty() {
+                    debug!(
+                        "CoreDevice {kind} answer decoded (0 stream_groups, general_info={:?})",
+                        blob.general_info
+                    );
+                }
+            }
+            Err(e) => {
+                debug!("CoreDevice {kind} answer blob parse note: {e}");
+            }
+        }
+    } else {
+        let keys: Vec<&str> = dict.keys().map(|k| k.as_str()).collect();
+        info!("CoreDevice {kind} start_media_stream response keys: {keys:?}");
+    }
 }
 
 fn extract_sender_port(resp: &plist::Value) -> Option<u16> {

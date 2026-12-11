@@ -1,3 +1,4 @@
+use crate::audio::AudioOutput;
 use crate::wmf::{WmfCodec, WmfVideoDecoder};
 use idock_core::{IdockError, PixelFormat, Result, SessionState, TelemetryTracker, VideoFrame};
 use sha2::{Digest, Sha512};
@@ -17,6 +18,9 @@ pub struct AirPlayConfig {
     pub device_id: String,
     pub rtsp_port: u16,
     pub mirror_port: u16,
+    /// Opt-in AirPlay PCM audio output via lock-free WASAPI engine (disabled by default;
+    /// public AirPlay redistribution remains under F25 compliance HOLD).
+    pub enable_audio: bool,
 }
 
 fn default_host_airplay_mac() -> String {
@@ -42,6 +46,7 @@ impl Default for AirPlayConfig {
             device_id: default_host_airplay_mac(),
             rtsp_port: 7000,
             mirror_port: 7100,
+            enable_audio: false,
         }
     }
 }
@@ -204,7 +209,13 @@ impl AirPlayReceiver {
 
     pub async fn run(self, mut shutdown: watch::Receiver<bool>) -> Result<()> {
         let mac = parse_mac_bytes(&self.config.device_id);
-        let audio_handler = Arc::new(SilentAudioHandler);
+        let audio_handler: Arc<dyn AudioHandler> = if self.config.enable_audio {
+            Arc::new(IdockAirPlayAudioHandler {
+                telemetry: self.telemetry.clone(),
+            })
+        } else {
+            Arc::new(SilentAudioHandler)
+        };
         let video_handler = Arc::new(IdockAirPlayVideoHandler {
             frame_tx: self.frame_tx,
             telemetry: self.telemetry,
@@ -261,10 +272,83 @@ impl AudioSession for SilentAudioSession {
     fn audio_process(&mut self, _samples: &[f32]) {}
 }
 
+struct IdockAirPlayAudioHandler {
+    telemetry: Option<TelemetryTracker>,
+}
+
+impl AudioHandler for IdockAirPlayAudioHandler {
+    fn audio_init(&self, format: AudioFormat) -> Box<dyn AudioSession> {
+        info!(
+            "AirPlay PCM audio session started ({}Hz, {}ch, {}bit {:?})",
+            format.sample_rate, format.channels, format.bits, format.codec
+        );
+        match AudioOutput::open() {
+            Ok(output) => {
+                if let Some(tel) = &self.telemetry {
+                    let st = output.stats();
+                    tel.set_audio_status(
+                        st.backend,
+                        st.sample_rate_hz,
+                        st.channels,
+                        st.occupancy_ms,
+                        st.underruns,
+                    );
+                }
+                Box::new(IdockAirPlayAudioSession {
+                    output,
+                    src_rate: format.sample_rate,
+                    src_channels: format.channels as usize,
+                    telemetry: self.telemetry.clone(),
+                    packets: 0,
+                })
+            }
+            Err(e) => {
+                warn!("AirPlay audio output unavailable ({e}); continuing video-only cleanly");
+                if let Some(tel) = &self.telemetry {
+                    tel.set_audio_status("degraded_video_only", 0, 0, 0.0, 0);
+                }
+                Box::new(SilentAudioSession)
+            }
+        }
+    }
+}
+
+struct IdockAirPlayAudioSession {
+    output: AudioOutput,
+    src_rate: u32,
+    src_channels: usize,
+    telemetry: Option<TelemetryTracker>,
+    packets: u64,
+}
+
+impl AudioSession for IdockAirPlayAudioSession {
+    fn audio_process(&mut self, samples: &[f32]) {
+        self.output
+            .push_pcm_f32(samples, self.src_rate, self.src_channels);
+        self.packets = self.packets.wrapping_add(1);
+        if self.packets.is_multiple_of(64) {
+            if let Some(tel) = &self.telemetry {
+                let st = self.output.stats();
+                tel.set_audio_status(
+                    st.backend,
+                    st.sample_rate_hz,
+                    st.channels,
+                    st.occupancy_ms,
+                    st.underruns,
+                );
+            }
+        }
+    }
+
+    fn audio_flush(&mut self) {
+        self.output.flush();
+    }
+}
+
 enum DecodeMsg {
     AvcC(Vec<u8>),
     HvcC(Vec<u8>),
-    Payload(Vec<u8>),
+    Payload { raw: Vec<u8>, timestamp: u64 },
 }
 
 struct IdockAirPlayVideoHandler {
@@ -299,7 +383,10 @@ impl VideoSession for IdockAirPlayVideoSession {
         let msg = match packet.kind {
             PacketKind::AvcC => DecodeMsg::AvcC(packet.payload.to_vec()),
             PacketKind::HvcC => DecodeMsg::HvcC(packet.payload.to_vec()),
-            PacketKind::Payload => DecodeMsg::Payload(packet.payload.to_vec()),
+            PacketKind::Payload => DecodeMsg::Payload {
+                raw: packet.payload.to_vec(),
+                timestamp: packet.timestamp,
+            },
             _ => return,
         };
         if let Err(mpsc::TrySendError::Full(_)) = self.tx.try_send(msg) {
@@ -394,7 +481,7 @@ fn run_airplay_decoder_loop(
                     }
                 }
             }
-            DecodeMsg::Payload(raw) => {
+            DecodeMsg::Payload { raw, timestamp } => {
                 // Only decode once codec config (AvcC/HvcC) has established the active decoder (ADR-02 / F10)
                 let Some(active) = decoder.as_mut() else {
                     debug!("AirPlay payload received before AvcC/HvcC codec config; waiting for parameter sets");
@@ -429,9 +516,19 @@ fn run_airplay_decoder_loop(
                     annex_b
                 };
 
-                pts_100ns += 166_667; // Synthetic ~60fps ticks (S04: tagged TimestampProvenance::Synthetic)
+                pts_100ns += 166_667;
+                let (provenance, src_ts_opt) = if timestamp != 0 {
+                    (
+                        idock_core::TimestampProvenance::SourceTicks {
+                            clock_hz: 1_000_000_000,
+                        },
+                        Some(timestamp as i64),
+                    )
+                } else {
+                    (idock_core::TimestampProvenance::Synthetic, None)
+                };
                 if let Some(tel) = &telemetry {
-                    tel.set_timestamp_provenance(idock_core::TimestampProvenance::Synthetic);
+                    tel.set_timestamp_provenance(provenance);
                     tel.record_ingress();
                 }
                 let t0 = Instant::now();
@@ -448,8 +545,8 @@ fn run_airplay_decoder_loop(
                         if !logged_first {
                             logged_first = true;
                             info!(
-                                "AirPlay first live frame decoded: {}x{} ({:.1}ms)",
-                                nv12.width, nv12.height, dec_ms
+                                "AirPlay first live frame decoded: {}x{} ({:.1}ms, gpu_surface={})",
+                                nv12.width, nv12.height, dec_ms, nv12.from_gpu_surface
                             );
                         }
                         if let Some(tel) = &telemetry {
@@ -460,13 +557,17 @@ fn run_airplay_decoder_loop(
                                 width: nv12.width,
                                 height: nv12.height,
                                 format: PixelFormat::Nv12,
-                                data: Arc::new(nv12.nv12_data),
-                                pts_us: (pts_100ns / 10) as u64,
+                                data: nv12.nv12_data,
+                                pts_us: if timestamp != 0 {
+                                    timestamp / 1000
+                                } else {
+                                    (pts_100ns / 10) as u64
+                                },
                                 frame_seq: seq,
                                 meta: idock_core::FrameMeta {
                                     id: idock_core::MediaId::new(0, seq),
-                                    pts_provenance: idock_core::TimestampProvenance::Synthetic,
-                                    source_timestamp: None,
+                                    pts_provenance: provenance,
+                                    source_timestamp: src_ts_opt,
                                     ingress_at: Some(t0),
                                     decoded_at: Some(decoded_at),
                                     is_keyframe: is_idr,

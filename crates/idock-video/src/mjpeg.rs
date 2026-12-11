@@ -1,10 +1,9 @@
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use idock_core::{
-    FrameMeta, IdockError, MediaId, PixelFormat, Result, SessionState, TelemetryTracker,
-    TimestampProvenance, VideoFrame, VideoSource,
+    FrameMeta, IdockError, MediaId, PixelFormat, PooledBytes, Result, SessionState,
+    TelemetryTracker, TimestampProvenance, VideoFrame, VideoSource,
 };
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -142,7 +141,7 @@ impl VideoSource for MjpegVideoSource {
                                                             decoded_at: Some(decoded_at),
                                                             is_keyframe: true,
                                                         },
-                                                        data: Arc::new(rgba),
+                                                        data: PooledBytes::from_vec(rgba),
                                                     };
                                                     let _ = tx.send(Some(frame));
                                                 }

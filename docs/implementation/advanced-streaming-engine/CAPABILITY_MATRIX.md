@@ -1,9 +1,9 @@
-# Advanced Streaming Engine — Verified Capability Matrix
+# Advanced Streaming Engine — Verified Capability Matrix (2026-12-11)
 
-| Backend | Video Codec | Source Quality Control | Host-Side Adaptation | Max Verified Source FPS | Audio Playback | Timestamp Provenance |
+| Backend | Video Codec & GPU Transfer | Source Quality Control | Host-Side Adaptation | Max Verified Source FPS | Audio Playback | Timestamp Provenance & A/V Sync |
 |---|---|---|---|---|---|---|
-| **CoreDevice USB** | HEVC (WMF NV12) | Read-Only (`UNSUPPORTED` live knob) | Supported (`ReceiverSideOnly`) | 60 FPS verified (>60 `INCONCLUSIVE`) | `UNSUPPORTED` (offer/RTCP only) | `SourceTicks` (RTP 90kHz) + `HostMonotonic` |
-| **CoreDevice Wi-Fi** | HEVC (WMF NV12) | Read-Only (`UNSUPPORTED` live knob) | Supported (`ReceiverSideOnly`) | 60 FPS verified (>60 `INCONCLUSIVE`) | `UNSUPPORTED` (offer/RTCP only) | `SourceTicks` (RTP 90kHz) + `HostMonotonic` |
-| **AirPlay View-Only** | H.264 / HEVC (WMF NV12) | Read-Only (sender-driven) | Supported (`ReceiverSideOnly`) | 60 FPS (not >60 verified) | `DEFERRED` (PCM discarded; `shairplay` HOLD) | `Synthetic` (never used for A/V sync) + `HostMonotonic` |
-| **WDA / MJPEG** | JPEG (zune-jpeg RGBA8) | `REQUIRES_VERIFICATION` (documented WDA settings; pending P04) | Supported (`ReceiverSideOnly`, complete-JPEG shedding) | <= 60 FPS (reference WDA cap) | `UNSUPPORTED` | `HostMonotonic` |
+| **CoreDevice USB** | HEVC (WMF D3D11/DXVA `hardware_decode_reduced_copy` + `FrameBufferPool`, safe CPU fallback) | Read-Only (`idevice 0.1.68` uses fixed `VCMediaNegotiationBlobV2`) | Supported (`ReceiverSideOnly`) | 60 FPS verified (>60 `BLOCKED`: no encoder knob + no live capture proof) | `OBSERVE ONLY` (`audio_udp` RTP packet/PT telemetry wired; playback pending P08 payload capture) | `SourceTicks` (RTP 90kHz) + `HostMonotonic`; A/V sync engine ready, awaiting verified audio clock |
+| **CoreDevice Wi-Fi** | HEVC (WMF D3D11/DXVA `hardware_decode_reduced_copy` + `FrameBufferPool`, safe CPU fallback) | Read-Only (`idevice 0.1.68` fixed negotiation blob) | Supported (`ReceiverSideOnly`) | 60 FPS verified (>60 `BLOCKED`) | `OBSERVE ONLY` (`audio_udp` RTP observer wired) | `SourceTicks` (RTP 90kHz) + `HostMonotonic` |
+| **AirPlay View-Only** | H.264 / HEVC (WMF D3D11/DXVA `hardware_decode_reduced_copy` + `FrameBufferPool`, safe CPU fallback) | Read-Only (sender-driven) | Supported (`ReceiverSideOnly`) | 60 FPS (not >60 verified) | `OPT-IN / COMPLIANCE HOLD` (`IdockAirPlayAudioHandler` -> lock-free WASAPI `AudioOutput`, default `enable_audio = false` due to `shairplay` LGPL-3.0 / FairPlay HOLD) | Real `packet.timestamp` (`1 GHz SourceTicks`) when non-zero, `Synthetic` when zero (`AvSyncEngine` refuses lock on `Synthetic`) |
+| **WDA / MJPEG** | JPEG (`zune-jpeg` RGBA8) | `REQUIRES_VERIFICATION` (documented WDA settings; pending P04) | Supported (`ReceiverSideOnly`, complete-JPEG shedding) | ≤ 60 FPS (reference WDA cap) | `UNSUPPORTED` | `HostMonotonic` |
 | **Mock Demo** | Synthetic RGBA8 | Configurable target FPS (15–120) | N/A | Synthetic test source only | `UNSUPPORTED` | `Synthetic` + `HostMonotonic` |

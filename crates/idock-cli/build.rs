@@ -232,7 +232,7 @@ fn build_windows_ico(sizes: &[u32]) -> Vec<u8> {
 
 fn build_dib_bgra_image(size: u32) -> Vec<u8> {
     let rgba = render_icon_rgba(size);
-    let mask_row_bytes = ((size + 31) / 32) * 4;
+    let mask_row_bytes = size.div_ceil(32) * 4;
     let mask_size = (mask_row_bytes * size) as usize;
     let pixel_bytes = (size * size * 4) as usize;
 

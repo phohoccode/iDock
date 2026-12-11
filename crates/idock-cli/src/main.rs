@@ -610,7 +610,10 @@ fn run_app() -> Result<()> {
                     "  Decoded Frames : {decoded_frames} (NV12 {}x{})",
                     last_dims.0, last_dims.1
                 );
-                println!("  Measured FPS   : {:.1} fps", snap.fps);
+                println!(
+                    "  Measured FPS   : decoded={:.1} fps | source={:.1} fps | received={:.1} fps | 1%_low={:.1} fps",
+                    snap.fps, snap.source_fps, snap.received_fps, snap.fps_1pct_low
+                );
                 println!(
                     "  Decode Latency : avg {:.2} ms | p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms | max {:.2} ms",
                     snap.decode_ms,
@@ -625,7 +628,20 @@ fn run_app() -> Result<()> {
                 );
                 println!("  Timestamp Prov.: {:?}", snap.timestamp_provenance);
                 println!("  Bitrate        : {} kbps", snap.bitrate_kbps);
-                println!("  Acceleration   : {}", snap.acceleration_mode);
+                println!(
+                    "  Acceleration   : {} (transfer={}, gpu={})",
+                    snap.acceleration_mode,
+                    snap.pipeline_transfer_mode,
+                    if snap.gpu_adapter.is_empty() {
+                        "unknown"
+                    } else {
+                        snap.gpu_adapter.as_str()
+                    }
+                );
+                println!(
+                    "  Audio RTP (P08): packets={} | payload_type={:?} | backend={}",
+                    snap.audio_rtp_packets, snap.audio_rtp_payload_type, snap.audio_backend
+                );
                 println!("  Input Backend  : {}", session.input.backend_name());
                 decoded_frames
             });
