@@ -51,8 +51,15 @@ export function initializeRelease() {
       }
     })();
   };
-  if (bootstrap.textContent?.trim()) publish(JSON.parse(bootstrap.textContent) as ReleaseState);
-  else sync();
+  if (bootstrap.textContent?.trim()) {
+    const initial = JSON.parse(bootstrap.textContent) as ReleaseState;
+    publish(initial);
+    if (initial.status === 'cached' && bootstrap.dataset.endpoint && bootstrap.dataset.source !== 'worker') {
+      sync();
+    }
+  } else {
+    sync();
+  }
   window.addEventListener('online', sync);
 }
 

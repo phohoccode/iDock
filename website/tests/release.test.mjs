@@ -113,8 +113,8 @@ test('serves cached data on timeout, rate limit or network loss, with backoff an
   const { cache, origin, read, advance } = harness();
   let requests = 0;
   let mode = 'ok';
-  const check = createReleaseService(async (_, options) => {
-    requests++;
+  const check = createReleaseService(async (url, options) => {
+    if (String(url).startsWith('https://api.github.com/')) requests++;
     assert.ok(options.signal instanceof AbortSignal);
     if (mode === 'timeout') throw new DOMException('Timed out', 'TimeoutError');
     if (mode === 'network') throw new TypeError('Network error');
@@ -138,6 +138,85 @@ test('serves cached data on timeout, rate limit or network loss, with backoff an
   assert.equal(requests, 4);
   advance(RETENTION);
   assert.equal((await get()).status, 'unavailable');
+});
+
+test('falls back to github.com web endpoints when api.github.com is rate-limited', async () => {
+  const result = await getLatest(async (url) => {
+    if (url.startsWith('https://api.github.com/')) {
+      return new Response('rate limit exceeded', { status: 403 });
+    }
+    if (url === repo + '/releases/latest') {
+      return new Response(null, { status: 302, headers: { Location: repo + '/releases/tag/v0.3.0' } });
+    }
+    if (url.endsWith('/artifact-manifest.json')) {
+      return Response.json({
+        schema: 'idock.release_candidate_manifest.v1',
+        tag: 'v0.3.0',
+        version: '0.3.0',
+        generated_at_utc: '2026-12-11T07:42:39Z',
+        artifacts: [
+          { name: 'iDock-v0.3.0-windows-x64-setup.exe', bytes: 9406063, sha256: hash },
+          { name: 'iDock-v0.3.0-windows-x64-portable.zip', bytes: 11010639, sha256: hash },
+        ],
+      });
+    }
+    if (url.endsWith('/SHA256SUMS.txt')) {
+      return new Response(hash + '  iDock-v0.3.0-windows-x64-setup.exe\n');
+    }
+    return new Response(null, { status: 404 });
+  });
+  assert.equal(result.kind, 'release');
+  assert.equal(result.release.tag, 'v0.3.0');
+  assert.equal(result.release.packages.installer.sha256, hash);
+  assert.equal(result.release.packages.portable.sha256, hash);
+});
+
+test('uses in-isolate memory cache on workers.dev when caches.default is a no-op and serves fallbackRelease on cold failure', async () => {
+  const noopCache = { match: async () => undefined, put: async () => {} };
+  const fallback = {
+    id: 1, tag: 'v0.3.0', version: '0.3.0', name: 'v0.3.0', date: '2026-12-11T07:49:59Z',
+    url: repo + '/releases/tag/v0.3.0', packages: {}, documents: [], notes: { en: {}, vi: {} },
+  };
+  let apiCalls = 0;
+  let webCalls = 0;
+  let shouldFail = true;
+  const clock = { now: 1_000_000 };
+  const check = createReleaseService(
+    async (url) => {
+      if (String(url).startsWith('https://api.github.com/')) apiCalls++;
+      else webCalls++;
+      if (shouldFail) throw new TypeError('Network error');
+      return Response.json(release('v0.4.0'));
+    },
+    () => clock.now,
+    { fallbackRelease: fallback },
+  );
+
+  // Cold-start failure tries API + web fallback, then returns fallbackRelease as cached
+  const first = await check(noopCache, 'https://idock.workers.dev');
+  assert.equal(first.status, 'cached');
+  assert.equal(first.release.tag, 'v0.3.0');
+  assert.equal(apiCalls, 1);
+  assert.equal(webCalls, 1);
+
+  // Within retry window, in-isolate memory prevents hammering GitHub
+  const second = await check(noopCache, 'https://idock.workers.dev');
+  assert.equal(second.status, 'cached');
+  assert.equal(apiCalls, 1);
+  assert.equal(webCalls, 1);
+
+  // After retry window, recovers to live v0.4.0 and caches it in memory even with noopCache
+  clock.now += 61_000;
+  shouldFail = false;
+  const third = await check(noopCache, 'https://idock.workers.dev');
+  assert.equal(third.status, 'fresh');
+  assert.equal(third.release.tag, 'v0.4.0');
+  assert.equal(apiCalls, 2);
+
+  const fourth = await check(noopCache, 'https://idock.workers.dev');
+  assert.equal(fourth.status, 'fresh');
+  assert.equal(fourth.release.tag, 'v0.4.0');
+  assert.equal(apiCalls, 2);
 });
 
 function harness() {

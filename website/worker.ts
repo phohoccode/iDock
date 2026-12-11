@@ -1,7 +1,11 @@
 import { createReleaseService, releaseResponse } from './release/cache';
+import { fallbackRelease } from './release/fallback';
 import { repository } from './src/lib/release-data';
 
-type WorkerEnvironment = { ASSETS: { fetch: (request: Request) => Promise<Response> } };
+type WorkerEnvironment = {
+  ASSETS: { fetch: (request: Request) => Promise<Response> };
+  GITHUB_TOKEN?: string;
+};
 type Context = { waitUntil(promise: Promise<unknown>): void };
 type HtmlElement = {
   setInnerContent(value: string, options?: { html: boolean }): void;
@@ -13,11 +17,16 @@ declare class HTMLRewriter {
   transform(response: Response): Response;
 }
 
-const loadRelease = createReleaseService();
+let activeToken: string | undefined;
+const loadRelease = createReleaseService(fetch, Date.now, {
+  fallbackRelease,
+  getToken: () => activeToken,
+});
 const toScriptJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 
 export default {
   async fetch(request: Request, env: WorkerEnvironment, ctx: Context): Promise<Response> {
+    activeToken = env.GITHUB_TOKEN;
     const url = new URL(request.url);
     const isApi = url.pathname === '/api/release' || url.pathname === '/api/release/';
     const isLanding = /^\/(?:vi\/?)?$/.test(url.pathname);
@@ -41,7 +50,12 @@ export default {
     for (const name of ['etag', 'content-length', 'last-modified']) headers.delete(name);
     headers.set('Cache-Control', 'no-cache');
     return new HTMLRewriter()
-      .on('#idock-release-snapshot', { element: el => el.setInnerContent(toScriptJson(state), { html: true }) })
+      .on('#idock-release-snapshot', {
+        element: el => {
+          el.setAttribute('data-source', 'worker');
+          el.setInnerContent(toScriptJson(state), { html: true });
+        },
+      })
       .on('[data-release-tag]', { element: el => el.setInnerContent(release?.tag ?? '') })
       .on('[data-release-link]', { element: el => el.setAttribute('href', release?.url ?? repository.releasesUrl) })
       .on('#idock-release-seo', {

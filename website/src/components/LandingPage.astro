@@ -13,6 +13,7 @@ import { loadRepoMetadata } from '@/lib/repo-meta';
 import { getBasePath } from '@/lib/paths';
 import { getCompatibility } from '@/lib/compatibility';
 import { getProductShowcase } from '@/lib/product-showcase';
+import { fallbackRelease } from '../../release/fallback';
 
 interface Props {
   locale: Locale;
@@ -25,10 +26,13 @@ const basePath = getBasePath();
 const releaseEndpoint = import.meta.env.PUBLIC_RELEASE_API_URL ||
   (import.meta.env.DEV || basePath === '/' ? basePath + 'api/release/' : '');
 const compatibility = getCompatibility(locale);
+const staticFallback = basePath !== '/' && fallbackRelease
+  ? JSON.stringify({ status: 'cached', release: fallbackRelease }).replace(/</g, '\\u003c')
+  : '';
 ---
 
 <BaseLayout dict={dict} repo={repo}>
-  <script is:inline id="idock-release-snapshot" type="application/json" data-endpoint={releaseEndpoint}></script>
+  <script is:inline id="idock-release-snapshot" type="application/json" data-endpoint={releaseEndpoint} set:html={staticFallback}></script>
   <script>
     import { initializeRelease } from '@/lib/release-client';
     initializeRelease();

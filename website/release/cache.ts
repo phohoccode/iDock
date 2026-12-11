@@ -28,13 +28,25 @@ export function releaseResponse(state: ReleaseState): Response {
   });
 }
 
-export function createReleaseService(fetcher: typeof fetch = fetch, now = Date.now) {
+export interface ReleaseServiceOptions {
+  fallbackRelease?: Release | null;
+  getToken?: () => string | undefined;
+}
+
+export function createReleaseService(
+  fetcher: typeof fetch = fetch,
+  now = Date.now,
+  options: ReleaseServiceOptions = {},
+) {
   const pending = new Map<string, Promise<Entry>>();
+  // Cloudflare Cache API (caches.default) is a no-op on *.workers.dev subdomains, so keep
+  // an in-isolate memory copy to deduplicate requests and retain snapshots across warm requests.
+  const memory = new Map<string, Entry>();
 
   async function refresh(cache: ReleaseCache, key: string, previous?: Entry): Promise<Entry> {
     let entry: Entry;
     try {
-      const result = await getLatest(fetcher, previous?.etag, now);
+      const result = await getLatest(fetcher, previous?.etag, now, options.getToken?.());
       const checked = now();
       if (result.kind === 'unchanged' && previous?.kind === 'release') {
         entry = { ...previous, checked, retryAt: checked + TTL };
@@ -52,6 +64,7 @@ export function createReleaseService(fetcher: typeof fetch = fetch, now = Date.n
         retryAt: Math.max(now() + RETRY, error instanceof GitHubError ? error.retryAt : 0),
       };
     }
+    memory.set(key, entry);
     try {
       await cache.put(key, Response.json(entry, {
         headers: { 'Cache-Control': 'public, max-age=' + Math.ceil(RETENTION / 1000) },
@@ -71,7 +84,11 @@ export function createReleaseService(fetcher: typeof fetch = fetch, now = Date.n
     } catch {
       console.warn('Could not read iDock release snapshot');
     }
-    if (entry && now() - entry.checked >= RETENTION) entry = undefined;
+    if (!entry) entry = memory.get(key);
+    if (entry && now() - entry.checked >= RETENTION) {
+      entry = undefined;
+      memory.delete(key);
+    }
 
     if (!entry || entry.retryAt <= now()) {
       let refreshPromise = pending.get(key);
@@ -83,6 +100,9 @@ export function createReleaseService(fetcher: typeof fetch = fetch, now = Date.n
       entry = await refreshPromise;
     }
     if (entry.release) return { release: entry.release, status: entry.kind === 'error' ? 'cached' : 'fresh' };
+    if (entry.kind === 'error' && options.fallbackRelease) {
+      return { release: options.fallbackRelease, status: 'cached' };
+    }
     return { release: null, status: entry.kind === 'absent' ? 'not-found' : 'unavailable' };
   };
 }

@@ -104,58 +104,78 @@ async function readDocument(doc: RawAsset | undefined, fetcher: typeof fetch, si
   return limitedText(content, metadataLimit);
 }
 
-export async function getLatest(fetcher: typeof fetch, etag?: string, now = Date.now) {
-  const headers = new Headers({ Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'iDock-website' });
-  if (etag) headers.set('If-None-Match', etag);
-  const response = await fetcher(latestUrl, { headers, signal: AbortSignal.timeout(4000), redirect: 'manual' });
-  if (response.status === 304 && etag) return { kind: 'unchanged' } as const;
-  if (response.status === 404 || response.status === 410) return { kind: 'absent' } as const;
-  if (!response.ok) throw new GitHubError(response, now());
-
-  const raw = object(JSON.parse(await limitedText(response, 1024 * 1024)));
-  const { id, tag_name: tag, html_url: url, published_at: date } = raw;
-  const experimental = typeof raw.name === 'string' && /\b(?:experimental|nightly|pre[- ]?release|release candidate|rc\d*|alpha\d*|beta\d*)\b/i.test(raw.name);
-  if (raw.draft === true || raw.prerelease === true || experimental || (typeof tag === 'string' && !tagPattern.test(tag))) {
-    return { kind: 'absent' } as const;
+async function readOptionalDocument(doc: RawAsset | undefined, fetcher: typeof fetch, signal: AbortSignal) {
+  try {
+    return await readDocument(doc, fetcher, signal);
+  } catch {
+    return '';
   }
-  if (raw.draft !== false || raw.prerelease !== false || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1
-    || typeof tag !== 'string' || !githubUrl(url, '/releases/tag/' + tag) || !Array.isArray(raw.assets)
-    || typeof date !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(date)
-    || !Number.isFinite(Date.parse(date))) throw new Error('Invalid GitHub release');
+}
+
+async function getLatestFromWeb(fetcher: typeof fetch): Promise<
+  | { kind: 'absent' }
+  | { kind: 'release'; release: Release; etag: undefined; complete: boolean }
+> {
+  const baseRepo = 'https://github.com/' + repository.repoOwner + '/' + repository.repoName;
+  const res = await fetcher(baseRepo + '/releases/latest', {
+    headers: { 'User-Agent': 'iDock-website' },
+    signal: AbortSignal.timeout(4000),
+    redirect: 'manual',
+  });
+  if (res.status === 404 || res.status === 410) return { kind: 'absent' } as const;
+  if (![301, 302, 303, 307, 308].includes(res.status)) {
+    throw new Error('GitHub releases web HTTP ' + res.status);
+  }
+  const location = res.headers.get('location') ?? '';
+  let tag = '';
+  try {
+    const target = new URL(location, baseRepo);
+    const prefix = '/' + repository.repoOwner + '/' + repository.repoName + '/releases/tag/';
+    if (target.origin !== 'https://github.com' || !target.pathname.startsWith(prefix)) {
+      throw new Error('Unexpected release redirect');
+    }
+    tag = decodeURIComponent(target.pathname.slice(prefix.length));
+  } catch (err) {
+    throw err instanceof Error ? err : new Error('Invalid release redirect');
+  }
+  if (!tagPattern.test(tag)) return { kind: 'absent' } as const;
 
   const version = tag.replace(/^v/, '');
-  const assets = raw.assets.map(value => asset(value, tag)).filter((value): value is RawAsset => Boolean(value));
-  const docs = assets.filter(({ name }) => /^(?:SHA256SUMS\.txt|artifact-manifest\.json|release-metadata\.json|RELEASE_NOTES\.md|THIRD-PARTY-NOTICES\.txt|sbom\.cdx\.json|compliance-report\.json)$/i.test(name));
-  const signal = AbortSignal.timeout(3000);
-  const [sumsDoc, manifestDoc] = await Promise.allSettled([
-    readDocument(docs.find(({ name }) => /^SHA256SUMS\.txt$/i.test(name)), fetcher, signal),
-    readDocument(docs.find(({ name }) => /^artifact-manifest\.json$/i.test(name)), fetcher, signal),
+  const dlBase = baseRepo + '/releases/download/' + tag + '/';
+  const signal = AbortSignal.timeout(4000);
+  const [manifestText, sumsText, notesText] = await Promise.all([
+    readDocument({ name: 'artifact-manifest.json', size: 1, url: dlBase + 'artifact-manifest.json', digest: null }, fetcher, signal),
+    readOptionalDocument({ name: 'SHA256SUMS.txt', size: 1, url: dlBase + 'SHA256SUMS.txt', digest: null }, fetcher, signal),
+    readOptionalDocument({ name: 'RELEASE_NOTES.md', size: 1, url: dlBase + 'RELEASE_NOTES.md', digest: null }, fetcher, signal),
   ]);
-  const complete = sumsDoc.status === 'fulfilled' && manifestDoc.status === 'fulfilled';
-  if (!complete) console.warn('Could not load all checksum documents', tag);
+
+  const manifest = object(JSON.parse(manifestText));
+  if (manifest.schema !== 'idock.release_candidate_manifest.v1' || manifest.tag !== tag
+    || manifest.version !== version || !Array.isArray(manifest.artifacts)) {
+    throw new Error('Invalid fallback artifact manifest');
+  }
+
   const hashes: Hashes = new Map();
-  if (sumsDoc.status === 'fulfilled') {
-    for (const line of sumsDoc.value.split(/\r?\n/)) {
+  if (sumsText) {
+    for (const line of sumsText.split(/\r?\n/)) {
       const match = line.match(/^([a-f\d]{64})[ \t]+\*?(.+?)\s*$/i);
       if (match) addHash(hashes, match[2], match[1]);
     }
   }
+
+  const assets: RawAsset[] = [];
   const manifestRows = new Map<string, unknown>();
-  if (manifestDoc.status === 'fulfilled' && manifestDoc.value) {
-    try {
-      const manifest = object(JSON.parse(manifestDoc.value));
-      if (manifest.schema === 'idock.release_candidate_manifest.v1' && manifest.tag === tag &&
-        manifest.version === version && Array.isArray(manifest.artifacts)) {
-        const sizes = new Map(assets.map(file => [file.name, file.size]));
-        for (const row of manifest.artifacts.map(object)) {
-          if (typeof row.name !== 'string' || !sizes.has(row.name) || sizes.get(row.name) !== row.bytes) continue;
-          addHash(hashes, row.name, row.sha256);
-          if (typeof row.sha256 === 'string' && hashPattern.test(row.sha256)) manifestRows.set(row.name, row.role);
-        }
-      }
-    } catch {
-      console.warn('Invalid artifact manifest JSON', tag);
-    }
+  for (const row of manifest.artifacts.map(object)) {
+    const name = row.name;
+    const size = row.bytes;
+    const sha = row.sha256;
+    if (typeof name !== 'string' || !/^[a-z\d][a-z\d._+ -]{0,179}$/i.test(name)
+      || typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1) continue;
+    const url = dlBase + name;
+    if (!githubUrl(url, '/releases/download/' + tag + '/' + name)) continue;
+    addHash(hashes, name, sha);
+    if (typeof sha === 'string' && hashPattern.test(sha)) manifestRows.set(name, row.role);
+    assets.push({ name, size, url, digest: null });
   }
 
   const packages: Release['packages'] = {};
@@ -163,32 +183,148 @@ export async function getLatest(fetcher: typeof fetch, etag?: string, now = Date
   for (const file of assets) {
     const role = packageId(file.name, version, manifestRows.get(file.name));
     if (!role) continue;
-    const files = candidates.get(role) ?? [];
-    files.push(file);
-    candidates.set(role, files);
+    const list = candidates.get(role) ?? [];
+    list.push(file);
+    candidates.set(role, list);
   }
   for (const [role, files] of candidates) {
     const armInstallers = role === 'arm64'
       ? files.filter(file => /[._ -](?:setup|installer)\.(?:exe|msi)$/i.test(file.name)) : [];
     const preferred = armInstallers.length ? armInstallers : files;
-    if (preferred.length !== 1) {
-      console.warn('Ambiguous package', tag, role);
-      continue;
-    }
+    if (preferred.length !== 1) continue;
     const [file] = preferred;
-    // Insertion order is GitHub digest, then sums, then manifest. Any disagreement is fatal for this file's hash.
-    const values = new Set([...(file.digest ? [file.digest] : []), ...(hashes.get(file.name) ?? [])]);
+    const values = hashes.get(file.name) ?? new Set();
     const checksumConflict = values.size > 1;
-    if (checksumConflict) console.error('Release SHA-256 mismatch', tag, file.name);
-    packages[role] = { name: file.name, size: file.size, url: file.url, checksumConflict,
-      sha256: complete && !checksumConflict ? values.values().next().value ?? null : null };
+    packages[role] = {
+      name: file.name,
+      size: file.size,
+      url: file.url,
+      checksumConflict,
+      sha256: !checksumConflict ? values.values().next().value ?? null : null,
+    };
   }
-  const documents: ReleaseAsset[] = docs.map(({ name, size, url, digest }) =>
-    ({ name, size, url, sha256: digest, checksumConflict: false }));
+
+  const docNames = ['artifact-manifest.json', ...(sumsText ? ['SHA256SUMS.txt'] : [])];
+  const documents: ReleaseAsset[] = docNames.map(name => ({
+    name,
+    size: 0,
+    url: dlBase + name,
+    sha256: null,
+    checksumConflict: false,
+  }));
+  const rawDate = typeof manifest.generated_at_utc === 'string' && Number.isFinite(Date.parse(manifest.generated_at_utc))
+    ? manifest.generated_at_utc
+    : new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+
   const release: Release = {
-    id, tag, version, url, date,
-    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.slice(0, 200) : tag,
-    packages, documents, notes: parseNotes(typeof raw.body === 'string' ? raw.body : ''),
+    id: Math.max(1, Number(version.replace(/\D/g, '')) || 1),
+    tag,
+    version,
+    url: baseRepo + '/releases/tag/' + tag,
+    date: rawDate,
+    name: `iDock ${tag}`,
+    packages,
+    documents,
+    notes: notesText ? parseNotes(notesText) : { en: {}, vi: {} },
   };
-  return { kind: 'release', release, etag: complete ? response.headers.get('etag') ?? undefined : undefined, complete } as const;
+  return { kind: 'release', release, etag: undefined, complete: true } as const;
+}
+
+export async function getLatest(fetcher: typeof fetch, etag?: string, now = Date.now, token?: string) {
+  const headers = new Headers({ Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'iDock-website' });
+  if (etag) headers.set('If-None-Match', etag);
+  if (token) headers.set('Authorization', 'Bearer ' + token);
+  try {
+    const response = await fetcher(latestUrl, { headers, signal: AbortSignal.timeout(4000), redirect: 'manual' });
+    if (response.status === 304 && etag) return { kind: 'unchanged' } as const;
+    if (response.status === 404 || response.status === 410) return { kind: 'absent' } as const;
+    if (!response.ok) throw new GitHubError(response, now());
+
+    const raw = object(JSON.parse(await limitedText(response, 1024 * 1024)));
+    const { id, tag_name: tag, html_url: url, published_at: date } = raw;
+    const experimental = typeof raw.name === 'string' && /\b(?:experimental|nightly|pre[- ]?release|release candidate|rc\d*|alpha\d*|beta\d*)\b/i.test(raw.name);
+    if (raw.draft === true || raw.prerelease === true || experimental || (typeof tag === 'string' && !tagPattern.test(tag))) {
+      return { kind: 'absent' } as const;
+    }
+    if (raw.draft !== false || raw.prerelease !== false || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1
+      || typeof tag !== 'string' || !githubUrl(url, '/releases/tag/' + tag) || !Array.isArray(raw.assets)
+      || typeof date !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(date)
+      || !Number.isFinite(Date.parse(date))) throw new Error('Invalid GitHub release');
+
+    const version = tag.replace(/^v/, '');
+    const assets = raw.assets.map(value => asset(value, tag)).filter((value): value is RawAsset => Boolean(value));
+    const docs = assets.filter(({ name }) => /^(?:SHA256SUMS\.txt|artifact-manifest\.json|release-metadata\.json|RELEASE_NOTES\.md|THIRD-PARTY-NOTICES\.txt|sbom\.cdx\.json|compliance-report\.json)$/i.test(name));
+    const signal = AbortSignal.timeout(3000);
+    const [sumsDoc, manifestDoc] = await Promise.allSettled([
+      readDocument(docs.find(({ name }) => /^SHA256SUMS\.txt$/i.test(name)), fetcher, signal),
+      readDocument(docs.find(({ name }) => /^artifact-manifest\.json$/i.test(name)), fetcher, signal),
+    ]);
+    const complete = sumsDoc.status === 'fulfilled' && manifestDoc.status === 'fulfilled';
+    if (!complete) console.warn('Could not load all checksum documents', tag);
+    const hashes: Hashes = new Map();
+    if (sumsDoc.status === 'fulfilled') {
+      for (const line of sumsDoc.value.split(/\r?\n/)) {
+        const match = line.match(/^([a-f\d]{64})[ \t]+\*?(.+?)\s*$/i);
+        if (match) addHash(hashes, match[2], match[1]);
+      }
+    }
+    const manifestRows = new Map<string, unknown>();
+    if (manifestDoc.status === 'fulfilled' && manifestDoc.value) {
+      try {
+        const manifest = object(JSON.parse(manifestDoc.value));
+        if (manifest.schema === 'idock.release_candidate_manifest.v1' && manifest.tag === tag &&
+          manifest.version === version && Array.isArray(manifest.artifacts)) {
+          const sizes = new Map(assets.map(file => [file.name, file.size]));
+          for (const row of manifest.artifacts.map(object)) {
+            if (typeof row.name !== 'string' || !sizes.has(row.name) || sizes.get(row.name) !== row.bytes) continue;
+            addHash(hashes, row.name, row.sha256);
+            if (typeof row.sha256 === 'string' && hashPattern.test(row.sha256)) manifestRows.set(row.name, row.role);
+          }
+        }
+      } catch {
+        console.warn('Invalid artifact manifest JSON', tag);
+      }
+    }
+
+    const packages: Release['packages'] = {};
+    const candidates = new Map<PackageId, RawAsset[]>();
+    for (const file of assets) {
+      const role = packageId(file.name, version, manifestRows.get(file.name));
+      if (!role) continue;
+      const files = candidates.get(role) ?? [];
+      files.push(file);
+      candidates.set(role, files);
+    }
+    for (const [role, files] of candidates) {
+      const armInstallers = role === 'arm64'
+        ? files.filter(file => /[._ -](?:setup|installer)\.(?:exe|msi)$/i.test(file.name)) : [];
+      const preferred = armInstallers.length ? armInstallers : files;
+      if (preferred.length !== 1) {
+        console.warn('Ambiguous package', tag, role);
+        continue;
+      }
+      const [file] = preferred;
+      // Insertion order is GitHub digest, then sums, then manifest. Any disagreement is fatal for this file's hash.
+      const values = new Set([...(file.digest ? [file.digest] : []), ...(hashes.get(file.name) ?? [])]);
+      const checksumConflict = values.size > 1;
+      if (checksumConflict) console.error('Release SHA-256 mismatch', tag, file.name);
+      packages[role] = { name: file.name, size: file.size, url: file.url, checksumConflict,
+        sha256: complete && !checksumConflict ? values.values().next().value ?? null : null };
+    }
+    const documents: ReleaseAsset[] = docs.map(({ name, size, url, digest }) =>
+      ({ name, size, url, sha256: digest, checksumConflict: false }));
+    const release: Release = {
+      id, tag, version, url, date,
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.slice(0, 200) : tag,
+      packages, documents, notes: parseNotes(typeof raw.body === 'string' ? raw.body : ''),
+    };
+    return { kind: 'release', release, etag: complete ? response.headers.get('etag') ?? undefined : undefined, complete } as const;
+  } catch (apiError) {
+    if (apiError instanceof Error && apiError.message === 'Invalid GitHub release') throw apiError;
+    try {
+      return await getLatestFromWeb(fetcher);
+    } catch {
+      throw apiError;
+    }
+  }
 }

@@ -6,7 +6,7 @@
   "scripts": {
     "predev": "node scripts/sync-assets.mjs && node scripts/generate-pwa-icons.mjs",
     "dev": "astro dev",
-    "prebuild": "node scripts/sync-assets.mjs && node scripts/generate-pwa-icons.mjs",
+    "prebuild": "node scripts/sync-assets.mjs && node scripts/generate-pwa-icons.mjs && node scripts/sync-release.mjs",
     "build": "astro check && astro build",
     "preview": "astro preview",
     "test": "node --test tests/*.test.mjs",
