@@ -7,7 +7,7 @@
 ;   - Stages full LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES.txt, and COMPATIBILITY.md
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.3.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\dist\stage"

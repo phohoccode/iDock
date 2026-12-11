@@ -130,11 +130,11 @@ jobs:
       - name: Upload immutable release candidate bundle & reports
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: idock-candidate-${{ steps.check_version.outputs.release_tag }}-${{ steps.check_version.outputs.source_sha }}
+          name: idock-candidate-${{ steps.check_version.outputs.tag }}-${{ steps.check_version.outputs.source_sha }}
           path: |
-            dist/iDock-${{ steps.check_version.outputs.release_tag }}-windows-x64-setup.exe
-            dist/iDock-${{ steps.check_version.outputs.release_tag }}-windows-x64-portable.zip
-            dist/idock-${{ steps.check_version.outputs.release_tag }}-windows-x64.exe
+            dist/iDock-${{ steps.check_version.outputs.tag }}-windows-x64-setup.exe
+            dist/iDock-${{ steps.check_version.outputs.tag }}-windows-x64-portable.zip
+            dist/idock-${{ steps.check_version.outputs.tag }}-windows-x64.exe
             dist/SHA256SUMS.txt
             dist/RELEASE_NOTES.md
             dist/sbom.cdx.json
