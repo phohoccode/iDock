@@ -12,16 +12,21 @@ on:
   workflow_dispatch:
     inputs:
       target_version:
-        description: "Exact SemVer version matching Cargo.toml (e.g. 0.2.0)"
+        description: "Exact SemVer version matching Cargo.toml (e.g. 0.3.0)"
         required: true
         type: string
       dry_run:
-        description: "Build, validate & upload candidate artifacts WITHOUT tagging or publishing"
+        description: "Build, validate & upload candidate artifacts WITHOUT creating GitHub Release"
+        required: true
+        default: false
+        type: boolean
+      draft_release:
+        description: "Publish GitHub Release as Draft (keeps private until license clearance & final review)"
         required: true
         default: true
         type: boolean
-      draft_release:
-        description: "Publish GitHub Release as Draft (recommended until signed & verified)"
+      embed_libavcodec:
+        description: "Embed Minimal LGPL libavcodec statically for out-of-the-box iPhone audio (same as local Single-EXE)"
         required: true
         default: true
         type: boolean
@@ -91,6 +96,11 @@ jobs:
         shell: pwsh
         run: .\scripts\install-ci-windows-tools.ps1 -IncludeInnoSetup
 
+      - name: Build Minimal LGPL FFmpeg n7.1.1 static libavcodec (optional out-of-the-box audio)
+        if: ${{ inputs.embed_libavcodec == true }}
+        shell: pwsh
+        run: .\scripts\build-ci-libavcodec.ps1
+
       - name: Cache Cargo dependencies (build job only)
         uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
@@ -115,14 +125,19 @@ jobs:
         shell: pwsh
         env:
           IS_DRY_RUN: ${{ inputs.dry_run }}
+          IS_DRAFT: ${{ inputs.draft_release }}
+          EMBED_LIBAVCODEC: ${{ inputs.embed_libavcodec }}
         run: |
           $argsList = @(
             "-Target", "x86_64-pc-windows-gnu",
             "-PackageOnly",
             "-RequireInstaller"
           )
-          if ($env:IS_DRY_RUN -ne "true") {
-            # Fail closed on F25 / F14 distribution holds for non-dry-run release candidates
+          if ($env:EMBED_LIBAVCODEC -eq "true") {
+            $argsList += @("-CargoFeatures", "experimental-libavcodec-static")
+          }
+          if ($env:IS_DRY_RUN -ne "true" -and $env:IS_DRAFT -ne "true") {
+            # Fail closed on F25 / F14 distribution holds for direct public (non-draft) releases
             $argsList += "-RequireComplianceGate"
           }
           & .\scripts\release.ps1 @argsList
@@ -175,6 +190,7 @@ jobs:
           REL_VER: ${{ needs.build-and-validate.outputs.release_version }}
           REL_TAG: ${{ needs.build-and-validate.outputs.release_tag }}
           REL_SHA: ${{ needs.build-and-validate.outputs.source_sha }}
+          IS_DRAFT: ${{ inputs.draft_release }}
         run: |
           $manifest = Get-Content "dist\artifact-manifest.json" -Raw | ConvertFrom-Json
           if ($manifest.source_sha -ne $env:REL_SHA) {
@@ -182,7 +198,11 @@ jobs:
           }
           $compliance = Get-Content "dist\compliance-report.json" -Raw | ConvertFrom-Json
           if (-not $compliance.gate_passed) {
-            throw "Compliance gate was not passed; refusing to publish."
+            if ($env:IS_DRAFT -eq "true") {
+              Write-Warning "Compliance gate has pending holds (allowed for PRIVATE DRAFT release only). Do NOT publish publicly until license clearance is complete."
+            } else {
+              throw "Compliance gate was not passed; refusing to publish public release."
+            }
           }
           .\scripts\validate-release-artifacts.ps1 -DistDir dist -ExpectedVersion $env:REL_VER -RequireInstaller
 
@@ -196,15 +216,20 @@ jobs:
             throw "Could not verify remote tag absence (git ls-remote exited $tagLookupExit)."
           }
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a $env:REL_TAG $env:REL_SHA -m "Release $($env:REL_TAG)"
-          git push origin $env:REL_TAG
+          if ($env:IS_DRAFT -ne "true") {
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a $env:REL_TAG $env:REL_SHA -m "Release $($env:REL_TAG)"
+            git push origin $env:REL_TAG
+          } else {
+            Write-Host "[INFO] Draft release selected: skipping premature public git tag push (GitHub creates tag on Publish)."
+          }
 
       - name: Publish GitHub Release from verified candidate artifacts
         uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
         with:
           tag_name: ${{ needs.build-and-validate.outputs.release_tag }}
+          target_commitish: ${{ needs.build-and-validate.outputs.source_sha }}
           name: "iDock ${{ needs.build-and-validate.outputs.release_tag }} — Windows x64"
           body_path: dist/RELEASE_NOTES.md
           draft: ${{ inputs.draft_release }}
@@ -216,3 +241,4 @@ jobs:
             dist/SHA256SUMS.txt
             dist/sbom.cdx.json
             dist/artifact-manifest.json
+            dist/compliance-report.json

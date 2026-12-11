@@ -18,6 +18,7 @@
 param(
     [string]$Target = "x86_64-pc-windows-gnu",
     [string]$OutDir = "",
+    [string]$CargoFeatures = "",
     [switch]$PackageOnly,
     [switch]$RequireInstaller,
     [switch]$RequireComplianceGate,
@@ -78,12 +79,19 @@ try {
     & cargo test --locked -p idock-video --test native_media @targetArgs
     if ($LASTEXITCODE -ne 0) { throw "Portable media harness tests failed (exit $LASTEXITCODE)" }
 
+    $featureArgs = if ($CargoFeatures) { @("--features", $CargoFeatures) } else { @() }
+    if ($CargoFeatures) {
+        Write-Host "==> Running feature-enabled audio unit tests (--features $CargoFeatures)..." -ForegroundColor Cyan
+        & cargo test --locked -p idock-video --lib @featureArgs @targetArgs
+        if ($LASTEXITCODE -ne 0) { throw "Feature-enabled idock-video tests failed (exit $LASTEXITCODE)" }
+    }
+
     # 4. Build optimized release binary & discover exact executable path from Cargo JSON output
     $env:IDOCK_EXPORT_ICO_PATH = $icoExport
     $exeSrc = ""
     if (-not $SkipBuild) {
-        Write-Host "==> Building locked release binary (idock.exe)..." -ForegroundColor Cyan
-        $cargoJson = & cargo build --locked --release --bin idock --message-format=json @targetArgs
+        Write-Host "==> Building locked release binary (idock.exe$(if ($CargoFeatures) { " --features $CargoFeatures" }))..." -ForegroundColor Cyan
+        $cargoJson = & cargo build --locked --release --bin idock --message-format=json @featureArgs @targetArgs
         if ($LASTEXITCODE -ne 0) { throw "Cargo release build failed (exit $LASTEXITCODE)" }
 
         foreach ($line in $cargoJson) {
@@ -205,6 +213,7 @@ try {
         source_sha      = $sourceSha
         target          = $Target
         rustc           = $rustcVer
+        cargo_features  = $CargoFeatures
         image_version   = if ($env:ImageVersion) { $env:ImageVersion } else { "local-host" }
         signed          = [bool]$RequireSignature
         artifacts       = $manifestArtifacts
