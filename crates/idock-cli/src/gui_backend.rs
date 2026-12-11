@@ -1,8 +1,8 @@
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
 use crate::session_plan::ensure_host_preflight;
 use idock_core::{
-    ConnectionType, IdockConfig, IdockError, InputBackend, Point, Result, ScreenSize, SessionMode,
-    TelemetryTracker,
+    ConnectionType, IdockConfig, IdockError, InputBackend, LiveAudioController, Point, Result,
+    ScreenSize, SessionMode, TelemetryTracker,
 };
 use idock_diagnostics::{apply_fix, run_diagnostics_with_registry, CapabilityRegistry, FixAction};
 use idock_input::MockInputBackend;
@@ -11,7 +11,9 @@ use idock_ios::{
     pair_wireless_over_usb, reveal_developer_mode_ui, start_coredevice_mirror_session,
     start_wireless_coredevice_mirror_session, UsbmuxdClient,
 };
-use idock_video::{AirPlayConfig, AirPlayReceiver};
+use idock_video::{
+    is_any_audio_decoder_available, list_audio_output_devices, AirPlayConfig, AirPlayReceiver,
+};
 use idock_window::{
     scheduler::PresentModePolicy, HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary,
     HubMirrorLaunch, HubMirrorRequest, MirrorWindowOptions,
@@ -240,6 +242,14 @@ impl HubBackendCallbacks for CliHubCallbacks {
             Err(IdockError::Other(res.message))
         }
     }
+
+    fn list_audio_devices(&self) -> Vec<String> {
+        list_audio_output_devices()
+    }
+
+    fn ffmpeg_available(&self) -> bool {
+        is_any_audio_decoder_available()
+    }
 }
 
 impl CliHubCallbacks {
@@ -280,6 +290,7 @@ impl CliHubCallbacks {
         let logical_size = session.screen_size;
         let swappable_input = Arc::new(SwappableInputBackend::new(session.input.clone()));
         let input: Arc<dyn InputBackend> = swappable_input.clone();
+        let audio_ctrl = LiveAudioController::from_config(config);
 
         let (frame_tx, frame_rx) = watch::channel(None);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -293,6 +304,8 @@ impl CliHubCallbacks {
             },
             session,
             swappable_input,
+            audio_ctrl.clone(),
+            config.streaming_profile,
             frame_tx,
             shutdown_rx,
             Some(Arc::clone(&retry_wifi_notify)),
@@ -314,6 +327,7 @@ impl CliHubCallbacks {
             input,
             telemetry,
             retry_wifi_notify: Some(retry_wifi_notify),
+            audio_ctrl: Some(audio_ctrl),
         })
     }
 
@@ -336,6 +350,7 @@ impl CliHubCallbacks {
         let logical_size = w.session.screen_size;
         let swappable_input = Arc::new(SwappableInputBackend::new(w.session.input.clone()));
         let input: Arc<dyn InputBackend> = swappable_input.clone();
+        let audio_ctrl = LiveAudioController::from_config(config);
 
         let (frame_tx, frame_rx) = watch::channel(None);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -347,6 +362,8 @@ impl CliHubCallbacks {
             ActiveTransport::Wifi { udid: w.udid },
             w.session,
             swappable_input,
+            audio_ctrl.clone(),
+            config.streaming_profile,
             frame_tx,
             shutdown_rx,
             Some(Arc::clone(&retry_wifi_notify)),
@@ -368,6 +385,7 @@ impl CliHubCallbacks {
             input,
             telemetry,
             retry_wifi_notify: Some(retry_wifi_notify),
+            audio_ctrl: Some(audio_ctrl),
         })
     }
 
@@ -415,6 +433,7 @@ impl CliHubCallbacks {
             input,
             telemetry,
             retry_wifi_notify: None,
+            audio_ctrl: None,
         })
     }
 }

@@ -11,6 +11,10 @@ repository.workspace = true
 name = "idock"
 path = "src/main.rs"
 
+[features]
+default = []
+experimental-libavcodec-static = ["idock-video/experimental-libavcodec-static"]
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true

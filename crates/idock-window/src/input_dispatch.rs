@@ -10,6 +10,8 @@ use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
 
 const INPUT_RELEASE_TIMEOUT: Duration = Duration::from_millis(250);
+const INPUT_SINGLE_CMD_TIMEOUT: Duration = Duration::from_millis(2000);
+const INPUT_GESTURE_CMD_TIMEOUT: Duration = Duration::from_millis(5000);
 
 #[derive(Debug, Clone)]
 pub(crate) enum InputCommand {
@@ -149,24 +151,45 @@ async fn run_ordered_input_worker(
             InputCommand::TouchDown(pt) => {
                 active_touch_down = true;
                 last_touch_pt = pt;
-                if let Err(e) = input.touch_down(pt).await {
-                    warn!("Input touch_down failed: {e}");
+                match tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.touch_down(pt)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        active_touch_down = false;
+                        warn!("Input touch_down failed: {e}");
+                    }
+                    Err(_) => {
+                        active_touch_down = false;
+                        warn!(
+                            "Input touch_down timed out after {}ms",
+                            INPUT_SINGLE_CMD_TIMEOUT.as_millis()
+                        );
+                    }
                 }
             }
             InputCommand::TouchMove(pt) => {
                 last_touch_pt = pt;
-                let _ = input.touch_move(pt).await;
+                if tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.touch_move(pt))
+                    .await
+                    .is_err()
+                {
+                    active_touch_down = false;
+                    warn!("Input touch_move timed out; clearing active touch state");
+                }
             }
             InputCommand::TouchUp(pt) => {
                 active_touch_down = false;
                 last_touch_pt = pt;
-                if let Err(e) = input.touch_up(pt).await {
-                    warn!("Input touch_up failed: {e}");
+                match tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.touch_up(pt)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!("Input touch_up failed: {e}"),
+                    Err(_) => warn!("Input touch_up timed out"),
                 }
             }
             InputCommand::Tap(pt) => {
-                if let Err(e) = input.tap(pt).await {
-                    warn!("Input tap failed: {e}");
+                match tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.tap(pt)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!("Input tap failed: {e}"),
+                    Err(_) => warn!("Input tap timed out"),
                 }
             }
             InputCommand::Drag {
@@ -174,8 +197,15 @@ async fn run_ordered_input_worker(
                 to,
                 duration_ms,
             } => {
-                if let Err(e) = input.drag(from, to, duration_ms).await {
-                    warn!("Input drag failed: {e}");
+                match tokio::time::timeout(
+                    INPUT_GESTURE_CMD_TIMEOUT,
+                    input.drag(from, to, duration_ms),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!("Input drag failed: {e}"),
+                    Err(_) => warn!("Input drag timed out"),
                 }
             }
             InputCommand::Pinch {
@@ -183,19 +213,39 @@ async fn run_ordered_input_worker(
                 scale,
                 velocity,
             } => {
-                if let Err(e) = input.pinch(center, scale, velocity).await {
-                    warn!("Input pinch failed: {e}");
+                match tokio::time::timeout(
+                    INPUT_GESTURE_CMD_TIMEOUT,
+                    input.pinch(center, scale, velocity),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!("Input pinch failed: {e}"),
+                    Err(_) => warn!("Input pinch timed out"),
                 }
             }
             InputCommand::TypeText(text) => {
-                let _ = input.type_text(&text).await;
+                match tokio::time::timeout(INPUT_GESTURE_CMD_TIMEOUT, input.type_text(&text)).await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!("Input type_text failed: {e}"),
+                    Err(_) => warn!("Input type_text timed out"),
+                }
             }
             InputCommand::PressButton(button) => {
-                let _ = input.press_button(button).await;
+                match tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.press_button(button))
+                    .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!("Input press_button({button:?}) failed: {e}"),
+                    Err(_) => warn!("Input press_button({button:?}) timed out"),
+                }
             }
             InputCommand::ClipboardCopyFromPhone => {
                 if input.supports_clipboard() {
-                    if let Ok(text) = input.get_clipboard().await {
+                    if let Ok(Ok(text)) =
+                        tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.get_clipboard()).await
+                    {
                         if !text.is_empty() {
                             let _ = DesktopClipboard::set_text(&text);
                             info!("Synced clipboard iPhone -> PC ({} chars)", text.len());
@@ -205,9 +255,12 @@ async fn run_ordered_input_worker(
             }
             InputCommand::ClipboardPasteToPhone(text) => {
                 if input.supports_clipboard() {
-                    let _ = input.set_clipboard(&text).await;
+                    let _ =
+                        tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.set_clipboard(&text))
+                            .await;
                 }
-                let _ = input.type_text(&text).await;
+                let _ =
+                    tokio::time::timeout(INPUT_GESTURE_CMD_TIMEOUT, input.type_text(&text)).await;
                 info!("Pasted clipboard PC -> iPhone ({} chars)", text.len());
             }
         }

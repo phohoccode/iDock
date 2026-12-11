@@ -11,6 +11,20 @@ pub enum PixelFormat {
     Nv12,
 }
 
+/// Raw CoreDevice system audio RTP packet (e.g. PT 101, 48 kHz AAC-ELD 480 samples/frame).
+#[derive(Debug, Clone)]
+pub struct CoreDeviceAudioPacket {
+    pub payload_type: u8,
+    pub sequence_number: u16,
+    pub timestamp: u32,
+    /// Host arrival timestamp when this RTP audio packet entered iDock.
+    pub received_at: Instant,
+    /// Optional verified RFC 3550 RTCP-SR NTP media time in microseconds (present only when a
+    /// non-zero RTCP Sender Report has anchored this audio stream's RTP clock).
+    pub ntp_media_time_us: Option<i64>,
+    pub payload: Vec<u8>,
+}
+
 /// Unique frame identity scoped to a monotonic session epoch (T01 / T02 / A01 / A14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct MediaId {

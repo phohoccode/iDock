@@ -42,6 +42,9 @@ pub struct IdockConfig {
     pub target_fps: u32,
     pub max_width: Option<u32>,
     pub enable_audio: bool,
+    pub audio_volume: f32,
+    pub audio_muted: bool,
+    pub audio_output_device: Option<String>,
     pub enable_clipboard_sync: bool,
     pub right_click_action: RightClickAction,
     pub default_phone_height: f64,
@@ -74,6 +77,9 @@ impl Default for IdockConfig {
             target_fps: 60,
             max_width: None,
             enable_audio: true,
+            audio_volume: 0.90,
+            audio_muted: false,
+            audio_output_device: None,
             enable_clipboard_sync: true,
             right_click_action: RightClickAction::EdgeSwipeBack,
             default_phone_height: 820.0,
@@ -120,5 +126,9 @@ mod tests {
         let cfg: IdockConfig = serde_json::from_str(legacy_json).expect("legacy config must parse");
         assert_eq!(cfg.streaming_profile, StreamingProfile::Balanced);
         assert_eq!(cfg.target_fps, 60);
+        assert!(cfg.enable_audio);
+        assert!((cfg.audio_volume - 0.90).abs() < 1e-6);
+        assert!(!cfg.audio_muted);
+        assert!(cfg.audio_output_device.is_none());
     }
 }

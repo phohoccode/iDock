@@ -123,6 +123,7 @@ pub struct HubMirrorLaunch {
     pub input: Arc<dyn InputBackend>,
     pub telemetry: TelemetryTracker,
     pub retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
+    pub audio_ctrl: Option<idock_core::LiveAudioController>,
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +140,12 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn reveal_developer_mode(&self, config: &IdockConfig) -> Result<String>;
     fn run_doctor(&self, config: &IdockConfig) -> HubDoctorSummary;
     fn apply_doctor_fix(&self, action: &FixAction) -> Result<String>;
+    fn list_audio_devices(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn ffmpeg_available(&self) -> bool {
+        false
+    }
 }
 
 enum HubEvent {
@@ -194,6 +201,9 @@ pub fn run_control_hub_app(
         }
     });
 
+    let audio_devices = callbacks.list_audio_devices();
+    let ffmpeg_available = callbacks.ffmpeg_available();
+
     let mut app = ControlHubApp {
         config: initial_config,
         callbacks,
@@ -213,6 +223,9 @@ pub fn run_control_hub_app(
         last_surfaced_error: None,
         connect_error: None,
         retry_wifi_notify: None,
+        audio_ctrl: None,
+        audio_devices,
+        ffmpeg_available,
     };
 
     event_loop
@@ -484,6 +497,7 @@ pub(crate) enum UiIntent {
     PhoneRotate,
     PhoneScale(f64),
     ToggleMiniMode,
+    RefreshAudioDevices,
     SaveConfig,
     ResetConfig,
 }
@@ -507,6 +521,9 @@ struct ControlHubApp {
     last_surfaced_error: Option<String>,
     connect_error: Option<idock_core::LocalizedError>,
     retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
+    audio_ctrl: Option<idock_core::LiveAudioController>,
+    audio_devices: Vec<String>,
+    ffmpeg_available: bool,
 }
 
 impl ControlHubApp {
@@ -689,6 +706,7 @@ impl ControlHubApp {
                     if let Some(phone) = self.phone.take() {
                         phone.shutdown();
                         self.retry_wifi_notify = None;
+                        self.audio_ctrl = None;
                         self.show_toast(false, "Đã ngắt kết nối iPhone");
                         self.sync_window_size();
                     }
@@ -757,15 +775,34 @@ impl ControlHubApp {
                     self.mini_mode = !self.mini_mode;
                     self.sync_window_size();
                 }
-                UiIntent::SaveConfig => match self.config.save() {
-                    Ok(()) => self.show_toast(false, "Đã lưu cài đặt"),
-                    Err(e) => {
-                        let loc = idock_core::localize_error_str(&format!("I/O error: {e}"));
-                        self.show_toast(true, loc.toast_text());
+                UiIntent::RefreshAudioDevices => {
+                    self.audio_devices = self.callbacks.list_audio_devices();
+                    self.ffmpeg_available = self.callbacks.ffmpeg_available();
+                    self.show_toast(
+                        false,
+                        format!(
+                            "Tìm thấy {} thiết bị phát âm thanh",
+                            self.audio_devices.len()
+                        ),
+                    );
+                }
+                UiIntent::SaveConfig => {
+                    if let Some(ref ctrl) = self.audio_ctrl {
+                        ctrl.apply_config(&self.config);
                     }
-                },
+                    match self.config.save() {
+                        Ok(()) => self.show_toast(false, "Đã lưu cài đặt"),
+                        Err(e) => {
+                            let loc = idock_core::localize_error_str(&format!("I/O error: {e}"));
+                            self.show_toast(true, loc.toast_text());
+                        }
+                    }
+                }
                 UiIntent::ResetConfig => {
                     self.config = IdockConfig::default();
+                    if let Some(ref ctrl) = self.audio_ctrl {
+                        ctrl.apply_config(&self.config);
+                    }
                     let _ = self.config.save();
                     self.show_toast(false, "Đã đặt lại mặc định");
                 }
@@ -868,6 +905,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                             move || wake_proxy(&proxy, HubEvent::PhoneFrameReady),
                         );
                         let retry_notify = launch.retry_wifi_notify.clone();
+                        let audio_ctrl = launch.audio_ctrl.clone();
                         match PhoneWindow::create(
                             event_loop,
                             launch.options,
@@ -884,6 +922,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                 self.phone = Some(phone);
                                 self.connect_error = None;
                                 self.retry_wifi_notify = retry_notify;
+                                self.audio_ctrl = audio_ctrl;
                                 self.show_toast(
                                     false,
                                     if is_airplay {
@@ -972,6 +1011,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 if phone.handle_event(event) {
                     self.phone = None;
                     self.retry_wifi_notify = None;
+                    self.audio_ctrl = None;
                     if self.mini_mode {
                         self.mini_mode = false;
                     }
@@ -1050,6 +1090,8 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 let mut tab = self.tab;
                 let mini_mode = self.mini_mode;
                 let mut config = self.config.clone();
+                let audio_devices = self.audio_devices.clone();
+                let ffmpeg_available = self.ffmpeg_available;
 
                 hub.render(|ctx| {
                     let pal = IosPalette::for_mode(config.ui_theme);
@@ -1070,14 +1112,25 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         can_retry_wifi,
                         doctor.as_ref(),
                         doctor_running,
+                        &audio_devices,
+                        ffmpeg_available,
                         &mut config,
                         &mut intents,
                     );
                 });
 
                 let prev_tab = self.tab;
+                let audio_changed = config.enable_audio != self.config.enable_audio
+                    || (config.audio_volume - self.config.audio_volume).abs() > 0.001
+                    || config.audio_muted != self.config.audio_muted
+                    || config.audio_output_device != self.config.audio_output_device;
                 self.tab = tab;
                 self.config = config;
+                if audio_changed {
+                    if let Some(ref ctrl) = self.audio_ctrl {
+                        ctrl.apply_config(&self.config);
+                    }
+                }
                 if self.tab != prev_tab {
                     self.sync_window_size();
                 }
@@ -1113,6 +1166,8 @@ pub(crate) fn draw_ios_control_hub(
     can_retry_wifi: bool,
     doctor: Option<&HubDoctorSummary>,
     doctor_running: bool,
+    audio_devices: &[String],
+    ffmpeg_available: bool,
     config: &mut IdockConfig,
     intents: &mut Vec<UiIntent>,
 ) {
@@ -1271,6 +1326,8 @@ pub(crate) fn draw_ios_control_hub(
                                     recovery_note,
                                     connect_error,
                                     can_retry_wifi,
+                                    ffmpeg_available,
+                                    config,
                                     intents,
                                 ),
                                 HubTab::Doctor => draw_ios_doctor_tab(
@@ -1281,7 +1338,14 @@ pub(crate) fn draw_ios_control_hub(
                                     busy_label.is_some(),
                                     intents,
                                 ),
-                                HubTab::Settings => draw_ios_settings_tab(ui, pal, config, intents),
+                                HubTab::Settings => draw_ios_settings_tab(
+                                    ui,
+                                    pal,
+                                    audio_devices,
+                                    ffmpeg_available,
+                                    config,
+                                    intents,
+                                ),
                             });
                     });
 
@@ -1439,6 +1503,7 @@ fn draw_ios_mini_bar(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn draw_ios_devices_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
@@ -1449,6 +1514,8 @@ fn draw_ios_devices_tab(
     recovery_note: Option<&str>,
     connect_error: Option<&idock_core::LocalizedError>,
     can_retry_wifi: bool,
+    ffmpeg_available: bool,
+    config: &mut IdockConfig,
     intents: &mut Vec<UiIntent>,
 ) {
     // 1. Hero Device Card(s) — cleanly merged by UDID (no duplicate Phở USB + Wi-Fi cards!)
@@ -1952,7 +2019,89 @@ fn draw_ios_devices_tab(
                 intents.push(UiIntent::PhoneRotate);
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(8.0);
+
+        // Live Native System Audio bar (Phase 3: Toggle + Mute + Volume)
+        glass_card_full(ui, pal, |ui| {
+            ui.horizontal(|ui| {
+                let status_lbl = if !config.enable_audio {
+                    "Âm thanh: Tắt"
+                } else if !ffmpeg_available {
+                    "Âm thanh: Thiếu FFmpeg"
+                } else if config.audio_muted {
+                    "Âm thanh: Đã tắt tiếng"
+                } else {
+                    "Âm thanh iPhone"
+                };
+                ui.label(RichText::new(status_lbl).size(12.2).strong().color(
+                    if config.enable_audio && !ffmpeg_available {
+                        pal.amber
+                    } else {
+                        pal.text_primary
+                    },
+                ));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ios_switch(ui, &mut config.enable_audio, pal).changed() {
+                        intents.push(UiIntent::SaveConfig);
+                    }
+                    if config.enable_audio {
+                        let mute_bg = if config.audio_muted {
+                            pal.red.linear_multiply(0.22)
+                        } else {
+                            pal.tile_bg
+                        };
+                        let mute_fg = if config.audio_muted {
+                            pal.red
+                        } else {
+                            pal.text_secondary
+                        };
+                        if ios_pill_button(
+                            ui,
+                            if config.audio_muted {
+                                "Bật tiếng"
+                            } else {
+                                "Tắt tiếng"
+                            },
+                            mute_bg,
+                            mute_fg,
+                            72.0,
+                            24.0,
+                        )
+                        .clicked()
+                        {
+                            config.audio_muted = !config.audio_muted;
+                            intents.push(UiIntent::SaveConfig);
+                        }
+                    }
+                });
+            });
+            if config.enable_audio && ffmpeg_available {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let mut pct = (config.audio_volume * 100.0).round() as u32;
+                    let slider = egui::Slider::new(&mut pct, 0..=100)
+                        .show_value(false)
+                        .trailing_fill(true);
+                    let resp = ui.add_sized(Vec2::new(ui.available_width() - 44.0, 18.0), slider);
+                    if resp.changed() {
+                        config.audio_volume = (pct as f32 / 100.0).clamp(0.0, 1.0);
+                        if config.audio_volume > 0.0 && config.audio_muted {
+                            config.audio_muted = false;
+                        }
+                    }
+                    if resp.drag_stopped() {
+                        intents.push(UiIntent::SaveConfig);
+                    }
+                    ui.label(
+                        RichText::new(format!("{pct}%"))
+                            .size(11.8)
+                            .strong()
+                            .color(pal.accent),
+                    );
+                });
+            }
+        });
+        ui.add_space(8.0);
 
         // Compact live performance diagnostics bar (T01 / T08 / T13 — honest host metrics + optical '—')
         if !is_recovering {
@@ -2509,9 +2658,152 @@ fn draw_ios_doctor_tab(
 fn draw_ios_settings_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    audio_devices: &[String],
+    ffmpeg_available: bool,
     config: &mut IdockConfig,
     intents: &mut Vec<UiIntent>,
 ) {
+    ui.label(
+        RichText::new("ÂM THANH HỆ THỐNG (IPHONE → PC)")
+            .size(11.5)
+            .strong()
+            .color(pal.text_tertiary),
+    );
+    ui.add_space(6.0);
+
+    glass_card_full(ui, pal, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Phát âm thanh iPhone ra loa PC")
+                    .size(13.8)
+                    .color(pal.text_primary),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ios_switch(ui, &mut config.enable_audio, pal).changed() {
+                    intents.push(UiIntent::SaveConfig);
+                }
+            });
+        });
+        ui.add_space(3.0);
+        if ffmpeg_available {
+            ui.label(
+                RichText::new(
+                    "CoreDevice AAC-ELD (PT 101, 48 kHz stereo) · FFmpeg ngoài + WASAPI sẵn sàng",
+                )
+                .size(11.1)
+                .color(pal.green),
+            );
+        } else {
+            ui.label(
+                RichText::new("Chưa tìm thấy ffmpeg.exe — cài nhanh: winget install Gyan.FFmpeg (video & điều khiển vẫn hoạt động bình thường)")
+                    .size(11.1)
+                    .color(pal.amber),
+            );
+        }
+
+        ios_hairline(ui, pal, 0.0);
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Âm lượng đầu ra")
+                    .size(13.5)
+                    .color(pal.text_primary),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let mute_bg = if config.audio_muted {
+                    pal.red.linear_multiply(0.22)
+                } else {
+                    pal.tile_bg
+                };
+                let mute_fg = if config.audio_muted {
+                    pal.red
+                } else {
+                    pal.text_secondary
+                };
+                if ios_pill_button(
+                    ui,
+                    if config.audio_muted {
+                        "Đang tắt tiếng"
+                    } else {
+                        "Tắt tiếng"
+                    },
+                    mute_bg,
+                    mute_fg,
+                    92.0,
+                    24.0,
+                )
+                .clicked()
+                {
+                    config.audio_muted = !config.audio_muted;
+                    intents.push(UiIntent::SaveConfig);
+                }
+                ui.label(
+                    RichText::new(format!("{}%", (config.audio_volume * 100.0).round() as u32))
+                        .size(12.6)
+                        .color(pal.accent)
+                        .strong(),
+                );
+            });
+        });
+        ui.add_space(4.0);
+        let mut vol_pct = (config.audio_volume * 100.0).round() as u32;
+        let vol_resp = ui.add_sized(
+            Vec2::new(ui.available_width(), 20.0),
+            egui::Slider::new(&mut vol_pct, 0..=100)
+                .show_value(false)
+                .trailing_fill(true),
+        );
+        if vol_resp.changed() {
+            config.audio_volume = (vol_pct as f32 / 100.0).clamp(0.0, 1.0);
+            if config.audio_volume > 0.0 && config.audio_muted {
+                config.audio_muted = false;
+            }
+        }
+        if vol_resp.drag_stopped() {
+            intents.push(UiIntent::SaveConfig);
+        }
+
+        ios_hairline(ui, pal, 0.0);
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Thiết bị phát Windows (WASAPI)")
+                    .size(13.5)
+                    .color(pal.text_primary),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ios_pill_button(ui, "Làm mới", pal.tile_bg, pal.text_secondary, 66.0, 24.0)
+                    .clicked()
+                {
+                    intents.push(UiIntent::RefreshAudioDevices);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        let current_dev_label = config
+            .audio_output_device
+            .as_deref()
+            .unwrap_or("Mặc định hệ thống");
+        egui::ComboBox::from_id_salt("idock_audio_output_device")
+            .width(ui.available_width())
+            .selected_text(current_dev_label)
+            .show_ui(ui, |ui| {
+                let is_def = config.audio_output_device.is_none();
+                if ui.selectable_label(is_def, "Mặc định hệ thống").clicked() {
+                    config.audio_output_device = None;
+                    intents.push(UiIntent::SaveConfig);
+                }
+                for dev in audio_devices {
+                    let selected = config.audio_output_device.as_deref() == Some(dev.as_str());
+                    if ui.selectable_label(selected, dev).clicked() {
+                        config.audio_output_device = Some(dev.clone());
+                        intents.push(UiIntent::SaveConfig);
+                    }
+                }
+            });
+    });
+
+    ui.add_space(14.0);
     ui.label(
         RichText::new("GIAO DIỆN & HIỂN THỊ")
             .size(11.5)

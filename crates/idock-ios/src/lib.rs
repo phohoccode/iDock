@@ -1,3 +1,4 @@
+pub mod audio_mask_probe;
 pub mod coredevice_stream;
 pub mod ddi;
 pub mod discovery;
@@ -7,6 +8,9 @@ pub mod usbmuxd;
 pub mod wda_launcher;
 pub mod wireless;
 
+pub use audio_mask_probe::{
+    probe_coredevice_audio_bitmasks_usb, AudioMaskProbeReport, AudioMaskTrialResult,
+};
 pub use coredevice_stream::{
     start_coredevice_mirror_over_tunnel, start_coredevice_mirror_session, CoreDeviceInputBackend,
     CoreDeviceMirrorSession,

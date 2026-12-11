@@ -15,8 +15,9 @@ use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::rsd::RsdHandshake;
 use idevice::{IdeviceService, ReadWrite, RsdService};
 use idock_core::{
-    inspect_hevc_annex_b, CompressedAccessUnit, HardwareButton, IdockError, InputBackend, Point,
-    Result, ScreenSize, TelemetryTracker,
+    inspect_hevc_annex_b, AvSyncTracker, ClockAnchor, CompressedAccessUnit, CoreDeviceAudioPacket,
+    HardwareButton, IdockError, InputBackend, Point, Result, RtcpSrClockMapper, ScreenSize,
+    TelemetryTracker, TimestampProvenance,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -35,13 +36,89 @@ enum LiveTouchCmd {
     Up(Point),
 }
 
+const HID_LOCK_TIMEOUT: Duration = Duration::from_millis(800);
+const HID_SINGLE_OP_TIMEOUT: Duration = Duration::from_millis(1200);
+const HID_STEP_OP_TIMEOUT: Duration = Duration::from_millis(700);
+
+/// Races an async HID operation against both `timeout` and session teardown (`stop_rx`),
+/// preventing any abrupt USB unplug or half-open Wi-Fi socket from wedging the input dispatcher.
+async fn run_hid_op<T, F>(
+    stop_rx: &mut watch::Receiver<bool>,
+    timeout: Duration,
+    stage: &'static str,
+    fut: F,
+) -> Result<T>
+where
+    F: std::future::Future<Output = std::result::Result<T, idevice::IdeviceError>>,
+{
+    if *stop_rx.borrow() {
+        return Err(IdockError::Input(format!(
+            "CoreDevice HID {stage}: session closed"
+        )));
+    }
+    tokio::select! {
+        biased;
+        changed = stop_rx.changed() => {
+            if changed.is_err() || *stop_rx.borrow() {
+                return Err(IdockError::Input(format!(
+                    "CoreDevice HID {stage}: cancelled by transport switch"
+                )));
+            }
+            // Spurious wake where value is still false -> shouldn't happen, fail fast
+            Err(IdockError::Input(format!("CoreDevice HID {stage}: cancelled")))
+        }
+        res = tokio::time::timeout(timeout, fut) => {
+            match res {
+                Ok(Ok(v)) => Ok(v),
+                Ok(Err(e)) => Err(IdockError::Input(format!("CoreDevice HID {stage}: {e}"))),
+                Err(_) => Err(IdockError::Input(format!(
+                    "CoreDevice HID {stage}: timed out after {}ms",
+                    timeout.as_millis()
+                ))),
+            }
+        }
+    }
+}
+
+/// Acquires an async mutex with both timeout and teardown cancellation.
+async fn lock_hid<'a, T>(
+    mutex: &'a Mutex<T>,
+    stop_rx: &mut watch::Receiver<bool>,
+    stage: &'static str,
+) -> Result<tokio::sync::MutexGuard<'a, T>> {
+    if *stop_rx.borrow() {
+        return Err(IdockError::Input(format!(
+            "CoreDevice HID {stage}: session closed"
+        )));
+    }
+    tokio::select! {
+        biased;
+        changed = stop_rx.changed() => {
+            if changed.is_err() || *stop_rx.borrow() {
+                return Err(IdockError::Input(format!(
+                    "CoreDevice HID {stage}: lock cancelled by transport switch"
+                )));
+            }
+            Err(IdockError::Input(format!("CoreDevice HID {stage}: lock cancelled")))
+        }
+        res = tokio::time::timeout(HID_LOCK_TIMEOUT, mutex.lock()) => {
+            res.map_err(|_| IdockError::Input(format!(
+                "CoreDevice HID {stage}: lock timed out after {}ms",
+                HID_LOCK_TIMEOUT.as_millis()
+            )))
+        }
+    }
+}
+
 /// Zero-WDA Native CoreDevice Input Backend (`dtuhidd` via `UniversalHidServiceClient` +
-/// `IndigoHidClient`) with a dedicated strict-FIFO 120Hz live-touch worker.
+/// `IndigoHidClient`) with a dedicated strict-FIFO 120Hz live-touch worker and
+/// transport-switch cancellation.
 pub struct CoreDeviceInputBackend {
     screen_size: ScreenSize,
     uhid: Arc<Mutex<UniversalHidServiceClient<Box<dyn ReadWrite>>>>,
     indigo: Arc<Mutex<Option<IndigoHidClient<Box<dyn ReadWrite>>>>>,
     touch_tx: mpsc::UnboundedSender<LiveTouchCmd>,
+    stop_rx: watch::Receiver<bool>,
     telemetry: TelemetryTracker,
 }
 
@@ -57,6 +134,10 @@ impl CoreDeviceInputBackend {
     fn to_hid_xy(&self, point: Point) -> (u16, u16) {
         Self::to_hid_xy_with_size(self.screen_size, point)
     }
+
+    fn is_stopped(&self) -> bool {
+        *self.stop_rx.borrow()
+    }
 }
 
 #[async_trait]
@@ -70,7 +151,7 @@ impl InputBackend for CoreDeviceInputBackend {
     }
 
     async fn health_check(&self) -> Result<bool> {
-        Ok(true)
+        Ok(!self.is_stopped())
     }
 
     async fn screen_size(&self) -> Result<ScreenSize> {
@@ -84,10 +165,9 @@ impl InputBackend for CoreDeviceInputBackend {
             "CoreDevice HID tap logical=({:.1},{:.1}) -> hid16=({x},{y})",
             point.x, point.y
         );
-        let mut uhid = self.uhid.lock().await;
-        uhid.tap(x, y)
-            .await
-            .map_err(|e| IdockError::Input(format!("CoreDevice HID tap: {e}")))?;
+        let mut stop_rx = self.stop_rx.clone();
+        let mut uhid = lock_hid(&self.uhid, &mut stop_rx, "tap").await?;
+        run_hid_op(&mut stop_rx, HID_SINGLE_OP_TIMEOUT, "tap", uhid.tap(x, y)).await?;
         self.telemetry
             .record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
         Ok(())
@@ -98,18 +178,27 @@ impl InputBackend for CoreDeviceInputBackend {
     }
 
     async fn touch_down(&self, point: Point) -> Result<()> {
+        if self.is_stopped() {
+            return Err(IdockError::Input("HID session closed".into()));
+        }
         self.touch_tx
             .send(LiveTouchCmd::Down(point))
             .map_err(|_| IdockError::Input("live touch worker stopped".into()))
     }
 
     async fn touch_move(&self, point: Point) -> Result<()> {
+        if self.is_stopped() {
+            return Err(IdockError::Input("HID session closed".into()));
+        }
         self.touch_tx
             .send(LiveTouchCmd::Move(point))
             .map_err(|_| IdockError::Input("live touch worker stopped".into()))
     }
 
     async fn touch_up(&self, point: Point) -> Result<()> {
+        if self.is_stopped() {
+            return Err(IdockError::Input("HID session closed".into()));
+        }
         self.touch_tx
             .send(LiveTouchCmd::Up(point))
             .map_err(|_| IdockError::Input("live touch worker stopped".into()))
@@ -139,11 +228,17 @@ impl InputBackend for CoreDeviceInputBackend {
         let (x2, y2) = self.to_hid_xy(to);
         let steps = ((duration_ms / 16).clamp(6, 30)) as u32;
         let delay = (duration_ms / steps as u64).clamp(6, 25);
+        let total_timeout = Duration::from_millis((duration_ms + 1500).clamp(1800, 4000));
 
-        let mut uhid = self.uhid.lock().await;
-        uhid.drag(x1, y1, x2, y2, steps, delay)
-            .await
-            .map_err(|e| IdockError::Input(format!("CoreDevice HID drag: {e}")))?;
+        let mut stop_rx = self.stop_rx.clone();
+        let mut uhid = lock_hid(&self.uhid, &mut stop_rx, "drag").await?;
+        run_hid_op(
+            &mut stop_rx,
+            total_timeout,
+            "drag",
+            uhid.drag(x1, y1, x2, y2, steps, delay),
+        )
+        .await?;
         self.telemetry
             .record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
         Ok(())
@@ -155,7 +250,8 @@ impl InputBackend for CoreDeviceInputBackend {
         let end_off = (start_off * scale).clamp(15.0, 180.0);
         let steps = 10u32;
 
-        let mut uhid = self.uhid.lock().await;
+        let mut stop_rx = self.stop_rx.clone();
+        let mut uhid = lock_hid(&self.uhid, &mut stop_rx, "pinch").await?;
         for i in 0..=steps {
             let t = i as f64 / steps as f64;
             let off = start_off + (end_off - start_off) * t;
@@ -173,10 +269,22 @@ impl InputBackend for CoreDeviceInputBackend {
                 x: x2,
                 y: y2,
             };
-            uhid.send_multitouch(&[c1, c2], None)
-                .await
-                .map_err(|e| IdockError::Input(format!("CoreDevice HID pinch: {e}")))?;
-            tokio::time::sleep(Duration::from_millis(14)).await;
+            run_hid_op(
+                &mut stop_rx,
+                HID_STEP_OP_TIMEOUT,
+                "pinch",
+                uhid.send_multitouch(&[c1, c2], None),
+            )
+            .await?;
+            tokio::select! {
+                biased;
+                _ = stop_rx.changed() => {
+                    if *stop_rx.borrow() {
+                        return Err(IdockError::Input("CoreDevice HID pinch: cancelled".into()));
+                    }
+                }
+                _ = tokio::time::sleep(Duration::from_millis(14)) => {}
+            }
         }
         let (rx1, ry1) = self.to_hid_xy(Point::new(center.x - end_off, center.y));
         let (rx2, ry2) = self.to_hid_xy(Point::new(center.x + end_off, center.y));
@@ -194,30 +302,64 @@ impl InputBackend for CoreDeviceInputBackend {
                 y: ry2,
             },
         ];
-        uhid.send_multitouch(&release, None)
-            .await
-            .map_err(|e| IdockError::Input(format!("CoreDevice HID pinch release: {e}")))?;
+        run_hid_op(
+            &mut stop_rx,
+            HID_STEP_OP_TIMEOUT,
+            "pinch_release",
+            uhid.send_multitouch(&release, None),
+        )
+        .await?;
         self.telemetry
             .record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
         Ok(())
     }
 
     async fn type_text(&self, text: &str) -> Result<()> {
-        let mut indigo_guard = self.indigo.lock().await;
+        let mut stop_rx = self.stop_rx.clone();
+        let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "type_text").await?;
         let Some(indigo) = indigo_guard.as_mut() else {
             return Err(IdockError::Input("IndigoHidClient not connected".into()));
         };
 
         for ch in text.chars() {
+            if *stop_rx.borrow() {
+                return Err(IdockError::Input(
+                    "CoreDevice HID type_text: cancelled".into(),
+                ));
+            }
             if let Some((usage, shift)) = char_to_hid_usage(ch) {
                 if shift {
-                    let _ = indigo.send_keyboard(0xE1, ButtonState::Down).await;
+                    run_hid_op(
+                        &mut stop_rx,
+                        HID_STEP_OP_TIMEOUT,
+                        "key_shift_down",
+                        indigo.send_keyboard(0xE1, ButtonState::Down),
+                    )
+                    .await?;
                 }
-                let _ = indigo.send_keyboard(usage as u64, ButtonState::Down).await;
+                run_hid_op(
+                    &mut stop_rx,
+                    HID_STEP_OP_TIMEOUT,
+                    "key_down",
+                    indigo.send_keyboard(usage as u64, ButtonState::Down),
+                )
+                .await?;
                 tokio::time::sleep(Duration::from_millis(8)).await;
-                let _ = indigo.send_keyboard(usage as u64, ButtonState::Up).await;
+                run_hid_op(
+                    &mut stop_rx,
+                    HID_STEP_OP_TIMEOUT,
+                    "key_up",
+                    indigo.send_keyboard(usage as u64, ButtonState::Up),
+                )
+                .await?;
                 if shift {
-                    let _ = indigo.send_keyboard(0xE1, ButtonState::Up).await;
+                    let _ = run_hid_op(
+                        &mut stop_rx,
+                        HID_STEP_OP_TIMEOUT,
+                        "key_shift_up",
+                        indigo.send_keyboard(0xE1, ButtonState::Up),
+                    )
+                    .await;
                 }
             }
         }
@@ -225,33 +367,50 @@ impl InputBackend for CoreDeviceInputBackend {
     }
 
     async fn press_button(&self, button: HardwareButton) -> Result<()> {
-        let mut indigo_guard = self.indigo.lock().await;
+        let mut stop_rx = self.stop_rx.clone();
+        let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "press_button").await?;
         let Some(indigo) = indigo_guard.as_mut() else {
             return Err(IdockError::Input("IndigoHidClient not connected".into()));
         };
 
         if button == HardwareButton::Home {
             info!("CoreDevice HID Home -> sending Indigo Consumer Menu (0x0C/0x40)");
-            if let Err(e) = indigo.send_button(0x0C, 0x40, ButtonState::Down).await {
-                warn!("Indigo Home Down (0x40) failed: {e}");
-            }
+            run_hid_op(
+                &mut stop_rx,
+                HID_SINGLE_OP_TIMEOUT,
+                "home_down",
+                indigo.send_button(0x0C, 0x40, ButtonState::Down),
+            )
+            .await?;
             tokio::time::sleep(Duration::from_millis(45)).await;
-            if let Err(e) = indigo.send_button(0x0C, 0x40, ButtonState::Up).await {
-                warn!("Indigo Home Up (0x40) failed: {e}");
-            }
+            run_hid_op(
+                &mut stop_rx,
+                HID_SINGLE_OP_TIMEOUT,
+                "home_up",
+                indigo.send_button(0x0C, 0x40, ButtonState::Up),
+            )
+            .await?;
             return Ok(());
         }
 
         if button == HardwareButton::AppSwitcher {
             info!("CoreDevice HID AppSwitcher -> sending double Indigo Home (0x0C/0x40 x2)");
             for i in 0..2 {
-                if let Err(e) = indigo.send_button(0x0C, 0x40, ButtonState::Down).await {
-                    warn!("Indigo AppSwitcher Down #{i} failed: {e}");
-                }
+                run_hid_op(
+                    &mut stop_rx,
+                    HID_SINGLE_OP_TIMEOUT,
+                    "appswitch_down",
+                    indigo.send_button(0x0C, 0x40, ButtonState::Down),
+                )
+                .await?;
                 tokio::time::sleep(Duration::from_millis(40)).await;
-                if let Err(e) = indigo.send_button(0x0C, 0x40, ButtonState::Up).await {
-                    warn!("Indigo AppSwitcher Up #{i} failed: {e}");
-                }
+                run_hid_op(
+                    &mut stop_rx,
+                    HID_SINGLE_OP_TIMEOUT,
+                    "appswitch_up",
+                    indigo.send_button(0x0C, 0x40, ButtonState::Up),
+                )
+                .await?;
                 if i == 0 {
                     tokio::time::sleep(Duration::from_millis(90)).await;
                 }
@@ -267,15 +426,21 @@ impl InputBackend for CoreDeviceInputBackend {
             HardwareButton::Mute => (0x0Cu64, 0xE2u64),
             HardwareButton::Lock => (0x0Cu64, 0x30u64),
         };
-        indigo
-            .send_button(page, code, ButtonState::Down)
-            .await
-            .map_err(|e| IdockError::Input(format!("HID button down: {e}")))?;
+        run_hid_op(
+            &mut stop_rx,
+            HID_SINGLE_OP_TIMEOUT,
+            "button_down",
+            indigo.send_button(page, code, ButtonState::Down),
+        )
+        .await?;
         tokio::time::sleep(Duration::from_millis(40)).await;
-        indigo
-            .send_button(page, code, ButtonState::Up)
-            .await
-            .map_err(|e| IdockError::Input(format!("HID button up: {e}")))?;
+        run_hid_op(
+            &mut stop_rx,
+            HID_SINGLE_OP_TIMEOUT,
+            "button_up",
+            indigo.send_button(page, code, ButtonState::Up),
+        )
+        .await?;
         Ok(())
     }
 
@@ -294,6 +459,13 @@ pub struct CoreDeviceMirrorSession {
     pub input: Arc<CoreDeviceInputBackend>,
     pub hevc_rx: mpsc::Receiver<CompressedAccessUnit>,
     pub hevc_queued_bytes: Arc<AtomicUsize>,
+    /// Bounded non-blocking channel carrying raw CoreDevice RTP audio packets (PT 101).
+    /// Callers that do not enable audio can ignore/drop this receiver with zero impact
+    /// on video or HID loops.
+    pub audio_rx: Option<mpsc::Receiver<CoreDeviceAudioPacket>>,
+    /// Provenance-gated A/V clock synchronization tracker shared between video RTP ingress
+    /// and the audio playback boundary (only locks when both streams carry verified RTCP SRs).
+    pub av_sync: AvSyncTracker,
     pub stop_tx: watch::Sender<bool>,
 }
 
@@ -523,12 +695,26 @@ pub async fn start_coredevice_mirror_over_tunnel(
     .map_err(|e| IdockError::Input(format!("UniversalHidServiceClient connect failed: {e}")))?;
 
     match tokio::time::timeout(Duration::from_secs(2), uhid.list_connected_services()).await {
-        Ok(Ok(surfaces)) => {
+        Ok(Ok(surfaces)) if !surfaces.is_empty() => {
             info!(
                 "CoreDevice HID connected surfaces ({}): {:?}",
                 surfaces.len(),
                 surfaces
             );
+        }
+        Ok(Ok(_)) => {
+            // Right after an abrupt USB unplug -> Wi-Fi failover, dtuhidd can take ~150ms to
+            // bind surfaces to the newly started DisplayService stream. Re-check once.
+            tokio::time::sleep(Duration::from_millis(180)).await;
+            if let Ok(Ok(surfaces)) =
+                tokio::time::timeout(Duration::from_secs(2), uhid.list_connected_services()).await
+            {
+                info!(
+                    "CoreDevice HID connected surfaces after settle ({}): {:?}",
+                    surfaces.len(),
+                    surfaces
+                );
+            }
         }
         Ok(Err(e)) => {
             warn!("Could not list CoreDevice HID surfaces: {e}");
@@ -538,13 +724,26 @@ pub async fn start_coredevice_mirror_over_tunnel(
         }
     }
 
-    let indigo = tokio::time::timeout(
-        Duration::from_secs(2),
+    // Give IndigoHidClient a generous 4s timeout + 1 brief retry so keyboard/buttons/edge-swipes
+    // never silently degrade to `None` during a Wi-Fi hot-swap.
+    let mut indigo = tokio::time::timeout(
+        Duration::from_secs(4),
         IndigoHidClient::connect_rsd(&mut handle, &mut handshake),
     )
     .await
     .ok()
     .and_then(|r| r.ok());
+    if indigo.is_none() {
+        warn!("IndigoHidClient initial connect failed/timed out; retrying once after 200ms...");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        indigo = tokio::time::timeout(
+            Duration::from_secs(3),
+            IndigoHidClient::connect_rsd(&mut handle, &mut handshake),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok());
+    }
     info!(
         "CoreDevice Native HID authenticated (uhid=OK, indigo={})",
         indigo.is_some()
@@ -556,13 +755,13 @@ pub async fn start_coredevice_mirror_over_tunnel(
     let (stop_tx, mut stop_rx) = watch::channel(false);
 
     // Dedicated strict-FIFO 120Hz touch worker so Down -> Move -> Up never reorder,
-    // with per-event timeout + dead-tunnel detection so Wi-Fi stalls trigger immediate reconnect.
+    // with per-event timeout + transport-switch cancellation + dead-tunnel detection.
     {
         let uhid_w = Arc::clone(&uhid);
         let indigo_w = Arc::clone(&indigo);
         let tel_w = telemetry.clone();
         let stop_on_err = stop_tx.clone();
-        let hid_stop_rx = stop_rx.clone();
+        let mut hid_stop_rx = stop_rx.clone();
         let sz = screen_size;
         tokio::spawn(async move {
             let mut down_active = false;
@@ -577,23 +776,38 @@ pub async fn start_coredevice_mirror_over_tunnel(
                 ((pt.x / w).clamp(0.0, 1.0), (pt.y / h).clamp(0.0, 1.0))
             };
 
-            let record_hid_result = |ok: bool, errs: &mut u32| {
+            let record_hid_result = |ok: bool, errs: &mut u32, stop_rx: &watch::Receiver<bool>| {
                 if ok {
                     *errs = 0;
-                } else if !*hid_stop_rx.borrow() {
+                } else if !*stop_rx.borrow() {
                     *errs += 1;
                     if *errs >= 3 {
                         warn!(
-                            "CoreDevice HID failed {}x consecutively (dead/stalled tunnel) -> triggering reconnect",
-                            *errs
-                        );
+                                "CoreDevice HID failed {}x consecutively (dead/stalled tunnel) -> triggering reconnect",
+                                *errs
+                            );
                         let _ = stop_on_err.send(true);
                         *errs = 0;
                     }
                 }
             };
 
-            while let Some(cmd) = touch_rx.recv().await {
+            loop {
+                let cmd = tokio::select! {
+                    biased;
+                    changed = hid_stop_rx.changed() => {
+                        if changed.is_err() || *hid_stop_rx.borrow() {
+                            break;
+                        }
+                        continue;
+                    }
+                    maybe = touch_rx.recv() => {
+                        match maybe {
+                            Some(c) => c,
+                            None => break,
+                        }
+                    }
+                };
                 if *hid_stop_rx.borrow() {
                     break;
                 }
@@ -626,10 +840,14 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                 "Indigo edge Start edge={:?} norm=({:.3},{:.3})",
                                 active_edge, start_norm.0, start_norm.1
                             );
-                            if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                let ok = matches!(
-                                    tokio::time::timeout(
+                            if let Ok(mut guard) =
+                                lock_hid(&indigo_w, &mut hid_stop_rx, "touch_down_edge").await
+                            {
+                                if let Some(ind) = guard.as_mut() {
+                                    let ok = run_hid_op(
+                                        &mut hid_stop_rx,
                                         Duration::from_millis(800),
+                                        "touch_down_edge",
                                         ind.send_digitizer(
                                             start_norm,
                                             None,
@@ -638,23 +856,29 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                             DigitizerTarget::MainScreen,
                                         ),
                                     )
-                                    .await,
-                                    Ok(Ok(()))
-                                );
-                                record_hid_result(ok, &mut consecutive_hid_errors);
+                                    .await
+                                    .is_ok();
+                                    record_hid_result(
+                                        ok,
+                                        &mut consecutive_hid_errors,
+                                        &hid_stop_rx,
+                                    );
+                                }
                             }
                         } else {
                             let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
-                            let mut u = uhid_w.lock().await;
-                            let ok = matches!(
-                                tokio::time::timeout(
+                            let ok = match lock_hid(&uhid_w, &mut hid_stop_rx, "touch_down").await {
+                                Ok(mut u) => run_hid_op(
+                                    &mut hid_stop_rx,
                                     Duration::from_millis(800),
+                                    "touch_down",
                                     u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None),
                                 )
-                                .await,
-                                Ok(Ok(()))
-                            );
-                            record_hid_result(ok, &mut consecutive_hid_errors);
+                                .await
+                                .is_ok(),
+                                Err(_) => false,
+                            };
+                            record_hid_result(ok, &mut consecutive_hid_errors, &hid_stop_rx);
                         }
                         tel_w.record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
                     }
@@ -679,10 +903,14 @@ pub async fn start_coredevice_mirror_over_tunnel(
                             last_pt = pt;
                             if active_edge != DigitizerEdge::None {
                                 let norm = to_norm(pt);
-                                if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                    let ok = matches!(
-                                        tokio::time::timeout(
+                                if let Ok(mut guard) =
+                                    lock_hid(&indigo_w, &mut hid_stop_rx, "touch_move_edge").await
+                                {
+                                    if let Some(ind) = guard.as_mut() {
+                                        let ok = run_hid_op(
+                                            &mut hid_stop_rx,
                                             Duration::from_millis(800),
+                                            "touch_move_edge",
                                             ind.send_digitizer(
                                                 norm,
                                                 None,
@@ -691,23 +919,31 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                                 DigitizerTarget::MainScreen,
                                             ),
                                         )
-                                        .await,
-                                        Ok(Ok(()))
-                                    );
-                                    record_hid_result(ok, &mut consecutive_hid_errors);
+                                        .await
+                                        .is_ok();
+                                        record_hid_result(
+                                            ok,
+                                            &mut consecutive_hid_errors,
+                                            &hid_stop_rx,
+                                        );
+                                    }
                                 }
                             } else {
                                 let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
-                                let mut u = uhid_w.lock().await;
-                                let ok = matches!(
-                                    tokio::time::timeout(
+                                let ok = match lock_hid(&uhid_w, &mut hid_stop_rx, "touch_move")
+                                    .await
+                                {
+                                    Ok(mut u) => run_hid_op(
+                                        &mut hid_stop_rx,
                                         Duration::from_millis(800),
+                                        "touch_move",
                                         u.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, x, y, None),
                                     )
-                                    .await,
-                                    Ok(Ok(()))
-                                );
-                                record_hid_result(ok, &mut consecutive_hid_errors);
+                                    .await
+                                    .is_ok(),
+                                    Err(_) => false,
+                                };
+                                record_hid_result(ok, &mut consecutive_hid_errors, &hid_stop_rx);
                             }
                         }
 
@@ -716,10 +952,14 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                 last_pt = pt;
                                 if active_edge != DigitizerEdge::None {
                                     let norm = to_norm(up_pt);
-                                    if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                        let ok = matches!(
-                                            tokio::time::timeout(
+                                    if let Ok(mut guard) =
+                                        lock_hid(&indigo_w, &mut hid_stop_rx, "touch_up_edge").await
+                                    {
+                                        if let Some(ind) = guard.as_mut() {
+                                            let ok = run_hid_op(
+                                                &mut hid_stop_rx,
                                                 Duration::from_millis(800),
+                                                "touch_up_edge",
                                                 ind.send_digitizer(
                                                     norm,
                                                     None,
@@ -728,29 +968,41 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                                     DigitizerTarget::MainScreen,
                                                 ),
                                             )
-                                            .await,
-                                            Ok(Ok(()))
-                                        );
-                                        record_hid_result(ok, &mut consecutive_hid_errors);
+                                            .await
+                                            .is_ok();
+                                            record_hid_result(
+                                                ok,
+                                                &mut consecutive_hid_errors,
+                                                &hid_stop_rx,
+                                            );
+                                        }
                                     }
                                 } else {
                                     let (ux, uy) =
                                         CoreDeviceInputBackend::to_hid_xy_with_size(sz, up_pt);
-                                    let mut u = uhid_w.lock().await;
-                                    let ok = matches!(
-                                        tokio::time::timeout(
+                                    let ok = match lock_hid(&uhid_w, &mut hid_stop_rx, "touch_up")
+                                        .await
+                                    {
+                                        Ok(mut u) => run_hid_op(
+                                            &mut hid_stop_rx,
                                             Duration::from_millis(800),
+                                            "touch_up",
                                             u.send_touchscreen(
                                                 TOUCHSCREEN_STATE_RELEASE,
                                                 ux,
                                                 uy,
-                                                None
+                                                None,
                                             ),
                                         )
-                                        .await,
-                                        Ok(Ok(()))
+                                        .await
+                                        .is_ok(),
+                                        Err(_) => false,
+                                    };
+                                    record_hid_result(
+                                        ok,
+                                        &mut consecutive_hid_errors,
+                                        &hid_stop_rx,
                                     );
-                                    record_hid_result(ok, &mut consecutive_hid_errors);
                                 }
                             }
                             down_active = false;
@@ -766,10 +1018,14 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                     "Indigo edge End edge={:?} norm=({:.3},{:.3})",
                                     active_edge, norm.0, norm.1
                                 );
-                                if let Some(ind) = indigo_w.lock().await.as_mut() {
-                                    let ok = matches!(
-                                        tokio::time::timeout(
+                                if let Ok(mut guard) =
+                                    lock_hid(&indigo_w, &mut hid_stop_rx, "touch_up_edge").await
+                                {
+                                    if let Some(ind) = guard.as_mut() {
+                                        let ok = run_hid_op(
+                                            &mut hid_stop_rx,
                                             Duration::from_millis(800),
+                                            "touch_up_edge",
                                             ind.send_digitizer(
                                                 norm,
                                                 None,
@@ -778,23 +1034,30 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                                 DigitizerTarget::MainScreen,
                                             ),
                                         )
-                                        .await,
-                                        Ok(Ok(()))
-                                    );
-                                    record_hid_result(ok, &mut consecutive_hid_errors);
+                                        .await
+                                        .is_ok();
+                                        record_hid_result(
+                                            ok,
+                                            &mut consecutive_hid_errors,
+                                            &hid_stop_rx,
+                                        );
+                                    }
                                 }
                             } else {
                                 let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
-                                let mut u = uhid_w.lock().await;
-                                let ok = matches!(
-                                    tokio::time::timeout(
+                                let ok = match lock_hid(&uhid_w, &mut hid_stop_rx, "touch_up").await
+                                {
+                                    Ok(mut u) => run_hid_op(
+                                        &mut hid_stop_rx,
                                         Duration::from_millis(800),
+                                        "touch_up",
                                         u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, x, y, None),
                                     )
-                                    .await,
-                                    Ok(Ok(()))
-                                );
-                                record_hid_result(ok, &mut consecutive_hid_errors);
+                                    .await
+                                    .is_ok(),
+                                    Err(_) => false,
+                                };
+                                record_hid_result(ok, &mut consecutive_hid_errors, &hid_stop_rx);
                             }
                         }
                         down_active = false;
@@ -806,27 +1069,34 @@ pub async fn start_coredevice_mirror_over_tunnel(
             if down_active {
                 if active_edge != DigitizerEdge::None {
                     let norm = to_norm(last_pt);
-                    if let Some(ind) = indigo_w.lock().await.as_mut() {
-                        let _ = tokio::time::timeout(
-                            Duration::from_millis(200),
-                            ind.send_digitizer(
-                                norm,
-                                None,
-                                DigitizerEventType::End,
-                                active_edge,
-                                DigitizerTarget::MainScreen,
-                            ),
-                        )
-                        .await;
+                    if let Ok(mut guard) =
+                        tokio::time::timeout(Duration::from_millis(120), indigo_w.lock()).await
+                    {
+                        if let Some(ind) = guard.as_mut() {
+                            let _ = tokio::time::timeout(
+                                Duration::from_millis(150),
+                                ind.send_digitizer(
+                                    norm,
+                                    None,
+                                    DigitizerEventType::End,
+                                    active_edge,
+                                    DigitizerTarget::MainScreen,
+                                ),
+                            )
+                            .await;
+                        }
                     }
                 } else {
                     let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, last_pt);
-                    let mut u = uhid_w.lock().await;
-                    let _ = tokio::time::timeout(
-                        Duration::from_millis(200),
-                        u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, x, y, None),
-                    )
-                    .await;
+                    if let Ok(mut u) =
+                        tokio::time::timeout(Duration::from_millis(120), uhid_w.lock()).await
+                    {
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(150),
+                            u.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, x, y, None),
+                        )
+                        .await;
+                    }
                 }
             }
         });
@@ -837,14 +1107,18 @@ pub async fn start_coredevice_mirror_over_tunnel(
         uhid,
         indigo,
         touch_tx,
+        stop_rx: stop_tx.subscribe(),
         telemetry: telemetry.clone(),
     });
 
     // Keep HEVC queue tightly bounded in both AU count and total bytes (T03 / A02 / S02)
     // so Wi-Fi bursts never build multi-second latency or unbounded memory.
     let (hevc_tx, hevc_rx) = mpsc::channel::<CompressedAccessUnit>(MAX_COMPRESSED_QUEUE_UNITS);
+    let (audio_tx, audio_rx) = mpsc::channel::<CoreDeviceAudioPacket>(256);
     let hevc_queued_bytes = Arc::new(AtomicUsize::new(0));
     let hevc_queued_bytes_prod = Arc::clone(&hevc_queued_bytes);
+    let av_sync = AvSyncTracker::new(telemetry.snapshot().session_epoch.max(1));
+    let av_sync_stream = av_sync.clone();
     let stream_telemetry = telemetry;
 
     // Spawn RTP/HEVC depacketizer + Apple DeviceHub RTCP loop (per-frame ACK + 50ms RCTL + 1s Liveness
@@ -855,6 +1129,8 @@ pub async fn start_coredevice_mirror_over_tunnel(
         let _keep_handle = handle;
 
         let mut depacketizer = HevcDepacketizer::new();
+        let mut video_sr_mapper = RtcpSrClockMapper::new(24_000);
+        let mut audio_sr_mapper = RtcpSrClockMapper::new(48_000);
         let mut peer_port: Option<u16> = initial_peer_port;
         let mut audio_peer_port: Option<u16> = None;
         let mut media_ssrc: u32 = 0;
@@ -965,6 +1241,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                             audio_peer_port = Some(dg.source_port);
                         }
                         if is_rtcp(&dg.data) {
+                            let _ = audio_sr_mapper.update_from_rtcp(&dg.data);
                             if let (Some(sr), Some(ap)) = (SenderReport::parse_first(&dg.data), audio_peer_port) {
                                 let blocks = [ReportBlock {
                                     source_ssrc: sr.ssrc,
@@ -1016,6 +1293,17 @@ pub async fn start_coredevice_mirror_over_tunnel(
                                 );
                             }
                             stream_telemetry.record_audio_rtp_packet(apkt.payload_type);
+                            if !apkt.payload.is_empty() {
+                                // Non-blocking try_send: audio must NEVER stall video RTP or HID!
+                                let _ = audio_tx.try_send(CoreDeviceAudioPacket {
+                                    payload_type: apkt.payload_type,
+                                    sequence_number: apkt.sequence_number,
+                                    timestamp: apkt.timestamp,
+                                    received_at: Instant::now(),
+                                    ntp_media_time_us: audio_sr_mapper.rtp_to_ntp_us(apkt.timestamp),
+                                    payload: apkt.payload.to_vec(),
+                                });
+                            }
                         }
                     }
                 }
@@ -1027,6 +1315,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
                     }
                     let data = &dg.data;
                     if is_rtcp(data) {
+                        let _ = video_sr_mapper.update_from_rtcp(data);
                         if let Some(sr) = SenderReport::parse_first(data) {
                             media_ssrc = sr.ssrc;
                             last_lsr = sr.ntp_middle;
@@ -1107,6 +1396,16 @@ pub async fn start_coredevice_mirror_over_tunnel(
                             }
                             last_video_frame_ts = Some(pkt.timestamp);
                             last_video_frame_rx_at = Instant::now();
+                            if let Some(v_ntp_us) = video_sr_mapper.rtp_to_ntp_us(pkt.timestamp) {
+                                let epoch = stream_telemetry.snapshot().session_epoch.max(1);
+                                let dec = av_sync_stream.update_video(ClockAnchor {
+                                    epoch,
+                                    provenance: TimestampProvenance::SourceTicks { clock_hz: 24_000 },
+                                    media_time_us: v_ntp_us,
+                                    host_time_us: av_sync_stream.host_time_us_at(last_video_frame_rx_at),
+                                });
+                                stream_telemetry.set_av_sync(dec.state.as_str(), dec.offset_ms);
+                            }
                             frame_count = frame_count.wrapping_add(1);
                             if let Some(pp) = peer_port {
                                 let ack = build_frame_ack(our_ssrc, pkt.timestamp);
@@ -1182,6 +1481,8 @@ pub async fn start_coredevice_mirror_over_tunnel(
         input,
         hevc_rx,
         hevc_queued_bytes,
+        audio_rx: Some(audio_rx),
+        av_sync,
         stop_tx,
     })
 }

@@ -11,6 +11,6 @@
 | Q07 | UNKNOWN: repeated live HID cadence và full-res p95/video drops/60 FPS telemetry | A09 10/60/300/1800 s cùng workload. Live reference log only partial | Owner cho physical bench time |
 | Q08 | UNKNOWN: Windows N + Media Feature Pack, signed clean host và native codec install availability | A10 clean VMs, exact binary/runtime module evidence, signing under current policy | Windows images/endpoint hardware/driver access |
 | Q09 | UNKNOWN: iOS protected media, route interruptions, source/session audio lifetime changes và Wi-Fi | Physical trials consent, supported matrix và evidence no transport impact | Owner release scope USB-first, A09/AC06 |
-| Q10 | BLOCKED: reproducible checkpoint của dirty Wi-Fi code đang thay đổi | Owner chọn pin sạch hoặc patch đã review, bootstrap SHA/provenance, matching fixture/EXE metadata | T01, xem [02](02-current-project-state.md) và [27](27-final-audit-report.md) |
+| Q10 | BLOCKED: chọn reproducible checkpoint sau commit Wi-Fi đồng thời `70eb4aa` | Owner chọn `04bf039` hay `70eb4aa` làm baseline, bootstrap SHA/provenance, matching fixture/EXE metadata | T01, xem [02](02-current-project-state.md) và [27](27-final-audit-report.md) |
 
 Không có full-AU/PCAP iDock hoặc fresh live test trong bằng chứng audit hiện tại. Local host test / benchmark fixture không đóng Q01–Q04. Những mục support trước PCAP và luật hạn chế release vẫn tách biệt về acceptance. [Evidence IDs](02-current-project-state.md#sổ-bằng-chứng).

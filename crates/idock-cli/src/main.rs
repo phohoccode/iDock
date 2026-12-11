@@ -11,8 +11,9 @@ use crate::session_plan::ensure_host_preflight;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use idock_core::{
-    ConnectionType, DeviceInfo, IdockConfig, InputBackend, Point, ScreenSize, SessionMode,
-    SessionState, TelemetryTracker, VideoBackendPreference, VideoSource,
+    AudioControlState, ConnectionType, DeviceInfo, IdockConfig, InputBackend, LiveAudioController,
+    Point, ScreenSize, SessionMode, SessionState, TelemetryTracker, VideoBackendPreference,
+    VideoSource,
 };
 use idock_diagnostics::{
     apply_fix, run_diagnostics, CapabilityRegistry, CheckStatus, DiagnosticReport,
@@ -21,13 +22,15 @@ use idock_input::{MockInputBackend, WdaInputBackend};
 use idock_ios::{
     discover_all_devices, discover_wireless_coredevices, forget_wireless_pairing,
     inspect_usb_device, launch_wda_session, list_saved_wireless_meta, mount_ddi_auto,
-    pair_wireless_over_usb, start_coredevice_mirror_session,
+    pair_wireless_over_usb, probe_coredevice_audio_bitmasks_usb, start_coredevice_mirror_session,
     start_wireless_coredevice_mirror_session, wireless_store_dir, CoreDeviceMirrorSession,
     LaunchedWdaSession, UsbPortForwarder, UsbmuxdClient,
 };
 use idock_tui::{run_tui_dashboard, TuiAction};
 use idock_video::{
-    AirPlayConfig, AirPlayReceiver, CoreDeviceHevcVideoSource, MjpegVideoSource, MockVideoSource,
+    spawn_coredevice_audio_engine, spawn_poc_coredevice_audio_pipeline, AirPlayConfig,
+    AirPlayReceiver, CoreDeviceHevcVideoSource, MjpegVideoSource, MockVideoSource,
+    PocCoreDeviceAudioConfig,
 };
 use idock_window::{run_control_hub_app, run_mirror_window, MirrorWindowOptions};
 use std::io::{self, Write};
@@ -134,7 +137,42 @@ enum Commands {
         /// Probe over Wi-Fi Zero-WDA CoreDevice instead of USB
         #[arg(long)]
         wifi: bool,
+
+        /// Enable isolated First-Audible-Sound PoC (PT 101 AAC-ELD -> out-of-process FFmpeg -> WASAPI)
+        #[arg(long)]
+        poc_audio: bool,
+
+        /// Optional WAV file path to save decoded stereo 48 kHz PCM when --poc-audio is enabled
+        #[arg(long)]
+        poc_audio_wav: Option<std::path::PathBuf>,
+
+        /// Optional Matroska (.mkv) file path to save raw captured PT 101 AAC-ELD packets when --poc-audio is enabled
+        #[arg(long)]
+        poc_audio_mkv: Option<std::path::PathBuf>,
+
+        /// Enable Production CoreDevice Native Audio Engine (Phase 3: pre-roll, drift trim, RTCP-SR A/V sync)
+        #[arg(long)]
+        prod_audio: bool,
+
+        /// Audio volume 0.0..=1.0 for --prod-audio (default 0.85)
+        #[arg(long, default_value_t = 0.85)]
+        audio_volume: f32,
+
+        /// Start muted for silent long-duration --prod-audio soak benchmarks
+        #[arg(long)]
+        audio_muted: bool,
+
+        /// Explicit Windows WASAPI output device name for --prod-audio
+        #[arg(long)]
+        audio_device: Option<String>,
+
+        /// Optional periodic progress report interval in seconds (e.g. 60 for 30-min soak tests)
+        #[arg(long, default_value_t = 0)]
+        progress_secs: u64,
     },
+
+    /// Lab PoC-A02: Probe CoreDevice DisplayService audioPayloads bitmask (0x5E7F) over USB to discover supported codecs
+    ProbeAudioMasks,
 
     /// Connect to an iPhone over USB or Wi-Fi and open the GPU-accelerated control window
     #[command(alias = "mirror")]
@@ -170,6 +208,10 @@ enum Commands {
         /// Target FPS for mirror/demo rendering
         #[arg(long, default_value_t = 60)]
         fps: u32,
+
+        /// Enable isolated First-Audible-Sound PoC (PT 101 AAC-ELD -> out-of-process FFmpeg -> WASAPI)
+        #[arg(long)]
+        poc_audio: bool,
     },
 
     /// Launch an offline 60fps interactive Mock iPhone GPU mirror window (no physical iPhone required)
@@ -266,6 +308,7 @@ fn run_app() -> Result<()> {
                     None,
                     false,
                     VideoBackendPreference::Auto,
+                    false,
                 ),
             }
         }
@@ -533,7 +576,18 @@ fn run_app() -> Result<()> {
             }
             Ok(())
         }
-        Commands::ProbeStream { seconds, wifi } => {
+        Commands::ProbeStream {
+            seconds,
+            wifi,
+            poc_audio,
+            poc_audio_wav,
+            poc_audio_mkv,
+            prod_audio,
+            audio_volume,
+            audio_muted,
+            audio_device,
+            progress_secs,
+        } => {
             let registry = CapabilityRegistry::default();
             ensure_host_preflight(
                 &registry,
@@ -544,7 +598,7 @@ fn run_app() -> Result<()> {
                 },
             )?;
             let telemetry = TelemetryTracker::new();
-            let (session, transport_desc) = if wifi {
+            let (mut session, transport_desc) = if wifi {
                 let w = rt.block_on(start_wireless_coredevice_mirror_session(
                     None,
                     None,
@@ -570,6 +624,57 @@ fn run_app() -> Result<()> {
 
             let (frame_tx, mut frame_rx) = watch::channel(None);
             let (stop_tx, stop_rx) = watch::channel(false);
+            let poc_audio_handle = if poc_audio {
+                if let Some(audio_rx) = session.audio_rx.take() {
+                    let audio_shutdown = stop_rx.clone();
+                    let audio_tel = telemetry.clone();
+                    let audio_cfg = PocCoreDeviceAudioConfig {
+                        dump_wav_path: poc_audio_wav,
+                        dump_mkv_path: poc_audio_mkv,
+                        ..Default::default()
+                    };
+                    Some(rt.block_on(async {
+                        spawn_poc_coredevice_audio_pipeline(
+                            audio_rx,
+                            audio_shutdown,
+                            audio_tel,
+                            audio_cfg,
+                        )
+                    })?)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let prod_audio_handle = if prod_audio && !poc_audio {
+                if let Some(audio_rx) = session.audio_rx.take() {
+                    let ctrl = LiveAudioController::new(AudioControlState {
+                        enabled: true,
+                        volume: audio_volume.clamp(0.0, 1.0),
+                        muted: audio_muted,
+                        device_name: audio_device,
+                    });
+                    let handle = rt.block_on(async {
+                        spawn_coredevice_audio_engine(
+                            audio_rx,
+                            stop_rx.clone(),
+                            ctrl,
+                            session.av_sync.clone(),
+                            1,
+                            config.streaming_profile,
+                            telemetry.clone(),
+                        )
+                    });
+                    Some(handle)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
             let source: Box<dyn VideoSource> = Box::new(
                 CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry.clone())
                     .with_queued_bytes(session.hevc_queued_bytes)
@@ -583,23 +688,73 @@ fn run_app() -> Result<()> {
             });
 
             let decoded_frames = rt.block_on(async {
-                let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+                let start = tokio::time::Instant::now();
+                let deadline = start + Duration::from_secs(seconds);
+                let mut next_progress = if progress_secs > 0 {
+                    Some(start + Duration::from_secs(progress_secs))
+                } else {
+                    None
+                };
                 let mut decoded_frames = 0u64;
                 let mut last_dims = (0u32, 0u32);
                 while tokio::time::Instant::now() < deadline {
-                    let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
-                    match tokio::time::timeout(rem, frame_rx.changed()).await {
+                    let now = tokio::time::Instant::now();
+                    let rem = deadline.saturating_duration_since(now);
+                    let wait = next_progress
+                        .map(|p| p.saturating_duration_since(now).min(rem))
+                        .unwrap_or(rem);
+                    match tokio::time::timeout(wait, frame_rx.changed()).await {
                         Ok(Ok(())) => {
                             if let Some(f) = frame_rx.borrow().as_ref() {
                                 decoded_frames += 1;
                                 last_dims = (f.width, f.height);
                             }
                         }
-                        _ => break,
+                        Err(_) => {
+                            if let Some(p) = next_progress {
+                                if tokio::time::Instant::now() >= p {
+                                    let elapsed_s = start.elapsed().as_secs();
+                                    let snap = telemetry.snapshot();
+                                    if let Some(ref ah) = prod_audio_handle {
+                                        let am = ah.metrics.snapshot();
+                                        println!(
+                                            "[SOAK +{elapsed_s:4}s] vid_frames={decoded_frames} fps={:.1} dec_p95={:.2}ms | aud_pkts={} pcm_s={:.1}s occ={:.1}ms underrun={} overrun={} trim={} lat_p95={:.1}ms sync={}({:?}ms, {:.1}ppm)",
+                                            snap.fps,
+                                            snap.decode_p95_ms,
+                                            am.rtp_pt101_packets,
+                                            am.pcm_frames_decoded as f64 / 48_000.0,
+                                            am.occupancy_ms,
+                                            am.underruns,
+                                            am.overruns,
+                                            am.drift_trims,
+                                            am.pipeline_latency_ms_p95,
+                                            am.av_sync_state,
+                                            am.av_sync_offset_ms,
+                                            am.av_sync_drift_ppm,
+                                        );
+                                    } else {
+                                        println!(
+                                            "[SOAK +{elapsed_s:4}s] vid_frames={decoded_frames} fps={:.1} dec_p95={:.2}ms drops={}/{}",
+                                            snap.fps, snap.decode_p95_ms, snap.compressed_drops, snap.decoded_drops
+                                        );
+                                    }
+                                    let _ = io::stdout().flush();
+                                    next_progress = Some(p + Duration::from_secs(progress_secs));
+                                }
+                            }
+                        }
+                        Ok(Err(_)) => break,
                     }
                 }
                 let _ = stop_tx.send(true);
                 let _ = session.stop_tx.send(true);
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let poc_stats = if let Some(handle) = poc_audio_handle {
+                    Some(handle.finish().await)
+                } else {
+                    None
+                };
+                let prod_stats = prod_audio_handle.map(|h| h.metrics.snapshot());
                 let snap = telemetry.snapshot();
                 println!("Zero-WDA CoreDevice Stream Probe ({seconds}s, {transport_desc}):");
                 println!(
@@ -642,6 +797,79 @@ fn run_app() -> Result<()> {
                     "  Audio RTP (P08): packets={} | payload_type={:?} | backend={}",
                     snap.audio_rtp_packets, snap.audio_rtp_payload_type, snap.audio_backend
                 );
+                if let Some(st) = poc_stats {
+                    println!(
+                        "  PoC Audio RTP  : total={} | pt101={} | active(>4B)={} | idle(<=4B)={} | seq_gaps={}",
+                        st.rtp_packets_in,
+                        st.rtp_pt101_packets,
+                        st.rtp_active_packets,
+                        st.rtp_silence_4b_packets,
+                        st.rtp_seq_gaps
+                    );
+                    println!(
+                        "  PoC Audio PCM  : frames={} ({:.2}s @ 48kHz) | non_silent_chunks={} | peak={:.4} | rms={:.1} dBFS | clipped={}",
+                        st.pcm_frames_decoded,
+                        st.pcm_frames_decoded as f64 / 48_000.0,
+                        st.non_silent_chunks,
+                        st.peak_abs,
+                        st.rms_dbfs,
+                        st.clipping_samples
+                    );
+                    println!(
+                        "  PoC WASAPI Out : '{}' ({}Hz/{}ch) | underruns={} | overruns={}",
+                        st.wasapi_device,
+                        st.wasapi_sample_rate_hz,
+                        st.wasapi_channels,
+                        st.wasapi_underruns,
+                        st.wasapi_overruns
+                    );
+                    if !st.ffmpeg_stderr.trim().is_empty() {
+                        println!("  PoC FFmpeg Log : {}", st.ffmpeg_stderr.trim());
+                    }
+                    if let Some(err) = st.error {
+                        println!("  PoC Audio Err  : {err}");
+                    }
+                }
+                if let Some(st) = prod_stats {
+                    println!(
+                        "  Prod Audio RTP : total={} | pt101={} | active(>4B)={} | idle(<=4B)={} | seq_gaps={}",
+                        st.rtp_packets_in,
+                        st.rtp_pt101_packets,
+                        st.rtp_active_packets,
+                        st.rtp_silence_4b_packets,
+                        st.rtp_seq_gaps
+                    );
+                    println!(
+                        "  Prod Audio PCM : frames={} ({:.2}s @ 48kHz) | peak={:.4} | rms={:.1} dBFS | clipped={} | drift_trims={}",
+                        st.pcm_frames_decoded,
+                        st.pcm_frames_decoded as f64 / 48_000.0,
+                        st.peak_abs,
+                        st.rms_dbfs,
+                        st.clipping_samples,
+                        st.drift_trims
+                    );
+                    println!(
+                        "  Prod WASAPI    : '{}' ({}Hz/{}ch) | occ={:.1}ms | underruns={} | overruns={} | restarts={}",
+                        st.device_name,
+                        st.sample_rate_hz,
+                        st.channels,
+                        st.occupancy_ms,
+                        st.underruns,
+                        st.overruns,
+                        st.restarts
+                    );
+                    println!(
+                        "  Prod Audio Lat : avg={:.2}ms | p95={:.2}ms | A/V sync={} | offset={:?}ms | drift={:.2}ppm",
+                        st.pipeline_latency_ms_avg,
+                        st.pipeline_latency_ms_p95,
+                        st.av_sync_state,
+                        st.av_sync_offset_ms,
+                        st.av_sync_drift_ppm
+                    );
+                    if let Some(err) = st.last_error {
+                        println!("  Prod Audio Err : {err}");
+                    }
+                }
                 println!("  Input Backend  : {}", session.input.backend_name());
                 decoded_frames
             });
@@ -650,6 +878,82 @@ fn run_app() -> Result<()> {
                     "ProbeStream decoded 0 valid NV12 frames within {seconds}s (last_error={:?})",
                     telemetry.snapshot().last_error
                 );
+            }
+            Ok(())
+        }
+        Commands::ProbeAudioMasks => {
+            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+            let devs = rt.block_on(mux.list_devices())?;
+            let usb_dev = devs
+                .into_iter()
+                .find(|d| d.connection_type == ConnectionType::Usb)
+                .ok_or_else(|| anyhow::anyhow!("No USB iPhone detected via usbmuxd."))?;
+            let report = rt.block_on(probe_coredevice_audio_bitmasks_usb(
+                &config.usbmuxd_addr,
+                &usb_dev.udid,
+                usb_dev.device_id,
+            ))?;
+            println!("=== CoreDevice DisplayService get_media_support_info ===");
+            println!("{}", report.support_info);
+            println!("=== PoC-A02 Audio Bitmask Probe Results ===");
+            println!(
+                "{:<26} {:<10} {:<5} {:<6} {:<5} {:<5} {:<9} {:<10} {:<10} {}",
+                "TRIAL",
+                "MASK",
+                "OK",
+                "TX_PT",
+                "MODE",
+                "SRTP",
+                "RTP/RTCP",
+                "OBS_PT/DT",
+                "LEN",
+                "HEAD/ERR"
+            );
+            for t in &report.trials {
+                let pt_dt = format!(
+                    "{}/{}",
+                    t.observed_pt
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "-".into()),
+                    t.observed_ts_delta
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "-".into())
+                );
+                let len_s = if t.packets_captured > 0 {
+                    format!("{}..{}", t.min_payload_len, t.max_payload_len)
+                } else {
+                    "-".into()
+                };
+                let tail = if let Some(ref e) = t.start_error {
+                    format!("ERR: {e}")
+                } else {
+                    t.first_payload_hex.clone()
+                };
+                println!(
+                    "{:<26} 0x{:08X} {:<5} {:<6} {:<5} {:<5} {:<9} {:<10} {:<10} {}",
+                    t.label,
+                    t.mask,
+                    t.start_ok,
+                    t.tx_payload_type
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "-".into()),
+                    t.audio_stream_mode
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "-".into()),
+                    t.srtp_cipher_suite
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "-".into()),
+                    format!("{}/{}", t.packets_captured, t.rtcp_captured),
+                    pt_dt,
+                    len_s,
+                    tail
+                );
+                if t.start_ok && !t.stream_config_summary.is_empty() {
+                    println!("    streamConfig: {}", t.stream_config_summary);
+                }
+                if t.start_ok && !t.answer_summary.is_empty() {
+                    println!("    startResp:    {}", t.answer_summary);
+                }
             }
             Ok(())
         }
@@ -662,6 +966,7 @@ fn run_app() -> Result<()> {
             no_auto_wda,
             backend,
             fps,
+            poc_audio,
         } => {
             let mut cfg = config;
             cfg.target_fps = fps;
@@ -699,6 +1004,7 @@ fn run_app() -> Result<()> {
                 wda_bundle,
                 no_auto_wda,
                 pref,
+                poc_audio,
             )
         }
         Commands::Demo { fps } => run_demo_session(&rt, &config, fps),
@@ -806,6 +1112,7 @@ fn run_device_mirror(
     wda_bundle: Option<String>,
     no_auto_wda: bool,
     video_pref: VideoBackendPreference,
+    poc_audio: bool,
 ) -> Result<()> {
     let telemetry = TelemetryTracker::new();
     let registry = CapabilityRegistry::default();
@@ -903,6 +1210,7 @@ fn run_device_mirror(
                         ActiveTransport::Wifi { udid: w.udid },
                         format!("iDock — {} [Auto USB/Wi-Fi]", w.device_name),
                         telemetry,
+                        poc_audio,
                     );
                 }
                 Err(e) => {
@@ -972,6 +1280,7 @@ fn run_device_mirror(
                                                 profile.device_name
                                             ),
                                             telemetry,
+                                            poc_audio,
                                         );
                                     }
                                     Err(e) => {
@@ -1057,6 +1366,7 @@ fn run_device_mirror(
                                 ActiveTransport::Wifi { udid: w.udid },
                                 format!("iDock — {} [Auto USB/Wi-Fi]", w.device_name),
                                 telemetry,
+                                poc_audio,
                             );
                         }
                         Err(e) => {
@@ -1145,10 +1455,11 @@ fn run_device_mirror(
 fn launch_coredevice_window(
     rt: &tokio::runtime::Runtime,
     config: &IdockConfig,
-    session: CoreDeviceMirrorSession,
+    mut session: CoreDeviceMirrorSession,
     initial_transport: ActiveTransport,
     title: String,
     telemetry: TelemetryTracker,
+    poc_audio: bool,
 ) -> Result<()> {
     let logical_size = session.screen_size;
     let swappable_input = Arc::new(SwappableInputBackend::new(session.input.clone()));
@@ -1157,12 +1468,41 @@ fn launch_coredevice_window(
     let (frame_tx, frame_rx) = watch::channel(None);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
+    let poc_audio_handle = if poc_audio {
+        if let Some(audio_rx) = session.audio_rx.take() {
+            match rt.block_on(async {
+                spawn_poc_coredevice_audio_pipeline(
+                    audio_rx,
+                    shutdown_rx.clone(),
+                    telemetry.clone(),
+                    PocCoreDeviceAudioConfig::default(),
+                )
+            }) {
+                Ok(h) => {
+                    info!("Isolated CoreDevice AAC-ELD PoC audio active (FFmpeg -> WASAPI Shared)");
+                    Some(h)
+                }
+                Err(e) => {
+                    warn!("Isolated CoreDevice PoC audio unavailable ({e}); continuing video+HID only");
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let audio_ctrl = LiveAudioController::from_config(config);
     spawn_hotswap_supervisor(
         rt.handle(),
         config.usbmuxd_addr.clone(),
         initial_transport,
         session,
         swappable_input,
+        audio_ctrl,
+        config.streaming_profile,
         frame_tx,
         shutdown_rx,
         None,
@@ -1189,6 +1529,9 @@ fn launch_coredevice_window(
     )?;
 
     let _ = shutdown_tx.send(true);
+    if let Some(handle) = poc_audio_handle {
+        let _ = rt.block_on(handle.finish());
+    }
     // Brief grace period so DisplayService::stop_media_stream() flushes cleanly on exit
     rt.block_on(tokio::time::sleep(Duration::from_millis(120)));
     Ok(())

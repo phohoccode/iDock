@@ -23,13 +23,17 @@ pub struct AudioOutputConfig {
     pub device_name: Option<String>,
     /// Maximum buffered audio cushion in milliseconds before dropping oldest samples.
     pub max_buffer_ms: u32,
+    /// Startup pre-roll cushion in milliseconds before releasing decoded PCM to speakers
+    /// (prevents startup clicks and false startup underruns). `0` disables pre-roll.
+    pub preroll_ms: u32,
 }
 
 impl Default for AudioOutputConfig {
     fn default() -> Self {
         Self {
             device_name: None,
-            max_buffer_ms: 120,
+            max_buffer_ms: 160,
+            preroll_ms: 30,
         }
     }
 }
@@ -62,6 +66,8 @@ pub fn list_audio_output_devices() -> Vec<String> {
 pub(crate) struct SpscAudioRing {
     buf: Box<[UnsafeCell<f32>]>,
     mask: usize,
+    preroll_samples: usize,
+    primed: AtomicBool,
     read_pos: AtomicUsize,
     write_pos: AtomicUsize,
     underruns: AtomicU64,
@@ -75,15 +81,26 @@ unsafe impl Sync for SpscAudioRing {}
 unsafe impl Send for SpscAudioRing {}
 
 impl SpscAudioRing {
+    #[allow(dead_code)]
     pub(crate) fn with_min_capacity(min_samples: usize) -> Self {
+        Self::with_min_capacity_and_preroll(min_samples, 0)
+    }
+
+    pub(crate) fn with_min_capacity_and_preroll(
+        min_samples: usize,
+        preroll_samples: usize,
+    ) -> Self {
         let cap = min_samples.max(1024).next_power_of_two();
         let mut vec = Vec::with_capacity(cap);
         for _ in 0..cap {
             vec.push(UnsafeCell::new(0.0));
         }
+        let clamped_preroll = preroll_samples.min(cap / 2);
         Self {
             buf: vec.into_boxed_slice(),
             mask: cap - 1,
+            preroll_samples: clamped_preroll,
+            primed: AtomicBool::new(clamped_preroll == 0),
             read_pos: AtomicUsize::new(0),
             write_pos: AtomicUsize::new(0),
             underruns: AtomicU64::new(0),
@@ -147,13 +164,28 @@ impl SpscAudioRing {
         if self.flush_requested.swap(false, Ordering::AcqRel) {
             let w = self.write_pos.load(Ordering::Acquire);
             self.read_pos.store(w, Ordering::Release);
+            self.primed
+                .store(self.preroll_samples == 0, Ordering::Release);
         }
 
         let mut r = self.read_pos.load(Ordering::Relaxed);
         let w = self.write_pos.load(Ordering::Acquire);
         let avail = w.wrapping_sub(r) & self.mask;
-        let to_read = out.len().min(avail);
         let ramp_step = 0.002_f32; // ~10ms smooth ramp at 48kHz to prevent audible pops
+
+        // Wait cleanly for initial pre-roll cushion without reporting a false startup underrun.
+        if !self.primed.load(Ordering::Acquire) {
+            if avail < self.preroll_samples {
+                for slot in out.iter_mut() {
+                    *current_gain = approach(*current_gain, 0.0, ramp_step);
+                    *slot = 0.0;
+                }
+                return 0;
+            }
+            self.primed.store(true, Ordering::Release);
+        }
+
+        let to_read = out.len().min(avail);
 
         for slot in &mut out[..to_read] {
             // SAFETY: Single consumer exclusively reads `[r, r + to_read)` published with Release.
@@ -347,8 +379,13 @@ impl AudioOutput {
                     let max_occupancy_samples =
                         ((sample_rate_hz as usize * max_ms as usize) / 1000).max(512)
                             * channels as usize;
-                    let ring =
-                        Arc::new(SpscAudioRing::with_min_capacity(max_occupancy_samples * 2));
+                    let preroll_ms = cfg.preroll_ms.min(max_ms / 2);
+                    let preroll_samples = ((sample_rate_hz as usize * preroll_ms as usize) / 1000)
+                        * channels as usize;
+                    let ring = Arc::new(SpscAudioRing::with_min_capacity_and_preroll(
+                        max_occupancy_samples * 2,
+                        preroll_samples,
+                    ));
                     let volume_bits = Arc::new(AtomicU32::new(1.0_f32.to_bits()));
                     let muted = Arc::new(AtomicBool::new(false));
 

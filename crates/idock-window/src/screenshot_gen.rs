@@ -178,6 +178,8 @@ fn render_hub_shot(
                 false,
                 doctor,
                 false,
+                &[],
+                true,
                 &mut cfg,
                 &mut intents,
             );

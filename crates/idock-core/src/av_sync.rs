@@ -10,6 +10,8 @@
 
 use crate::video::TimestampProvenance;
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Maximum delay (ms) the sync engine may recommend holding a video frame to align with audio.
 pub const MAX_VIDEO_HOLD_MS: f32 = 33.0;
@@ -246,9 +248,180 @@ fn is_verified_clock(prov: TimestampProvenance) -> bool {
     matches!(prov, TimestampProvenance::SourceTicks { .. })
 }
 
+/// Parses the first RFC 3550 RTCP Sender Report (`PT = 200`) from a (possibly compound) RTCP
+/// datagram, returning `(ntp_time_us, rtp_timestamp)` when a non-zero NTP timestamp is present.
+pub fn parse_rtcp_sr_ntp_rtp(buf: &[u8]) -> Option<(i64, u32)> {
+    let mut off = 0usize;
+    while off + 4 <= buf.len() {
+        let pt = buf[off + 1];
+        let len_words = u16::from_be_bytes([buf[off + 2], buf[off + 3]]) as usize;
+        let pkt_len = (len_words + 1) * 4;
+        if pkt_len == 0 || off + pkt_len > buf.len() {
+            break;
+        }
+        // RFC 3550 §6.4.1 SR: header(4) | SSRC(4) | NTP MSW(4) | NTP LSW(4) | RTP TS(4)
+        if pt == 200 && pkt_len >= 20 {
+            let ntp_msw =
+                u32::from_be_bytes([buf[off + 8], buf[off + 9], buf[off + 10], buf[off + 11]]);
+            let ntp_lsw =
+                u32::from_be_bytes([buf[off + 12], buf[off + 13], buf[off + 14], buf[off + 15]]);
+            let rtp_ts =
+                u32::from_be_bytes([buf[off + 16], buf[off + 17], buf[off + 18], buf[off + 19]]);
+            if ntp_msw == 0 && ntp_lsw == 0 {
+                return None;
+            }
+            let frac_us = ((ntp_lsw as u64) * 1_000_000) >> 32;
+            let ntp_us = (ntp_msw as i64)
+                .saturating_mul(1_000_000)
+                .saturating_add(frac_us as i64);
+            return Some((ntp_us, rtp_ts));
+        }
+        off += pkt_len;
+    }
+    None
+}
+
+/// Maps 32-bit RTP timestamps from a single stream into the sender's shared 64-bit NTP
+/// microsecond clock domain once anchored by a real RFC 3550 RTCP Sender Report.
+#[derive(Debug, Clone, Copy)]
+pub struct RtcpSrClockMapper {
+    clock_hz: u32,
+    anchor: Option<(i64, u32)>,
+}
+
+impl RtcpSrClockMapper {
+    pub const fn new(clock_hz: u32) -> Self {
+        Self {
+            clock_hz,
+            anchor: None,
+        }
+    }
+
+    pub fn update_from_rtcp(&mut self, rtcp_bytes: &[u8]) -> bool {
+        if let Some(pair) = parse_rtcp_sr_ntp_rtp(rtcp_bytes) {
+            self.anchor = Some(pair);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn has_anchor(&self) -> bool {
+        self.anchor.is_some()
+    }
+
+    /// Converts an RTP timestamp into the anchored NTP microsecond timeline, handling 32-bit
+    /// wraparound via signed tick difference. Returns `None` until a verified SR arrives.
+    pub fn rtp_to_ntp_us(&self, rtp_ts: u32) -> Option<i64> {
+        let (sr_ntp_us, sr_rtp_ts) = self.anchor?;
+        if self.clock_hz == 0 {
+            return None;
+        }
+        let delta_ticks = rtp_ts.wrapping_sub(sr_rtp_ts) as i32 as i128;
+        let delta_us = (delta_ticks * 1_000_000i128) / (self.clock_hz as i128);
+        Some(sr_ntp_us.saturating_add(delta_us as i64))
+    }
+}
+
+/// Thread-safe, shared A/V synchronization tracker bridging CoreDevice video RTP ingress
+/// and WASAPI audio playback boundaries under a single monotonic host clock origin.
+#[derive(Clone, Debug)]
+pub struct AvSyncTracker {
+    origin: Instant,
+    inner: Arc<Mutex<AvSyncEngine>>,
+}
+
+impl Default for AvSyncTracker {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl AvSyncTracker {
+    pub fn new(epoch: u64) -> Self {
+        Self {
+            origin: Instant::now(),
+            inner: Arc::new(Mutex::new(AvSyncEngine::new(epoch))),
+        }
+    }
+
+    pub fn host_time_us_at(&self, at: Instant) -> i64 {
+        at.saturating_duration_since(self.origin).as_micros() as i64
+    }
+
+    pub fn now_host_time_us(&self) -> i64 {
+        self.origin.elapsed().as_micros() as i64
+    }
+
+    pub fn reset_for_epoch(&self, epoch: u64) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.reset_for_epoch(epoch);
+        }
+    }
+
+    pub fn update_video(&self, anchor: ClockAnchor) -> AvSyncDecision {
+        self.inner
+            .lock()
+            .map(|mut g| g.update_video(anchor))
+            .unwrap_or(AvSyncDecision {
+                state: AvSyncState::IndependentUnverified,
+                offset_ms: None,
+                drift_ppm: 0.0,
+                recommended_video_hold_ms: 0.0,
+            })
+    }
+
+    pub fn update_audio(&self, anchor: ClockAnchor) -> AvSyncDecision {
+        self.inner
+            .lock()
+            .map(|mut g| g.update_audio(anchor))
+            .unwrap_or(AvSyncDecision {
+                state: AvSyncState::IndependentUnverified,
+                offset_ms: None,
+                drift_ppm: 0.0,
+                recommended_video_hold_ms: 0.0,
+            })
+    }
+
+    pub fn decision(&self) -> AvSyncDecision {
+        self.inner
+            .lock()
+            .map(|g| g.current_decision())
+            .unwrap_or(AvSyncDecision {
+                state: AvSyncState::IndependentUnverified,
+                offset_ms: None,
+                drift_ppm: 0.0,
+                recommended_video_hold_ms: 0.0,
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_rtcp_sr_and_maps_audio_and_video_rtp_to_shared_ntp_domain() {
+        // Construct an RFC 3550 Sender Report: V=2, RC=0, PT=200, len=6 words (28 bytes)
+        let mut sr = vec![0u8; 28];
+        sr[0] = 0x80;
+        sr[1] = 200;
+        sr[2..4].copy_from_slice(&6u16.to_be_bytes());
+        sr[4..8].copy_from_slice(&0x1234_5678u32.to_be_bytes()); // SSRC
+        sr[8..12].copy_from_slice(&1000u32.to_be_bytes()); // NTP MSW = 1000s
+        sr[12..16].copy_from_slice(&0x8000_0000u32.to_be_bytes()); // NTP LSW = 0.5s
+        sr[16..20].copy_from_slice(&48_000u32.to_be_bytes()); // RTP TS
+
+        let mut mapper = RtcpSrClockMapper::new(48_000);
+        assert!(!mapper.has_anchor());
+        assert_eq!(mapper.rtp_to_ntp_us(48_480), None);
+        assert!(mapper.update_from_rtcp(&sr));
+        assert!(mapper.has_anchor());
+
+        // +480 ticks @ 48 kHz = +10,000 us -> 1000.510s
+        let mapped = mapper.rtp_to_ntp_us(48_480).unwrap();
+        assert_eq!(mapped, 1_000_510_000);
+    }
 
     #[test]
     fn refuses_sync_lock_when_either_clock_is_synthetic_or_unavailable() {

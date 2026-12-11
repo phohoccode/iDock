@@ -3,34 +3,43 @@ use crate::session_recovery::{
 };
 use async_trait::async_trait;
 use idock_core::{
-    ConnectionType, HardwareButton, InputBackend, Point, Result, ScreenSize, SessionState,
-    TelemetryTracker, VideoFrame, VideoSource,
+    ConnectionType, HardwareButton, InputBackend, LiveAudioController, Point, Result, ScreenSize,
+    SessionState, StreamingProfile, TelemetryTracker, VideoFrame, VideoSource,
 };
 use idock_ios::{
     inspect_usb_device, list_saved_wireless_meta, probe_cached_wireless_endpoint,
     start_coredevice_mirror_session, start_wireless_coredevice_mirror_session,
     wake_ios_remote_pairing_over_usb, CoreDeviceMirrorSession, UsbmuxdClient,
 };
-use idock_video::CoreDeviceHevcVideoSource;
-use std::sync::atomic::{AtomicU64, Ordering};
+use idock_video::{spawn_coredevice_audio_engine, CoreDeviceHevcVideoSource};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch, Notify};
 use tracing::{info, warn};
 
+const SWAP_INPUT_SINGLE_TIMEOUT: Duration = Duration::from_millis(1600);
+const SWAP_INPUT_GESTURE_TIMEOUT: Duration = Duration::from_millis(4500);
+
 /// Thread-safe hot-swappable `InputBackend` proxy so the open GPU mirror window can switch
 /// seamlessly between USB CoreDevice HID and Wi-Fi CoreDevice HID without restarting,
-/// while enforcing monotonic generation barriers (T02 / T04 / A14).
+/// while enforcing monotonic generation barriers and instant cancellation of in-flight
+/// requests when the underlying transport drops (Phase 2 / T02 / T04 / A14).
 pub struct SwappableInputBackend {
     inner: RwLock<Arc<dyn InputBackend>>,
     generation: AtomicU64,
+    recovering: AtomicBool,
+    gen_tx: watch::Sender<u64>,
 }
 
 impl SwappableInputBackend {
     pub fn new(initial: Arc<dyn InputBackend>) -> Self {
+        let (gen_tx, _rx) = watch::channel(1u64);
         Self {
             inner: RwLock::new(initial),
             generation: AtomicU64::new(1),
+            recovering: AtomicBool::new(false),
+            gen_tx,
         }
     }
 
@@ -39,14 +48,28 @@ impl SwappableInputBackend {
         self.generation.load(Ordering::Acquire)
     }
 
-    pub fn swap(&self, next: Arc<dyn InputBackend>) -> u64 {
+    /// Marks the transport as currently switching/recovering and bumps the cancellation
+    /// generation so any in-flight HID call blocked on the dead transport aborts immediately.
+    pub fn begin_recovery(&self) -> u64 {
+        self.recovering.store(true, Ordering::Release);
         let next_gen = self
             .generation
             .fetch_add(1, Ordering::AcqRel)
             .saturating_add(1);
+        let _ = self.gen_tx.send(next_gen);
+        next_gen
+    }
+
+    pub fn swap(&self, next: Arc<dyn InputBackend>) -> u64 {
         if let Ok(mut guard) = self.inner.write() {
             *guard = next;
         }
+        self.recovering.store(false, Ordering::Release);
+        let next_gen = self
+            .generation
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1);
+        let _ = self.gen_tx.send(next_gen);
         next_gen
     }
 
@@ -55,6 +78,49 @@ impl SwappableInputBackend {
             .read()
             .expect("SwappableInputBackend lock poisoned")
             .clone()
+    }
+
+    /// Executes an HID call on the currently active backend, racing against both transport
+    /// recovery/swap cancellation (`gen_tx`) and a hard upper timeout.
+    async fn run_guarded<T, F, Fut>(
+        &self,
+        stage: &'static str,
+        timeout: Duration,
+        op: F,
+    ) -> Result<T>
+    where
+        F: FnOnce(Arc<dyn InputBackend>) -> Fut,
+        Fut: std::future::Future<Output = Result<T>>,
+    {
+        if self.recovering.load(Ordering::Acquire) {
+            return Err(idock_core::IdockError::Input(format!(
+                "HID {stage} skipped while switching USB/Wi-Fi transport"
+            )));
+        }
+        let mut gen_rx = self.gen_tx.subscribe();
+        let start_gen = *gen_rx.borrow();
+        let backend = self.current();
+
+        tokio::select! {
+            biased;
+            changed = gen_rx.changed() => {
+                if changed.is_err() || *gen_rx.borrow() != start_gen {
+                    return Err(idock_core::IdockError::Input(format!(
+                        "HID {stage} cancelled by transport hot-swap"
+                    )));
+                }
+                Err(idock_core::IdockError::Input(format!("HID {stage} cancelled")))
+            }
+            res = tokio::time::timeout(timeout, op(backend)) => {
+                match res {
+                    Ok(inner) => inner,
+                    Err(_) => Err(idock_core::IdockError::Input(format!(
+                        "HID {stage} timed out after {}ms",
+                        timeout.as_millis()
+                    ))),
+                }
+            }
+        }
     }
 }
 
@@ -65,11 +131,20 @@ impl InputBackend for SwappableInputBackend {
     }
 
     async fn connect(&self) -> Result<()> {
-        self.current().connect().await
+        self.run_guarded("connect", SWAP_INPUT_SINGLE_TIMEOUT, |b| async move {
+            b.connect().await
+        })
+        .await
     }
 
     async fn health_check(&self) -> Result<bool> {
-        self.current().health_check().await
+        if self.recovering.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.run_guarded("health_check", SWAP_INPUT_SINGLE_TIMEOUT, |b| async move {
+            b.health_check().await
+        })
+        .await
     }
 
     async fn screen_size(&self) -> Result<ScreenSize> {
@@ -77,7 +152,10 @@ impl InputBackend for SwappableInputBackend {
     }
 
     async fn tap(&self, point: Point) -> Result<()> {
-        self.current().tap(point).await
+        self.run_guarded("tap", SWAP_INPUT_SINGLE_TIMEOUT, move |b| async move {
+            b.tap(point).await
+        })
+        .await
     }
 
     fn supports_live_touch(&self) -> bool {
@@ -93,39 +171,78 @@ impl InputBackend for SwappableInputBackend {
     }
 
     async fn touch_down(&self, point: Point) -> Result<()> {
-        self.current().touch_down(point).await
+        self.run_guarded(
+            "touch_down",
+            SWAP_INPUT_SINGLE_TIMEOUT,
+            move |b| async move { b.touch_down(point).await },
+        )
+        .await
     }
 
     async fn touch_move(&self, point: Point) -> Result<()> {
-        self.current().touch_move(point).await
+        self.run_guarded(
+            "touch_move",
+            SWAP_INPUT_SINGLE_TIMEOUT,
+            move |b| async move { b.touch_move(point).await },
+        )
+        .await
     }
 
     async fn touch_up(&self, point: Point) -> Result<()> {
-        self.current().touch_up(point).await
+        self.run_guarded("touch_up", SWAP_INPUT_SINGLE_TIMEOUT, move |b| async move {
+            b.touch_up(point).await
+        })
+        .await
     }
 
     async fn drag(&self, from: Point, to: Point, duration_ms: u64) -> Result<()> {
-        self.current().drag(from, to, duration_ms).await
+        self.run_guarded("drag", SWAP_INPUT_GESTURE_TIMEOUT, move |b| async move {
+            b.drag(from, to, duration_ms).await
+        })
+        .await
     }
 
     async fn pinch(&self, center: Point, scale: f64, velocity: f64) -> Result<()> {
-        self.current().pinch(center, scale, velocity).await
+        self.run_guarded("pinch", SWAP_INPUT_GESTURE_TIMEOUT, move |b| async move {
+            b.pinch(center, scale, velocity).await
+        })
+        .await
     }
 
     async fn type_text(&self, text: &str) -> Result<()> {
-        self.current().type_text(text).await
+        let owned = text.to_string();
+        self.run_guarded(
+            "type_text",
+            SWAP_INPUT_GESTURE_TIMEOUT,
+            move |b| async move { b.type_text(&owned).await },
+        )
+        .await
     }
 
     async fn press_button(&self, button: HardwareButton) -> Result<()> {
-        self.current().press_button(button).await
+        self.run_guarded(
+            "press_button",
+            SWAP_INPUT_SINGLE_TIMEOUT,
+            move |b| async move { b.press_button(button).await },
+        )
+        .await
     }
 
     async fn get_clipboard(&self) -> Result<String> {
-        self.current().get_clipboard().await
+        self.run_guarded("get_clipboard", SWAP_INPUT_SINGLE_TIMEOUT, |b| async move {
+            b.get_clipboard().await
+        })
+        .await
     }
 
     async fn set_clipboard(&self, text: &str) -> Result<()> {
-        self.current().set_clipboard(text).await
+        let owned = text.to_string();
+        self.run_guarded(
+            "set_clipboard",
+            SWAP_INPUT_SINGLE_TIMEOUT,
+            move |b| async move { b.set_clipboard(&owned).await },
+        )
+        .await
     }
 }
 
@@ -143,10 +260,13 @@ struct RunningPump {
 }
 
 impl RunningPump {
+    #[allow(clippy::too_many_arguments)]
     fn spawn(
         session: CoreDeviceMirrorSession,
         frame_tx: watch::Sender<Option<VideoFrame>>,
         seq_counter: Arc<AtomicU64>,
+        audio_ctrl: LiveAudioController,
+        streaming_profile: StreamingProfile,
         telemetry: TelemetryTracker,
         generation: u64,
     ) -> Self {
@@ -161,6 +281,20 @@ impl RunningPump {
                 .with_session_epoch(generation),
         );
         telemetry.set_session_epoch(generation);
+
+        // Spawn generation-scoped Production CoreDevice Native Audio Engine (Phase 3)
+        // when `audio_rx` has not already been consumed by an explicit CLI `--poc-audio` hook.
+        if let Some(audio_rx) = session.audio_rx {
+            let _audio_handle = spawn_coredevice_audio_engine(
+                audio_rx,
+                decoder_stop_rx.clone(),
+                audio_ctrl,
+                session.av_sync,
+                generation,
+                streaming_profile,
+                telemetry.clone(),
+            );
+        }
 
         tokio::spawn(async move {
             let exit = match source.run(frame_tx, decoder_stop_rx).await {
@@ -215,6 +349,8 @@ pub fn spawn_hotswap_supervisor(
     initial_transport: ActiveTransport,
     initial_session: CoreDeviceMirrorSession,
     swappable_input: Arc<SwappableInputBackend>,
+    audio_ctrl: LiveAudioController,
+    streaming_profile: StreamingProfile,
     frame_tx: watch::Sender<Option<VideoFrame>>,
     mut window_shutdown: watch::Receiver<bool>,
     retry_now: Option<Arc<Notify>>,
@@ -291,6 +427,8 @@ pub fn spawn_hotswap_supervisor(
             initial_session,
             frame_tx.clone(),
             Arc::clone(&seq_counter),
+            audio_ctrl.clone(),
+            streaming_profile,
             telemetry.clone(),
             generation,
         ));
@@ -410,6 +548,7 @@ pub fn spawn_hotswap_supervisor(
                     telemetry.reset_live_metrics();
                     telemetry.set_state(SessionState::Recovering);
                     telemetry.set_backends("Switching Wi-Fi -> USB...", "CoreDevice HID 120Hz");
+                    swappable_input.begin_recovery();
                     if let Some(old_pump) = pump.take() {
                         old_pump.stop_cleanly(Duration::from_millis(450)).await;
                     }
@@ -426,12 +565,15 @@ pub fn spawn_hotswap_supervisor(
                             generation = generation.saturating_add(1);
                             recovery_budget.reset();
                             swappable_input.swap(usb_session.input.clone());
+                            telemetry.set_session_epoch(generation);
                             transport = ActiveTransport::Usb { udid: usb_udid };
                             update_telemetry_label(&telemetry, &transport);
                             pump = Some(RunningPump::spawn(
                                 usb_session,
                                 frame_tx.clone(),
                                 Arc::clone(&seq_counter),
+                                audio_ctrl.clone(),
+                                streaming_profile,
                                 telemetry.clone(),
                                 generation,
                             ));
@@ -459,6 +601,8 @@ pub fn spawn_hotswap_supervisor(
                     },
                     "CoreDevice HID 120Hz",
                 );
+                // Immediately cancel any in-flight HID calls wedged on the dead USB socket
+                swappable_input.begin_recovery();
                 if let Some(old_pump) = pump.take() {
                     // When the USB cable is physically unplugged, waiting 450ms for stop_media_stream()
                     // on the dead USB socket only adds latency — signal stop and move to Wi-Fi immediately.
@@ -505,12 +649,15 @@ pub fn spawn_hotswap_supervisor(
                                     generation = generation.saturating_add(1);
                                     usb_was_present = true;
                                     swappable_input.swap(usb_session.input.clone());
+                                    telemetry.set_session_epoch(generation);
                                     transport = ActiveTransport::Usb { udid: usb_udid };
                                     update_telemetry_label(&telemetry, &transport);
                                     pump = Some(RunningPump::spawn(
                                         usb_session,
                                         frame_tx.clone(),
                                         Arc::clone(&seq_counter),
+                                        audio_ctrl.clone(),
+                                        streaming_profile,
                                         telemetry.clone(),
                                         generation,
                                     ));
@@ -543,12 +690,15 @@ pub fn spawn_hotswap_supervisor(
                                 generation = generation.saturating_add(1);
                                 usb_was_present = false;
                                 swappable_input.swap(w.session.input.clone());
+                                telemetry.set_session_epoch(generation);
                                 transport = ActiveTransport::Wifi { udid: w.udid };
                                 update_telemetry_label(&telemetry, &transport);
                                 pump = Some(RunningPump::spawn(
                                     w.session,
                                     frame_tx.clone(),
                                     Arc::clone(&seq_counter),
+                                    audio_ctrl.clone(),
+                                    streaming_profile,
                                     telemetry.clone(),
                                     generation,
                                 ));
@@ -684,6 +834,45 @@ mod tests {
     use idock_input::MockInputBackend;
     use std::sync::Mutex;
 
+    struct HangingDeadUsbBackend;
+
+    #[async_trait]
+    impl InputBackend for HangingDeadUsbBackend {
+        fn backend_name(&self) -> &'static str {
+            "HangingDeadUsbTest"
+        }
+        async fn connect(&self) -> Result<()> {
+            std::future::pending().await
+        }
+        async fn health_check(&self) -> Result<bool> {
+            std::future::pending().await
+        }
+        async fn screen_size(&self) -> Result<ScreenSize> {
+            Ok(ScreenSize::new(393, 852))
+        }
+        async fn tap(&self, _point: Point) -> Result<()> {
+            std::future::pending().await
+        }
+        async fn drag(&self, _from: Point, _to: Point, _duration_ms: u64) -> Result<()> {
+            std::future::pending().await
+        }
+        async fn pinch(&self, _center: Point, _scale: f64, _velocity: f64) -> Result<()> {
+            std::future::pending().await
+        }
+        async fn type_text(&self, _text: &str) -> Result<()> {
+            std::future::pending().await
+        }
+        async fn press_button(&self, _button: HardwareButton) -> Result<()> {
+            std::future::pending().await
+        }
+        async fn get_clipboard(&self) -> Result<String> {
+            std::future::pending().await
+        }
+        async fn set_clipboard(&self, _text: &str) -> Result<()> {
+            std::future::pending().await
+        }
+    }
+
     #[test]
     fn swappable_input_backend_bumps_monotonic_generation_on_swap() {
         let tel = TelemetryTracker::new();
@@ -700,5 +889,48 @@ mod tests {
         let gen2 = swappable.swap(b2);
         assert_eq!(gen2, 2);
         assert_eq!(swappable.generation(), 2);
+    }
+
+    #[tokio::test]
+    async fn usb_unplug_cancels_hanging_hid_call_and_recovers_all_inputs_on_wifi() {
+        let tel = TelemetryTracker::new();
+        let touch = Arc::new(Mutex::new(None));
+        let dead_usb: Arc<dyn InputBackend> = Arc::new(HangingDeadUsbBackend);
+        let live_wifi: Arc<dyn InputBackend> =
+            Arc::new(MockInputBackend::new(ScreenSize::new(393, 852), touch, tel));
+        let swappable = Arc::new(SwappableInputBackend::new(dead_usb));
+
+        // 1. Start a tap() that blocks indefinitely on the dead USB socket
+        let s1 = Arc::clone(&swappable);
+        let inflight = tokio::spawn(async move { s1.tap(Point::new(100.0, 200.0)).await });
+        tokio::time::sleep(Duration::from_millis(25)).await;
+
+        // 2. USB unplug triggers begin_recovery() -> in-flight tap must abort immediately
+        let t0 = std::time::Instant::now();
+        swappable.begin_recovery();
+        let aborted = tokio::time::timeout(Duration::from_millis(250), inflight)
+            .await
+            .expect("in-flight dead-USB HID call must cancel on begin_recovery")
+            .unwrap();
+        assert!(aborted.is_err());
+        assert!(t0.elapsed() < Duration::from_millis(200));
+
+        // 3. During recovery, calls fail fast instead of blocking
+        assert!(swappable.press_button(HardwareButton::Home).await.is_err());
+
+        // 4. After Wi-Fi reconnect swaps backend, tap/drag/pinch/type_text/press_button all work!
+        swappable.swap(live_wifi);
+        swappable.tap(Point::new(120.0, 300.0)).await.unwrap();
+        swappable
+            .drag(Point::new(50.0, 400.0), Point::new(250.0, 400.0), 80)
+            .await
+            .unwrap();
+        swappable
+            .pinch(Point::new(196.0, 426.0), 1.5, 1.0)
+            .await
+            .unwrap();
+        swappable.type_text("hello").await.unwrap();
+        swappable.press_button(HardwareButton::Home).await.unwrap();
+        swappable.press_button(HardwareButton::Lock).await.unwrap();
     }
 }

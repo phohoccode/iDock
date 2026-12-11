@@ -1,6 +1,6 @@
 # Handoff thực hiện cho AI coding agent
 
-**Trạng thái**. Audit hoàn tất, `CONDITIONAL GO`, chờ prompt implementation riêng. Không đánh dấu task PoC/production PASS từ tài liệu thiết kế. Initial HEAD `04bf039a93fa1c50cb5ec62a4be5d8b1f5446f28`. Workspace dirty về Wi-Fi, đọc [02](02-current-project-state.md) và [27](27-final-audit-report.md) để phân biệt start/end. Không restore hoặc overwrite file user đang sửa. Current dist EXE SHA `40ac31dbabc4b5839ac972696e11ee83ca8ad8d1212e2cc15a55eaf229d38f1c`.
+**Trạng thái**. Audit hoàn tất, `CONDITIONAL GO`, chờ prompt implementation riêng. Không đánh dấu task PoC/production PASS từ tài liệu thiết kế. Initial HEAD `04bf039a93fa1c50cb5ec62a4be5d8b1f5446f28`. Workspace có Wi-Fi diff lúc bắt đầu. Kiểm cuối thấy commit đồng thời `70eb4aa8f229b00ed9fe588214e10ff4a4ce5cf0` trên `main`/`origin/main`. Đọc [02](02-current-project-state.md) và [27](27-final-audit-report.md) để phân biệt start/end. Không restore hoặc overwrite file user đang sửa. EXE đầu phiên SHA `40ac31dbabc4b5839ac972696e11ee83ca8ad8d1212e2cc15a55eaf229d38f1c`. Artifact được thay đồng thời và lần kiểm cuối PASS trên SHA `a81448236dc83e12559622188108af257c132cd70268b76808b5c0b973d82386`. T01 chọn artifact có build provenance, không tự gán cho HEAD.
 
 ## Đồng bộ lại ngữ cảnh
 

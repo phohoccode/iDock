@@ -1,6 +1,6 @@
 # iDock CoreDevice Native Audio
 
-Audit kỹ thuật và blueprint ngày 11/12/2026. Baseline `04bf039a93fa1c50cb5ec62a4be5d8b1f5446f28` trên `main`. Hai file source đã có thay đổi khi audit bắt đầu, và ba file source có diff Wi-Fi ở lần kiểm cuối. **CONDITIONAL GO** cho PoC sau phê duyệt. Bắt đầu ở T01, tiếp theo A01 với offer mặc định. [Kết luận và 18 câu hỏi](27-final-audit-report.md) · [Checklist phê duyệt](28-implementation-approval-checklist.md).
+Audit kỹ thuật và blueprint ngày 11/12/2026. Baseline `04bf039a93fa1c50cb5ec62a4be5d8b1f5446f28` trên `main`. Hai file source đã có thay đổi khi audit bắt đầu, và ba file source có diff Wi-Fi so với baseline. Một thao tác Git ngoài phiên audit đã đưa các thay đổi này vào `70eb4aa` trong khi báo cáo đang được hoàn tất. **CONDITIONAL GO** cho PoC sau phê duyệt. Bắt đầu ở T01, tiếp theo A01 với offer mặc định. [Kết luận và 18 câu hỏi](27-final-audit-report.md) · [Checklist phê duyệt](28-implementation-approval-checklist.md).
 
 | # | Tài liệu | # | Tài liệu |
 | --- | --- | --- | --- |
@@ -18,6 +18,6 @@ Audit kỹ thuật và blueprint ngày 11/12/2026. Baseline `04bf039a93fa1c50cb5
 | 11 | [Một EXE](11-single-exe-distribution-audit.md) | 26 | [Handoff cho AI](26-ai-implementation-handoff.md) |
 | 12 | [Kiến trúc tích hợp](12-native-audio-engine-architecture.md) | 27 | [Báo cáo cuối](27-final-audit-report.md) |
 | 13 | [Luồng và bộ đệm](13-threading-and-buffering-design.md) | 28 | [Phê duyệt](28-implementation-approval-checklist.md) |
-| 14 | [WASAPI](14-wasapi-playback-design.md) | | |
+| 14 | [WASAPI](14-wasapi-playback-design.md) | 29 | [Kết quả 32-bit Audio Payload Scan](29-audio-payload-32bit-scan-results.md) |
 
 **Phân loại**. `VERIFIED` là dữ liệu gốc hoặc hành vi mã nguồn xác minh trực tiếp trong phạm vi nêu. `DOCUMENTED` là chuẩn, mã upstream hoặc báo cáo lịch sử có nguồn. `INFERRED` là hệ quả có cơ sở. `HYPOTHESIS` là giả thuyết cần thử. `UNKNOWN` là thiếu bằng chứng. `BLOCKED` là thiếu điều kiện hoặc quyền để qua gate. **Probable** mô tả độ tin cậy cao của giả thuyết AAC-ELD, vẫn mang nhãn `HYPOTHESIS` ở phạm vi iDock. Mã E01–E18, locator và bước xác minh nằm ở [02](02-current-project-state.md#sổ-bằng-chứng). Ngưỡng trong blueprint là mục tiêu đề xuất. `PASS` lịch sử và phép kiểm mới có phạm vi riêng.

@@ -1,4 +1,5 @@
 pub mod adaptive;
+pub mod audio_control;
 pub mod av_sync;
 pub mod capability;
 pub mod config;
@@ -17,7 +18,11 @@ pub use adaptive::{
     EffectiveStreamingPlan, HostAdaptationAction, HostAdaptiveController, PressureClass,
     RollingPressureSignals, StreamingProfile,
 };
-pub use av_sync::{AvSyncDecision, AvSyncEngine, AvSyncState, ClockAnchor};
+pub use audio_control::{AudioControlState, LiveAudioController};
+pub use av_sync::{
+    parse_rtcp_sr_ntp_rtp, AvSyncDecision, AvSyncEngine, AvSyncState, AvSyncTracker, ClockAnchor,
+    RtcpSrClockMapper,
+};
 pub use capability::{
     evaluate_feature_decisions, CapabilityEvidence, CapabilityKey, CapabilityKind,
     CapabilityResult, CapabilityScope, CapabilitySnapshot, CapabilityState, FeatureDecision,
@@ -34,6 +39,6 @@ pub use session_epoch::{
 };
 pub use telemetry::{MetricConfidence, SessionState, TelemetrySnapshot, TelemetryTracker};
 pub use video::{
-    inspect_hevc_annex_b, CompressedAccessUnit, FrameMeta, HevcAuFlags, MediaId, PixelFormat,
-    RenderOutcome, TimestampProvenance, VideoFrame, VideoSource,
+    inspect_hevc_annex_b, CompressedAccessUnit, CoreDeviceAudioPacket, FrameMeta, HevcAuFlags,
+    MediaId, PixelFormat, RenderOutcome, TimestampProvenance, VideoFrame, VideoSource,
 };
