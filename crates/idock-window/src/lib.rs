@@ -16,8 +16,8 @@ use crate::scheduler::{FrameReadyNotifier, PresentModePolicy};
 use chrono::Local;
 use idock_core::config::RightClickAction;
 use idock_core::{
-    HardwareButton, IdockError, InputBackend, MediaId, Point, RenderOutcome, Result, ScreenSize,
-    TelemetryTracker, VideoFrame,
+    HardwareButton, IdockError, InputBackend, KeyAction, MediaId, Point, RenderOutcome, Result,
+    ScreenSize, TelemetryTracker, VideoFrame, VietnameseInputMode,
 };
 use idock_input::DesktopClipboard;
 use std::sync::Arc;
@@ -27,7 +27,7 @@ use tokio::sync::watch;
 use tracing::{info, warn};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowAttributes, WindowId, WindowLevel};
@@ -221,6 +221,8 @@ impl PhoneWindow {
                 .create_window(attrs)
                 .map_err(|e| IdockError::Window(format!("create phone window: {e}")))?,
         );
+        // Enable OS-native IME (Windows Vietnamese Telex/VNI, CJK, etc.) alongside UniKey/EVKey.
+        win.set_ime_allowed(true);
         let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win), options.present_policy))?;
         telemetry.set_gpu_adapter(gpu.adapter_name());
         let refresh_hz = win
@@ -291,6 +293,10 @@ impl PhoneWindow {
     pub(crate) fn press_hardware_button(&self, button: HardwareButton) {
         self.input_dispatcher
             .send(InputCommand::PressButton(button));
+    }
+
+    pub(crate) fn set_vietnamese_input_mode(&self, mode: VietnameseInputMode) {
+        self.input.set_vietnamese_input_mode(mode);
     }
 
     pub(crate) fn toggle_always_on_top(&mut self) -> bool {
@@ -739,9 +745,15 @@ impl PhoneWindow {
                     }
                 }
             }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                if !text.is_empty() && !text.chars().all(|c| c.is_control()) {
+                    self.input_dispatcher.send(InputCommand::TypeText(text));
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let ctrl = self.modifiers.control_key();
                 let shift = self.modifiers.shift_key();
+                let alt = self.modifiers.alt_key();
 
                 if ctrl && !shift {
                     match &event.logical_key {
@@ -755,6 +767,31 @@ impl PhoneWindow {
                         }
                         Key::Character(c) if c == "-" => {
                             self.apply_phone_scale(-70.0);
+                            return false;
+                        }
+                        Key::Character(c) if c.eq_ignore_ascii_case("a") => {
+                            self.input_dispatcher
+                                .send(InputCommand::KeyAction(KeyAction::SelectAll));
+                            return false;
+                        }
+                        Key::Character(c) if c.eq_ignore_ascii_case("x") => {
+                            if self.options.enable_clipboard_sync {
+                                self.input_dispatcher
+                                    .send(InputCommand::ClipboardCutFromPhone);
+                            } else {
+                                self.input_dispatcher
+                                    .send(InputCommand::KeyAction(KeyAction::Cut));
+                            }
+                            return false;
+                        }
+                        Key::Character(c) if c.eq_ignore_ascii_case("z") => {
+                            self.input_dispatcher
+                                .send(InputCommand::KeyAction(KeyAction::Undo));
+                            return false;
+                        }
+                        Key::Character(c) if c.eq_ignore_ascii_case("y") => {
+                            self.input_dispatcher
+                                .send(InputCommand::KeyAction(KeyAction::Redo));
                             return false;
                         }
                         _ => {}
@@ -785,6 +822,11 @@ impl PhoneWindow {
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("s") => {
                             self.save_screenshot();
+                            return false;
+                        }
+                        Key::Character(c) if c.eq_ignore_ascii_case("z") => {
+                            self.input_dispatcher
+                                .send(InputCommand::KeyAction(KeyAction::Redo));
                             return false;
                         }
                         Key::Named(NamedKey::ArrowUp) => {
@@ -824,6 +866,30 @@ impl PhoneWindow {
                         self.input_dispatcher
                             .send(InputCommand::TypeText("\n".to_string()));
                     }
+                    Key::Named(NamedKey::Tab) if !ctrl => {
+                        self.input_dispatcher
+                            .send(InputCommand::KeyAction(KeyAction::Tab));
+                    }
+                    Key::Named(NamedKey::Delete) if !ctrl => {
+                        self.input_dispatcher
+                            .send(InputCommand::KeyAction(KeyAction::Delete));
+                    }
+                    Key::Named(NamedKey::ArrowLeft) if !ctrl => {
+                        self.input_dispatcher
+                            .send(InputCommand::KeyAction(KeyAction::ArrowLeft));
+                    }
+                    Key::Named(NamedKey::ArrowRight) if !ctrl => {
+                        self.input_dispatcher
+                            .send(InputCommand::KeyAction(KeyAction::ArrowRight));
+                    }
+                    Key::Named(NamedKey::ArrowUp) if !ctrl => {
+                        self.input_dispatcher
+                            .send(InputCommand::KeyAction(KeyAction::ArrowUp));
+                    }
+                    Key::Named(NamedKey::ArrowDown) if !ctrl => {
+                        self.input_dispatcher
+                            .send(InputCommand::KeyAction(KeyAction::ArrowDown));
+                    }
                     Key::Named(NamedKey::Escape) => {
                         self.press_hardware_button(HardwareButton::Home);
                     }
@@ -831,7 +897,7 @@ impl PhoneWindow {
                         self.press_hardware_button(HardwareButton::AppSwitcher);
                     }
                     _ => {
-                        if !ctrl {
+                        if !ctrl && !alt {
                             if let Some(text) = &event.text {
                                 let s = text.to_string();
                                 if !s.is_empty() && !s.chars().all(|c| c.is_control()) {

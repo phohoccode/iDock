@@ -3,8 +3,9 @@ use crate::session_recovery::{
 };
 use async_trait::async_trait;
 use idock_core::{
-    ConnectionType, HardwareButton, InputBackend, LiveAudioController, Point, Result, ScreenSize,
-    SessionState, StreamingProfile, TelemetryTracker, VideoFrame, VideoSource,
+    ConnectionType, HardwareButton, InputBackend, KeyAction, LiveAudioController, Point, Result,
+    ScreenSize, SessionState, StreamingProfile, TelemetryTracker, VideoFrame, VideoSource,
+    VietnameseInputMode,
 };
 use idock_ios::{
     inspect_usb_device, list_saved_wireless_meta, probe_cached_wireless_endpoint,
@@ -14,7 +15,7 @@ use idock_ios::{
 use idock_video::{
     is_any_audio_decoder_available, spawn_coredevice_audio_engine, CoreDeviceHevcVideoSource,
 };
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch, Notify};
@@ -40,16 +41,19 @@ pub struct SwappableInputBackend {
     inner: RwLock<Arc<dyn InputBackend>>,
     generation: AtomicU64,
     recovering: AtomicBool,
+    vietnamese_mode: AtomicU8,
     gen_tx: watch::Sender<u64>,
 }
 
 impl SwappableInputBackend {
     pub fn new(initial: Arc<dyn InputBackend>) -> Self {
+        let initial_mode = initial.vietnamese_input_mode().to_u8();
         let (gen_tx, _rx) = watch::channel(1u64);
         Self {
             inner: RwLock::new(initial),
             generation: AtomicU64::new(1),
             recovering: AtomicBool::new(false),
+            vietnamese_mode: AtomicU8::new(initial_mode),
             gen_tx,
         }
     }
@@ -72,6 +76,8 @@ impl SwappableInputBackend {
     }
 
     pub fn swap(&self, next: Arc<dyn InputBackend>) -> u64 {
+        let mode = VietnameseInputMode::from_u8(self.vietnamese_mode.load(Ordering::Acquire));
+        next.set_vietnamese_input_mode(mode);
         if let Ok(mut guard) = self.inner.write() {
             *guard = next;
         }
@@ -181,6 +187,16 @@ impl InputBackend for SwappableInputBackend {
         self.current().supports_unicode_text()
     }
 
+    fn vietnamese_input_mode(&self) -> VietnameseInputMode {
+        VietnameseInputMode::from_u8(self.vietnamese_mode.load(Ordering::Acquire))
+    }
+
+    fn set_vietnamese_input_mode(&self, mode: VietnameseInputMode) {
+        self.vietnamese_mode
+            .store(mode.to_u8(), Ordering::Release);
+        self.current().set_vietnamese_input_mode(mode);
+    }
+
     async fn touch_down(&self, point: Point) -> Result<()> {
         self.run_guarded(
             "touch_down",
@@ -226,6 +242,15 @@ impl InputBackend for SwappableInputBackend {
             "type_text",
             SWAP_INPUT_GESTURE_TIMEOUT,
             move |b| async move { b.type_text(&owned).await },
+        )
+        .await
+    }
+
+    async fn send_key_action(&self, action: KeyAction) -> Result<bool> {
+        self.run_guarded(
+            "send_key_action",
+            SWAP_INPUT_SINGLE_TIMEOUT,
+            move |b| async move { b.send_key_action(action).await },
         )
         .await
     }

@@ -10,7 +10,7 @@ use egui::{
     Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin,
     RichText, Sense, Stroke, Vec2,
 };
-use idock_core::config::{RightClickAction, UiThemeMode};
+use idock_core::config::{RightClickAction, UiThemeMode, VietnameseInputMode};
 use idock_core::{
     ConnectionType, HardwareButton, IdockConfig, IdockError, InputBackend, Result, SessionState,
     TelemetryTracker, VideoFrame,
@@ -1126,11 +1126,18 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     || config.audio_output_device != self.config.audio_output_device
                     || config.auto_mute_iphone_on_connect
                         != self.config.auto_mute_iphone_on_connect;
+                let vn_mode_changed =
+                    config.vietnamese_input_mode != self.config.vietnamese_input_mode;
                 self.tab = tab;
                 self.config = config;
                 if audio_changed {
                     if let Some(ref ctrl) = self.audio_ctrl {
                         ctrl.apply_config(&self.config);
+                    }
+                }
+                if vn_mode_changed {
+                    if let Some(ref phone) = self.phone {
+                        phone.set_vietnamese_input_mode(self.config.vietnamese_input_mode);
                     }
                 }
                 if self.tab != prev_tab {
@@ -2823,6 +2830,49 @@ fn draw_ios_settings_tab(
     ui.add_space(6.0);
 
     glass_card_full(ui, pal, |ui| {
+        ui.label(
+            RichText::new("Kiểu gõ tiếng Việt (bàn phím iPhone)")
+                .size(13.5)
+                .color(pal.text_primary),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            for (val, lbl) in [
+                (VietnameseInputMode::Vni, "VNI"),
+                (VietnameseInputMode::Telex, "Telex"),
+                (VietnameseInputMode::Pasteboard, "Pasteboard"),
+            ] {
+                let active = config.vietnamese_input_mode == val;
+                if ios_pill_button(
+                    ui,
+                    lbl,
+                    if active { pal.accent } else { pal.tile_bg },
+                    if active {
+                        Color32::WHITE
+                    } else {
+                        pal.text_secondary
+                    },
+                    86.0,
+                    28.0,
+                )
+                .clicked()
+                {
+                    config.vietnamese_input_mode = val;
+                    intents.push(UiIntent::SaveConfig);
+                }
+            }
+        });
+        ui.add_space(3.0);
+        ui.label(
+            RichText::new(
+                "VNI (mặc định) khớp bàn phím cứng Tiếng Việt trên iOS, không hiện hộp thoại dán. Đổi sang Telex nếu iPhone cài bàn phím Telex.",
+            )
+            .size(11.2)
+            .color(pal.text_tertiary),
+        );
+
+        ios_hairline(ui, pal, 0.0);
+
         ui.label(
             RichText::new("Hành động khi bấm Chuột phải")
                 .size(13.5)

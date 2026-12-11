@@ -1,3 +1,4 @@
+use crate::config::VietnameseInputMode;
 use crate::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,23 @@ pub enum HardwareButton {
     Lock,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyAction {
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    ArrowDown,
+    Delete,
+    Tab,
+    SelectAll,
+    Copy,
+    Paste,
+    Cut,
+    Undo,
+    Redo,
+}
+
 /// Pluggable iOS input control backend (e.g., WebDriverAgent/XCUITest or future HID bridge).
 #[async_trait]
 pub trait InputBackend: Send + Sync {
@@ -68,6 +86,14 @@ pub trait InputBackend: Send + Sync {
         false
     }
 
+    /// Returns the active Vietnamese input transcoding mode for HID text entry.
+    fn vietnamese_input_mode(&self) -> VietnameseInputMode {
+        VietnameseInputMode::Vni
+    }
+
+    /// Updates the Vietnamese input transcoding mode live during an active session.
+    fn set_vietnamese_input_mode(&self, _mode: VietnameseInputMode) {}
+
     async fn touch_down(&self, _point: Point) -> Result<()> {
         Ok(())
     }
@@ -83,6 +109,13 @@ pub trait InputBackend: Send + Sync {
     async fn pinch(&self, center: Point, scale: f64, velocity: f64) -> Result<()>;
 
     async fn type_text(&self, text: &str) -> Result<()>;
+
+    /// Sends a hardware keyboard navigation key or editing shortcut (arrows, Delete, Tab,
+    /// `Cmd+A/C/V/X/Z/Shift+Z`). Returns `Ok(true)` if handled natively by the backend,
+    /// or `Ok(false)` if unsupported so callers may fall back.
+    async fn send_key_action(&self, _action: KeyAction) -> Result<bool> {
+        Ok(false)
+    }
 
     async fn press_button(&self, button: HardwareButton) -> Result<()>;
 

@@ -1470,6 +1470,7 @@ fn launch_coredevice_window(
 ) -> Result<()> {
     let logical_size = session.screen_size;
     let swappable_input = Arc::new(SwappableInputBackend::new(session.input.clone()));
+    swappable_input.set_vietnamese_input_mode(config.vietnamese_input_mode);
     let input: Arc<dyn InputBackend> = swappable_input.clone();
 
     let (frame_tx, frame_rx) = watch::channel(None);

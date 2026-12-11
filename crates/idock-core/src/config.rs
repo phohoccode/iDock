@@ -47,11 +47,43 @@ pub struct IdockConfig {
     pub audio_output_device: Option<String>,
     pub auto_mute_iphone_on_connect: bool,
     pub enable_clipboard_sync: bool,
+    pub vietnamese_input_mode: VietnameseInputMode,
     pub right_click_action: RightClickAction,
     pub default_phone_height: f64,
     pub default_always_on_top: bool,
     pub ui_theme: UiThemeMode,
     pub streaming_profile: StreamingProfile,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VietnameseInputMode {
+    /// Transcode Vietnamese Unicode to VNI HID keystrokes (`e61`, `d9`, `uo75`), matching
+    /// iOS's default Vietnamese hardware keyboard with zero `dtpasteboardd` prompts.
+    #[default]
+    Vni,
+    /// Transcode Vietnamese Unicode to Telex HID keystrokes (`ees`, `dd`, `uowj`).
+    Telex,
+    /// Inject Unicode via CoreDevice `PasteboardService` (`dtpasteboardd`) + `Cmd+V`.
+    Pasteboard,
+}
+
+impl VietnameseInputMode {
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::Vni => 0,
+            Self::Telex => 1,
+            Self::Pasteboard => 2,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Telex,
+            2 => Self::Pasteboard,
+            _ => Self::Vni,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +115,7 @@ impl Default for IdockConfig {
             audio_output_device: None,
             auto_mute_iphone_on_connect: true,
             enable_clipboard_sync: true,
+            vietnamese_input_mode: VietnameseInputMode::Vni,
             right_click_action: RightClickAction::EdgeSwipeBack,
             default_phone_height: 820.0,
             default_always_on_top: false,
@@ -133,5 +166,6 @@ mod tests {
         assert!(!cfg.audio_muted);
         assert!(cfg.audio_output_device.is_none());
         assert!(cfg.auto_mute_iphone_on_connect);
+        assert_eq!(cfg.vietnamese_input_mode, VietnameseInputMode::Vni);
     }
 }

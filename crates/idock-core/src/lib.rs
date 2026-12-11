@@ -12,6 +12,7 @@ pub mod pool;
 pub mod session_epoch;
 pub mod telemetry;
 pub mod video;
+pub mod vietnamese;
 
 pub use adaptive::{
     classify_instant_pressure, resolve_effective_profile, AdaptationScope, AdaptiveDecision,
@@ -28,11 +29,11 @@ pub use capability::{
     CapabilityResult, CapabilityScope, CapabilitySnapshot, CapabilityState, FeatureDecision,
     SessionMode,
 };
-pub use config::{IdockConfig, TransportPreference, VideoBackendPreference};
+pub use config::{IdockConfig, TransportPreference, VideoBackendPreference, VietnameseInputMode};
 pub use device::{ConnectionType, DeviceInfo, DeviceState};
 pub use error::{IdockError, Result};
 pub use error_vi::{localize_error, localize_error_str, ErrorAction, LocalizedError};
-pub use input::{HardwareButton, InputBackend, Point, ScreenSize};
+pub use input::{HardwareButton, InputBackend, KeyAction, Point, ScreenSize};
 pub use pool::{FrameBufferPool, PooledBytes};
 pub use session_epoch::{
     backend_streaming_caps, BackendStreamingCaps, SessionEpochGuard, SourceQualityControl,
@@ -41,4 +42,8 @@ pub use telemetry::{MetricConfidence, SessionState, TelemetrySnapshot, Telemetry
 pub use video::{
     inspect_hevc_annex_b, CompressedAccessUnit, CoreDeviceAudioPacket, FrameMeta, HevcAuFlags,
     MediaId, PixelFormat, RenderOutcome, TimestampProvenance, VideoFrame, VideoSource,
+};
+pub use vietnamese::{
+    is_hid_transcodable_text, vietnamese_char_for_mode, vietnamese_char_to_telex,
+    vietnamese_char_to_vni,
 };

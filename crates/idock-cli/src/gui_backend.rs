@@ -289,6 +289,7 @@ impl CliHubCallbacks {
 
         let logical_size = session.screen_size;
         let swappable_input = Arc::new(SwappableInputBackend::new(session.input.clone()));
+        swappable_input.set_vietnamese_input_mode(config.vietnamese_input_mode);
         let input: Arc<dyn InputBackend> = swappable_input.clone();
         let audio_ctrl = LiveAudioController::from_config(config);
 
@@ -349,6 +350,7 @@ impl CliHubCallbacks {
 
         let logical_size = w.session.screen_size;
         let swappable_input = Arc::new(SwappableInputBackend::new(w.session.input.clone()));
+        swappable_input.set_vietnamese_input_mode(config.vietnamese_input_mode);
         let input: Arc<dyn InputBackend> = swappable_input.clone();
         let audio_ctrl = LiveAudioController::from_config(config);
 

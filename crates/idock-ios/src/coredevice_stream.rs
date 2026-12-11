@@ -11,16 +11,20 @@ use idevice::services::core_device::hid::{
     TouchscreenContact, UniversalHidServiceClient, TOUCHSCREEN_STATE_CONTACT,
     TOUCHSCREEN_STATE_RELEASE,
 };
+use idevice::services::core_device::{
+    DataInclusionPolicy, PasteboardServiceClient, GENERAL_PASTEBOARD,
+};
 use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::rsd::RsdHandshake;
 use idevice::{IdeviceService, ReadWrite, RsdService};
 use idock_core::{
-    inspect_hevc_annex_b, AvSyncTracker, ClockAnchor, CompressedAccessUnit, CoreDeviceAudioPacket,
-    HardwareButton, IdockError, InputBackend, Point, Result, RtcpSrClockMapper, ScreenSize,
-    TelemetryTracker, TimestampProvenance,
+    inspect_hevc_annex_b, vietnamese_char_for_mode, AvSyncTracker, ClockAnchor,
+    CompressedAccessUnit, CoreDeviceAudioPacket, HardwareButton, IdockError, InputBackend,
+    KeyAction, Point, Result, RtcpSrClockMapper, ScreenSize, TelemetryTracker, TimestampProvenance,
+    VietnameseInputMode,
 };
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch, Mutex};
 use tracing::{debug, info, warn};
@@ -39,6 +43,31 @@ enum LiveTouchCmd {
 const HID_LOCK_TIMEOUT: Duration = Duration::from_millis(800);
 const HID_SINGLE_OP_TIMEOUT: Duration = Duration::from_millis(1200);
 const HID_STEP_OP_TIMEOUT: Duration = Duration::from_millis(700);
+const HID_MOD_LEFT_SHIFT: u64 = 0xE1;
+const HID_MOD_LEFT_GUI: u64 = 0xE3;
+const CLIPBOARD_RESTORE_IDLE_DELAY: Duration = Duration::from_millis(800);
+const CLIPBOARD_BACKUP_INLINE_THRESHOLD: i64 = 256 * 1024;
+const CLIPBOARD_BACKUP_TIMEOUT: Duration = Duration::from_millis(400);
+const UNICODE_PASTE_SETTLE_DELAY: Duration = Duration::from_millis(25);
+
+#[derive(Debug, Clone)]
+enum ClipboardBackup {
+    Text(String),
+    Image { uti: &'static str, bytes: Vec<u8> },
+    Empty,
+}
+
+#[derive(Debug, Default)]
+struct SavedClipboardState {
+    backup: Option<ClipboardBackup>,
+    generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TextRun {
+    AsciiHid(String),
+    UnicodePaste(String),
+}
 
 /// Races an async HID operation against both `timeout` and session teardown (`stop_rx`),
 /// preventing any abrupt USB unplug or half-open Wi-Fi socket from wedging the input dispatcher.
@@ -117,6 +146,11 @@ pub struct CoreDeviceInputBackend {
     screen_size: ScreenSize,
     uhid: Arc<Mutex<UniversalHidServiceClient<Box<dyn ReadWrite>>>>,
     indigo: Arc<Mutex<Option<IndigoHidClient<Box<dyn ReadWrite>>>>>,
+    pasteboard: Arc<Mutex<Option<PasteboardServiceClient<Box<dyn ReadWrite>>>>>,
+    pasteboard_available: bool,
+    vietnamese_mode: AtomicU8,
+    saved_clipboard: Arc<StdMutex<SavedClipboardState>>,
+    unicode_drop_warned: AtomicBool,
     touch_tx: mpsc::UnboundedSender<LiveTouchCmd>,
     stop_rx: watch::Receiver<bool>,
     telemetry: TelemetryTracker,
@@ -175,6 +209,23 @@ impl InputBackend for CoreDeviceInputBackend {
 
     fn supports_live_touch(&self) -> bool {
         true
+    }
+
+    fn supports_clipboard(&self) -> bool {
+        self.pasteboard_available
+    }
+
+    fn supports_unicode_text(&self) -> bool {
+        true
+    }
+
+    fn vietnamese_input_mode(&self) -> VietnameseInputMode {
+        VietnameseInputMode::from_u8(self.vietnamese_mode.load(Ordering::Acquire))
+    }
+
+    fn set_vietnamese_input_mode(&self, mode: VietnameseInputMode) {
+        self.vietnamese_mode.store(mode.to_u8(), Ordering::Release);
+        info!("CoreDevice Vietnamese input mode set to {:?}", mode);
     }
 
     async fn touch_down(&self, point: Point) -> Result<()> {
@@ -315,55 +366,64 @@ impl InputBackend for CoreDeviceInputBackend {
     }
 
     async fn type_text(&self, text: &str) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
         let mut stop_rx = self.stop_rx.clone();
-        let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "type_text").await?;
-        let Some(indigo) = indigo_guard.as_mut() else {
-            return Err(IdockError::Input("IndigoHidClient not connected".into()));
-        };
+        let mode = self.vietnamese_input_mode();
+        let runs = split_text_into_runs(text, mode);
 
-        for ch in text.chars() {
+        for run in runs {
             if *stop_rx.borrow() {
                 return Err(IdockError::Input(
                     "CoreDevice HID type_text: cancelled".into(),
                 ));
             }
-            if let Some((usage, shift)) = char_to_hid_usage(ch) {
-                if shift {
-                    run_hid_op(
-                        &mut stop_rx,
-                        HID_STEP_OP_TIMEOUT,
-                        "key_shift_down",
-                        indigo.send_keyboard(0xE1, ButtonState::Down),
-                    )
-                    .await?;
+            match run {
+                TextRun::AsciiHid(ascii) => {
+                    let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "type_text").await?;
+                    let Some(indigo) = indigo_guard.as_mut() else {
+                        return Err(IdockError::Input("IndigoHidClient not connected".into()));
+                    };
+                    send_ascii_hid_run(indigo, &mut stop_rx, &ascii).await?;
                 }
-                run_hid_op(
-                    &mut stop_rx,
-                    HID_STEP_OP_TIMEOUT,
-                    "key_down",
-                    indigo.send_keyboard(usage as u64, ButtonState::Down),
-                )
-                .await?;
-                tokio::time::sleep(Duration::from_millis(8)).await;
-                run_hid_op(
-                    &mut stop_rx,
-                    HID_STEP_OP_TIMEOUT,
-                    "key_up",
-                    indigo.send_keyboard(usage as u64, ButtonState::Up),
-                )
-                .await?;
-                if shift {
-                    let _ = run_hid_op(
-                        &mut stop_rx,
-                        HID_STEP_OP_TIMEOUT,
-                        "key_shift_up",
-                        indigo.send_keyboard(0xE1, ButtonState::Up),
-                    )
-                    .await;
+                TextRun::UnicodePaste(unicode) => {
+                    if self.pasteboard_available {
+                        self.paste_unicode_run(&unicode).await?;
+                    } else {
+                        if !self.unicode_drop_warned.swap(true, Ordering::AcqRel) {
+                            warn!(
+                                "CoreDevice PasteboardService unavailable; non-ASCII Vietnamese/Unicode characters cannot be injected via raw HID"
+                            );
+                        }
+                        // Best-effort fallback: still send any ASCII characters in the segment.
+                        let ascii_fallback: String = unicode
+                            .chars()
+                            .filter(|c| char_to_hid_usage(*c).is_some())
+                            .collect();
+                        if !ascii_fallback.is_empty() {
+                            let mut indigo_guard =
+                                lock_hid(&self.indigo, &mut stop_rx, "type_text_fallback").await?;
+                            if let Some(indigo) = indigo_guard.as_mut() {
+                                send_ascii_hid_run(indigo, &mut stop_rx, &ascii_fallback).await?;
+                            }
+                        }
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    async fn send_key_action(&self, action: KeyAction) -> Result<bool> {
+        let mut stop_rx = self.stop_rx.clone();
+        let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "send_key_action").await?;
+        let Some(indigo) = indigo_guard.as_mut() else {
+            return Err(IdockError::Input("IndigoHidClient not connected".into()));
+        };
+        let (modifiers, usage) = key_action_to_hid(action);
+        send_indigo_key_combo(indigo, &mut stop_rx, modifiers, usage).await?;
+        Ok(true)
     }
 
     async fn press_button(&self, button: HardwareButton) -> Result<()> {
@@ -445,12 +505,417 @@ impl InputBackend for CoreDeviceInputBackend {
     }
 
     async fn get_clipboard(&self) -> Result<String> {
-        Ok(String::new())
+        if !self.pasteboard_available {
+            return Ok(String::new());
+        }
+        self.cancel_pending_clipboard_restore();
+        let mut stop_rx = self.stop_rx.clone();
+        let mut pb_guard = lock_hid(&self.pasteboard, &mut stop_rx, "get_clipboard").await?;
+        let Some(pb) = pb_guard.as_mut() else {
+            return Ok(String::new());
+        };
+        let snap = run_hid_op(
+            &mut stop_rx,
+            HID_SINGLE_OP_TIMEOUT,
+            "get_clipboard",
+            pb.get_with_policy(
+                GENERAL_PASTEBOARD,
+                DataInclusionPolicy::Threshold(1024 * 1024),
+            ),
+        )
+        .await?;
+        Ok(snap.text().unwrap_or_default())
     }
 
-    async fn set_clipboard(&self, _text: &str) -> Result<()> {
+    async fn set_clipboard(&self, text: &str) -> Result<()> {
+        if !self.pasteboard_available {
+            return Ok(());
+        }
+        self.cancel_pending_clipboard_restore();
+        let mut stop_rx = self.stop_rx.clone();
+        let mut pb_guard = lock_hid(&self.pasteboard, &mut stop_rx, "set_clipboard").await?;
+        let Some(pb) = pb_guard.as_mut() else {
+            return Ok(());
+        };
+        run_hid_op(
+            &mut stop_rx,
+            HID_SINGLE_OP_TIMEOUT,
+            "set_clipboard",
+            pb.set_text(text, GENERAL_PASTEBOARD),
+        )
+        .await
+    }
+}
+
+impl CoreDeviceInputBackend {
+    fn cancel_pending_clipboard_restore(&self) {
+        let mut st = self
+            .saved_clipboard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        st.generation = st.generation.wrapping_add(1);
+        st.backup = None;
+    }
+
+    /// Injects a Unicode (e.g. Vietnamese accented) text run by placing it on the iPhone
+    /// pasteboard, triggering hardware `Cmd+V`, and scheduling an idle restore of the
+    /// user's previous iPhone clipboard after `CLIPBOARD_RESTORE_IDLE_DELAY`.
+    async fn paste_unicode_run(&self, text: &str) -> Result<()> {
+        let mut stop_rx = self.stop_rx.clone();
+
+        let need_snapshot = {
+            let st = self
+                .saved_clipboard
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            st.backup.is_none()
+        };
+
+        let my_gen = {
+            let mut pb_guard =
+                lock_hid(&self.pasteboard, &mut stop_rx, "paste_unicode_pb").await?;
+            let Some(pb) = pb_guard.as_mut() else {
+                return Err(IdockError::Input(
+                    "PasteboardServiceClient not connected".into(),
+                ));
+            };
+
+            if need_snapshot {
+                let backup = match run_hid_op(
+                    &mut stop_rx,
+                    CLIPBOARD_BACKUP_TIMEOUT,
+                    "clipboard_backup",
+                    pb.get_with_policy(
+                        GENERAL_PASTEBOARD,
+                        DataInclusionPolicy::Threshold(CLIPBOARD_BACKUP_INLINE_THRESHOLD),
+                    ),
+                )
+                .await
+                {
+                    Ok(snap) => {
+                        if let Some(orig_text) = snap.text() {
+                            ClipboardBackup::Text(orig_text)
+                        } else if let Some((uti, bytes)) = snap.image() {
+                            ClipboardBackup::Image { uti, bytes }
+                        } else {
+                            ClipboardBackup::Empty
+                        }
+                    }
+                    Err(e) => {
+                        debug!("Could not snapshot iPhone clipboard before Unicode paste: {e}");
+                        ClipboardBackup::Empty
+                    }
+                };
+                let mut st = self
+                    .saved_clipboard
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if st.backup.is_none() {
+                    st.backup = Some(backup);
+                }
+            }
+
+            let gen_now = {
+                let mut st = self
+                    .saved_clipboard
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                st.generation = st.generation.wrapping_add(1);
+                st.generation
+            };
+
+            run_hid_op(
+                &mut stop_rx,
+                HID_SINGLE_OP_TIMEOUT,
+                "paste_unicode_set",
+                pb.set_text(text, GENERAL_PASTEBOARD),
+            )
+            .await?;
+
+            gen_now
+        };
+
+        {
+            let mut indigo_guard =
+                lock_hid(&self.indigo, &mut stop_rx, "paste_unicode_cmd_v").await?;
+            let Some(indigo) = indigo_guard.as_mut() else {
+                return Err(IdockError::Input("IndigoHidClient not connected".into()));
+            };
+            send_indigo_key_combo(indigo, &mut stop_rx, &[HID_MOD_LEFT_GUI], 0x19).await?;
+        }
+
+        // Let iOS finish reading the pasteboard before subsequent keystrokes or paste runs.
+        tokio::select! {
+            biased;
+            _ = wait_until_stopped(&mut stop_rx) => return Ok(()),
+            _ = tokio::time::sleep(UNICODE_PASTE_SETTLE_DELAY) => {}
+        }
+
+        // Schedule idle restore of the user's previous iPhone clipboard.
+        let pb_restore = Arc::clone(&self.pasteboard);
+        let saved_restore = Arc::clone(&self.saved_clipboard);
+        let mut restore_stop = self.stop_rx.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = wait_until_stopped(&mut restore_stop) => return,
+                _ = tokio::time::sleep(CLIPBOARD_RESTORE_IDLE_DELAY) => {}
+            }
+            let to_restore = {
+                let mut st = saved_restore.lock().unwrap_or_else(|e| e.into_inner());
+                if st.generation != my_gen {
+                    return;
+                }
+                st.backup.take()
+            };
+            let Some(backup) = to_restore else {
+                return;
+            };
+            if *restore_stop.borrow() {
+                return;
+            }
+            let Ok(mut pb_guard) =
+                lock_hid(&pb_restore, &mut restore_stop, "clipboard_restore").await
+            else {
+                return;
+            };
+            let Some(pb) = pb_guard.as_mut() else {
+                return;
+            };
+            match backup {
+                ClipboardBackup::Text(orig) => {
+                    let _ = run_hid_op(
+                        &mut restore_stop,
+                        HID_SINGLE_OP_TIMEOUT,
+                        "clipboard_restore_text",
+                        pb.set_text(&orig, GENERAL_PASTEBOARD),
+                    )
+                    .await;
+                }
+                ClipboardBackup::Image { uti, bytes } => {
+                    let _ = run_hid_op(
+                        &mut restore_stop,
+                        HID_SINGLE_OP_TIMEOUT,
+                        "clipboard_restore_image",
+                        pb.set_image(&bytes, uti, GENERAL_PASTEBOARD),
+                    )
+                    .await;
+                }
+                ClipboardBackup::Empty => {}
+            }
+        });
+
         Ok(())
     }
+}
+
+async fn wait_until_stopped(stop_rx: &mut watch::Receiver<bool>) {
+    loop {
+        if *stop_rx.borrow_and_update() {
+            return;
+        }
+        if stop_rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn send_ascii_hid_run(
+    indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
+    stop_rx: &mut watch::Receiver<bool>,
+    ascii: &str,
+) -> Result<()> {
+    for ch in ascii.chars() {
+        if *stop_rx.borrow() {
+            return Err(IdockError::Input(
+                "CoreDevice HID type_text: cancelled".into(),
+            ));
+        }
+        if let Some((usage, shift)) = char_to_hid_usage(ch) {
+            if shift {
+                run_hid_op(
+                    stop_rx,
+                    HID_STEP_OP_TIMEOUT,
+                    "key_shift_down",
+                    indigo.send_keyboard(HID_MOD_LEFT_SHIFT, ButtonState::Down),
+                )
+                .await?;
+            }
+            let key_res = async {
+                run_hid_op(
+                    stop_rx,
+                    HID_STEP_OP_TIMEOUT,
+                    "key_down",
+                    indigo.send_keyboard(usage as u64, ButtonState::Down),
+                )
+                .await?;
+                tokio::time::sleep(Duration::from_millis(8)).await;
+                run_hid_op(
+                    stop_rx,
+                    HID_STEP_OP_TIMEOUT,
+                    "key_up",
+                    indigo.send_keyboard(usage as u64, ButtonState::Up),
+                )
+                .await
+            }
+            .await;
+            if shift {
+                let _ = run_hid_op(
+                    stop_rx,
+                    HID_STEP_OP_TIMEOUT,
+                    "key_shift_up",
+                    indigo.send_keyboard(HID_MOD_LEFT_SHIFT, ButtonState::Up),
+                )
+                .await;
+            }
+            key_res?;
+        }
+    }
+    Ok(())
+}
+
+async fn send_indigo_key_combo(
+    indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
+    stop_rx: &mut watch::Receiver<bool>,
+    modifiers: &[u64],
+    usage: u64,
+) -> Result<()> {
+    for &m in modifiers {
+        run_hid_op(
+            stop_rx,
+            HID_STEP_OP_TIMEOUT,
+            "key_mod_down",
+            indigo.send_keyboard(m, ButtonState::Down),
+        )
+        .await?;
+    }
+    if !modifiers.is_empty() {
+        tokio::time::sleep(Duration::from_millis(12)).await;
+    }
+
+    let key_res = async {
+        run_hid_op(
+            stop_rx,
+            HID_STEP_OP_TIMEOUT,
+            "key_combo_down",
+            indigo.send_keyboard(usage, ButtonState::Down),
+        )
+        .await?;
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        run_hid_op(
+            stop_rx,
+            HID_STEP_OP_TIMEOUT,
+            "key_combo_up",
+            indigo.send_keyboard(usage, ButtonState::Up),
+        )
+        .await
+    }
+    .await;
+
+    if !modifiers.is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        for &m in modifiers.iter().rev() {
+            let _ = run_hid_op(
+                stop_rx,
+                HID_STEP_OP_TIMEOUT,
+                "key_mod_up",
+                indigo.send_keyboard(m, ButtonState::Up),
+            )
+            .await;
+        }
+    }
+    key_res
+}
+
+fn key_action_to_hid(action: KeyAction) -> (&'static [u64], u64) {
+    match action {
+        KeyAction::ArrowRight => (&[], 0x4F),
+        KeyAction::ArrowLeft => (&[], 0x50),
+        KeyAction::ArrowDown => (&[], 0x51),
+        KeyAction::ArrowUp => (&[], 0x52),
+        KeyAction::Delete => (&[], 0x4C),
+        KeyAction::Tab => (&[], 0x2B),
+        KeyAction::SelectAll => (&[HID_MOD_LEFT_GUI], 0x04),
+        KeyAction::Copy => (&[HID_MOD_LEFT_GUI], 0x06),
+        KeyAction::Paste => (&[HID_MOD_LEFT_GUI], 0x19),
+        KeyAction::Cut => (&[HID_MOD_LEFT_GUI], 0x1B),
+        KeyAction::Undo => (&[HID_MOD_LEFT_GUI], 0x1D),
+        KeyAction::Redo => (&[HID_MOD_LEFT_GUI, HID_MOD_LEFT_SHIFT], 0x1D),
+    }
+}
+
+fn is_control_key_char(ch: char) -> bool {
+    matches!(ch, '\u{0008}' | '\n' | '\r' | '\t')
+}
+
+/// Splits text into ordered `AsciiHid` and `UnicodePaste` runs according to the active
+/// `VietnameseInputMode`:
+/// - In `Vni` / `Telex` modes, all 134 Vietnamese accented characters are transcoded into
+///   native ASCII HID keystrokes so iOS composes them directly with zero `dtpasteboardd` popups;
+///   only non-Vietnamese Unicode (e.g. emoji, CJK) falls back to `UnicodePaste`.
+/// - In `Pasteboard` mode, printable segments containing any non-ASCII character are kept intact
+///   as a single `UnicodePaste` run while control keys (`\u{0008}`, `\n`, `\r`, `\t`) stay on HID.
+fn split_text_into_runs(text: &str, mode: VietnameseInputMode) -> Vec<TextRun> {
+    if mode != VietnameseInputMode::Pasteboard {
+        let mut runs: Vec<TextRun> = Vec::new();
+        for ch in text.chars() {
+            if char_to_hid_usage(ch).is_some() {
+                if let Some(TextRun::AsciiHid(prev)) = runs.last_mut() {
+                    prev.push(ch);
+                } else {
+                    runs.push(TextRun::AsciiHid(ch.to_string()));
+                }
+            } else if let Some(seq) = vietnamese_char_for_mode(ch, mode) {
+                if let Some(TextRun::AsciiHid(prev)) = runs.last_mut() {
+                    prev.push_str(seq);
+                } else {
+                    runs.push(TextRun::AsciiHid(seq.to_string()));
+                }
+            } else if let Some(TextRun::UnicodePaste(prev)) = runs.last_mut() {
+                prev.push(ch);
+            } else {
+                runs.push(TextRun::UnicodePaste(ch.to_string()));
+            }
+        }
+        return runs;
+    }
+
+    let mut runs: Vec<TextRun> = Vec::new();
+    let mut printable_buf = String::new();
+    let mut printable_has_unicode = false;
+
+    let flush_printable = |runs: &mut Vec<TextRun>, buf: &mut String, has_unicode: &mut bool| {
+        if buf.is_empty() {
+            return;
+        }
+        let seg = std::mem::take(buf);
+        if *has_unicode {
+            runs.push(TextRun::UnicodePaste(seg));
+        } else if let Some(TextRun::AsciiHid(prev)) = runs.last_mut() {
+            prev.push_str(&seg);
+        } else {
+            runs.push(TextRun::AsciiHid(seg));
+        }
+        *has_unicode = false;
+    };
+
+    for ch in text.chars() {
+        if is_control_key_char(ch) {
+            flush_printable(&mut runs, &mut printable_buf, &mut printable_has_unicode);
+            if let Some(TextRun::AsciiHid(prev)) = runs.last_mut() {
+                prev.push(ch);
+            } else {
+                runs.push(TextRun::AsciiHid(ch.to_string()));
+            }
+        } else {
+            if char_to_hid_usage(ch).is_none() {
+                printable_has_unicode = true;
+            }
+            printable_buf.push(ch);
+        }
+    }
+    flush_printable(&mut runs, &mut printable_buf, &mut printable_has_unicode);
+    runs
 }
 
 /// Active Zero-WDA Native CoreDevice Display + HID session.
@@ -744,13 +1209,29 @@ pub async fn start_coredevice_mirror_over_tunnel(
         .ok()
         .and_then(|r| r.ok());
     }
+    let pasteboard = tokio::time::timeout(
+        Duration::from_secs(3),
+        PasteboardServiceClient::connect_rsd(&mut handle, &mut handshake),
+    )
+    .await
+    .ok()
+    .and_then(|r| match r {
+        Ok(client) => Some(client),
+        Err(e) => {
+            warn!("CoreDevice PasteboardServiceClient unavailable: {e}");
+            None
+        }
+    });
+    let pasteboard_available = pasteboard.is_some();
     info!(
-        "CoreDevice Native HID authenticated (uhid=OK, indigo={})",
-        indigo.is_some()
+        "CoreDevice Native HID authenticated (uhid=OK, indigo={}, pasteboard={})",
+        indigo.is_some(),
+        pasteboard_available
     );
 
     let uhid = Arc::new(Mutex::new(uhid));
     let indigo = Arc::new(Mutex::new(indigo));
+    let pasteboard = Arc::new(Mutex::new(pasteboard));
     let (touch_tx, mut touch_rx) = mpsc::unbounded_channel::<LiveTouchCmd>();
     let (stop_tx, mut stop_rx) = watch::channel(false);
 
@@ -1106,6 +1587,11 @@ pub async fn start_coredevice_mirror_over_tunnel(
         screen_size,
         uhid,
         indigo,
+        pasteboard,
+        pasteboard_available,
+        vietnamese_mode: AtomicU8::new(VietnameseInputMode::default().to_u8()),
+        saved_clipboard: Arc::new(StdMutex::new(SavedClipboardState::default())),
+        unicode_drop_warned: AtomicBool::new(false),
         touch_tx,
         stop_rx: stop_tx.subscribe(),
         telemetry: telemetry.clone(),
@@ -1676,5 +2162,71 @@ mod tests {
         assert!(!non_retryable);
         assert!(msg.contains("Display stream busy right now."));
         assert!(!msg.contains("Data([1,2,3])"));
+    }
+
+    #[test]
+    fn splits_ascii_and_vietnamese_runs_preserving_control_keys_for_hid() {
+        // VNI mode: Vietnamese transcodes to pure HID ASCII with zero Pasteboard runs
+        assert_eq!(
+            split_text_into_runs("\u{0008}\u{0008}ươ", VietnameseInputMode::Vni),
+            vec![TextRun::AsciiHid("\u{0008}\u{0008}u7o7".into())]
+        );
+        assert_eq!(
+            split_text_into_runs("Xin chào Việt Nam\n", VietnameseInputMode::Vni),
+            vec![TextRun::AsciiHid("Xin cha2o Vie65t Nam\n".into())]
+        );
+        // Non-Vietnamese emoji still falls back to UnicodePaste
+        assert_eq!(
+            split_text_into_runs("Chào 😀", VietnameseInputMode::Vni),
+            vec![
+                TextRun::AsciiHid("Cha2o ".into()),
+                TextRun::UnicodePaste("😀".into()),
+            ]
+        );
+        // Telex mode: transcodes to Telex HID ASCII
+        assert_eq!(
+            split_text_into_runs("tiếng việt", VietnameseInputMode::Telex),
+            vec![TextRun::AsciiHid("tieesng vieejt".into())]
+        );
+        // Pasteboard mode: preserves full Unicode segments + HID control keys
+        assert_eq!(
+            split_text_into_runs("hello world\n", VietnameseInputMode::Pasteboard),
+            vec![TextRun::AsciiHid("hello world\n".into())]
+        );
+        assert_eq!(
+            split_text_into_runs("\u{0008}\u{0008}ươ", VietnameseInputMode::Pasteboard),
+            vec![
+                TextRun::AsciiHid("\u{0008}\u{0008}".into()),
+                TextRun::UnicodePaste("ươ".into()),
+            ]
+        );
+        assert_eq!(
+            split_text_into_runs("xin chào bạn\n", VietnameseInputMode::Pasteboard),
+            vec![
+                TextRun::UnicodePaste("xin chào bạn".into()),
+                TextRun::AsciiHid("\n".into()),
+            ]
+        );
+        assert_eq!(
+            split_text_into_runs("abc\u{0008}ế\tdef", VietnameseInputMode::Pasteboard),
+            vec![
+                TextRun::AsciiHid("abc\u{0008}".into()),
+                TextRun::UnicodePaste("ế".into()),
+                TextRun::AsciiHid("\tdef".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn maps_key_actions_to_expected_usb_hid_combos() {
+        assert_eq!(key_action_to_hid(KeyAction::Paste), (&[HID_MOD_LEFT_GUI][..], 0x19));
+        assert_eq!(key_action_to_hid(KeyAction::Copy), (&[HID_MOD_LEFT_GUI][..], 0x06));
+        assert_eq!(key_action_to_hid(KeyAction::SelectAll), (&[HID_MOD_LEFT_GUI][..], 0x04));
+        assert_eq!(
+            key_action_to_hid(KeyAction::Redo),
+            (&[HID_MOD_LEFT_GUI, HID_MOD_LEFT_SHIFT][..], 0x1D)
+        );
+        assert_eq!(key_action_to_hid(KeyAction::ArrowLeft), (&[][..], 0x50));
+        assert_eq!(key_action_to_hid(KeyAction::Delete), (&[][..], 0x4C));
     }
 }
