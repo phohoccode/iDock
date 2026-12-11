@@ -239,7 +239,7 @@ export default function PowerShellShowcase({ dict, initialCommandIndex, onComman
             aria-label={`PowerShell · ${dict.previewLabel} · ${command.command}`}
             tabIndex={0}
             onKeyDown={selectTranscript}
-            className="h-[350px] overflow-auto overscroll-contain whitespace-pre-wrap break-words p-5 font-mono font-code-ligatures text-xs leading-relaxed"
+            className="thin-scrollbar surface-scroll-dark h-[350px] overflow-auto overscroll-contain whitespace-pre-wrap break-words p-5 font-mono font-code-ligatures text-xs leading-relaxed"
           >
             <div aria-hidden="true" className="mb-3">
               <span className="text-slate-400">PS&gt; </span>

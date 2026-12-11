@@ -1,0 +1,112 @@
+---
+import type { Dictionary } from '@/i18n/types';
+
+interface Props {
+  dict: Dictionary['features'];
+}
+
+const { dict } = Astro.props;
+---
+
+<section
+  id="features"
+  class="scroll-mt-20 border-b py-16 sm:py-22"
+  style="border-color: var(--divider);"
+>
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <div class="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+      <div class="max-w-2xl" data-reveal="mask">
+        <div
+          class="mb-3 text-xs font-semibold uppercase tracking-[0.14em]"
+          style={{ color: 'var(--accent-text)' }}
+        >
+          {dict.eyebrow}
+        </div>
+        <h2
+          class="text-3xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.08]"
+          style={{ color: 'var(--text)' }}
+        >
+          {dict.title}
+        </h2>
+      </div>
+      <p
+        data-reveal="slide"
+        class="max-w-md text-sm leading-relaxed sm:text-base"
+        style="--reveal-delay: 65ms; color: var(--text-secondary);"
+      >
+        {dict.subtitle}
+      </p>
+    </div>
+
+    <div
+      class="mt-12 grid grid-cols-1 border-t border-b md:grid-cols-2"
+      style="border-color: var(--divider);"
+    >
+      {dict.items.map((item, idx) => (
+        <div
+          data-reveal="slide"
+          style={`--reveal-delay: ${idx * 60}ms; border-color: var(--divider);`}
+          class={`flex flex-col justify-between py-8 md:px-8 ${
+            idx >= 2 ? 'border-t' : ''
+          } ${idx === 1 ? 'border-t md:border-t-0' : ''} ${
+            idx % 2 === 1 ? 'md:border-l' : 'md:pl-0'
+          } ${idx % 2 === 0 ? 'md:pr-8' : 'md:pr-0'}`}
+        >
+          <div>
+            <div class="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.12em]">
+              <span class="font-mono" style={{ color: 'var(--accent-text)' }}>
+                {item.num}
+              </span>
+              <span style={{ color: 'var(--accent-text)' }}>
+                {item.eyebrow}
+              </span>
+            </div>
+
+            <h3
+              class="mt-2.5 text-xl font-semibold tracking-tight sm:text-2xl"
+              style={{ color: 'var(--text)' }}
+            >
+              {item.title}
+            </h3>
+
+            <p class="mt-3 text-sm leading-relaxed sm:text-[15px]" style={{ color: 'var(--text-secondary)' }}>
+              {item.body}
+            </p>
+          </div>
+
+          <div class="mt-5 flex flex-wrap items-center justify-between gap-3 pt-3 border-t" style="border-color: var(--divider);">
+            <span class="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+              {item.benefitTag}
+            </span>
+            <button
+              type="button"
+              data-hero-preset={item.preset}
+              class="link-underline inline-flex cursor-pointer items-center gap-1 text-xs font-semibold transition-colors hover:brightness-110"
+              style={{ color: 'var(--accent-text)' }}
+            >
+              <span>{dict.tryBtn}</span>
+              <span aria-hidden="true">↑</span>
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<script is:inline>
+  (function () {
+    document.querySelectorAll('[data-hero-preset]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var preset = btn.getAttribute('data-hero-preset');
+        var stage = document.getElementById('hero-product-stage');
+        if (stage) {
+          stage.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        if (preset) {
+          window.dispatchEvent(new CustomEvent('idock:hero-preset', { detail: { preset: preset } }));
+        }
+      });
+    });
+  })();
+</script>

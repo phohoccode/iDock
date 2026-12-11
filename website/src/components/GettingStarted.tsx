@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { useRef, type CSSProperties } from 'react';
 import { Table2, Keyboard } from 'lucide-react';
 import type { Dictionary } from '@/i18n/types';
 import type { Compatibility } from '@/lib/compatibility';
+import { useSectionReveal } from '@/lib/useSectionReveal';
 import CompatibilityDialog from './CompatibilityDialog';
 
 interface Props {
@@ -11,16 +12,18 @@ interface Props {
 
 export default function GettingStarted({ dict, compatibility }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const { ref: sectionRef, revealClass } = useSectionReveal<HTMLElement>();
 
   return (
     <section
+      ref={sectionRef}
       id="getting-started"
       className="scroll-mt-20 border-b py-16 sm:py-22"
       style={{ borderColor: 'var(--divider)' }}
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-          <div className="max-w-2xl">
+          <div data-reveal-react="mask" className={`max-w-2xl ${revealClass}`}>
             <div
               className="mb-3 text-xs font-semibold uppercase tracking-[0.14em]"
               style={{ color: 'var(--accent-text)' }}
@@ -43,8 +46,9 @@ export default function GettingStarted({ dict, compatibility }: Props) {
             aria-haspopup="dialog"
             aria-controls="compatibility-dialog"
             onClick={() => dialogRef.current?.showModal()}
-            className="btn-press inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 self-start rounded-xl border px-4 text-xs font-semibold hover:bg-[var(--bg-subtle)] md:self-auto"
-            style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+            data-reveal-react="slide"
+            className={`btn-press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 self-start rounded-xl border px-4 text-xs font-semibold hover:bg-[var(--bg-subtle)] md:min-h-0 md:h-10 md:self-auto ${revealClass}`}
+            style={{ '--reveal-delay': '70ms', borderColor: 'var(--border-strong)', color: 'var(--text)' } as CSSProperties}
           >
             <Table2 className="h-4 w-4" style={{ color: 'var(--accent-text)' }} />
             <span>{compatibility.compare}</span>
@@ -54,8 +58,9 @@ export default function GettingStarted({ dict, compatibility }: Props) {
         {/* Open Inline Requirements Strip (ZERO requirement cards!) */}
         <div className="mt-12 border-t pt-8" style={{ borderColor: 'var(--divider)' }}>
           <h3
-            className="mb-8 text-xs font-semibold uppercase tracking-[0.14em]"
-            style={{ color: 'var(--text-muted)' }}
+            data-reveal-react="slide"
+            className={`mb-8 text-xs font-semibold uppercase tracking-[0.14em] ${revealClass}`}
+            style={{ '--reveal-delay': '90ms', color: 'var(--text-muted)' } as CSSProperties}
           >
             {dict.requirementsTitle}
           </h3>
@@ -63,8 +68,12 @@ export default function GettingStarted({ dict, compatibility }: Props) {
             {compatibility.requirements.map((req, idx) => (
               <div
                 key={req.title}
-                className={idx > 0 ? 'lg:border-l lg:pl-6' : ''}
-                style={idx > 0 ? { borderColor: 'var(--divider)' } : undefined}
+                data-reveal-react="slide"
+                className={`${idx > 0 ? 'lg:border-l lg:pl-6' : ''} ${revealClass}`}
+                style={{
+                  '--reveal-delay': `${110 + idx * 60}ms`,
+                  ...(idx > 0 ? { borderColor: 'var(--divider)' } : {}),
+                } as CSSProperties}
               >
                 <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--accent-text)' }}>
                   {req.badge}
@@ -88,8 +97,12 @@ export default function GettingStarted({ dict, compatibility }: Props) {
           {compatibility.guides.map((pathItem, pIdx) => (
             <div
               key={pathItem.id}
-              className={pIdx === 1 ? 'lg:border-l lg:pl-14' : ''}
-              style={pIdx === 1 ? { borderColor: 'var(--divider)' } : undefined}
+              data-reveal-react="slide"
+              className={`${pIdx === 1 ? 'lg:border-l lg:pl-14' : ''} ${revealClass}`}
+              style={{
+                '--reveal-delay': `${140 + pIdx * 80}ms`,
+                ...(pIdx === 1 ? { borderColor: 'var(--divider)' } : {}),
+              } as CSSProperties}
             >
               <div
                 className="text-xs font-semibold uppercase tracking-[0.12em]"

@@ -1,8 +1,9 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Monitor, Terminal } from 'lucide-react';
 import type { Dictionary } from '@/i18n/types';
 import type { ProductShowcaseData } from '@/lib/product-showcase';
 import { useRelease } from '@/lib/release-client';
+import { useSectionReveal } from '@/lib/useSectionReveal';
 import PowerShellShowcase from './PowerShellShowcase';
 import ProductShowcase from './ProductShowcase';
 
@@ -21,6 +22,7 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
   const [captureIndex, setCaptureIndex] = useState(0);
   const [commandIndex, setCommandIndex] = useState(0);
   const tabs = useRef<HTMLDivElement>(null);
+  const { ref: sectionRef, revealClass } = useSectionReveal<HTMLElement>();
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {
     let next: ModeTab;
@@ -44,10 +46,15 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
   }
 
   return (
-    <section id="modes" aria-label={dict.label} className="scroll-mt-20 border-b border-[var(--divider)] py-16 sm:py-22">
+    <section
+      ref={sectionRef}
+      id="modes"
+      aria-label={dict.label}
+      className="scroll-mt-20 border-b border-[var(--divider)] py-16 sm:py-22"
+    >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-end">
-          <div className="max-w-2xl">
+          <div data-reveal-react="mask" className={`max-w-2xl ${revealClass}`}>
             <div className="mb-3 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--accent-text)' }}>
               {dict.eyebrow}
             </div>
@@ -62,7 +69,9 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
             ref={tabs}
             role="tablist"
             aria-label={dict.label}
-            className="relative grid w-full max-w-[375px] grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-1 lg:w-[375px]"
+            data-reveal-react="slide"
+            style={{ '--reveal-delay': '75ms' } as CSSProperties}
+            className={`relative grid w-full max-w-[375px] grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-1 lg:w-[375px] ${revealClass}`}
           >
             <span
               aria-hidden="true"
@@ -86,7 +95,7 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
                 tabIndex={activeTab === id ? 0 : -1}
                 onClick={() => setActiveTab(id)}
                 onKeyDown={navigate}
-                className="relative z-10 inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] aria-selected:text-white"
+                className="relative z-10 inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] aria-selected:text-white md:min-h-0 md:h-9"
               >
                 <Icon className="size-3.5 shrink-0" aria-hidden="true" />
                 <span>{label}</span>
@@ -95,7 +104,11 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
           </div>
         </div>
 
-        <div className="mt-10 border-t border-[var(--divider)] pt-10">
+        <div
+          data-reveal-react="scale"
+          style={{ '--reveal-delay': '130ms' } as CSSProperties}
+          className={`mt-10 border-t border-[var(--divider)] pt-10 ${revealClass}`}
+        >
           <div id="app-mode-panel-gui" role="tabpanel" aria-labelledby="app-mode-gui" hidden={activeTab !== 'gui'}>
             {activeTab === 'gui' && (
               <ProductShowcase

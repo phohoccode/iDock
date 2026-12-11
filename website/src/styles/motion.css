@@ -19,7 +19,8 @@
 
 /* ---------- Selective Entrance Reveals (activated when .motion-ready is set) ---------- */
 
-html.motion-ready [data-reveal] {
+html.motion-ready [data-reveal],
+html.motion-ready [data-reveal-react] {
   opacity: 0;
   transition-property: opacity, transform, clip-path, filter;
   transition-duration: var(--motion-standard);
@@ -27,42 +28,50 @@ html.motion-ready [data-reveal] {
   transition-delay: var(--reveal-delay, 0ms);
 }
 
-html.motion-ready [data-reveal="mask"] {
+html.motion-ready [data-reveal="mask"],
+html.motion-ready [data-reveal-react="mask"] {
   transform: translate3d(0, 16px, 0);
   transition-duration: var(--motion-showcase);
 }
 
-html.motion-ready [data-reveal="slide"] {
+html.motion-ready [data-reveal="slide"],
+html.motion-ready [data-reveal-react="slide"] {
   transform: translate3d(0, var(--reveal-y), 0);
 }
 
-html.motion-ready [data-reveal="slide-left"] {
+html.motion-ready [data-reveal="slide-left"],
+html.motion-ready [data-reveal-react="slide-left"] {
   transform: translate3d(20px, 0, 0);
 }
 
-html.motion-ready [data-reveal="slide-right"] {
+html.motion-ready [data-reveal="slide-right"],
+html.motion-ready [data-reveal-react="slide-right"] {
   transform: translate3d(-20px, 0, 0);
 }
 
-html.motion-ready [data-reveal="clip"] {
+html.motion-ready [data-reveal="clip"],
+html.motion-ready [data-reveal-react="clip"] {
   transform: scaleX(0);
   transform-origin: left center;
   opacity: 1;
   transition-duration: var(--motion-showcase);
 }
 
-html.motion-ready [data-reveal="scale"] {
+html.motion-ready [data-reveal="scale"],
+html.motion-ready [data-reveal-react="scale"] {
   transform: scale(0.965) translate3d(0, 12px, 0);
   transition-duration: var(--motion-showcase);
 }
 
-html.motion-ready [data-reveal="blur"] {
+html.motion-ready [data-reveal="blur"],
+html.motion-ready [data-reveal-react="blur"] {
   filter: blur(6px);
   transform: translate3d(0, 10px, 0);
   transition-duration: var(--motion-showcase);
 }
 
-html.motion-ready [data-reveal].is-revealed {
+html.motion-ready [data-reveal].is-revealed,
+html.motion-ready [data-reveal-react].is-revealed {
   opacity: 1;
   transform: none;
   filter: blur(0);
@@ -77,7 +86,7 @@ html.motion-ready [data-reveal].is-revealed {
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: none;
   }
 }
 
@@ -187,15 +196,16 @@ html.motion-ready [data-reveal].is-revealed {
   animation: pipelinePulse 2.8s var(--ease-standard) infinite;
 }
 
-/* ---------- Product Stage Perspective (Desktop only) ---------- */
-
-.stage-perspective {
-  perspective: 1400px;
-}
+/* ---------- Product Stage Motion (Crisp 2D Parallax only, zero 3D text blur) ---------- */
 
 .stage-tilt {
-  transform: rotateX(var(--tilt-x, 2deg)) rotateY(var(--tilt-y, -2deg)) translate3d(0, var(--parallax-y, 0px), 0);
   transition: transform var(--motion-showcase) var(--ease-out-expo);
+}
+
+@media (min-width: 1024px) {
+  .stage-tilt {
+    transform: translate3d(0, var(--parallax-y, 0px), 0);
+  }
 }
 
 @media (max-width: 1023px) {
@@ -240,6 +250,48 @@ html.motion-ready [data-reveal].is-revealed {
   50% { opacity: 0; }
 }
 
+@keyframes heroCursorFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  38% {
+    transform: translate3d(-4px, -3px, 0) scale(1);
+  }
+  46% {
+    transform: translate3d(-4px, -3px, 0) scale(0.9);
+  }
+  56% {
+    transform: translate3d(-4px, -3px, 0) scale(1);
+  }
+}
+
+@keyframes heroClickRing {
+  0%, 40% {
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 0;
+  }
+  47% {
+    transform: translate(-50%, -50%) scale(0.55);
+    opacity: 0.9;
+  }
+  82% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+}
+
+.hero-cursor-pointer {
+  animation: heroCursorFloat 3.6s var(--ease-standard) infinite;
+}
+
+.hero-click-ring {
+  animation: heroClickRing 3.6s var(--ease-out-expo) infinite;
+}
+
 .product-screenshot-frame {
   opacity: 0;
   transform: translateY(8px);
@@ -278,6 +330,7 @@ html.motion-ready [data-reveal].is-revealed {
   }
 
   html.motion-ready [data-reveal],
+  html.motion-ready [data-reveal-react],
   [data-svg-draw] {
     opacity: 1 !important;
     transform: none !important;

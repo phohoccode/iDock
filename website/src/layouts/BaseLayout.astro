@@ -259,7 +259,7 @@ const softwareLdJson = {
           revealNodes.forEach(function (el) {
             if (el.classList.contains('is-revealed')) return;
             var rect = el.getBoundingClientRect();
-            if (rect.top < vh * 0.98 && rect.bottom > -40) {
+            if (rect.top < vh * 0.98) {
               revealElement(el);
             }
           });
@@ -306,11 +306,7 @@ const softwareLdJson = {
               }
               if (heroStage && window.innerWidth >= 1024 && scrollTop < 900) {
                 var ratio = Math.min(1, scrollTop / 680);
-                var tiltX = (2.2 - ratio * 2.2).toFixed(2);
-                var tiltY = (-1.6 + ratio * 1.6).toFixed(2);
-                var shiftY = (-ratio * 18).toFixed(1);
-                heroStage.style.setProperty('--tilt-x', tiltX + 'deg');
-                heroStage.style.setProperty('--tilt-y', tiltY + 'deg');
+                var shiftY = (-ratio * 14).toFixed(1);
                 heroStage.style.setProperty('--parallax-y', shiftY + 'px');
               }
               checkVisibleReveals();

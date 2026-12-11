@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type CSSProperties } from 'react';
 import {
   Download,
   ExternalLink,
@@ -12,6 +12,7 @@ import {
 import type { Dictionary } from '@/i18n/types';
 import { checksumCommand, noteGroups, repository } from '@/lib/release-data';
 import { useRelease } from '@/lib/release-client';
+import { useSectionReveal } from '@/lib/useSectionReveal';
 
 interface Props {
   dict: Dictionary['download'];
@@ -24,6 +25,7 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
   const [isWindows, setIsWindows] = useState<boolean | null>(null);
   const [copiedChecksum, setCopiedChecksum] = useState('');
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const { ref: sectionRef, revealClass } = useSectionReveal<HTMLElement>();
 
   useEffect(() => {
     setIsWindows(/Windows/i.test(navigator.userAgent));
@@ -64,12 +66,13 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
 
   return (
     <section
+      ref={sectionRef}
       id="download"
       className="scroll-mt-20 border-b py-16 sm:py-22"
       style={{ borderColor: 'var(--divider)' }}
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        <div className="max-w-2xl">
+        <div data-reveal-react="mask" className={`max-w-2xl ${revealClass}`}>
           <div
             className="mb-3 text-xs font-semibold uppercase tracking-[0.14em]"
             style={{ color: 'var(--accent-text)' }}
@@ -99,7 +102,7 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
 
         {/* 3 Functional Download Choices (Clean, minimal borders, clear primary action) */}
         <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
-          {packages.map((pkg) => {
+          {packages.map((pkg, idx) => {
             const matchedAsset = release?.packages[pkg.id];
             const fileName = matchedAsset?.name ?? fileNotice;
             const fileSize = matchedAsset
@@ -109,11 +112,13 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
             return (
               <div
                 key={pkg.id}
-                className="flex flex-col justify-between rounded-2xl border p-6 transition-colors sm:p-7"
+                data-reveal-react="slide"
+                className={`flex flex-col justify-between rounded-2xl border p-6 transition-colors sm:p-7 ${revealClass}`}
                 style={{
+                  '--reveal-delay': `${80 + idx * 65}ms`,
                   borderColor: pkg.recommended ? 'var(--accent-border)' : 'var(--border)',
                   backgroundColor: pkg.recommended ? 'var(--bg-elevated)' : 'transparent',
-                }}
+                } as CSSProperties}
               >
                 <div>
                   <div className="flex items-start justify-between gap-3">
@@ -180,8 +185,9 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
 
         {/* Level 2 / 3 Progressive Disclosure: SHA-256 Verification + Changelog */}
         <details
-          className="group mt-12 border-t pt-8"
-          style={{ borderColor: 'var(--divider)' }}
+          data-reveal-react="slide"
+          className={`group mt-12 border-t pt-8 ${revealClass}`}
+          style={{ '--reveal-delay': '220ms', borderColor: 'var(--divider)' } as CSSProperties}
         >
           <summary
             className="inline-flex cursor-pointer list-none items-center gap-2 text-sm font-semibold select-none hover:opacity-80"
@@ -328,7 +334,7 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
               </button>
             </div>
 
-            <div className="max-h-[68vh] space-y-6 overflow-y-auto p-6">
+            <div className="thin-scrollbar max-h-[68vh] space-y-6 overflow-y-auto p-6">
               <div
                 className="border-b pb-5 last:border-b-0 last:pb-0"
                 style={{ borderColor: 'var(--divider)' }}

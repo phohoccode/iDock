@@ -19,7 +19,7 @@ export interface Dictionary {
     keywords: string;
   };
   nav: {
-    showcase: string;
+    features: string;
     performance: string;
     modes: string;
     gettingStarted: string;
@@ -38,70 +38,23 @@ export interface Dictionary {
     titleLine2: string;
     subtitle: string;
     primaryCta: string;
-    secondaryCta: string;
     tertiaryCta: string;
-    controlHubCaption: string;
-    iphoneCaption: string;
-    iphoneScreenBadge: string;
-    iphoneMetrics: Array<{ label: string; value: string }>;
+    laptopCaption: string;
     stats: Array<{ value: string; label: string }>;
   };
-  showcase: {
+  features: {
     eyebrow: string;
     title: string;
     subtitle: string;
-    chapters: Array<{
+    tryBtn: string;
+    items: Array<{
+      preset: 'display' | 'input' | 'audio' | 'handoff';
       num: string;
       eyebrow: string;
       title: string;
       body: string;
       benefitTag: string;
     }>;
-    modes: {
-      usb: { label: string; badge: string; detail: string };
-      wifi: { label: string; badge: string; detail: string };
-      airplay: { label: string; badge: string; detail: string };
-    };
-    controls: {
-      hotSwapBtn: string;
-      hotSwapping: string;
-      rotateBtn: string;
-      homeBtn: string;
-      lockBtn: string;
-      screenshotBtn: string;
-      mute: string;
-      unmute: string;
-      volumeLabel: string;
-      modeGroupAria: string;
-    };
-    device: {
-      name: string;
-      screenAria: string;
-      screenDotAria: string;
-      liveBadge: string;
-      offLabel: string;
-      statusHotSwapping: string;
-      initialEvent: string;
-      controlHintEvent: string;
-      audioHintEvent: string;
-      tapEvent: string;
-      swipeEvent: string;
-      rotateEvent: string;
-      usbSwitchEvent: string;
-      wifiSwitchEvent: string;
-      airplaySwitchEvent: string;
-      volumeUpEvent: string;
-      volumeDownEvent: string;
-      silentEvent: string;
-      powerEvent: string;
-      homeEvent: string;
-      screenshotEvent: string;
-      viewOnlyBlocked: string;
-      screenLockedTitle: string;
-      screenLockedSub: string;
-      appTitle: string;
-      appSubtitle: string;
-    };
   };
   performance: {
     eyebrow: string;
@@ -213,7 +166,7 @@ export interface Dictionary {
     resourcesCol: string;
     communityCol: string;
     links: {
-      showcase: string;
+      features: string;
       performance: string;
       modes: string;
       gettingStarted: string;

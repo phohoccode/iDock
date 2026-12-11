@@ -57,7 +57,7 @@ function buildManifest(locale: 'en' | 'vi', base: string) {
       {
         name: isVi ? 'Dùng thử tương tác' : 'Try Interactive Demo',
         short_name: isVi ? 'Dùng thử' : 'Demo',
-        url: `${startUrl}#showcase`,
+        url: `${startUrl}#hero-product-stage`,
         icons: [{ src: `${base}pwa-192x192.png`, sizes: '192x192', type: 'image/png' }],
       },
       {

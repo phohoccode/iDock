@@ -35,6 +35,9 @@
     --amber-soft: rgba(245, 185, 66, 0.14);
     --shadow-device: 0 38px 86px -26px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(255, 255, 255, 0.09);
     --shadow-window: 0 28px 64px -26px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --scrollbar-thumb: rgba(148, 163, 184, 0.28);
+    --scrollbar-thumb-hover: rgba(77, 163, 255, 0.7);
+    --scrollbar-thumb-active: #0a84ff;
     color-scheme: dark;
   }
 
@@ -66,6 +69,9 @@
     --amber-soft: rgba(217, 119, 6, 0.12);
     --shadow-device: 0 32px 72px -24px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(15, 23, 42, 0.08);
     --shadow-window: 0 24px 56px -24px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.08);
+    --scrollbar-thumb: rgba(15, 23, 42, 0.2);
+    --scrollbar-thumb-hover: rgba(0, 102, 204, 0.55);
+    --scrollbar-thumb-active: #0066cc;
     color-scheme: light;
   }
 
@@ -145,6 +151,39 @@
     var(--shadow-device);
 }
 
+/* Windows Ultrabook Laptop Frame (supports both Dark & Light page themes) */
+.laptop-lid {
+  background: linear-gradient(165deg, #272b35 0%, #14171e 55%, #0d0f14 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 28px 65px -26px rgba(0, 0, 0, 0.72);
+}
+
+[data-theme="light"] .laptop-lid {
+  background: linear-gradient(165deg, #242934 0%, #161922 60%, #101219 100%);
+  border-color: rgba(15, 23, 42, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 28px 65px -24px rgba(15, 23, 42, 0.24);
+}
+
+.laptop-base {
+  background: linear-gradient(180deg, #98a2b3 0%, #64748b 24%, #475569 68%, #262e3d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    inset 0 -2px 3px rgba(0, 0, 0, 0.45),
+    0 18px 36px -14px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="light"] .laptop-base {
+  background: linear-gradient(180deg, #e2e8f0 0%, #cbd5e1 28%, #94a3b8 72%, #64748b 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -2px 3px rgba(15, 23, 42, 0.22),
+    0 18px 36px -14px rgba(15, 23, 42, 0.22);
+}
+
 /* Scroll Progress Hairline */
 #scroll-progress-bar {
   position: fixed;
@@ -158,4 +197,62 @@
   background: linear-gradient(90deg, var(--accent), var(--emerald));
   pointer-events: none;
   opacity: 0.85;
+}
+
+/* Custom iOS / iDock Overlay Scrollbars (Cross-Browser, Theme-Aware) */
+.surface-scroll-dark {
+  --scrollbar-thumb: rgba(148, 163, 184, 0.3);
+  --scrollbar-thumb-hover: rgba(77, 163, 255, 0.72);
+  --scrollbar-thumb-active: #0a84ff;
+  color-scheme: dark;
+}
+
+.surface-scroll-light {
+  --scrollbar-thumb: rgba(15, 23, 42, 0.2);
+  --scrollbar-thumb-hover: rgba(0, 102, 204, 0.58);
+  --scrollbar-thumb-active: #0066cc;
+  color-scheme: light;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active);
+}
+
+*::-webkit-scrollbar-button,
+*::-webkit-scrollbar-corner {
+  display: none;
+  width: 0;
+  height: 0;
+  background: transparent;
+}
+
+.thin-scrollbar::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  .thin-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }

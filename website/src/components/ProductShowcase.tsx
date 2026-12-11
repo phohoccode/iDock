@@ -162,7 +162,7 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
                 tabIndex={selected ? 0 : -1}
                 onClick={() => select(index)}
                 onKeyDown={(event) => navigate(event, index)}
-                className="group relative flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text)] focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)] aria-selected:bg-[var(--accent-soft)] aria-selected:text-[var(--text)] lg:w-full lg:items-start lg:gap-3 lg:rounded-none lg:px-4 lg:py-4"
+                className="group relative flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text)] focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)] aria-selected:bg-[var(--accent-soft)] aria-selected:text-[var(--text)] lg:min-h-0 lg:w-full lg:items-start lg:gap-3 lg:rounded-none lg:px-4 lg:py-4"
               >
                 <span aria-hidden="true" className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-[var(--accent)] opacity-0 transition-opacity group-aria-selected:opacity-100 lg:inset-y-0 lg:left-0 lg:h-auto lg:w-0.5" />
                 <Icon aria-hidden="true" className="size-4 shrink-0 group-aria-selected:text-[var(--accent-text)] lg:mt-0.5 lg:size-5" />

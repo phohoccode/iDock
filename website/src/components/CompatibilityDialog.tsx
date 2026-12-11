@@ -47,7 +47,7 @@ export default function CompatibilityDialog({ compatibility, dialogRef }: Props)
           </button>
         </header>
 
-        <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-7 sm:py-5">
+        <div className="thin-scrollbar min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-7 sm:py-5">
           <a
             className="text-sm font-medium text-[var(--accent-text)] hover:underline"
             href={release?.url ?? compatibility.releaseUrl}
@@ -60,7 +60,7 @@ export default function CompatibilityDialog({ compatibility, dialogRef }: Props)
             role="region"
             aria-label={compatibility.feature}
             tabIndex={0}
-            className="mt-3 overflow-x-auto overscroll-x-contain rounded-xl border border-[var(--border)] focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]"
+            className="thin-scrollbar mt-3 overflow-x-auto overscroll-x-contain rounded-xl border border-[var(--border)] focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]"
           >
             <table className="w-full min-w-[43rem] table-fixed border-separate border-spacing-0 text-left text-sm">
               <thead className="bg-[var(--bg-surface)]">
