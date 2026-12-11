@@ -9,12 +9,13 @@ interface Props {
 
 const { dict, repo } = Astro.props;
 const reportUrl = `${repo.repoUrl}/blob/main/docs/implementation/coredevice-native-audio/PHASE1_TO_5_VALIDATION_SUMMARY.md`;
+const architectureUrl = `${repo.repoUrl}/blob/main/docs/ARCHITECTURE.md`;
 
 const kpiMeta = [
   { target: '60', decimals: '0', prefix: '', suffix: '' },
   { target: '0', decimals: '0', prefix: '', suffix: '' },
   { target: '155', decimals: '0', prefix: '~', suffix: '' },
-  { target: '21.8', decimals: '1', prefix: '', suffix: '' },
+  { target: '10.9', decimals: '1', prefix: '', suffix: '' },
 ];
 
 const barWidths = ['72%', '73%', '73%', '80%', '69%'];
@@ -72,6 +73,24 @@ const barWidths = ['72%', '73%', '73%', '80%', '69%'];
           </div>
         );
       })}
+    </div>
+
+    <!-- Native Windows Engineering Pillars (Merged from Architecture, zero redundant boxes) -->
+    <div class="mt-10 grid grid-cols-1 gap-8 border-b pb-10 md:grid-cols-3 md:gap-12" style="border-color: var(--divider);">
+      {dict.pillars.map((pillar, idx) => (
+        <div data-reveal="slide" style={`--reveal-delay: ${idx * 65}ms;`}>
+          <div class="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.12em]">
+            <span class="font-mono" style="color: var(--accent-text);">0{idx + 1}</span>
+            <span style="color: var(--text-muted);">{pillar.badge}</span>
+          </div>
+          <h3 class="mt-2.5 text-lg font-semibold tracking-tight" style="color: var(--text);">
+            {pillar.title}
+          </h3>
+          <p class="mt-2 text-sm leading-relaxed" style="color: var(--text-secondary);">
+            {pillar.description}
+          </p>
+        </div>
+      ))}
     </div>
 
     <!-- Level 2 / 3 Progressive Disclosure: Full Lab Benchmarks & Technical Pipeline -->
@@ -144,15 +163,26 @@ const barWidths = ['72%', '73%', '73%', '80%', '69%'];
               {dict.tableSubtitle}
             </p>
           </div>
-          <a
-            href={reportUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="link-underline shrink-0 text-xs font-semibold"
-            style="color: var(--accent-text);"
-          >
-            {dict.methodologyLinkText} →
-          </a>
+          <div class="flex flex-wrap items-center gap-5 shrink-0">
+            <a
+              href={reportUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="link-underline text-xs font-semibold"
+              style="color: var(--accent-text);"
+            >
+              {dict.methodologyLinkText} →
+            </a>
+            <a
+              href={architectureUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="link-underline text-xs font-semibold"
+              style="color: var(--text-secondary);"
+            >
+              {dict.architectureLinkText} →
+            </a>
+          </div>
         </div>
 
         <div class="mt-6 overflow-x-auto">

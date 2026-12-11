@@ -57,13 +57,20 @@ function formatBytes(bytes: number): string {
 export default function DownloadCenter({ dict, repo, locale }: Props) {
   const [liveRelease, setLiveRelease] = useState<GitHubRelease | null>(null);
   const [isWindows, setIsWindows] = useState<boolean | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
   const [copiedChecksum, setCopiedChecksum] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
 
   useEffect(() => {
     if (typeof navigator !== 'undefined') {
       setIsWindows(/Windows/i.test(navigator.userAgent || ''));
+      setIsOffline(navigator.onLine === false);
     }
+
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
 
     const loadRelease = async () => {
       try {
@@ -100,6 +107,10 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
     };
 
     loadRelease();
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, [repo.repoOwner, repo.repoName]);
 
   useEffect(() => {
@@ -116,7 +127,7 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
   const releaseUrl = liveRelease?.html_url || `${repo.releasesUrl}/latest`;
   const publishedDate = liveRelease?.published_at
     ? liveRelease.published_at.slice(0, 10)
-    : repo.changelog[0]?.date || '2026-12-10';
+    : repo.changelog[0]?.date || '2026-12-11';
 
   const checksumCmd = `Get-FileHash .\\iDock-v${activeVersion}-windows-x64-setup.exe -Algorithm SHA256`;
 
@@ -170,8 +181,12 @@ export default function DownloadCenter({ dict, repo, locale }: Props) {
                 {publishedDate}
               </span>
             </div>
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {liveRelease ? dict.liveSynced : dict.fallbackNotice}
+            <span className="text-xs" style={{ color: isOffline ? 'var(--amber)' : 'var(--text-muted)' }}>
+              {isOffline
+                ? dict.offlineNotice
+                : liveRelease
+                ? dict.liveSynced
+                : dict.fallbackNotice}
             </span>
           </div>
         </div>

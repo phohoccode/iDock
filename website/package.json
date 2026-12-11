@@ -4,9 +4,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "predev": "node scripts/sync-assets.mjs",
+    "predev": "node scripts/sync-assets.mjs && node scripts/generate-pwa-icons.mjs",
     "dev": "astro dev",
-    "prebuild": "node scripts/sync-assets.mjs",
+    "prebuild": "node scripts/sync-assets.mjs && node scripts/generate-pwa-icons.mjs",
     "build": "astro check && astro build",
     "preview": "astro preview",
     "preview:cf": "wrangler dev",

@@ -178,7 +178,7 @@ fn render_hub_shot(
                 false,
                 doctor,
                 false,
-                &[],
+                &["Speakers (Realtek(R) Audio)".to_string()],
                 true,
                 &mut cfg,
                 &mut intents,
@@ -619,12 +619,12 @@ fn capture_readme_screenshots() {
         },
     };
 
-    // 1. Control Hub — Dark Liquid Glass (Connected + Control Center 4x2 + full-width Hero + by phohoccode)
+    // 1. Control Hub — Dark Liquid Glass (Connected + Control Center 4x2 + Live Audio + Quick Setup + by phohoccode)
     render_hub_shot(
         &device,
         &queue,
         456.0,
-        765.0,
+        855.0,
         2.0,
         UiThemeMode::Dark,
         HubTab::Devices,
@@ -649,12 +649,12 @@ fn capture_readme_screenshots() {
         &out_dir.join("control-hub-diagnostics.png"),
     );
 
-    // 3. Control Hub — Dark Liquid Glass (Settings + full GIỚI THIỆU phohoccode card!)
+    // 3. Control Hub — Dark Liquid Glass (Settings with Audio + Display + Streaming Profiles + full GIỚI THIỆU phohoccode card!)
     render_hub_shot(
         &device,
         &queue,
         456.0,
-        795.0,
+        1135.0,
         2.0,
         UiThemeMode::Dark,
         HubTab::Settings,

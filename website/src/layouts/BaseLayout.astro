@@ -7,7 +7,7 @@ import firaCodeLatinWoff2 from '@fontsource-variable/fira-code/files/fira-code-l
 import '@/styles/global.css';
 import type { Dictionary } from '@/i18n/types';
 import type { RepoMetadata } from '@/lib/repo-meta';
-import { withBase, getLocalePath } from '@/lib/paths';
+import { withBase, getLocalePath, getBasePath } from '@/lib/paths';
 
 interface Props {
   dict: Dictionary;
@@ -21,6 +21,9 @@ const canonicalUrl = `${siteOrigin}${canonicalPath}`;
 const enUrl = `${siteOrigin}${getLocalePath('en')}`;
 const viUrl = `${siteOrigin}${getLocalePath('vi')}`;
 const ogImageUrl = `${siteOrigin}${withBase('og-image.png')}`;
+const manifestUrl = withBase(dict.locale === 'vi' ? 'manifest.vi.webmanifest' : 'manifest.webmanifest');
+const swUrl = withBase('sw.js');
+const baseScope = getBasePath();
 
 const softwareLdJson = {
   '@context': 'https://schema.org',
@@ -65,7 +68,12 @@ const softwareLdJson = {
     <link rel="alternate" hreflang="x-default" href={enUrl} />
 
     <link rel="icon" type="image/svg+xml" href={withBase('favicon.svg')} />
-    <link rel="apple-touch-icon" href={withBase('og-image.png')} />
+    <link rel="apple-touch-icon" sizes="180x180" href={withBase('apple-touch-icon.png')} />
+    <link rel="manifest" href={manifestUrl} />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="iDock" />
 
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
@@ -115,6 +123,39 @@ const softwareLdJson = {
   <body class="min-h-screen antialiased">
     <div id="scroll-progress-bar" aria-hidden="true"></div>
     <slot />
+
+    <!-- Subtle PWA Update Toast (only shown when a new Service Worker waits to activate) -->
+    <div
+      id="pwa-update-toast"
+      data-sw-url={swUrl}
+      data-scope-url={baseScope}
+      role="status"
+      aria-live="polite"
+      class="fixed right-4 bottom-4 z-50 hidden max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md"
+      style="border-color: var(--border-strong); background-color: var(--bg-elevated); color: var(--text);"
+    >
+      <span class="h-2 w-2 shrink-0 rounded-full" style="background-color: var(--emerald);" aria-hidden="true"></span>
+      <span class="font-medium">{dict.pwa.updateReady}</span>
+      <button
+        id="pwa-update-reload"
+        type="button"
+        class="btn-press cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold text-white"
+        style="background-color: var(--accent);"
+      >
+        {dict.pwa.reloadBtn}
+      </button>
+      <button
+        id="pwa-update-dismiss"
+        type="button"
+        aria-label={dict.pwa.dismissAria}
+        class="cursor-pointer rounded-md p-1 opacity-70 transition-opacity hover:opacity-100"
+        style="color: var(--text-secondary);"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"></path>
+        </svg>
+      </button>
+    </div>
 
     <!-- Lightweight Unified Motion & Theme Runtime (< 2 KB, zero layout thrashing) -->
     <script is:inline>
@@ -278,6 +319,104 @@ const softwareLdJson = {
           }
           window.addEventListener('scroll', onScroll, { passive: true });
           onScroll();
+        }
+
+        // 6. PWA Service Worker Registration, Update Toast & Subtle Footer Install Button
+        var toastEl = document.getElementById('pwa-update-toast');
+        var reloadBtn = document.getElementById('pwa-update-reload');
+        var dismissBtn = document.getElementById('pwa-update-dismiss');
+        var installBtn = document.getElementById('pwa-install-btn');
+        var waitingWorker = null;
+        var deferredInstallPrompt = null;
+        var refreshing = false;
+
+        function showUpdateToast(worker) {
+          waitingWorker = worker;
+          if (toastEl) {
+            toastEl.classList.remove('hidden');
+            toastEl.classList.add('flex');
+          }
+        }
+
+        if (reloadBtn) {
+          reloadBtn.addEventListener('click', function () {
+            if (waitingWorker) {
+              waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+            } else {
+              window.location.reload();
+            }
+          });
+        }
+
+        if (dismissBtn && toastEl) {
+          dismissBtn.addEventListener('click', function () {
+            toastEl.classList.add('hidden');
+            toastEl.classList.remove('flex');
+          });
+        }
+
+        if (installBtn) {
+          var isStandalone =
+            (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+            window.navigator.standalone === true;
+
+          window.addEventListener('beforeinstallprompt', function (e) {
+            e.preventDefault();
+            deferredInstallPrompt = e;
+            if (!isStandalone) {
+              installBtn.classList.remove('hidden');
+            }
+          });
+
+          window.addEventListener('appinstalled', function () {
+            deferredInstallPrompt = null;
+            installBtn.classList.add('hidden');
+          });
+
+          installBtn.addEventListener('click', function () {
+            if (!deferredInstallPrompt) return;
+            deferredInstallPrompt.prompt();
+            deferredInstallPrompt.userChoice.then(function () {
+              deferredInstallPrompt = null;
+              installBtn.classList.add('hidden');
+            });
+          });
+        }
+
+        if ('serviceWorker' in navigator && toastEl) {
+          var swUrl = toastEl.getAttribute('data-sw-url');
+          var scopeUrl = toastEl.getAttribute('data-scope-url') || '/';
+          var hadController = !!navigator.serviceWorker.controller;
+
+          navigator.serviceWorker.addEventListener('controllerchange', function () {
+            if (!hadController) {
+              hadController = true;
+              return;
+            }
+            if (refreshing) return;
+            refreshing = true;
+            window.location.reload();
+          });
+
+          window.addEventListener('load', function () {
+            navigator.serviceWorker
+              .register(swUrl, { scope: scopeUrl })
+              .then(function (reg) {
+                if (reg.waiting && navigator.serviceWorker.controller) {
+                  showUpdateToast(reg.waiting);
+                }
+                reg.addEventListener('updatefound', function () {
+                  var installing = reg.installing;
+                  if (!installing) return;
+                  installing.addEventListener('statechange', function () {
+                    if (installing.state === 'installed' && hadController) {
+                      showUpdateToast(installing);
+                    }
+                  });
+                });
+              })
+              .catch(function () {});
+          });
         }
       })();
     </script>

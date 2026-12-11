@@ -9,18 +9,16 @@ export const en: Dictionary = {
       'Free, open-source Windows app to mirror your iPhone screen at 60fps, hear system audio on PC speakers, and control apps with mouse and keyboard — over USB or Wi-Fi, 100% locally.',
     ogTitle: 'iDock — View & Control Your iPhone on Windows',
     ogDescription:
-      'Mirror your iPhone screen, stream audio to your PC, and control everything with mouse and keyboard. Free, private, single-file Windows app.',
+      'Mirror your iPhone screen, stream audio to your PC, and control everything with mouse and keyboard. Free, private, lightweight Windows app.',
     keywords:
       'iDock, iPhone mirroring Windows, control iPhone from PC, iPhone screen on Windows, AirPlay Windows, open source, USB Wi-Fi iPhone mirror',
   },
   nav: {
-    showcase: 'Demo',
-    features: 'Features',
+    showcase: 'Demo & Features',
     performance: 'Speed',
     modes: 'App Views',
     gettingStarted: 'Setup',
     download: 'Download',
-    community: 'Community',
     downloadCta: 'Download',
     githubAria: 'Open iDock GitHub repository',
     themeToggleAria: 'Toggle light and dark theme',
@@ -33,13 +31,12 @@ export const en: Dictionary = {
     titleLine1: 'Use your iPhone',
     titleLine2: 'right from Windows.',
     subtitle:
-      'See your iPhone screen in crisp 60fps, listen through your PC speakers, and click or type with your mouse and keyboard. Everything runs privately on your computer in one compact app — no jailbreak, no cloud.',
+      'See your iPhone screen in crisp 60fps, hear system audio through your PC speakers, and click or type with mouse and keyboard. Everything runs 100% locally on your computer — no jailbreak, no cloud.',
     primaryCta: 'Download for Windows',
     secondaryCta: 'Try Interactive Demo',
     tertiaryCta: 'GitHub',
-    metaLine: 'Free MIT / Apache-2.0 · No jailbreak · Works via USB cable or Wi-Fi',
     controlHubCaption: 'iDock Control Hub · Native Windows 11 App',
-    iphoneCaption: 'Floating iPhone Window · Sharp 60fps Display',
+    iphoneCaption: 'Floating iPhone Window · Sharp Display',
     iphoneScreenBadge: 'LIVE MIRROR · 60 FPS',
     iphoneMetrics: [
       { label: 'DISPLAY', value: '60 fps' },
@@ -48,50 +45,44 @@ export const en: Dictionary = {
     ],
     stats: [
       { value: '60 fps', label: 'Smooth screen mirroring' },
-      { value: '21.8 MB', label: 'Compact single app' },
-      { value: 'USB & Wi-Fi', label: 'Unplug without stopping' },
+      { value: 'Synced', label: 'iPhone audio on PC speakers' },
+      { value: 'USB ↔ Wi-Fi', label: 'Unplug without stopping' },
       { value: '100%', label: 'Private on your PC' },
     ],
   },
   showcase: {
-    eyebrow: 'Interactive Demo',
-    title: 'See and test how iDock feels on your desk.',
+    eyebrow: 'Interactive Demo & Core Features',
+    title: 'See and test how iDock works on your desk.',
     subtitle:
-      'Try it right here in your browser. Click or drag on the iPhone screen, press the volume or power buttons on the side, rotate sideways, adjust audio, or unplug USB to switch to Wi-Fi without closing the window.',
-    hint: 'Click & drag inside the iPhone screen or use the buttons below',
-    techToggleLabel: 'How it works under the hood',
+      'Try it right here in your browser. Click or drag inside the iPhone screen, press the side volume or power buttons, rotate sideways, adjust audio, or unplug USB to continue over Wi-Fi.',
     chapters: [
       {
         num: '01',
-        eyebrow: 'Clear Big Screen',
-        title: 'Your iPhone screen, crisp and smooth at 60 frames per second.',
-        body: 'The iPhone window floats naturally beside your Windows apps with accurate colors and exact screen proportions — no awkward black borders or stretched text.',
-        benefitTag: 'Sharp display · Matches your exact iPhone shape',
-        techNote: 'CoreDevice HEVC stream decoded in hardware via Windows Media Foundation (D3D11/DXVA) with BT.709 color shader.',
+        eyebrow: 'Crisp Big Screen',
+        title: 'Your iPhone screen, smooth at 60 frames per second.',
+        body: 'The iPhone window floats cleanly beside your Windows apps with accurate colors and exact screen proportions. Rotate 90° anytime (Ctrl+Shift+R), or use built-in AirPlay View-Only without turning on Developer Mode.',
+        benefitTag: 'Exact iPhone proportions · 90° rotation · AirPlay View-Only',
       },
       {
         num: '02',
         eyebrow: 'Mouse & Keyboard',
-        title: 'Click, scroll, type, and press side buttons like holding it.',
-        body: 'Tap and swipe with your mouse, zoom with Ctrl + scroll, rotate sideways for videos or games, and click the side volume or lock buttons — without jailbreaking or reinstalling apps every week.',
-        benefitTag: 'Direct touch, typing & clickable side buttons',
-        techNote: 'Native iOS 17–27+ CoreDevice IndigoHID input pipeline (120Hz touch events) — no WebDriverAgent sideloading required.',
+        title: 'Click, scroll, type, and press side buttons — no weekly re-installs.',
+        body: 'Tap, swipe, zoom with Ctrl + scroll, and click the side volume, silent, or lock buttons directly on the frame. No jailbreak and no 7-day app re-signing — plus an optional compatibility mode for full Unicode typing and 2-way copy-paste.',
+        benefitTag: 'Zero 7-day re-signing · Clickable side buttons · Optional Unicode/Clipboard',
       },
       {
         num: '03',
-        eyebrow: 'Synced Sound',
-        title: 'Hear your iPhone audio directly on PC speakers or headphones.',
-        body: 'Music, videos, and app audio stream straight to your Windows speakers while staying perfectly in sync with the picture. Mute, adjust volume, or switch speakers anytime.',
-        benefitTag: 'Picture and sound stay locked in sync',
-        techNote: 'CoreDevice AAC-ELD (48 kHz stereo) audio played via Windows WASAPI Shared ring buffer with RFC 3550 RTCP-SR clock sync.',
+        eyebrow: 'Synced PC Audio',
+        title: 'Hear iPhone audio directly on your PC speakers or headphones.',
+        body: 'Music, videos, calls, and game audio stream straight to your Windows output device over both USB and Wi-Fi while staying locked in sync with the picture. Mute, adjust volume, or switch speakers live.',
+        benefitTag: 'Audio & video locked in sync · Live speaker switching',
       },
       {
         num: '04',
-        eyebrow: 'Seamless Wi-Fi',
-        title: 'Unplug the cable anytime. Your session keeps going.',
-        body: 'Pair wirelessly once over USB. Whenever you unplug the cable, iDock smoothly switches video, sound, and control over to Wi-Fi without closing your screen.',
-        benefitTag: 'Automatic USB ↔ Wi-Fi switching',
-        techNote: 'Pure-Rust Apple RemotePairing + TLS-PSK CDTunnel with instant socket handoff and automatic RTP IDR keyframe recovery.',
+        eyebrow: 'Seamless Wi-Fi & Auto-Fix',
+        title: 'Unplug the USB cable anytime. Your session keeps going.',
+        body: 'Pair wirelessly once over USB, then unplug whenever you want — iDock hands off video, audio, and control to Wi-Fi without closing the window. If setup hits a snag, the built-in 8-step troubleshooter pinpoints and fixes it in plain words.',
+        benefitTag: 'Automatic USB ↔ Wi-Fi handoff · 8-step 1-click troubleshooter',
       },
     ],
     modes: {
@@ -112,33 +103,19 @@ export const en: Dictionary = {
       },
     },
     controls: {
-      sectionTitle: 'Quick Controls',
       hotSwapBtn: 'Switch USB / Wi-Fi',
       hotSwapping: 'Switching connection…',
       rotateBtn: 'Rotate 90°',
-      pinBtn: 'Keep on Top',
       homeBtn: 'Home',
-      switcherBtn: 'App Switcher',
       lockBtn: 'Lock Screen',
       screenshotBtn: 'Save Screenshot',
-      audioTitle: 'PC Sound',
-      audioOn: 'On',
-      audioOff: 'Off',
       mute: 'Mute',
       unmute: 'Unmute',
       volumeLabel: 'Volume',
-      outputDevice: 'PC Speakers',
-      profileLabel: 'Quality Preset',
-      interactTip: 'Click or drag inside the screen to test touch',
-      sideButtonsTip: 'Side volume & power buttons are clickable',
     },
     device: {
       name: 'iPhone 14 Pro',
-      model: 'iOS 27.3 · Ready',
-      statusConnected: 'Connected · Mouse & keyboard active',
-      statusViewOnly: 'AirPlay Mode · View only',
       statusHotSwapping: 'Moving connection cleanly to Wi-Fi…',
-      eventLogLabel: 'Last Action',
       initialEvent: 'Ready — Mirroring smoothly at 60 frames per second',
       controlHintEvent: 'Control active — click the screen, press side buttons, or rotate 90°',
       audioHintEvent: 'Audio streaming to PC speakers — video and sound stay in sync',
@@ -153,7 +130,6 @@ export const en: Dictionary = {
       silentEvent: 'Toggled Silent / Ring switch',
       powerEvent: 'Pressed Side Power / Lock button',
       homeEvent: 'Returned to Home screen (Ctrl+Shift+H)',
-      switcherEvent: 'Opened App Switcher (Ctrl+Shift+A)',
       screenshotEvent: 'Saved PNG screenshot to your Pictures/iDock folder',
       viewOnlyBlocked: 'AirPlay mode is view-only — switch to USB Cable or Wireless Wi-Fi to click & type',
       screenLockedTitle: 'Screen Locked',
@@ -162,84 +138,11 @@ export const en: Dictionary = {
       appSubtitle: 'Crisp Retina Display · Accurate Colors',
     },
   },
-  features: {
-    eyebrow: 'What iDock Does',
-    title: 'Everything you need to use your iPhone comfortably on Windows.',
-    subtitle:
-      'Designed to stay simple on the surface, with smart engineering underneath so your screen stays sharp, responsive, and reliable.',
-    techToggleLabel: 'Technical details',
-    items: [
-      {
-        id: 'mirroring',
-        tag: 'Big Screen',
-        title: 'Smooth 60fps screen mirroring',
-        description:
-          'View your iPhone in a clean, borderless window on your Windows desktop. Rotate sideways anytime for videos or games, and keep exact screen proportions with no distortion.',
-        highlights: [
-          'Smooth 60 frames per second display on Windows 10 and 11',
-          'One-click 90° landscape rotation (or Ctrl+Shift+R)',
-          'Works even without Developer Mode via built-in AirPlay View-Only',
-        ],
-        metric: '60 fps',
-        metricLabel: 'Smooth visual playback',
-        techSummary:
-          'Uses Apple CoreDevice HEVC display streaming and an AirPlay 2 (FairPlay v3) receiver, hardware-decoded via Windows Media Foundation D3D11/DXVA with BT.709 color shaders and automatic macroblock aperture cropping.',
-      },
-      {
-        id: 'control',
-        tag: 'Mouse & Keyboard',
-        title: 'Full control with your mouse and keyboard',
-        description:
-          'Click, scroll, swipe, zoom, and type directly into iPhone apps from your desk. No jailbreak required, and no annoying 7-day app re-installs.',
-        highlights: [
-          'Natural click, drag, scroll wheel, and Ctrl+scroll zoom',
-          'Clickable side buttons on the iPhone frame (Volume, Mute, Power)',
-          'Optional compatibility mode for full Unicode typing & 2-way copy-paste',
-        ],
-        metric: 'Zero',
-        metricLabel: 'Weekly app re-signing',
-        techSummary:
-          'Powered by native iOS 17–27+ CoreDevice IndigoHID (120Hz input event pipeline) over userspace tunnels, plus optional WebDriverAgent (WDA) fallback for full IME/Unicode text entry and clipboard sync.',
-      },
-      {
-        id: 'audio',
-        tag: 'System Sound',
-        title: 'Hear iPhone audio on your PC speakers',
-        description:
-          'Play music, calls, games, and videos from your iPhone straight through your Windows speakers or headset — with sound and video staying neatly synchronized.',
-        highlights: [
-          'Streams over both USB cable and Wi-Fi wireless connections',
-          'Volume slider, quick Mute, and On/Off toggle right in the app',
-          'Switch Windows speakers or headphones live without reconnecting',
-        ],
-        metric: 'Synced',
-        metricLabel: 'Audio & video together',
-        techSummary:
-          'Captures CoreDevice AAC-ELD (48 kHz stereo) RTP streams via lock-free SPSC ring buffers into Windows WASAPI Shared output, locked with RFC 3550 RTCP Sender Report NTP↔RTP clock mapping.',
-      },
-      {
-        id: 'connectivity',
-        tag: 'USB & Wi-Fi',
-        title: 'Switch from USB to Wi-Fi without stopping',
-        description:
-          'Plug in once to pair wirelessly, then unplug whenever you want. If anything goes wrong with your connection, built-in 1-click troubleshooting detects and fixes common setup issues.',
-        highlights: [
-          'Unplug your USB cable mid-session without closing the iPhone window',
-          'No Windows Administrator rights or extra virtual network drivers',
-          'Built-in connection checker highlights what needs fixing in plain words',
-        ],
-        metric: '8-Step',
-        metricLabel: 'Automatic health check',
-        techSummary:
-          'Implements usbmuxd, AMFI Developer Mode reveal, TSS-signed Cryptex1 DDI mounting, and TLS-PSK CDTunnel strictly in userspace, backed by the 8-layer `idock doctor` self-healing diagnostic engine.',
-      },
-    ],
-  },
   performance: {
-    eyebrow: 'Speed & Stability',
-    title: 'Fast, lightweight, and easy on your computer.',
+    eyebrow: 'Speed & Engineering',
+    title: 'Fast, lightweight, and built natively for Windows.',
     subtitle:
-      'iDock uses your computer’s built-in graphics hardware so mirroring stays smooth without heating up your laptop or draining resources.',
+      'Instead of embedding a heavy web browser wrapper, iDock is written natively in Rust and uses your PC’s built-in graphics hardware so it opens instantly and runs cool all day.',
     kpis: [
       {
         value: '60',
@@ -260,14 +163,34 @@ export const en: Dictionary = {
         detail: 'Uses only ~8–10% CPU on standard integrated laptop graphics',
       },
       {
-        value: '21.8',
-        unit: 'MB',
-        label: 'Compact single-file app',
-        detail: 'Downloads in seconds with no heavy background services',
+        value: '10.9',
+        unit: 'ms',
+        label: 'Hardware video decode (P95)',
+        detail: 'Uses built-in Intel/AMD/NVIDIA decoding to keep laptop fans quiet',
       },
     ],
-    detailsToggle: 'View lab benchmarks & technical pipeline',
-    detailsSubtitle: 'Measured on real hardware using the public MIT release binary.',
+    pillars: [
+      {
+        badge: 'Zero Bloat',
+        title: 'Native Rust — no sluggish web wrappers',
+        description:
+          'Opens the Control Hub directly with zero flashing console windows and none of the hundreds of MBs of RAM overhead common to browser-based desktop apps.',
+      },
+      {
+        badge: 'Safe Setup',
+        title: 'No Admin password or kernel drivers',
+        description:
+          'Runs cleanly as a standard Windows user app. You never have to disable security protections or install risky virtual network drivers.',
+      },
+      {
+        badge: 'Broad Support',
+        title: 'Safe across Windows 10 & 11 editions',
+        description:
+          'Checks available system video codecs safely at startup so even stripped-down Windows N editions launch cleanly without missing-DLL crashes.',
+      },
+    ],
+    detailsToggle: 'For technical readers: hardware pipeline & lab benchmarks',
+    detailsSubtitle: 'Measured on real hardware (see full validation & architecture docs on GitHub).',
     pipelineTitle: 'How video and sound travel from iPhone to Windows',
     pipelineSteps: [
       {
@@ -278,7 +201,7 @@ export const en: Dictionary = {
       {
         stage: '2. Hardware Video Decode',
         tech: 'Windows Graphics Chip',
-        detail: 'Uses built-in D3D11/DXVA hardware decoding (~10.4–10.9 ms P95) to save CPU.',
+        detail: 'Uses built-in D3D11/DXVA hardware decoding (~10.4–12.0 ms P95) to save CPU.',
       },
       {
         stage: '3. True-Color Rendering',
@@ -291,9 +214,9 @@ export const en: Dictionary = {
         detail: 'Locks audio and video clocks together with a 30 ms buffer to prevent audio drift.',
       },
     ],
-    tableTitle: 'Public MIT Release Benchmark Results',
+    tableTitle: 'Hardware Benchmark Results',
     tableSubtitle:
-      'Measured via `idock probe-stream --prod-audio` on iPhone 14 Pro (iOS 27.3, 1184×2576) → Windows 11 x64 (Intel UHD Graphics, Realtek Audio).',
+      'Measured via `idock probe-stream` on iPhone 14 Pro (iOS 27.3, 1184×2576) → Windows 11 x64 (Intel UHD Graphics, Realtek Audio).',
     tableHeaders: ['Test Scenario', 'Hardware Decode (P95)', 'Dropped Frames', 'App RAM / CPU', 'Audio & A/V Sync'],
     tableRows: [
       {
@@ -325,7 +248,7 @@ export const en: Dictionary = {
         audioSync: 'RTCP-SR locked (34.1 ppm) · 0 restarts',
       },
       {
-        scenario: 'Wi-Fi Zero-WDA + HID (15s)',
+        scenario: 'Wi-Fi Zero-WDA + HID (15s)*',
         dxvaP95: '10.43 ms (446 f)',
         drops: '0 / 0 / 0',
         resources: 'Stable · Wireless',
@@ -333,119 +256,45 @@ export const en: Dictionary = {
       },
     ],
     methodologyNote:
-      'Note: Hardware decode time (~10.4–12.0 ms P95) reflects the video decoder step only, not full screen-to-screen latency. Public MIT builds use external `ffmpeg.exe` in PATH (or optional dynamic sidecar) for CoreDevice audio.',
-    methodologyLinkText: 'Read full validation report on GitHub',
-  },
-  architecture: {
-    eyebrow: 'Why It Feels So Fast',
-    title: 'Built cleanly in native Windows code — no sluggish web wrappers.',
-    subtitle:
-      'Many desktop apps embed an entire web browser just to show one window. iDock is written natively in Rust so it opens instantly and stays out of your way.',
-    pillars: [
-      {
-        badge: 'Compact',
-        title: 'One small 21.8 MB file',
-        description:
-          'Double-click to open the visual Control Hub cleanly with zero flashing command windows, or run quick commands from PowerShell whenever you want.',
-      },
-      {
-        badge: 'Safe Setup',
-        title: 'No Admin password required',
-        description:
-          'Runs as a regular Windows user app. You never need to disable security checks or install risky third-party kernel drivers.',
-      },
-      {
-        badge: 'Reliable',
-        title: 'Works across Windows 10 & 11 editions',
-        description:
-          'Safely checks which video codecs are available on your PC at startup — even Windows N editions open smoothly without crashing.',
-      },
-    ],
-    developerToggle: 'For Developers: Explore the 8-Crate Rust Workspace',
-    workspaceTitle: 'Modular Cargo Workspace',
-    workspaceSubtitle: 'Strict separation between Apple protocol I/O, hardware media decode, input dispatch, and GPU rendering.',
-    crates: [
-      {
-        name: 'idock-core',
-        layer: 'Core',
-        role: 'Domain types, config.json, LiveAudioController, RFC 3550 RTCP-SR A/V sync, telemetry & trait boundaries',
-      },
-      {
-        name: 'idock-ios',
-        layer: 'Protocol',
-        role: 'usbmuxd, mDNS, device inspect, AMFI reveal, Cryptex1 DDI mounter, CoreDevice USB & Wi-Fi TLS-PSK + HID cancel',
-      },
-      {
-        name: 'idock-video',
-        layer: 'Media',
-        role: 'WMF D3D11/DXVA H.264/HEVC decoder, CoreDevice AAC-ELD audio + WASAPI ring, AirPlay 2 & zune-jpeg SIMD',
-      },
-      {
-        name: 'idock-input',
-        layer: 'Control',
-        role: 'CoreDevice 120Hz IndigoHID, WDA W3C Actions backend, CoordinateMapper, clipboard sync & simulator mock',
-      },
-      {
-        name: 'idock-window',
-        layer: 'GPU UI',
-        role: 'iOS-style Control Hub (egui + wgpu + Lucide Icons) & borderless 3D Titanium floating iPhone Pro window',
-      },
-      {
-        name: 'idock-diagnostics',
-        layer: 'Health',
-        role: '8-layer connection diagnostic engine (E101–E802), automated --fix actions & anonymized JSON export',
-      },
-      {
-        name: 'idock-tui',
-        layer: 'Terminal UI',
-        role: 'Interactive ratatui terminal dashboard with keyboard-driven device discovery and diagnostics',
-      },
-      {
-        name: 'idock-cli',
-        layer: 'Entrypoint',
-        role: 'Main idock.exe binary uniting Zero-CMD GUI launch, CLI subcommands, and USB ↔ Wi-Fi Auto Hot-Swap orchestration',
-      },
-    ],
+      'Note: Hardware decode time (~10.4–12.0 ms P95) reflects the video decoder step only, not full screen-to-screen latency. Public MIT builds use external `ffmpeg.exe` in PATH for CoreDevice audio. *The 15s Wi-Fi soak was recorded on an internal static libavcodec build; see the validation summary for full A/B numbers.',
+    methodologyLinkText: 'Read validation report on GitHub',
+    architectureLinkText: 'Explore 8-crate Rust architecture',
   },
   modes: {
-    eyebrow: 'Three Ways to Use',
-    title: 'Simple visual app for everyone. Command tools for power users.',
+    eyebrow: 'App Views & Power Tools',
+    title: 'Clean visual app for everyday use. PowerShell CLI when you want automation.',
     subtitle:
-      'Double-click iDock for the clean visual window — or switch to PowerShell commands and terminal view if you enjoy scripting.',
+      'Double-click iDock for the native Control Hub — or use `idock.exe` commands in PowerShell for scripting and diagnostics.',
     tabs: {
       gui: {
         label: 'App Window',
-        headline: 'Real screenshots from Windows 11',
+        headline: 'Fresh screenshots from the latest build',
         description:
-          'Clean Light and Dark themes, quick one-click buttons for everyday tasks, and automatic troubleshooting when a cable or setting needs attention.',
-        capturesTitle: 'Real App Screenshots',
+          'Includes Light & Dark themes, live iPhone volume/mute control, streaming quality profiles, and 1-click troubleshooting.',
+        capturesTitle: 'Real App Captures',
         captures: [
           {
             id: 'hub-dark',
             title: 'Main Control Hub (Dark)',
-            caption: 'See battery, USB/Wi-Fi connection status, and quick buttons like Rotate 90°, Screenshot, and Keep on Top.',
-            badge: 'Real Capture',
+            caption: 'Live battery, USB/Wi-Fi Hot-Swap status, 4×2 quick controls, and live PC audio volume slider.',
             image: 'screenshots/control-hub-devices.png',
           },
           {
             id: 'diagnostics',
-            title: '1-Click Troubleshooting (Light)',
-            caption: 'Automatically checks drivers, iPhone trust, firewall, and graphics support — with plain instructions to fix issues.',
-            badge: 'Real Capture',
+            title: '8-Layer Diagnostics (Light)',
+            caption: 'Checks Apple drivers, iPhone Trust, Developer Mode, firewall, and GPU codecs with 1-click fixes.',
             image: 'screenshots/control-hub-diagnostics.png',
           },
           {
             id: 'settings',
-            title: 'Appearance & Audio Settings',
-            caption: 'Switch Light/Dark theme, resize the floating iPhone window, pick your PC speaker, or tune stream quality.',
-            badge: 'Real Capture',
+            title: 'Audio, Display & Profile Settings',
+            caption: 'Pick your Windows WASAPI speaker, switch Light/Dark theme, adjust window height, or tune streaming profiles.',
             image: 'screenshots/control-hub-settings.png',
           },
           {
             id: 'floating',
-            title: 'Floating iPhone Window',
-            caption: 'Clean iPhone frame that floats above your desktop apps with clickable side volume and power buttons.',
-            badge: 'Real Capture',
+            title: 'Floating 3D Titanium iPhone Window',
+            caption: 'Borderless iPhone frame floating over your desktop with clickable side volume, silent, and power buttons.',
             image: 'screenshots/iphone-pro-floating.png',
           },
         ],
@@ -454,7 +303,7 @@ export const en: Dictionary = {
         label: 'Command Line',
         headline: 'Optional PowerShell commands (`idock.exe`)',
         description:
-          'For advanced users and developers: automate pairing, run health checks, or measure stream stability directly from PowerShell.',
+          'For power users and developers: automate pairing, run 8-layer health checks, or benchmark stream stability directly from PowerShell.',
         promptHint: 'Select a command to preview its output',
         copyBtn: 'Copy',
         copiedBtn: 'Copied',
@@ -464,7 +313,7 @@ export const en: Dictionary = {
             command: 'idock doctor',
             summary: 'Check all 8 connection and video requirements at once',
             output: [
-              'iDock Doctor v0.2.0 — 8-Layer Connection & Media Audit',
+              'iDock Doctor v0.3.0 — 8-Layer Connection & Media Audit',
               '─────────────────────────────────────────────────────────────',
               ' [OK]   E101  Apple Devices / AMDS     AppleMobileDeviceProcess.exe online',
               ' [OK]   E102  usbmuxd socket           127.0.0.1:27015 reachable (1.2 ms)',
@@ -530,28 +379,19 @@ export const en: Dictionary = {
           },
         ],
       },
-      tui: {
-        label: 'Terminal UI',
-        headline: 'Keyboard-only terminal dashboard (`idock tui`)',
-        description:
-          'Browse connected iPhones, check diagnostics, and start mirroring directly inside Windows Terminal using keys 1 / 2 / 3.',
-        statusBar: 'Ready. Press [m] mirror selected iPhone · [k] 60fps Demo · [d] Doctor · [q] quit',
-        keyHints: 'Click tabs or press 1 · 2 · 3',
-        tabs: ['[1] Devices', '[2] Diagnostics', '[3] Help'],
-      },
     },
   },
   gettingStarted: {
     eyebrow: 'Getting Started',
     title: 'What you need — and how to connect in under 2 minutes.',
     subtitle:
-      'Start instantly with wireless screen viewing, or plug in a USB cable once to unlock full mouse, keyboard, and audio control.',
-    requirementsTitle: 'System & iPhone Compatibility',
+      'Start instantly with wireless AirPlay screen viewing, or plug in a USB cable once to unlock full mouse, keyboard, and audio control.',
+    requirementsTitle: 'System & iPhone Requirements',
     requirements: [
       {
         badge: 'PC Required',
         title: 'Windows 10 or 11 (64-bit)',
-        detail: 'Works on standard laptops and desktops (Intel, AMD, or NVIDIA graphics).',
+        detail: 'Works on standard laptops and desktops with Intel, AMD, or NVIDIA graphics.',
       },
       {
         badge: 'For USB Cable',
@@ -575,7 +415,7 @@ export const en: Dictionary = {
         id: 'airplay',
         badge: 'Easiest · View Only',
         title: 'Option A: Just watch your iPhone screen (AirPlay)',
-        subtitle: 'Best when you want to mirror videos or presentations fast — no USB cable and no iPhone settings needed.',
+        subtitle: 'Best for quick videos or presentations — no USB cable and no iPhone settings needed.',
         steps: [
           {
             title: 'Open iDock on Windows',
@@ -587,7 +427,7 @@ export const en: Dictionary = {
           },
           {
             title: 'Choose "iDock Desktop"',
-            detail: 'Your iPhone screen appears right on your Windows desktop (both devices on the same Wi-Fi).',
+            detail: 'Your iPhone screen appears on your Windows desktop (both devices on the same Wi-Fi).',
           },
         ],
       },
@@ -614,7 +454,7 @@ export const en: Dictionary = {
     ],
     compatBtn: 'Compare Modes & Requirements',
     compatModalTitle: 'Full Mode & System Compatibility Table',
-    compatModalSub: 'Clear breakdown of what works in each connection mode (from COMPATIBILITY.md).',
+    compatModalSub: 'Clear breakdown of what works in each connection mode.',
     compatClose: 'Close',
     compatColumns: ['Connection Mode', 'Video Support', 'Mouse & Keyboard', 'Copy / Paste Sync', 'iPhone Audio on PC'],
     compatRows: [
@@ -665,10 +505,11 @@ export const en: Dictionary = {
     eyebrow: 'Download',
     title: 'Download iDock for Windows.',
     subtitle:
-      'Free and open source. Pick the version that fits you best — all three include the exact same features.',
+      'Free and open source. Pick the packaging format that fits you best — all three include the exact same features.',
     latestBadge: 'Latest Version',
     liveSynced: 'Synced with GitHub Releases',
     fallbackNotice: 'Verified release info from CHANGELOG.md',
+    offlineNotice: 'Offline mode · Showing cached release info',
     detectedOsWindows: 'Windows PC detected — we recommend the standard Installer below.',
     detectedOsOther: 'You are browsing from a non-Windows device — iDock runs on Windows 10 & 11 (64-bit).',
     recommendedTag: 'Recommended',
@@ -694,7 +535,7 @@ export const en: Dictionary = {
         bullets: [
           'Double-click to install like any normal Windows app',
           'Adds Desktop & Start Menu shortcuts automatically',
-          'Installs for your user account — no Admin password needed',
+          'Installs per-user — no Admin password required',
         ],
       },
       {
@@ -712,60 +553,30 @@ export const en: Dictionary = {
       {
         id: 'exe',
         title: 'Single-File App',
-        subtitle: 'Standalone `idock.exe` (~21.8 MB)',
+        subtitle: 'Standalone `idock.exe` (~22.5 MB)',
         matchPattern: 'idock-v.*-windows-x64\\.exe$',
         fallbackFile: 'idock-v{version}-windows-x64.exe',
         bullets: [
-          'Just one file — download and run immediately',
-          'Opens the visual app directly with no black console box',
-          'Also works from PowerShell if you use CLI or TUI commands',
+          'Just one compact file — download and run immediately',
+          'Opens the visual Control Hub cleanly without a console box',
+          'Also supports PowerShell CLI commands when needed',
         ],
       },
     ],
   },
-  community: {
-    eyebrow: 'Open Source',
-    title: 'Free, transparent, and open to everyone.',
-    subtitle:
-      'Every line of iDock is public under MIT and Apache-2.0 open-source licenses. Inspect the code, suggest improvements, or report an issue.',
-    cards: [
-      {
-        title: 'Inspect the Source Code',
-        description:
-          'Verify how iDock connects locally to your iPhone, read protocol notes, or star the project on GitHub.',
-        cta: 'Visit GitHub Repository',
-        href: 'https://github.com/phohoccode/iDock',
-        meta: 'github.com/phohoccode/iDock',
-      },
-      {
-        title: 'Report a Problem Safely',
-        description:
-          'Something not connecting? Use the built-in diagnostic export — it hides your private device IDs and local IP addresses automatically.',
-        cta: 'Open GitHub Issues',
-        href: 'https://github.com/phohoccode/iDock/issues',
-        meta: 'Privacy-safe diagnostics',
-      },
-      {
-        title: 'Contribute & Build Yourself',
-        description:
-          'Written in Rust 1.94+ with clean build scripts and tests. Pull requests and device test reports are always welcome.',
-        cta: 'Developer Documentation',
-        href: 'https://github.com/phohoccode/iDock/blob/main/docs/ARCHITECTURE.md',
-        meta: 'MIT / Apache-2.0 License',
-      },
-    ],
-    licenseNote: 'Created by phohoccode · Free open-source software under MIT or Apache-2.0.',
-  },
   footer: {
     tagline:
       'Free, open-source app to view, hear, and control your iPhone directly from Windows.',
+    privacyNote:
+      'Privacy-safe issue reporting: built-in diagnostics automatically redact your device IDs and local IP addresses before export.',
     productCol: 'Product',
     resourcesCol: 'Guides',
     communityCol: 'Open Source',
     links: {
-      features: 'Features',
-      performance: 'Speed & Stability',
-      architecture: 'How It’s Built',
+      showcase: 'Demo & Features',
+      performance: 'Speed & Engineering',
+      modes: 'App Views & CLI',
+      gettingStarted: 'Getting Started',
       download: 'Download',
       readme: 'Overview (README)',
       compatibility: 'Compatibility Table',
@@ -773,10 +584,14 @@ export const en: Dictionary = {
       changelog: 'Changelog',
       github: 'GitHub Repository',
       issues: 'Report an Issue',
-      discussions: 'Contribute',
       releases: 'All Downloads',
     },
-    copyright: '© 2026 phohoccode · iDock is an independent open-source project, not affiliated with Apple Inc. or Microsoft Corp.',
-    builtWith: 'Open-source Windows app',
+    copyright: '© 2026 phohoccode · Independent open-source project, not affiliated with Apple Inc. or Microsoft Corp.',
+  },
+  pwa: {
+    updateReady: 'New version of this page is available',
+    reloadBtn: 'Reload',
+    dismissAria: 'Dismiss update notification',
+    installWebApp: 'Install web app',
   },
 };

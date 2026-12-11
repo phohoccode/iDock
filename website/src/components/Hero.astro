@@ -77,7 +77,7 @@ const isVi = dict.locale === 'vi';
           class="link-underline inline-flex h-12 items-center justify-center gap-2 px-3 text-sm font-medium transition-colors hover:text-[var(--text)]"
           style="color: var(--text-secondary);"
         >
-          <span>GitHub</span>
+          <span>{dict.hero.tertiaryCta}</span>
           <span aria-hidden="true">↗</span>
         </a>
       </div>
@@ -102,8 +102,8 @@ const isVi = dict.locale === 'vi';
           <img
             src={withBase('screenshots/control-hub-devices.webp')}
             alt={isVi ? 'Giao diện iDock Control Hub trên Windows 11' : 'iDock Control Hub running natively on Windows 11'}
-            width="356"
-            height="610"
+            width="456"
+            height="855"
             loading="eager"
             decoding="async"
             fetchpriority="high"

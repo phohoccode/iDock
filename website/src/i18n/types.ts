@@ -12,12 +12,10 @@ export interface Dictionary {
   };
   nav: {
     showcase: string;
-    features: string;
     performance: string;
     modes: string;
     gettingStarted: string;
     download: string;
-    community: string;
     downloadCta: string;
     githubAria: string;
     themeToggleAria: string;
@@ -33,7 +31,6 @@ export interface Dictionary {
     primaryCta: string;
     secondaryCta: string;
     tertiaryCta: string;
-    metaLine: string;
     controlHubCaption: string;
     iphoneCaption: string;
     iphoneScreenBadge: string;
@@ -44,15 +41,12 @@ export interface Dictionary {
     eyebrow: string;
     title: string;
     subtitle: string;
-    hint: string;
-    techToggleLabel: string;
     chapters: Array<{
       num: string;
       eyebrow: string;
       title: string;
       body: string;
       benefitTag: string;
-      techNote: string;
     }>;
     modes: {
       usb: { label: string; badge: string; detail: string };
@@ -60,33 +54,19 @@ export interface Dictionary {
       airplay: { label: string; badge: string; detail: string };
     };
     controls: {
-      sectionTitle: string;
       hotSwapBtn: string;
       hotSwapping: string;
       rotateBtn: string;
-      pinBtn: string;
       homeBtn: string;
-      switcherBtn: string;
       lockBtn: string;
       screenshotBtn: string;
-      audioTitle: string;
-      audioOn: string;
-      audioOff: string;
       mute: string;
       unmute: string;
       volumeLabel: string;
-      outputDevice: string;
-      profileLabel: string;
-      interactTip: string;
-      sideButtonsTip: string;
     };
     device: {
       name: string;
-      model: string;
-      statusConnected: string;
-      statusViewOnly: string;
       statusHotSwapping: string;
-      eventLogLabel: string;
       initialEvent: string;
       controlHintEvent: string;
       audioHintEvent: string;
@@ -101,7 +81,6 @@ export interface Dictionary {
       silentEvent: string;
       powerEvent: string;
       homeEvent: string;
-      switcherEvent: string;
       screenshotEvent: string;
       viewOnlyBlocked: string;
       screenLockedTitle: string;
@@ -109,22 +88,6 @@ export interface Dictionary {
       appTitle: string;
       appSubtitle: string;
     };
-  };
-  features: {
-    eyebrow: string;
-    title: string;
-    subtitle: string;
-    techToggleLabel: string;
-    items: Array<{
-      id: string;
-      tag: string;
-      title: string;
-      description: string;
-      highlights: string[];
-      metric: string;
-      metricLabel: string;
-      techSummary: string;
-    }>;
   };
   performance: {
     eyebrow: string;
@@ -135,6 +98,11 @@ export interface Dictionary {
       unit: string;
       label: string;
       detail: string;
+    }>;
+    pillars: Array<{
+      badge: string;
+      title: string;
+      description: string;
     }>;
     detailsToggle: string;
     detailsSubtitle: string;
@@ -156,24 +124,7 @@ export interface Dictionary {
     }>;
     methodologyNote: string;
     methodologyLinkText: string;
-  };
-  architecture: {
-    eyebrow: string;
-    title: string;
-    subtitle: string;
-    pillars: Array<{
-      badge: string;
-      title: string;
-      description: string;
-    }>;
-    developerToggle: string;
-    workspaceTitle: string;
-    workspaceSubtitle: string;
-    crates: Array<{
-      name: string;
-      layer: string;
-      role: string;
-    }>;
+    architectureLinkText: string;
   };
   modes: {
     eyebrow: string;
@@ -189,7 +140,6 @@ export interface Dictionary {
           id: string;
           title: string;
           caption: string;
-          badge: string;
           image: string;
         }>;
       };
@@ -206,14 +156,6 @@ export interface Dictionary {
           summary: string;
           output: string[];
         }>;
-      };
-      tui: {
-        label: string;
-        headline: string;
-        description: string;
-        statusBar: string;
-        keyHints: string;
-        tabs: [string, string, string];
       };
     };
   };
@@ -252,6 +194,7 @@ export interface Dictionary {
     latestBadge: string;
     liveSynced: string;
     fallbackNotice: string;
+    offlineNotice: string;
     detectedOsWindows: string;
     detectedOsOther: string;
     recommendedTag: string;
@@ -276,28 +219,17 @@ export interface Dictionary {
       bullets: string[];
     }>;
   };
-  community: {
-    eyebrow: string;
-    title: string;
-    subtitle: string;
-    cards: Array<{
-      title: string;
-      description: string;
-      cta: string;
-      href: string;
-      meta: string;
-    }>;
-    licenseNote: string;
-  };
   footer: {
     tagline: string;
+    privacyNote: string;
     productCol: string;
     resourcesCol: string;
     communityCol: string;
     links: {
-      features: string;
+      showcase: string;
       performance: string;
-      architecture: string;
+      modes: string;
+      gettingStarted: string;
       download: string;
       readme: string;
       compatibility: string;
@@ -305,10 +237,14 @@ export interface Dictionary {
       changelog: string;
       github: string;
       issues: string;
-      discussions: string;
       releases: string;
     };
     copyright: string;
-    builtWith: string;
+  };
+  pwa: {
+    updateReady: string;
+    reloadBtn: string;
+    dismissAria: string;
+    installWebApp: string;
   };
 }

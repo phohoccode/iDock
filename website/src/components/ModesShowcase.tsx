@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react';
-import { Monitor, Terminal, LayoutGrid, Copy, Check } from 'lucide-react';
+import { useState } from 'react';
+import { Monitor, Terminal, Copy, Check } from 'lucide-react';
 import type { Dictionary } from '@/i18n/types';
 
-type ModeTab = 'gui' | 'cli' | 'tui';
+type ModeTab = 'gui' | 'cli';
 
 interface Props {
   dict: Dictionary['modes'];
@@ -10,14 +10,13 @@ interface Props {
   versionTag: string;
 }
 
-const TAB_ORDER: ModeTab[] = ['gui', 'cli', 'tui'];
+const TAB_ORDER: ModeTab[] = ['gui', 'cli'];
 
 export default function ModesShowcase({ dict, basePath, versionTag }: Props) {
   const [activeTab, setActiveTab] = useState<ModeTab>('gui');
   const [activeCaptureIdx, setActiveCaptureIdx] = useState(0);
   const [activeCmdIdx, setActiveCmdIdx] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [tuiTab, setTuiTab] = useState<0 | 1 | 2>(0);
 
   const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
   const captures = dict.tabs.gui.captures;
@@ -25,18 +24,6 @@ export default function ModesShowcase({ dict, basePath, versionTag }: Props) {
   const currentCapture = captures[activeCaptureIdx] ?? captures[0];
   const currentCommand = commands[activeCmdIdx] ?? commands[0];
   const activeTabIndex = TAB_ORDER.indexOf(activeTab);
-
-  useEffect(() => {
-    if (activeTab !== 'tui') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === '1') setTuiTab(0);
-      else if (e.key === '2') setTuiTab(1);
-      else if (e.key === '3') setTuiTab(2);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab]);
 
   const copyCommand = async (id: string, text: string) => {
     try {
@@ -77,7 +64,7 @@ export default function ModesShowcase({ dict, basePath, versionTag }: Props) {
 
           {/* Minimal Sliding Tab Bar (Shared Indicator Transition) */}
           <div
-            className="relative grid w-full max-w-[390px] grid-cols-3 rounded-xl border p-1 lg:w-[390px]"
+            className="relative grid w-full max-w-[300px] grid-cols-2 rounded-xl border p-1 lg:w-[300px]"
             style={{
               borderColor: 'var(--border)',
               backgroundColor: 'var(--bg-subtle)',
@@ -87,7 +74,7 @@ export default function ModesShowcase({ dict, basePath, versionTag }: Props) {
           >
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-lg transition-transform duration-300"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/2)] rounded-lg transition-transform duration-300"
               style={{
                 backgroundColor: 'var(--accent)',
                 transform: `translateX(${activeTabIndex * 100}%)`,
@@ -98,7 +85,6 @@ export default function ModesShowcase({ dict, basePath, versionTag }: Props) {
               [
                 { id: 'gui', label: dict.tabs.gui.label, Icon: Monitor },
                 { id: 'cli', label: dict.tabs.cli.label, Icon: Terminal },
-                { id: 'tui', label: dict.tabs.tui.label, Icon: LayoutGrid },
               ] as const
             ).map(({ id, label, Icon }) => {
               const active = activeTab === id;
@@ -290,131 +276,6 @@ export default function ModesShowcase({ dict, basePath, versionTag }: Props) {
                       })}
                     </pre>
                   </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TUI STAGE */}
-          {activeTab === 'tui' && (
-            <div>
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-                <div className="max-w-2xl">
-                  <h3 className="text-2xl font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-                    {dict.tabs.tui.headline}
-                  </h3>
-                  <p className="mt-2.5 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                    {dict.tabs.tui.description}
-                  </p>
-                </div>
-                <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-                  {dict.tabs.tui.keyHints}
-                </span>
-              </div>
-
-              <div
-                className="mt-8 overflow-hidden rounded-2xl border border-white/10 bg-[#0b0e14] font-mono font-code-ligatures text-xs text-slate-200"
-                style={{ boxShadow: 'var(--shadow-window)' }}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/25 bg-[#101521] px-4 py-2.5">
-                  <div className="flex items-center gap-1">
-                    <span className="mr-3 font-semibold text-sky-400">iDock TUI</span>
-                    {dict.tabs.tui.tabs.map((tabLabel, idx) => (
-                      <button
-                        key={tabLabel}
-                        type="button"
-                        onClick={() => setTuiTab(idx as 0 | 1 | 2)}
-                        className={`h-8 cursor-pointer rounded px-3 text-xs transition-colors ${
-                          tuiTab === idx
-                            ? 'bg-sky-500/25 font-semibold text-sky-300 ring-1 ring-sky-400/50'
-                            : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                        }`}
-                      >
-                        {tabLabel}
-                      </button>
-                    ))}
-                  </div>
-                  <span className="text-[11px] text-emerald-400">ratatui 0.29 · crossterm</span>
-                </div>
-
-                <div className="min-h-[280px] overflow-x-auto p-5">
-                  {tuiTab === 0 && (
-                    <div className="space-y-3">
-                      <div className="text-slate-400">Discovered iOS Devices (usbmuxd + mDNS)</div>
-                      <div className="min-w-[540px] border-t border-white/10 pt-3">
-                        <div className="grid grid-cols-5 gap-2 pb-2 text-[11px] text-slate-400">
-                          <span>DEVICE</span>
-                          <span>IOS</span>
-                          <span>TRANSPORT</span>
-                          <span>MODE</span>
-                          <span>STATE</span>
-                        </div>
-                        <div className="mt-1 grid grid-cols-5 gap-2 rounded bg-sky-500/20 px-2 py-2 text-sky-200">
-                          <span>&gt; iPhone 14 Pro</span>
-                          <span>27.3</span>
-                          <span>USB + Wi-Fi</span>
-                          <span>Zero-WDA HEVC</span>
-                          <span className="text-[#34d366]">READY (60fps)</span>
-                        </div>
-                        <div className="mt-1 grid grid-cols-5 gap-2 px-2 py-2 text-slate-400">
-                          <span>  iPhone 15</span>
-                          <span>18.2</span>
-                          <span>Wi-Fi LAN</span>
-                          <span>AirPlay 2</span>
-                          <span>VIEW-ONLY</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {tuiTab === 1 && (
-                    <div className="space-y-2">
-                      <div className="mb-3 text-slate-400">8-Layer Diagnostics Report (idock-diagnostics)</div>
-                      {[
-                        ['OK', 'E101', 'Apple Devices / AMDS', 'AppleMobileDeviceProcess.exe active'],
-                        ['OK', 'E102', 'usbmuxd 127.0.0.1:27015', 'Socket responsive (1.2 ms)'],
-                        ['OK', 'E301', 'AMFI Developer Mode', 'Enabled on iPhone 14 Pro'],
-                        ['OK', 'E401', 'CoreDevice RSD / Cryptex1', '85 services · Display + HID ready'],
-                        ['OK', 'E801', 'wgpu Vulkan / DX12', 'Intel(R) UHD Graphics ready'],
-                        ['OK', 'E802', 'WMF D3D11/DXVA HEVC MFT', 'Hardware decode verified'],
-                      ].map(([status, code, name, detail]) => (
-                        <div key={code} className="flex flex-wrap items-center gap-3 py-0.5">
-                          <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-[#34d366]">
-                            {status}
-                          </span>
-                          <span className="text-slate-400">{code}</span>
-                          <span className="w-48 text-slate-200">{name}</span>
-                          <span className="text-slate-400">{detail}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {tuiTab === 2 && (
-                    <div className="grid grid-cols-1 gap-8 sm:grid-cols-2">
-                      <div>
-                        <div className="mb-2 text-sky-300">TUI Keybindings</div>
-                        <ul className="space-y-1.5 text-slate-300">
-                          <li><span className="text-amber-300">1 / 2 / 3 / Tab</span> — Switch tabs</li>
-                          <li><span className="text-amber-300">j / k / ↑ / ↓</span> — Navigate rows</li>
-                          <li><span className="text-amber-300">m / Enter</span> — Launch 60fps mirror</li>
-                          <li><span className="text-amber-300">k</span> — Launch offline 60fps Demo</li>
-                          <li><span className="text-amber-300">d</span> — Re-run 8-layer Doctor</li>
-                          <li><span className="text-amber-300">q / Esc</span> — Quit TUI</li>
-                        </ul>
-                      </div>
-                      <div>
-                        <div className="mb-2 text-emerald-300">Zero Overhead</div>
-                        <p className="leading-relaxed text-slate-400">
-                          Runs directly inside Windows Terminal, PowerShell, or SSH-over-LAN sessions using the exact same Rust discovery &amp; CoreDevice engine as the GUI.
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="border-t border-white/10 bg-[#101521] px-4 py-2.5 text-[11px] text-slate-400">
-                  {dict.tabs.tui.statusBar}
                 </div>
               </div>
             </div>

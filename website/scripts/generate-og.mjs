@@ -58,7 +58,7 @@ const svg = `
   <text x="296" y="524" fill="#6C768A" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="15">DXVA P95 Decode</text>
 
   <rect x="472" y="458" width="180" height="84" rx="16" fill="#131823" stroke="rgba(255,255,255,0.1)"/>
-  <text x="494" y="496" fill="#30D158" font-family="Consolas, monospace" font-size="26" font-weight="700">21.8 MB</text>
+  <text x="494" y="496" fill="#30D158" font-family="Consolas, monospace" font-size="26" font-weight="700">~22 MB</text>
   <text x="494" y="524" fill="#6C768A" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="15">Single idock.exe</text>
 
   <!-- Stylized Floating Titanium iPhone Pro Right -->

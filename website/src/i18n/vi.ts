@@ -9,18 +9,16 @@ export const vi: Dictionary = {
       'Ứng dụng Windows miễn phí và mã nguồn mở giúp chiếu màn hình iPhone mượt mà 60fps, phát âm thanh qua loa máy tính và điều khiển bằng chuột, bàn phím — qua cáp USB hoặc Wi-Fi, chạy hoàn toàn trên máy bạn.',
     ogTitle: 'iDock — Xem & Điều khiển iPhone ngay trên máy tính Windows',
     ogDescription:
-      'Chiếu màn hình iPhone, nghe âm thanh qua loa PC và điều khiển bằng chuột, bàn phím. Miễn phí, riêng tư, gói gọn trong 1 file duy nhất.',
+      'Chiếu màn hình iPhone, nghe âm thanh qua loa PC và điều khiển bằng chuột, bàn phím. Miễn phí, riêng tư, gọn nhẹ cho Windows.',
     keywords:
       'iDock, chiếu màn hình iPhone lên Windows, điều khiển iPhone trên máy tính, phản chiếu màn hình iPhone, AirPlay Windows, mã nguồn mở',
   },
   nav: {
-    showcase: 'Dùng thử',
-    features: 'Tính năng',
+    showcase: 'Dùng thử & Tính năng',
     performance: 'Hiệu năng',
     modes: 'Giao diện',
     gettingStarted: 'Cài đặt',
     download: 'Tải về',
-    community: 'Cộng đồng',
     downloadCta: 'Tải về',
     githubAria: 'Mở kho mã nguồn iDock trên GitHub',
     themeToggleAria: 'Chuyển giao diện Sáng và Tối',
@@ -33,13 +31,12 @@ export const vi: Dictionary = {
     titleLine1: 'Dùng iPhone ngay',
     titleLine2: 'trên màn hình Windows.',
     subtitle:
-      'Xem màn hình iPhone sắc nét 60 khung hình/giây, nghe âm thanh qua loa máy tính và thao tác bằng chuột, bàn phím. Mọi thứ chạy hoàn toàn trên máy bạn trong một ứng dụng gọn nhẹ — không cần jailbreak, không gửi dữ liệu lên mạng.',
+      'Xem màn hình iPhone sắc nét 60 khung hình/giây, nghe âm thanh qua loa máy tính và thao tác bằng chuột, bàn phím. Mọi thứ chạy hoàn toàn trên máy bạn — không cần jailbreak, không gửi dữ liệu lên mạng.',
     primaryCta: 'Tải cho Windows',
     secondaryCta: 'Dùng thử tương tác',
     tertiaryCta: 'GitHub',
-    metaLine: 'Miễn phí (MIT / Apache-2.0) · Không jailbreak · Hỗ trợ cả cáp USB và Wi-Fi',
     controlHubCaption: 'Bảng điều khiển iDock · Ứng dụng Windows 11',
-    iphoneCaption: 'Cửa sổ iPhone nổi · Hiển thị sắc nét 60fps',
+    iphoneCaption: 'Cửa sổ iPhone nổi · Hiển thị sắc nét',
     iphoneScreenBadge: 'CHIẾU TRỰC TIẾP · 60 FPS',
     iphoneMetrics: [
       { label: 'HÌNH ẢNH', value: '60 fps' },
@@ -48,50 +45,44 @@ export const vi: Dictionary = {
     ],
     stats: [
       { value: '60 fps', label: 'Chiếu màn hình mượt mà' },
-      { value: '21.8 MB', label: 'Gọn nhẹ trong 1 file' },
-      { value: 'USB & Wi-Fi', label: 'Rút cáp không bị ngắt' },
+      { value: 'Đồng bộ', label: 'Âm thanh iPhone ra loa PC' },
+      { value: 'USB ↔ Wi-Fi', label: 'Rút cáp không bị ngắt' },
       { value: '100%', label: 'Riêng tư trên máy bạn' },
     ],
   },
   showcase: {
-    eyebrow: 'Trải nghiệm trực tiếp',
-    title: 'Thử cảm giác điều khiển iPhone ngay trên trình duyệt.',
+    eyebrow: 'Dùng thử tương tác & Tính năng chính',
+    title: 'Trải nghiệm ngay cảm giác dùng iPhone trên máy tính.',
     subtitle:
-      'Bấm hoặc kéo thử trên màn hình iPhone bên cạnh, bấm nút âm lượng và nút nguồn ở cạnh viền, xoay ngang màn hình, chỉnh âm lượng loa hoặc chuyển giữa cáp USB và Wi-Fi mà không tắt cửa sổ.',
-    hint: 'Chạm và kéo trên màn hình iPhone hoặc bấm các nút bên dưới',
-    techToggleLabel: 'Tìm hiểu cách hoạt động bên dưới',
+      'Bấm hoặc kéo thử trên màn hình iPhone bên cạnh, bấm nút âm lượng và nút nguồn ở cạnh viền, xoay ngang màn hình, chỉnh âm lượng loa hoặc chuyển giữa cáp USB và Wi-Fi.',
     chapters: [
       {
         num: '01',
         eyebrow: 'Màn hình lớn sắc nét',
         title: 'Hiển thị rõ từng chi tiết ở tốc độ 60 khung hình mỗi giây.',
-        body: 'Cửa sổ iPhone nổi gọn gàng bên cạnh các phần mềm làm việc trên Windows, màu sắc trung thực và giữ đúng tỉ lệ máy thật — không bị méo hình hay dư viền đen.',
-        benefitTag: 'Hiển thị sắc nét · Đúng tỉ lệ từng dòng iPhone',
-        techNote: 'Luồng video CoreDevice HEVC được giải mã bằng chip đồ họa qua Windows Media Foundation (D3D11/DXVA) với bộ chuyển màu chuẩn BT.709.',
+        body: 'Cửa sổ iPhone nổi gọn gàng bên cạnh các phần mềm Windows với màu sắc trung thực và đúng tỉ lệ máy thật. Xoay ngang 90° chỉ với 1 cú bấm (Ctrl+Shift+R) hoặc dùng chế độ AirPlay Chỉ xem mà không cần bật cài đặt trên iPhone.',
+        benefitTag: 'Đúng tỉ lệ máy thật · Xoay 90° tức thì · Hỗ trợ AirPlay Chỉ xem',
       },
       {
         num: '02',
         eyebrow: 'Chuột & Bàn phím',
-        title: 'Bấm, cuộn trang, gõ chữ và bấm nút cứng như đang cầm trên tay.',
-        body: 'Dùng chuột để chạm, vuốt, thu phóng bằng Ctrl + cuộn, xoay ngang khi xem phim hoặc chơi game và bấm thẳng 4 nút âm lượng, gạt im lặng, nút nguồn trên viền máy — không cần cài lại ứng dụng mỗi tuần.',
-        benefitTag: 'Điều khiển trực tiếp cả màn hình lẫn nút cứng',
-        techNote: 'Sử dụng kênh điều khiển CoreDevice IndigoHID có sẵn trên iOS 17–27+ (xử lý chạm 120Hz), không cần sideload WebDriverAgent.',
+        title: 'Bấm, cuộn trang, gõ chữ và bấm nút cứng — không phải cài lại mỗi tuần.',
+        body: 'Dùng chuột để chạm, vuốt, thu phóng bằng Ctrl + cuộn và bấm thẳng 4 nút âm lượng, gạt im lặng, nút nguồn trên viền máy. Không cần jailbreak hay gia hạn app mỗi 7 ngày — kèm tùy chọn chế độ tương thích để gõ tiếng Việt có dấu và sao chép 2 chiều.',
+        benefitTag: 'Không gia hạn 7 ngày · Bấm được nút cứng · Tùy chọn gõ tiếng Việt/Clipboard',
       },
       {
         num: '03',
         eyebrow: 'Âm thanh đồng bộ',
         title: 'Nghe âm thanh iPhone trực tiếp qua loa hoặc tai nghe máy tính.',
-        body: 'Nhạc, video và thông báo từ iPhone phát thẳng ra loa Windows mà hình ảnh và tiếng nói luôn khớp nhịp với nhau. Bạn có thể tắt tiếng, chỉnh âm lượng hoặc đổi loa ngay lúc đang dùng.',
-        benefitTag: 'Hình và tiếng luôn khớp nhịp',
-        techNote: 'Thu luồng âm thanh CoreDevice AAC-ELD (48 kHz stereo) phát qua Windows WASAPI Shared và đồng bộ đồng hồ chuẩn RFC 3550 RTCP-SR.',
+        body: 'Nhạc, video, cuộc gọi và âm thanh game từ iPhone phát thẳng ra loa Windows qua cả cáp USB lẫn Wi-Fi mà hình và tiếng luôn khớp nhịp. Tắt tiếng, chỉnh âm lượng hoặc đổi tai nghe/loa ngay lúc đang dùng mà không ngắt kết nối.',
+        benefitTag: 'Hình và tiếng luôn khớp nhịp · Đổi loa ngay khi đang chiếu',
       },
       {
         num: '04',
-        eyebrow: 'Tự do không dây',
+        eyebrow: 'Tự do không dây & Tự sửa lỗi',
         title: 'Rút cáp USB bất cứ lúc nào. Mọi thứ vẫn tiếp tục mượt mà.',
-        body: 'Chỉ cần ghép đôi không dây một lần qua cáp. Khi bạn rút cáp ra, iDock tự động chuyển hình ảnh, âm thanh và điều khiển sang Wi-Fi mà không làm tắt cửa sổ đang mở.',
-        benefitTag: 'Tự động chuyển tiếp USB ↔ Wi-Fi',
-        techNote: 'Ghép đôi Apple RemotePairing + đường hầm mã hóa TLS-PSK CDTunnel viết bằng Rust, tự phục hồi khung khóa video khi chuyển mạng.',
+        body: 'Ghép đôi không dây một lần qua cáp, sau đó rút dây bất kỳ lúc nào — iDock tự chuyển hình ảnh, âm thanh và điều khiển sang Wi-Fi mà không tắt cửa sổ. Nếu kết nối gặp sự cố, công cụ kiểm tra 8 bước tích hợp sẽ chỉ rõ nguyên nhân và sửa bằng 1 cú bấm.',
+        benefitTag: 'Tự động chuyển tiếp USB ↔ Wi-Fi · Tự kiểm tra & sửa lỗi 8 bước',
       },
     ],
     modes: {
@@ -112,33 +103,19 @@ export const vi: Dictionary = {
       },
     },
     controls: {
-      sectionTitle: 'Điều khiển nhanh',
       hotSwapBtn: 'Đổi USB / Wi-Fi',
       hotSwapping: 'Đang chuyển kết nối…',
       rotateBtn: 'Xoay 90°',
-      pinBtn: 'Ghim nổi',
       homeBtn: 'Màn hình chính',
-      switcherBtn: 'Đa nhiệm',
       lockBtn: 'Khóa máy',
       screenshotBtn: 'Chụp ảnh',
-      audioTitle: 'Âm thanh máy tính',
-      audioOn: 'Đang bật',
-      audioOff: 'Đã tắt',
       mute: 'Tắt tiếng',
       unmute: 'Bật tiếng',
       volumeLabel: 'Âm lượng',
-      outputDevice: 'Loa máy tính',
-      profileLabel: 'Chất lượng hình',
-      interactTip: 'Chạm hoặc kéo bên trong màn hình để thử thao tác',
-      sideButtonsTip: 'Các nút âm lượng & nguồn bên viền đều bấm được',
     },
     device: {
       name: 'iPhone 14 Pro',
-      model: 'iOS 27.3 · Sẵn sàng',
-      statusConnected: 'Đã kết nối · Chuột & bàn phím sẵn sàng',
-      statusViewOnly: 'Chế độ AirPlay · Chỉ xem màn hình',
       statusHotSwapping: 'Đang chuyển mượt kết nối sang Wi-Fi…',
-      eventLogLabel: 'Thao tác vừa thực hiện',
       initialEvent: 'Sẵn sàng — Đang chiếu mượt ở 60 khung hình/giây',
       controlHintEvent: 'Chế độ điều khiển đã bật — hãy bấm màn hình, nút viền hoặc Xoay 90°',
       audioHintEvent: 'Âm thanh đang phát ra loa máy tính và khớp nhịp với hình ảnh',
@@ -153,7 +130,6 @@ export const vi: Dictionary = {
       silentEvent: 'Đã gạt chuyển chế độ Chuông / Im lặng',
       powerEvent: 'Đã bấm nút Nguồn / Khóa màn hình',
       homeEvent: 'Đã về màn hình chính (Ctrl+Shift+H)',
-      switcherEvent: 'Đã mở trình đa nhiệm (Ctrl+Shift+A)',
       screenshotEvent: 'Đã lưu ảnh chụp màn hình PNG vào thư mục Pictures/iDock',
       viewOnlyBlocked: 'Chế độ AirPlay chỉ xem được màn hình — hãy chuyển sang USB hoặc Wi-Fi để bấm điều khiển',
       screenLockedTitle: 'Màn hình đã khóa',
@@ -162,84 +138,11 @@ export const vi: Dictionary = {
       appSubtitle: 'Hiển thị sắc nét · Màu sắc chuẩn xác',
     },
   },
-  features: {
-    eyebrow: 'Tính năng chính',
-    title: 'Mọi thứ bạn cần để dùng iPhone thoải mái trên Windows.',
-    subtitle:
-      'Giao diện bên ngoài giữ ở mức đơn giản nhất, còn mọi công việc xử lý phức tạp đều chạy tự động phía sau.',
-    techToggleLabel: 'Chi tiết kỹ thuật',
-    items: [
-      {
-        id: 'mirroring',
-        tag: 'Màn hình lớn',
-        title: 'Chiếu màn hình mượt mà 60 khung hình/giây',
-        description:
-          'Mở iPhone thành một cửa sổ gọn đẹp ngay trên màn hình Windows. Xoay ngang tức thì khi xem video hoặc chơi game, luôn giữ đúng tỉ lệ thật của máy.',
-        highlights: [
-          'Hình ảnh mượt 60 khung hình/giây trên Windows 10 và 11',
-          'Xoay ngang dọc 90° chỉ với 1 cú bấm (hoặc Ctrl+Shift+R)',
-          'Hỗ trợ cả chế độ AirPlay Chỉ xem mà không cần bật cài đặt trên iPhone',
-        ],
-        metric: '60 fps',
-        metricLabel: 'Hiển thị mượt mà',
-        techSummary:
-          'Kết hợp luồng hình ảnh Apple CoreDevice HEVC và bộ thu AirPlay 2 (FairPlay v3), giải mã bằng phần cứng Windows Media Foundation D3D11/DXVA với shader màu BT.709 và tự cắt phần đệm thừa.',
-      },
-      {
-        id: 'control',
-        tag: 'Chuột & Bàn phím',
-        title: 'Điều khiển trọn vẹn bằng chuột và bàn phím',
-        description:
-          'Bấm mở ứng dụng, cuộn tin tức, thu phóng bản đồ và trả lời tin nhắn ngay từ máy tính. Không cần jailbreak và không phải cài lại phần mềm hỗ trợ mỗi 7 ngày.',
-        highlights: [
-          'Chạm, kéo thả, cuộn chuột và thu phóng bằng Ctrl + cuộn',
-          'Bấm trực tiếp 4 nút cứng trên viền máy (Nguồn, Âm lượng, Im lặng)',
-          'Có thêm chế độ tương thích để gõ tiếng Việt có dấu & sao chép 2 chiều',
-        ],
-        metric: 'Không cần',
-        metricLabel: 'Cài lại mỗi tuần',
-        techSummary:
-          'Sử dụng kênh CoreDevice IndigoHID có sẵn trên iOS 17–27+ (xử lý cảm ứng 120Hz) qua đường hầm userspace, kèm tùy chọn WebDriverAgent (WDA) khi cần gõ Unicode/IME và đồng bộ Clipboard 2 chiều.',
-      },
-      {
-        id: 'audio',
-        tag: 'Âm thanh hệ thống',
-        title: 'Nghe âm thanh iPhone ngay trên loa máy tính',
-        description:
-          'Âm thanh từ video, nhạc, game hay cuộc gọi trên iPhone được truyền thẳng ra loa hoặc tai nghe Windows của bạn — hình ảnh và tiếng luôn khớp nhau.',
-        highlights: [
-          'Hoạt động ổn định trên cả cáp USB lẫn kết nối không dây Wi-Fi',
-          'Chỉnh âm lượng, Tắt tiếng hoặc Bật/Tắt nhanh ngay trong ứng dụng',
-          'Đổi sang tai nghe hoặc loa khác bất cứ lúc nào mà không ngắt kết nối',
-        ],
-        metric: 'Khớp nhịp',
-        metricLabel: 'Đồng bộ hình & tiếng',
-        techSummary:
-          'Thu luồng âm thanh CoreDevice AAC-ELD (48 kHz stereo) qua bộ đệm vòng không khóa vào Windows WASAPI Shared, đồng bộ đồng hồ thực bằng RFC 3550 RTCP Sender Report.',
-      },
-      {
-        id: 'connectivity',
-        tag: 'USB & Wi-Fi',
-        title: 'Rút cáp sang Wi-Fi mà không bị gián đoạn',
-        description:
-          'Chỉ cần ghép đôi qua cáp một lần, sau đó bạn có thể rút dây bất kỳ lúc nào. Nếu kết nối gặp trục trặc, tính năng kiểm tra tự động sẽ chỉ rõ nguyên nhân và sửa chỉ với 1 nút bấm.',
-        highlights: [
-          'Rút cáp giữa chừng mà cửa sổ iPhone không bị tắt hay đứng hình',
-          'Không đòi quyền Quản trị (Admin) hay cài thêm driver mạng rắc rối',
-          'Tự động kiểm tra 8 bước và gợi ý sửa lỗi bằng tiếng Việt rõ ràng',
-        ],
-        metric: '8 bước',
-        metricLabel: 'Tự kiểm tra & sửa lỗi',
-        techSummary:
-          'Xử lý usbmuxd, mở khóa mục AMFI Developer Mode, ký & mount Cryptex1 DDI và đường hầm TLS-PSK CDTunnel ở userspace, đi kèm động cơ tự chẩn đoán `idock doctor`.',
-      },
-    ],
-  },
   performance: {
-    eyebrow: 'Tốc độ & Độ ổn định',
-    title: 'Nhẹ nhàng cho máy tính, mượt mà khi dùng lâu.',
+    eyebrow: 'Tốc độ & Nền tảng',
+    title: 'Nhẹ nhàng cho máy tính, viết thuần cho Windows.',
     subtitle:
-      'iDock tận dụng bộ xử lý đồ họa có sẵn trên Windows nên chạy rất nhẹ, ít tốn CPU và không làm nóng laptop khi mở cả ngày.',
+      'Thay vì nhúng trình duyệt web nặng hàng trăm MB, iDock được viết trực tiếp bằng Rust và tận dụng chip đồ họa có sẵn trên Windows nên khởi động tức thì, ít tốn CPU và chạy mát cả ngày.',
     kpis: [
       {
         value: '60',
@@ -260,14 +163,34 @@ export const vi: Dictionary = {
         detail: 'Chỉ tốn khoảng 8–10% CPU ngay cả trên card đồ họa tích hợp Intel UHD',
       },
       {
-        value: '21.8',
-        unit: 'MB',
-        label: 'Dung lượng cực gọn nhẹ',
-        detail: 'Tải về trong vài giây, không cài kèm phần mềm chạy nền nặng máy',
+        value: '10.9',
+        unit: 'ms',
+        label: 'Giải mã phần cứng (P95)',
+        detail: 'Tận dụng chip đồ họa Intel/AMD/NVIDIA sẵn có để không gây nóng máy',
       },
     ],
-    detailsToggle: 'Xem bảng đo thử nghiệm chi tiết & cấu hình máy đo',
-    detailsSubtitle: 'Kết quả ghi nhận trực tiếp trên bản phát hành công khai mã nguồn mở.',
+    pillars: [
+      {
+        badge: 'Không cồng kềnh',
+        title: 'Viết thuần bằng Rust — không bọc trình duyệt web',
+        description:
+          'Mở thẳng giao diện điều khiển mượt mà không nháy màn hình dòng lệnh đen và không tốn hàng trăm MB RAM như ứng dụng nền web.',
+      },
+      {
+        badge: 'An toàn',
+        title: 'Không đòi quyền Admin hay driver hệ thống',
+        description:
+          'Chạy như một ứng dụng người dùng thông thường. Bạn không phải tắt bảo mật Windows hay cài thêm driver mạng can thiệp sâu.',
+      },
+      {
+        badge: 'Tương thích rộng',
+        title: 'Chạy ổn định trên mọi bản Windows 10 & 11',
+        description:
+          'Tự động kiểm tra bộ giải mã có sẵn khi khởi chạy — ngay cả các bản Windows N rút gọn vẫn mở an toàn mà không báo lỗi thiếu file.',
+      },
+    ],
+    detailsToggle: 'Dành cho người muốn xem sâu: luồng xử lý & bảng đo thử nghiệm',
+    detailsSubtitle: 'Kết quả ghi nhận trực tiếp trên phần cứng thật (xem thêm tài liệu kỹ thuật trên GitHub).',
     pipelineTitle: 'Hành trình hình ảnh và âm thanh từ iPhone sang Windows',
     pipelineSteps: [
       {
@@ -278,7 +201,7 @@ export const vi: Dictionary = {
       {
         stage: '2. Giải mã bằng chip đồ họa',
         tech: 'Windows D3D11 / DXVA',
-        detail: 'Tận dụng phần cứng có sẵn trên Windows (~10.4–10.9 ms P95 ở bước giải mã) để nhẹ CPU.',
+        detail: 'Tận dụng phần cứng có sẵn trên Windows (~10.4–12.0 ms P95 ở bước giải mã) để nhẹ CPU.',
       },
       {
         stage: '3. Dựng hình chuẩn màu',
@@ -291,9 +214,9 @@ export const vi: Dictionary = {
         detail: 'Khóa nhịp âm thanh với hình ảnh kèm bộ đệm 30 ms để tránh rè hoặc trễ tiếng.',
       },
     ],
-    tableTitle: 'Bảng kết quả đo thực tế (Bản công khai thuần MIT)',
+    tableTitle: 'Bảng kết quả đo thực tế trên phần cứng thật',
     tableSubtitle:
-      'Đo bằng `idock probe-stream --prod-audio` trên iPhone 14 Pro (iOS 27.3, 1184×2576) → Windows 11 x64 (Intel UHD Graphics, loa Realtek).',
+      'Đo bằng `idock probe-stream` trên iPhone 14 Pro (iOS 27.3, 1184×2576) → Windows 11 x64 (Intel UHD Graphics, loa Realtek).',
     tableHeaders: ['Kịch bản thử nghiệm', 'Giải mã phần cứng (P95)', 'Rớt khung hình', 'RAM / CPU iDock', 'Âm thanh & Đồng bộ'],
     tableRows: [
       {
@@ -325,7 +248,7 @@ export const vi: Dictionary = {
         audioSync: 'Khóa RTCP-SR (34.1 ppm) · 0 restart',
       },
       {
-        scenario: 'Wi-Fi Không dây + Điều khiển (15 giây)',
+        scenario: 'Wi-Fi Không dây + Điều khiển (15 giây)*',
         dxvaP95: '10.43 ms (446 f)',
         drops: '0 / 0 / 0',
         resources: 'Ổn định · Không dây',
@@ -333,119 +256,45 @@ export const vi: Dictionary = {
       },
     ],
     methodologyNote:
-      'Lưu ý minh bạch: Thời gian ~10.4–12.0 ms P95 là thời gian giải mã khung hình của chip đồ họa, không phải độ trễ tổng toàn trình từ lúc bấm đến lúc hiển thị. Bản công khai thuần MIT dùng `ffmpeg.exe` có sẵn trên máy để giải mã âm thanh hệ thống.',
-    methodologyLinkText: 'Xem báo cáo kiểm chứng đầy đủ trên GitHub',
-  },
-  architecture: {
-    eyebrow: 'Vì sao chạy nhẹ đến vậy',
-    title: 'Viết trực tiếp cho Windows — không cồng kềnh như ứng dụng web.',
-    subtitle:
-      'Thay vì nhúng cả một trình duyệt web nặng hàng trăm MB chỉ để mở một cửa sổ, iDock được viết thuần bằng ngôn ngữ Rust nên khởi động tức thì và cực kỳ tiết kiệm tài nguyên.',
-    pillars: [
-      {
-        badge: 'Gọn nhẹ',
-        title: 'Chỉ 1 file duy nhất 21.8 MB',
-        description:
-          'Bấm đúp là mở ngay giao diện điều khiển trực quan mà không nháy màn hình dòng lệnh đen, vẫn hỗ trợ đầy đủ lệnh PowerShell cho ai thích tự động hóa.',
-      },
-      {
-        badge: 'An toàn',
-        title: 'Không đòi quyền Quản trị (Admin)',
-        description:
-          'Chạy như một ứng dụng người dùng thông thường. Bạn không phải tắt bảo mật hệ thống hay cài thêm driver can thiệp sâu vào Windows.',
-      },
-      {
-        badge: 'Tương thích rộng',
-        title: 'Chạy ổn định trên mọi bản Windows 10 & 11',
-        description:
-          'Tự động kiểm tra bộ giải mã có sẵn khi mở ứng dụng — ngay cả các bản Windows N rút gọn vẫn khởi chạy an toàn mà không báo lỗi thiếu file.',
-      },
-    ],
-    developerToggle: 'Dành cho lập trình viên: Xem kiến trúc 8 module Rust',
-    workspaceTitle: 'Cấu trúc Cargo Workspace (8 Crates)',
-    workspaceSubtitle: 'Phân tách rạch ròi giữa giao thức kết nối iPhone, giải mã phần cứng, điều khiển và dựng hình GPU.',
-    crates: [
-      {
-        name: 'idock-core',
-        layer: 'Lõi',
-        role: 'Kiểu dữ liệu chuẩn, config.json, LiveAudioController, đồng bộ RTCP-SR, telemetry và các trait nền tảng',
-      },
-      {
-        name: 'idock-ios',
-        layer: 'Giao thức',
-        role: 'usbmuxd, mDNS, kiểm tra thiết bị, mở mục AMFI, Cryptex1 DDI mounter, CoreDevice USB & Wi-Fi TLS-PSK + hủy HID',
-      },
-      {
-        name: 'idock-video',
-        layer: 'Media',
-        role: 'Giải mã WMF D3D11/DXVA H.264/HEVC, âm thanh CoreDevice AAC-ELD + WASAPI, AirPlay 2 & zune-jpeg SIMD',
-      },
-      {
-        name: 'idock-input',
-        layer: 'Điều khiển',
-        role: 'CoreDevice IndigoHID 120Hz, backend WDA W3C Actions, CoordinateMapper, Clipboard & Mock Simulator',
-      },
-      {
-        name: 'idock-window',
-        layer: 'GPU UI',
-        role: 'Control Hub phong cách iOS (egui + wgpu + Lucide Icons) & khung iPhone Pro Titanium 3D nổi trong suốt',
-      },
-      {
-        name: 'idock-diagnostics',
-        layer: 'Chẩn đoán',
-        role: 'Động cơ tự kiểm tra kết nối 8 tầng (E101–E802), sửa lỗi tự động --fix & xuất JSON ẩn danh',
-      },
-      {
-        name: 'idock-tui',
-        layer: 'Terminal UI',
-        role: 'Bảng điều khiển tương tác trên terminal bằng ratatui, duyệt thiết bị và chẩn đoán bằng bàn phím',
-      },
-      {
-        name: 'idock-cli',
-        layer: 'Điểm vào',
-        role: 'Binary chính idock.exe kết nối khởi chạy GUI Zero-CMD, lệnh CLI và điều phối Auto Hot-Swap USB ↔ Wi-Fi',
-      },
-    ],
+      'Lưu ý minh bạch: Thời gian ~10.4–12.0 ms P95 là thời gian giải mã khung hình của chip đồ họa, không phải độ trễ tổng toàn trình từ lúc bấm đến lúc hiển thị. Bản công khai thuần MIT dùng `ffmpeg.exe` có sẵn trên máy cho âm thanh hệ thống. *Mốc 15 giây Wi-Fi được đo trên bản thử nghiệm tích hợp tĩnh libavcodec; xem báo cáo đầy đủ để đối chiếu chi tiết.',
+    methodologyLinkText: 'Xem báo cáo kiểm chứng trên GitHub',
+    architectureLinkText: 'Xem kiến trúc 8 module Rust',
   },
   modes: {
-    eyebrow: '3 Cách Sử Dụng',
-    title: 'Giao diện trực quan cho mọi người. Công cụ dòng lệnh cho người chuyên sâu.',
+    eyebrow: 'Giao diện & Công cụ nâng cao',
+    title: 'Ứng dụng trực quan cho mọi người. Dòng lệnh PowerShell cho người chuyên sâu.',
     subtitle:
-      'Bấm đúp để dùng ngay cửa sổ đồ họa thân thiện — hoặc chuyển sang dòng lệnh PowerShell và giao diện Terminal nếu bạn thích viết kịch bản tự động.',
+      'Bấm đúp để dùng ngay cửa sổ đồ họa thân thiện — hoặc gọi `idock.exe` trong PowerShell khi bạn muốn tự động hóa hay kiểm tra nhanh.',
     tabs: {
       gui: {
         label: 'Ứng dụng đồ họa',
-        headline: 'Ảnh chụp thực tế trên Windows 11',
+        headline: 'Ảnh chụp mới nhất trên Windows 11',
         description:
-          'Hỗ trợ giao diện Sáng & Tối, các nút bấm nhanh dễ hiểu và màn hình tự kiểm tra lỗi chỉ rõ cách khắc phục chỉ bằng 1 cú bấm.',
-        capturesTitle: 'Ảnh chụp thật trên Windows 11',
+          'Hỗ trợ giao diện Sáng & Tối, thanh chỉnh âm lượng iPhone trực tiếp, chọn chế độ hiển thị và màn hình tự sửa lỗi chỉ với 1 cú bấm.',
+        capturesTitle: 'Ảnh chụp thật từ phiên bản mới',
         captures: [
           {
             id: 'hub-dark',
             title: 'Màn hình chính (Chế độ Tối)',
-            caption: 'Xem nhanh pin, trạng thái USB/Wi-Fi và các nút thao tác như Xoay 90°, Chụp ảnh, Ghim luôn nổi.',
-            badge: 'Ảnh thật',
+            caption: 'Xem pin, trạng thái USB/Wi-Fi, lưới nút thao tác 4×2 và thanh bật/tắt, chỉnh âm lượng loa ngay trên giao diện.',
             image: 'screenshots/control-hub-devices.png',
           },
           {
             id: 'diagnostics',
             title: 'Tự kiểm tra & Sửa lỗi (Chế độ Sáng)',
-            caption: 'Kiểm tra tự động driver Apple, Tin cậy iPhone, tường lửa và card đồ họa kèm nút Sửa ngay dễ hiểu.',
-            badge: 'Ảnh thật',
+            caption: 'Kiểm tra tự động driver Apple, Tin cậy iPhone, Developer Mode, tường lửa và card đồ họa kèm nút Sửa ngay.',
             image: 'screenshots/control-hub-diagnostics.png',
           },
           {
             id: 'settings',
-            title: 'Cài đặt giao diện & Âm thanh',
-            caption: 'Đổi giao diện Sáng/Tối, chỉnh kích thước khung iPhone, chọn loa đầu ra hoặc chỉnh độ nét hình ảnh.',
-            badge: 'Ảnh thật',
+            title: 'Cài đặt Âm thanh, Giao diện & Chế độ',
+            caption: 'Chọn loa đầu ra Windows WASAPI, chuyển Sáng/Tối, chỉnh kích thước khung iPhone và chế độ tối ưu độ trễ.',
             image: 'screenshots/control-hub-settings.png',
           },
           {
             id: 'floating',
-            title: 'Cửa sổ iPhone nổi trên màn hình',
-            caption: 'Khung iPhone gọn gàng nổi trên các cửa sổ làm việc với 4 nút cứng bấm được ngay bên viền.',
-            badge: 'Ảnh thật',
+            title: 'Cửa sổ iPhone 3D Titanium nổi',
+            caption: 'Khung iPhone không viền nổi trên các cửa sổ làm việc với 4 nút cứng bấm được ngay bên cạnh.',
             image: 'screenshots/iphone-pro-floating.png',
           },
         ],
@@ -464,7 +313,7 @@ export const vi: Dictionary = {
             command: 'idock doctor',
             summary: 'Kiểm tra toàn bộ 8 điều kiện kết nối và giải mã hình ảnh',
             output: [
-              'iDock Doctor v0.2.0 — Kiểm tra 8 tầng kết nối & giải mã Media',
+              'iDock Doctor v0.3.0 — Kiểm tra 8 tầng kết nối & giải mã Media',
               '─────────────────────────────────────────────────────────────',
               ' [OK]   E101  Apple Devices / AMDS     AppleMobileDeviceProcess.exe online',
               ' [OK]   E102  usbmuxd socket           127.0.0.1:27015 reachable (1.2 ms)',
@@ -530,22 +379,13 @@ export const vi: Dictionary = {
           },
         ],
       },
-      tui: {
-        label: 'Terminal (TUI)',
-        headline: 'Bảng điều khiển bàn phím trong Terminal (`idock tui`)',
-        description:
-          'Xem danh sách iPhone đang kết nối, kiểm tra trạng thái hệ thống và bật chiếu màn hình hoàn toàn bằng bàn phím ngay trong Windows Terminal.',
-        statusBar: 'Sẵn sàng. Nhấn [m] chiếu iPhone · [k] Demo 60fps · [d] Kiểm tra lỗi · [q] Thoát',
-        keyHints: 'Click tab hoặc bấm phím 1 · 2 · 3',
-        tabs: ['[1] Thiết bị', '[2] Kiểm tra', '[3] Trợ giúp'],
-      },
     },
   },
   gettingStarted: {
     eyebrow: 'Bắt đầu sử dụng',
     title: 'Máy bạn có hỗ trợ không — và cách kết nối trong chưa đầy 2 phút.',
     subtitle:
-      'Chọn xem nhanh qua Wi-Fi không cần chỉnh cài đặt iPhone, hoặc cắm cáp 1 lần để mở khóa điều khiển bằng chuột, bàn phím và âm thanh.',
+      'Chọn xem nhanh qua AirPlay không cần chỉnh cài đặt iPhone, hoặc cắm cáp 1 lần để mở khóa điều khiển bằng chuột, bàn phím và âm thanh.',
     requirementsTitle: 'Thiết bị & Phần mềm cần có',
     requirements: [
       {
@@ -561,7 +401,7 @@ export const vi: Dictionary = {
       {
         badge: 'Khi điều khiển',
         title: 'iPhone chạy iOS 17 trở lên',
-        detail: 'Cần bật 1 lần mục Chế độ nhà phát triển (Developer Mode) trên iPhone — nếu mục này bị ẩn, iDock có nút giúp hiện ra chỉ với 1 cú bấm.',
+        detail: 'Cần bật 1 lần mục Chế độ nhà phát triển (Developer Mode) trên iPhone — nếu bị ẩn, iDock có nút giúp hiện ra chỉ với 1 cú bấm.',
       },
       {
         badge: 'Âm thanh (Tùy chọn)',
@@ -575,7 +415,7 @@ export const vi: Dictionary = {
         id: 'airplay',
         badge: 'Dễ nhất · Chỉ xem màn hình',
         title: 'Cách 1: Chỉ xem màn hình qua AirPlay (Không cần cắm cáp)',
-        subtitle: 'Phù hợp khi bạn chỉ cần chiếu màn hình lên PC để xem hoặc thuyết trình — không cần chỉnh bất kỳ cài đặt nào trên iPhone.',
+        subtitle: 'Phù hợp khi bạn chỉ cần chiếu màn hình lên PC để xem hoặc thuyết trình — không cần chỉnh cài đặt trên iPhone.',
         steps: [
           {
             title: 'Mở iDock trên Windows',
@@ -614,7 +454,7 @@ export const vi: Dictionary = {
     ],
     compatBtn: 'So sánh chi tiết các chế độ',
     compatModalTitle: 'Bảng so sánh khả năng hỗ trợ theo từng chế độ',
-    compatModalSub: 'Tổng hợp minh bạch từ COMPATIBILITY.md để bạn chọn đúng chế độ phù hợp với máy.',
+    compatModalSub: 'Tổng hợp đầy đủ để bạn chọn đúng chế độ phù hợp với máy.',
     compatClose: 'Đóng',
     compatColumns: ['Chế độ kết nối', 'Hiển thị hình ảnh', 'Chuột & Bàn phím', 'Sao chép Ctrl+C/V', 'Âm thanh ra loa PC'],
     compatRows: [
@@ -665,10 +505,11 @@ export const vi: Dictionary = {
     eyebrow: 'Tải xuống',
     title: 'Tải iDock cho Windows.',
     subtitle:
-      'Miễn phí và mã nguồn mở. Hãy chọn phiên bản phù hợp với thói quen sử dụng của bạn — cả ba đều có tính năng như nhau.',
+      'Miễn phí và mã nguồn mở. Hãy chọn định dạng đóng gói phù hợp với thói quen sử dụng của bạn — cả ba đều có tính năng như nhau.',
     latestBadge: 'Phiên bản mới nhất',
     liveSynced: 'Đồng bộ từ GitHub Releases',
     fallbackNotice: 'Thông tin phiên bản từ CHANGELOG.md',
+    offlineNotice: 'Đang ngoại tuyến · Hiển thị thông tin đã lưu',
     detectedOsWindows: 'Đã nhận diện máy Windows — khuyên dùng Bản cài đặt đầu tiên bên dưới.',
     detectedOsOther: 'Bạn đang mở trang từ hệ điều hành khác — iDock hiện dành cho Windows 10 & 11 (64-bit).',
     recommendedTag: 'Khuyên dùng',
@@ -712,7 +553,7 @@ export const vi: Dictionary = {
       {
         id: 'exe',
         title: 'Bản ứng dụng một file',
-        subtitle: '1 file `idock.exe` duy nhất (~21.8 MB)',
+        subtitle: '1 file `idock.exe` duy nhất (~22.5 MB)',
         matchPattern: 'idock-v.*-windows-x64\\.exe$',
         fallbackFile: 'idock-v{version}-windows-x64.exe',
         bullets: [
@@ -723,49 +564,19 @@ export const vi: Dictionary = {
       },
     ],
   },
-  community: {
-    eyebrow: 'Mã nguồn mở',
-    title: 'Minh bạch, miễn phí và rộng mở với mọi người.',
-    subtitle:
-      'Toàn bộ mã nguồn iDock được công khai theo giấy phép MIT và Apache-2.0. Bạn có thể tự kiểm tra cách hoạt động, góp ý tính năng hoặc báo lỗi.',
-    cards: [
-      {
-        title: 'Xem mã nguồn công khai',
-        description:
-          'Kiểm chứng cách iDock kết nối cục bộ với iPhone, đọc ghi chú kỹ thuật hoặc tặng sao ủng hộ dự án trên GitHub.',
-        cta: 'Mở kho GitHub',
-        href: 'https://github.com/phohoccode/iDock',
-        meta: 'github.com/phohoccode/iDock',
-      },
-      {
-        title: 'Báo lỗi an toàn, bảo mật',
-        description:
-          'Gặp sự cố kết nối? Công cụ chẩn đoán sẵn có tự động ẩn mã thiết bị và địa chỉ IP riêng tư của bạn trước khi bạn gửi báo cáo.',
-        cta: 'Gửi báo lỗi trên GitHub',
-        href: 'https://github.com/phohoccode/iDock/issues',
-        meta: 'Tự động ẩn thông tin riêng tư',
-      },
-      {
-        title: 'Đóng góp & Tự biên dịch',
-        description:
-          'Viết bằng Rust 1.94+ kèm script kiểm tra rõ ràng. Rất hoan nghênh đóng góp mã nguồn và phản hồi trên các dòng iPhone khác nhau.',
-        cta: 'Tài liệu cho lập trình viên',
-        href: 'https://github.com/phohoccode/iDock/blob/main/docs/ARCHITECTURE.md',
-        meta: 'Giấy phép MIT / Apache-2.0',
-      },
-    ],
-    licenseNote: 'Phát triển bởi phohoccode · Phần mềm mã nguồn mở miễn phí theo giấy phép MIT hoặc Apache-2.0.',
-  },
   footer: {
     tagline:
       'Ứng dụng miễn phí, mã nguồn mở giúp xem, nghe và điều khiển iPhone trực tiếp trên Windows.',
+    privacyNote:
+      'Báo lỗi an toàn: công cụ chẩn đoán sẵn có tự động ẩn mã thiết bị và địa chỉ IP riêng tư trước khi bạn xuất báo cáo.',
     productCol: 'Sản phẩm',
     resourcesCol: 'Hướng dẫn',
     communityCol: 'Mã nguồn mở',
     links: {
-      features: 'Tính năng',
-      performance: 'Tốc độ & Ổn định',
-      architecture: 'Cách xây dựng',
+      showcase: 'Dùng thử & Tính năng',
+      performance: 'Tốc độ & Nền tảng',
+      modes: 'Giao diện & CLI',
+      gettingStarted: 'Bắt đầu sử dụng',
       download: 'Tải về',
       readme: 'Giới thiệu (README)',
       compatibility: 'Bảng tương thích',
@@ -773,10 +584,14 @@ export const vi: Dictionary = {
       changelog: 'Lịch sử phiên bản',
       github: 'Kho mã nguồn GitHub',
       issues: 'Báo lỗi (Issues)',
-      discussions: 'Đóng góp',
       releases: 'Tất cả bản tải về',
     },
-    copyright: '© 2026 phohoccode · iDock là dự án mã nguồn mở độc lập, không trực thuộc Apple Inc. hay Microsoft Corp.',
-    builtWith: 'Ứng dụng Windows mã nguồn mở',
+    copyright: '© 2026 phohoccode · Dự án mã nguồn mở độc lập, không trực thuộc Apple Inc. hay Microsoft Corp.',
+  },
+  pwa: {
+    updateReady: 'Đã có bản cập nhật mới cho trang web',
+    reloadBtn: 'Tải lại',
+    dismissAria: 'Đóng thông báo cập nhật',
+    installWebApp: 'Cài trang web (PWA)',
   },
 };

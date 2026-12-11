@@ -12,7 +12,6 @@ import {
   RefreshCw,
   BellOff,
   Bell,
-  ChevronDown,
 } from 'lucide-react';
 import type { Dictionary } from '@/i18n/types';
 
@@ -242,8 +241,6 @@ export default function InteractiveShowcase({ dict, locale }: Props) {
     setEventLog(dict.device.tapEvent.replace('{x}', String(logicalX)).replace('{y}', String(logicalY)));
   };
 
-  const activeChapterObj = chapters[activeChapter] ?? chapters[0];
-
   return (
     <section
       id="showcase"
@@ -343,26 +340,6 @@ export default function InteractiveShowcase({ dict, locale }: Props) {
                 </div>
               );
             })}
-
-            {/* Level 2 Progressive Disclosure: Technical Note for Active Chapter */}
-            <details
-              className="group border-t pt-4"
-              style={{ borderColor: 'var(--divider)' }}
-            >
-              <summary
-                className="flex cursor-pointer list-none items-center justify-between py-1 text-xs font-semibold select-none"
-                style={{ color: 'var(--accent-text)' }}
-              >
-                <span>{dict.techToggleLabel}</span>
-                <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
-              </summary>
-              <p className="mt-2.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                <span className="font-semibold" style={{ color: 'var(--text)' }}>
-                  {activeChapterObj.eyebrow}:{' '}
-                </span>
-                {activeChapterObj.techNote}
-              </p>
-            </details>
           </div>
 
           {/* Right Column: Sticky Open Interactive Device Stage */}
