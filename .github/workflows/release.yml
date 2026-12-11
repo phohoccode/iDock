@@ -128,19 +128,19 @@ jobs:
           IS_DRAFT: ${{ inputs.draft_release }}
           EMBED_LIBAVCODEC: ${{ inputs.embed_libavcodec }}
         run: |
-          $argsList = @(
-            "-Target", "x86_64-pc-windows-gnu",
-            "-PackageOnly",
-            "-RequireInstaller"
-          )
+          $releaseParams = @{
+            Target           = "x86_64-pc-windows-gnu"
+            PackageOnly      = $true
+            RequireInstaller = $true
+          }
           if ($env:EMBED_LIBAVCODEC -eq "true") {
-            $argsList += @("-CargoFeatures", "experimental-libavcodec-static")
+            $releaseParams.CargoFeatures = "experimental-libavcodec-static"
           }
           if ($env:IS_DRY_RUN -ne "true" -and $env:IS_DRAFT -ne "true") {
             # Fail closed on F25 / F14 distribution holds for direct public (non-draft) releases
-            $argsList += "-RequireComplianceGate"
+            $releaseParams.RequireComplianceGate = $true
           }
-          & .\scripts\release.ps1 @argsList
+          & .\scripts\release.ps1 @releaseParams
 
       - name: Upload immutable release candidate bundle & reports
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

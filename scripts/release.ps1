@@ -91,7 +91,7 @@ try {
     $exeSrc = ""
     if (-not $SkipBuild) {
         Write-Host "==> Building locked release binary (idock.exe$(if ($CargoFeatures) { " --features $CargoFeatures" }))..." -ForegroundColor Cyan
-        $cargoJson = & cargo build --locked --release --bin idock --message-format=json @featureArgs @targetArgs
+        $cargoJson = & cargo build --locked --release -p idock-cli --bin idock --message-format=json @featureArgs @targetArgs
         if ($LASTEXITCODE -ne 0) { throw "Cargo release build failed (exit $LASTEXITCODE)" }
 
         foreach ($line in $cargoJson) {
