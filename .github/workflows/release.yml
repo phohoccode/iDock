@@ -215,6 +215,7 @@ jobs:
           if ($tagLookupExit -ne 2) {
             throw "Could not verify remote tag absence (git ls-remote exited $tagLookupExit)."
           }
+          $global:LASTEXITCODE = 0
 
           if ($env:IS_DRAFT -ne "true") {
             git config user.name "github-actions[bot]"
@@ -223,6 +224,7 @@ jobs:
             git push origin $env:REL_TAG
           } else {
             Write-Host "[INFO] Draft release selected: skipping premature public git tag push (GitHub creates tag on Publish)."
+            exit 0
           }
 
       - name: Publish GitHub Release from verified candidate artifacts
