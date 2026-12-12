@@ -123,7 +123,7 @@ idock --version | Out-Host
 
 ## Sử dụng qua dòng lệnh (CLI & TUI)
 
-Các ví dụ dùng iDock 0.4.0 từ `PATH`. Khi dùng bộ cài Windows, bật tùy chọn **Add iDock CLI (idock.exe) to current user PATH**, rồi mở cửa sổ PowerShell mới. Khi cài từ mã nguồn, dùng `cargo install` theo hướng dẫn bên trên.
+Các ví dụ dùng iDock 0.4.1 từ `PATH`. Khi dùng bộ cài Windows, bật tùy chọn **Add iDock CLI (idock.exe) to current user PATH**, rồi mở cửa sổ PowerShell mới. Khi cài từ mã nguồn, dùng `cargo install` theo hướng dẫn bên trên.
 
 Nếu lệnh `idock` gọi nhầm bản cũ, chạy `Get-Command idock -All` để xem PowerShell tìm thấy những bản nào.
 
@@ -168,12 +168,12 @@ idock probe-stream --seconds 10 --prod-audio
 idock probe-stream --wifi --seconds 15 --prod-audio --audio-volume 0.8
 ```
 
-### Kiểm chứng tự động iDock 0.4.0 trên Windows
+### Kiểm chứng tự động iDock 0.4.1 trên Windows
 
 | Kiểm tra | Kết quả |
 | --- | --- |
-| `idock --version` | Trả về `idock 0.4.0`. |
-| `cargo test --locked --workspace --lib` | Đạt `72/72` unit test (bỏ qua 2 test phần cứng thủ công). |
+| `idock --version` | Trả về `idock 0.4.1`. |
+| `cargo test --locked --workspace --lib` | Đạt `82/82` unit test (bỏ qua 2 test phần cứng thủ công). |
 | `cargo test --locked --bin idock` | Đạt `8/8` unit test (`hotswap`, `auto_silence`, `session_recovery`, `session_plan`). |
 | `cargo fmt --all -- --check` & `cargo check --workspace --all-targets` | Sạch `0 warnings`. |
 

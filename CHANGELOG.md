@@ -2,6 +2,22 @@
 
 Tất cả các thay đổi quan trọng của **iDock** đều được ghi nhận tại đây.
 
+## [v0.4.1] - 2026-12-12
+
+### Cải thiện hiệu suất
+- **Chiếu màn hình qua cáp USB mượt chuẩn 60 FPS**: Bỏ cơ chế giữ khung hình `WaitUntil` bị ảnh hưởng bởi độ phân giải hẹn giờ 15.6 ms của Windows trong vòng lặp hiển thị, giúp khung hình 60 FPS từ CoreDevice hiển thị tức thì ở mọi Streaming Profile.
+- **Đường truyền NV12 zero-repack**: Khung hình NV12 từ D3D11/DXVA có `stride` đã căn biên 256 byte được nạp thẳng lên GPU mà không sao chép lại từng dòng trên CPU.
+- **Hiển thị SmoothMailbox không xé hình**: Chuyển cấu hình *High Quality* sang `SmoothMailbox` phối hợp cùng Windows DWM thay vì `Fifo`, giữ 60 FPS mượt mà không nghẽn swapchain.
+- **Tối ưu luồng xử lý hình & tiếng**: Nâng ưu tiên luồng âm thanh động qua `avrt.dll` (Windows MMCSS), tái sử dụng bộ nhớ đệm trong resampler/jitter buffer và tách nhịp cập nhật giao diện khỏi nhịp render video.
+
+### Cải thiện trải nghiệm & Âm thanh
+- **Bù trôi đồng bộ mượt & chống tiếng lách tách**: Áp dụng nội suy Cubic Catmull-Rom trong WASAPI audio output cùng chuyển tiếp mềm (crossfade) khi xảy ra underrun.
+- **Tự phục hồi thiết bị loa Windows WASAPI**: Tự phát hiện rút/cắm tai nghe, đổi loa mặc định hoặc reset driver âm thanh và tự khôi phục luồng phát cho cả chế độ Điều khiển đầy đủ lẫn AirPlay.
+
+### Sửa lỗi
+- **Khắc phục tụt FPS & lag khi cắm cáp USB**: Giải quyết triệt để tình trạng rớt từ 60 FPS xuống ~25–30 FPS ở cấu hình *High Quality* do giữ khung theo timer Windows trên kênh 1-slot.
+- **Ổn định luồng âm thanh CoreDevice & AirPlay**: Cải thiện hấp thụ jitter RTP, xả gói cũ và giám sát sức khỏe đầu ra khi sử dụng kéo dài.
+
 ## [v0.4.0] - 2026-12-11
 
 ### Tính năng mới
