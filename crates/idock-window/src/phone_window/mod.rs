@@ -52,6 +52,8 @@ pub(crate) struct PhoneWindow {
     pub(super) pending_present_ingress: Option<Instant>,
     pub(super) pending_present_ntp_us: Option<i64>,
     pub(super) pending_present_provenance: TimestampProvenance,
+    pub(super) pending_present_source_ts: Option<(i64, u32)>,
+    pub(super) last_presented_source_ts: Option<(i64, u32)>,
     pub(super) av_sync: Option<AvSyncTracker>,
     pub(super) frame_pacer: FramePacer,
     adaptive_ctrl: HostAdaptiveController,
@@ -174,6 +176,8 @@ impl PhoneWindow {
             pending_present_ingress: None,
             pending_present_ntp_us: None,
             pending_present_provenance: TimestampProvenance::Unavailable,
+            pending_present_source_ts: None,
+            last_presented_source_ts: None,
             av_sync,
             frame_pacer,
             adaptive_ctrl,
@@ -335,7 +339,7 @@ impl PhoneWindow {
         {
             self.last_perf_log = Instant::now();
             info!(
-                "PhoneWindow perf: req={} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1}) | ft(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | pres_p95={:.1}ms | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} | drift={:?}ppm | mode={:?}",
+                "PhoneWindow perf: req={} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1} raw={:.1}) | ft_act(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | ft_raw(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | pres_p95={:.1}ms | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} | drift={:?}ppm | mode={:?}",
                 snap.requested_fps,
                 snap.negotiated_fps,
                 snap.source_fps,
@@ -345,9 +349,13 @@ impl PhoneWindow {
                 snap.gpu_render_fps,
                 snap.monitor_refresh_hz,
                 snap.fps_1pct_low,
+                snap.raw_fps_1pct_low,
                 snap.frame_time_p50_ms,
                 snap.frame_time_p95_ms,
                 snap.frame_time_p99_ms,
+                snap.raw_frame_time_p50_ms,
+                snap.raw_frame_time_p95_ms,
+                snap.raw_frame_time_p99_ms,
                 snap.decode_p95_ms,
                 snap.present_p95_ms,
                 snap.duplicate_presents,
@@ -384,8 +392,13 @@ impl PhoneWindow {
             let mbps = snap.bitrate_kbps as f32 / 1000.0;
             self.hud_lines = vec![
                 format!(
-                    "FPS  src {:.1} | dec {:.1} | pres {:.1} | 1%L {:.1} ({})",
-                    snap.source_fps, snap.fps, snap.unique_presented_fps, snap.fps_1pct_low, hz_s
+                    "FPS  src {:.1} | dec {:.1} | pres {:.1} | 1%L {:.1}/{:.1} ({})",
+                    snap.source_fps,
+                    snap.fps,
+                    snap.unique_presented_fps,
+                    snap.fps_1pct_low,
+                    snap.raw_fps_1pct_low,
+                    hz_s
                 ),
                 format!(
                     "VID  {}x{} | {:.1} Mbps | {} | {:?}",
@@ -396,11 +409,12 @@ impl PhoneWindow {
                     self.gpu.present_mode()
                 ),
                 format!(
-                    "LAT  dec {:.1}/{:.1}/{:.1}ms | ft95 {:.1}ms | pr {:.1}ms",
+                    "LAT  dec {:.1}/{:.1}/{:.1}ms | ft95 {:.1}/{:.1}ms | pr {:.1}ms",
                     snap.decode_p50_ms,
                     snap.decode_p95_ms,
                     snap.decode_p99_ms,
                     snap.frame_time_p95_ms,
+                    snap.raw_frame_time_p95_ms,
                     snap.present_p95_ms
                 ),
                 format!(
@@ -527,6 +541,9 @@ impl PhoneWindow {
                 (frame.meta.source_timestamp, frame.meta.pts_provenance)
             {
                 self.frame_pacer.observe_source_timestamp(src_ts, clock_hz);
+                self.pending_present_source_ts = Some((src_ts, clock_hz));
+            } else {
+                self.pending_present_source_ts = None;
             }
             self.pending_present_id = Some(candidate_id);
             self.pending_present_ingress = frame.meta.ingress_at.or(frame.meta.decoded_at);

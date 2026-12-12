@@ -466,7 +466,7 @@ pub(crate) fn run_probe_stream(
             last_dims.0, last_dims.1
         );
         println!(
-            "  FPS Pipeline   : requested={} | negotiated={:?} | source={:.1} | received={:.1} | decoded={:.1} | unique_pres={:.1} | gpu_render={:.1} | 1%_low={:.1}",
+            "  FPS Pipeline   : requested={} | negotiated={:?} | source={:.1} | received={:.1} | decoded={:.1} | unique_pres={:.1} | gpu_render={:.1} | 1%_low={:.1} (raw {:.1})",
             snap.requested_fps,
             snap.negotiated_fps,
             snap.source_fps,
@@ -474,16 +474,20 @@ pub(crate) fn run_probe_stream(
             snap.fps,
             snap.unique_presented_fps,
             snap.gpu_render_fps,
-            snap.fps_1pct_low
+            snap.fps_1pct_low,
+            snap.raw_fps_1pct_low
         );
         if let Some(ref reason) = snap.fps_fallback_reason {
             println!("  FPS Fallback   : {reason}");
         }
         println!(
-            "  Frame Time     : p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms | dup_presents={} | cpu={:?}%",
+            "  Frame Time     : act p50/95/99 {:.2}/{:.2}/{:.2} ms | raw {:.2}/{:.2}/{:.2} ms | dup_presents={} | cpu={:?}%",
             snap.frame_time_p50_ms,
             snap.frame_time_p95_ms,
             snap.frame_time_p99_ms,
+            snap.raw_frame_time_p50_ms,
+            snap.raw_frame_time_p95_ms,
+            snap.raw_frame_time_p99_ms,
             snap.duplicate_presents,
             snap.cpu_usage_pct.map(|v| (v * 10.0).round() / 10.0)
         );

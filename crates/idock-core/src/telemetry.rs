@@ -60,14 +60,21 @@ pub struct TelemetrySnapshot {
     pub unique_presented_fps: f32,
     /// GPU swapchain render submission rate per second (includes repeated UI redraws; distinct from `unique_presented_fps`).
     pub gpu_render_fps: f32,
-    /// 1% Low FPS derived from the 99th-percentile inter-present frame time (`1000 / frame_time_p99_ms`).
+    /// Source-adjusted 1% Low FPS (`1000 / frame_time_p99_ms`), excluding intentional iOS idle pauses (`source_dt > 24 ms`).
     pub fps_1pct_low: f32,
+    /// Unfiltered raw 1% Low FPS (`1000 / raw_frame_time_p99_ms`), including all source idle pauses.
+    pub raw_fps_1pct_low: f32,
     /// Total swapchain redraw rate including repeated UI/chrome redraws.
     pub redraw_rate_hz: f32,
     pub frame_time_ms: f32,
+    /// Source-adjusted (active-cadence) inter-present frame time quantiles in ms.
     pub frame_time_p50_ms: f32,
     pub frame_time_p95_ms: f32,
     pub frame_time_p99_ms: f32,
+    /// Unfiltered raw inter-present frame time quantiles in ms (includes iOS idle 30/10 FPS pauses).
+    pub raw_frame_time_p50_ms: f32,
+    pub raw_frame_time_p95_ms: f32,
+    pub raw_frame_time_p99_ms: f32,
     pub decode_ms: f32,
     pub decode_p50_ms: f32,
     pub decode_p95_ms: f32,
@@ -151,11 +158,15 @@ impl Default for TelemetrySnapshot {
             unique_presented_fps: 0.0,
             gpu_render_fps: 0.0,
             fps_1pct_low: 0.0,
+            raw_fps_1pct_low: 0.0,
             redraw_rate_hz: 0.0,
             frame_time_ms: 0.0,
             frame_time_p50_ms: 0.0,
             frame_time_p95_ms: 0.0,
             frame_time_p99_ms: 0.0,
+            raw_frame_time_p50_ms: 0.0,
+            raw_frame_time_p95_ms: 0.0,
+            raw_frame_time_p99_ms: 0.0,
             decode_ms: 0.0,
             decode_p50_ms: 0.0,
             decode_p95_ms: 0.0,
@@ -226,6 +237,7 @@ struct InnerTelemetry {
     last_unique_present_at: Option<Instant>,
     source_delta_ms_samples: VecDeque<f32>,
     frame_time_samples_ms: VecDeque<f32>,
+    raw_frame_time_samples_ms: VecDeque<f32>,
     decode_samples_ms: VecDeque<f32>,
     upload_samples_ms: VecDeque<f32>,
     queue_wait_samples_ms: VecDeque<f32>,
@@ -267,6 +279,7 @@ impl TelemetryTracker {
                 last_unique_present_at: None,
                 source_delta_ms_samples: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 frame_time_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                raw_frame_time_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 decode_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 upload_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 queue_wait_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
@@ -310,6 +323,7 @@ impl TelemetryTracker {
             guard.snapshot.unique_presented_fps = 0.0;
             guard.snapshot.gpu_render_fps = 0.0;
             guard.snapshot.fps_1pct_low = 0.0;
+            guard.snapshot.raw_fps_1pct_low = 0.0;
             guard.snapshot.redraw_rate_hz = 0.0;
             guard.snapshot.decode_ms = 0.0;
             guard.snapshot.bitrate_kbps = 0;
@@ -547,16 +561,39 @@ impl TelemetryTracker {
     /// Surface reconfigurations NEVER increment `frames_presented` or `unique_frames_presented`,
     /// and repeated UI redraws NEVER inflate `unique_frames_presented`.
     pub fn record_render_outcome(&self, outcome: RenderOutcome, present_ms: f32) {
+        self.record_render_outcome_with_source_dt(outcome, present_ms, None);
+    }
+
+    /// Records a GPU render outcome along with the verified upstream source inter-frame interval
+    /// (`source_dt_ms`, e.g., from CoreDevice 24 kHz RTP ticks).
+    ///
+    /// When `source_dt_ms > 24.0 ms`, the iOS device itself intentionally paused or throttled to
+    /// <=30 FPS on a static screen; excluding those intentional source pauses from the active
+    /// `frame_time_samples_ms` ring prevents idle screen moments from corrupting `1% Low` and
+    /// `FT P95`, while still faithfully capturing 100% of real PC/GPU/VSync stutters during
+    /// active 60 FPS motion (`source_dt_ms <= 24.0 ms` or unknown).
+    pub fn record_render_outcome_with_source_dt(
+        &self,
+        outcome: RenderOutcome,
+        present_ms: f32,
+        source_dt_ms: Option<f32>,
+    ) {
         if let Ok(mut guard) = self.inner.lock() {
             match outcome {
                 RenderOutcome::NewFrameSubmitted(id) => {
                     let now = Instant::now();
+                    let is_source_idle_pause = source_dt_ms.is_some_and(|s| s > 24.0);
                     if let Some(prev) = guard.last_unique_present_at {
                         let dt_ms = now.saturating_duration_since(prev).as_secs_f32() * 1000.0;
                         if dt_ms > 0.1 && dt_ms < 2000.0 {
-                            guard.snapshot.frame_time_ms =
-                                ewma(guard.snapshot.frame_time_ms, dt_ms, 0.2);
-                            push_sample(&mut guard.frame_time_samples_ms, dt_ms);
+                            // Always record unfiltered raw inter-present frame time for honest telemetry
+                            push_sample(&mut guard.raw_frame_time_samples_ms, dt_ms);
+                            // Also record source-adjusted active-cadence frame time when source is active
+                            if !is_source_idle_pause {
+                                guard.snapshot.frame_time_ms =
+                                    ewma(guard.snapshot.frame_time_ms, dt_ms, 0.2);
+                                push_sample(&mut guard.frame_time_samples_ms, dt_ms);
+                            }
                         }
                     }
                     guard.last_unique_present_at = Some(now);
@@ -699,6 +736,11 @@ impl TelemetryTracker {
         snap.frame_time_p95_ms = ft95;
         snap.frame_time_p99_ms = ft99;
         snap.fps_1pct_low = if ft99 > 0.1 { 1000.0 / ft99 } else { 0.0 };
+        let (rft50, rft95, rft99, _) = compute_quantiles(&guard.raw_frame_time_samples_ms);
+        snap.raw_frame_time_p50_ms = rft50;
+        snap.raw_frame_time_p95_ms = rft95;
+        snap.raw_frame_time_p99_ms = rft99;
+        snap.raw_fps_1pct_low = if rft99 > 0.1 { 1000.0 / rft99 } else { 0.0 };
         if !guard.source_delta_ms_samples.is_empty() {
             let median_dt_ms = compute_quantile(&guard.source_delta_ms_samples, 0.50);
             if median_dt_ms > 0.1 {
@@ -918,5 +960,48 @@ mod tests {
         assert_eq!(snap.av_offset_ms, Some(-4.5));
         assert_eq!(snap.av_drift_ppm, Some(12.3));
         assert_eq!(snap.monitor_refresh_hz, Some(144.0));
+    }
+
+    #[test]
+    fn active_cadence_frame_time_ignores_source_idle_pauses_but_captures_real_pc_stutters() {
+        let tel = TelemetryTracker::new();
+        // Seed first unique frame
+        tel.record_render_outcome_with_source_dt(
+            RenderOutcome::NewFrameSubmitted(MediaId::new(1, 1)),
+            0.8,
+            Some(16.67),
+        );
+        // Simulate an intentional iOS idle pause (source_dt = 50 ms) -> must NOT enter frame_time ring
+        std::thread::sleep(std::time::Duration::from_millis(35));
+        tel.record_render_outcome_with_source_dt(
+            RenderOutcome::NewFrameSubmitted(MediaId::new(1, 2)),
+            0.8,
+            Some(50.0),
+        );
+        let snap_after_idle = tel.snapshot();
+        assert_eq!(
+            snap_after_idle.frame_time_p95_ms, 0.0,
+            "source idle pause (source_dt > 24ms) must not pollute source-adjusted frame_time_p95_ms"
+        );
+        assert!(
+            snap_after_idle.raw_frame_time_p95_ms >= 30.0,
+            "unfiltered raw_frame_time_p95_ms must still honestly record idle pause, got {} ms",
+            snap_after_idle.raw_frame_time_p95_ms
+        );
+
+        // Simulate a REAL PC stall (~30 ms) while source is actively sending at 60 FPS (source_dt = 16.67 ms)
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        tel.record_render_outcome_with_source_dt(
+            RenderOutcome::NewFrameSubmitted(MediaId::new(1, 3)),
+            0.8,
+            Some(16.67),
+        );
+        let snap_after_stutter = tel.snapshot();
+        assert!(
+            snap_after_stutter.frame_time_p95_ms >= 25.0,
+            "real PC stutter during active 60 FPS source must be recorded, got {} ms",
+            snap_after_stutter.frame_time_p95_ms
+        );
+        assert!(snap_after_stutter.raw_fps_1pct_low > 0.0);
     }
 }

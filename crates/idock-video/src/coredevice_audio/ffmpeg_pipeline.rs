@@ -172,6 +172,8 @@ impl ActiveAudioPipeline {
                 let mut drift_trims: u64 = 0;
                 let mut high_occ_streak: u32 = 0;
                 let mut chunks_seen: u64 = 0;
+                let mut startup_settled = false;
+                let mut startup_shed_chunks: u64 = 0;
 
                 loop {
                     match reader.read(&mut raw_buf) {
@@ -244,7 +246,28 @@ impl ActiveAudioPipeline {
                                 // inside `AudioOutput::push_pcm_f32`; keep emergency ceiling trim
                                 // only if severe network bursts approach `max_buffer_ms`.
                                 let mut trimmed = false;
-                                if pre_stats.occupancy_ms > policy.drift_trim_threshold_ms {
+                                // One-time contiguous startup backlog trim before steady playback
+                                // settles onto `target_buffer_ms`. Once `startup_settled` flips to
+                                // true, normal playback NEVER drops chunks unless hitting emergency
+                                // ceiling (`drift_trim_threshold_ms`), avoiding mid-audio clicks/pops.
+                                if !startup_settled {
+                                    if chunks_seen < 60
+                                        && pre_stats.occupancy_ms > policy.target_buffer_ms + 15.0
+                                    {
+                                        trimmed = true;
+                                        startup_shed_chunks = startup_shed_chunks.saturating_add(1);
+                                    } else if chunks_seen >= 5 {
+                                        startup_settled = true;
+                                        if startup_shed_chunks > 0 {
+                                            tracing::debug!(
+                                                "CoreDevice audio startup settled onto target={:.0}ms (shed {} stale startup chunks, occ={:.1}ms)",
+                                                policy.target_buffer_ms,
+                                                startup_shed_chunks,
+                                                pre_stats.occupancy_ms
+                                            );
+                                        }
+                                    }
+                                } else if pre_stats.occupancy_ms > policy.drift_trim_threshold_ms {
                                     high_occ_streak = high_occ_streak.saturating_add(1);
                                     if high_occ_streak >= 10
                                         && (chunk_peak < 0.02 || high_occ_streak >= 30)

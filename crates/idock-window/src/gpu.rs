@@ -142,6 +142,12 @@ impl GpuRenderer {
         } else {
             caps.alpha_modes[0]
         };
+        tracing::info!(
+            "GPU surface present_modes: {:?} -> selected {:?} (alpha={:?}, DWM transparent compositing)",
+            caps.present_modes,
+            present_mode,
+            alpha_mode
+        );
         // On Windows with winit `with_transparent(true)`, DWM always composites premultiplied alpha
         // even when Vulkan reports `Opaque` in `VK_KHR_win32_surface`.
         let premultiplied =

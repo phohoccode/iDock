@@ -65,8 +65,15 @@ impl PresentModePolicy {
     pub fn select_present_mode(self, supported: &[wgpu::PresentMode]) -> wgpu::PresentMode {
         match self {
             Self::LowLatencyMailbox | Self::SmoothMailbox => {
+                // On Windows DWM transparent desktop windows, DWM itself always composites
+                // tear-free at VSync; preferring Mailbox -> FifoRelaxed -> Immediate avoids
+                // strict Fifo stall cliffs on integrated GPUs (e.g. Intel UHD Vulkan @ 100/144Hz).
                 if supported.contains(&wgpu::PresentMode::Mailbox) {
                     wgpu::PresentMode::Mailbox
+                } else if supported.contains(&wgpu::PresentMode::FifoRelaxed) {
+                    wgpu::PresentMode::FifoRelaxed
+                } else if supported.contains(&wgpu::PresentMode::Immediate) {
+                    wgpu::PresentMode::Immediate
                 } else if supported.contains(&wgpu::PresentMode::Fifo) {
                     wgpu::PresentMode::Fifo
                 } else {
@@ -79,6 +86,8 @@ impl PresentModePolicy {
             Self::BalancedFifo => {
                 if supported.contains(&wgpu::PresentMode::Fifo) {
                     wgpu::PresentMode::Fifo
+                } else if supported.contains(&wgpu::PresentMode::FifoRelaxed) {
+                    wgpu::PresentMode::FifoRelaxed
                 } else if supported.contains(&wgpu::PresentMode::Mailbox) {
                     wgpu::PresentMode::Mailbox
                 } else {
@@ -209,6 +218,24 @@ mod tests {
         let fifo_only = [wgpu::PresentMode::Fifo];
         assert_eq!(
             PresentModePolicy::LowLatencyMailbox.select_present_mode(&fifo_only),
+            wgpu::PresentMode::Fifo
+        );
+        let with_relaxed = [
+            wgpu::PresentMode::Fifo,
+            wgpu::PresentMode::FifoRelaxed,
+            wgpu::PresentMode::Immediate,
+        ];
+        assert_eq!(
+            PresentModePolicy::SmoothMailbox.select_present_mode(&with_relaxed),
+            wgpu::PresentMode::FifoRelaxed
+        );
+        let with_immediate = [wgpu::PresentMode::Fifo, wgpu::PresentMode::Immediate];
+        assert_eq!(
+            PresentModePolicy::SmoothMailbox.select_present_mode(&with_immediate),
+            wgpu::PresentMode::Immediate
+        );
+        assert_eq!(
+            PresentModePolicy::BalancedFifo.select_present_mode(&with_immediate),
             wgpu::PresentMode::Fifo
         );
         assert_eq!(

@@ -442,8 +442,21 @@ impl PhoneWindow {
                         let present_done = Instant::now();
                         let present_ms =
                             present_done.duration_since(present_t0).as_secs_f32() * 1000.0;
+                        let mut source_dt_ms: Option<f32> = None;
                         if let RenderOutcome::NewFrameSubmitted(media_id) = outcome {
                             self.frame_pacer.on_presented(present_done);
+                            if let Some((cur_ts, cur_hz)) = self.pending_present_source_ts.take() {
+                                if let Some((prev_ts, prev_hz)) = self.last_presented_source_ts {
+                                    if prev_hz == cur_hz && cur_hz > 0 {
+                                        let delta = cur_ts.wrapping_sub(prev_ts);
+                                        if delta > 0 && delta < (cur_hz as i64) * 2 {
+                                            source_dt_ms =
+                                                Some((delta as f64 / cur_hz as f64 * 1000.0) as f32);
+                                        }
+                                    }
+                                }
+                                self.last_presented_source_ts = Some((cur_ts, cur_hz));
+                            }
                             if let Some(ingress_at) = self.pending_present_ingress.take() {
                                 self.telemetry.record_frame_age(
                                     present_done
@@ -469,7 +482,11 @@ impl PhoneWindow {
                             }
                             self.pending_present_id = None;
                         }
-                        self.telemetry.record_render_outcome(outcome, present_ms);
+                        self.telemetry.record_render_outcome_with_source_dt(
+                            outcome,
+                            present_ms,
+                            source_dt_ms,
+                        );
                     }
                     Err(e) => {
                         warn!("GPU render warning: {e}");
