@@ -7,7 +7,7 @@ use crate::d3d11_dxva::D3d11DxvaContext;
 use crate::decoder::{CandidateAttempt, DecoderError, DecoderStage};
 use crate::native_test_schema::AccelerationEvidence;
 use crate::wmf_platform::WmfPlatform;
-use idock_core::{FrameBufferPool, IdockError, PooledBytes, Result};
+use idock_core::{ColorRange, FrameBufferPool, IdockError, PooledBytes, Result};
 use std::mem::ManuallyDrop;
 use tracing::{debug, info, warn};
 use windows::core::{Interface, GUID};
@@ -21,8 +21,8 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_OUTPUT_STREAM_INFO, MFT_REGISTER_TYPE_INFO, MF_E_NOTACCEPTING,
     MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY,
     MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_GEOMETRIC_APERTURE, MF_MT_MAJOR_TYPE,
-    MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC,
-    MF_TRANSFORM_ASYNC_UNLOCK,
+    MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX,
+    MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 
@@ -58,6 +58,7 @@ pub struct WmfVideoDecoder {
     crop_y: u32,
     width: u32,
     height: u32,
+    color_range: ColorRange,
     _session: ComMfSession,
 }
 
@@ -164,7 +165,7 @@ impl WmfVideoDecoder {
                                           is_async: bool,
                                           dxva_opt: Option<&D3d11DxvaContext>|
          -> std::result::Result<
-            (IMFTransform, (u32, u32, u32, u32, u32, u32, u32), bool),
+            (IMFTransform, (u32, u32, u32, u32, u32, u32, u32, ColorRange), bool),
             CandidateAttempt,
         > {
             unsafe {
@@ -303,7 +304,8 @@ impl WmfVideoDecoder {
 
                 match try_activate_and_configure(mft, idx, is_async, dxva.as_ref()) {
                     Ok((ready_mft, geom, dxva_bound)) => {
-                        let (coded_w, coded_h, stride, crop_x, crop_y, vis_w, vis_h) = geom;
+                        let (coded_w, coded_h, stride, crop_x, crop_y, vis_w, vis_h, color_range) =
+                            geom;
                         let adapter_name = if dxva_bound {
                             dxva.as_ref().map(|d| d.adapter_name().to_string())
                         } else {
@@ -357,6 +359,7 @@ impl WmfVideoDecoder {
                             crop_y,
                             width: vis_w,
                             height: vis_h,
+                            color_range,
                             _session: session,
                         };
                         return Ok((decoder, info));
@@ -378,7 +381,8 @@ impl WmfVideoDecoder {
             } {
                 Ok(mft) => match try_activate_and_configure(mft, idx, false, dxva.as_ref()) {
                     Ok((ready_mft, geom, dxva_bound)) => {
-                        let (coded_w, coded_h, stride, crop_x, crop_y, vis_w, vis_h) = geom;
+                        let (coded_w, coded_h, stride, crop_x, crop_y, vis_w, vis_h, color_range) =
+                            geom;
                         let adapter_name = if dxva_bound {
                             dxva.as_ref().map(|d| d.adapter_name().to_string())
                         } else {
@@ -426,6 +430,7 @@ impl WmfVideoDecoder {
                             crop_y,
                             width: vis_w,
                             height: vis_h,
+                            color_range,
                             _session: session,
                         };
                         return Ok((decoder, info));
@@ -480,7 +485,7 @@ impl WmfVideoDecoder {
         mt: &IMFMediaType,
         fallback_w: u32,
         fallback_h: u32,
-    ) -> (u32, u32, u32, u32, u32, u32, u32) {
+    ) -> (u32, u32, u32, u32, u32, u32, u32, ColorRange) {
         let mut coded_w = fallback_w.max(2);
         let mut coded_h = fallback_h.max(2);
         if let Ok(packed) = mt.GetUINT64(&MF_MT_FRAME_SIZE) {
@@ -527,11 +532,19 @@ impl WmfVideoDecoder {
             }
         }
 
+        let nominal_range = mt.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).ok();
+        let yuv_matrix = mt.GetUINT32(&MF_MT_YUV_MATRIX).ok();
+        // MFNominalRange_0_255 = 1 (Full), MFNominalRange_16_235 = 2 (Limited).
+        // Default to Full when unspecified (matches legacy Apple CoreDevice 420f behavior).
+        let color_range = match nominal_range {
+            Some(2) => ColorRange::Limited,
+            _ => ColorRange::Full,
+        };
         info!(
-            "WMF {:?} NV12 geometry: coded {}x{} (stride {}) -> visible {}x{} @ ({},{})",
-            codec, coded_w, coded_h, stride, vis_w, vis_h, vis_x, vis_y
+            "WMF {:?} NV12 geometry: coded {}x{} (stride {}) -> visible {}x{} @ ({},{}), nominal_range={:?} ({:?}), yuv_matrix={:?}",
+            codec, coded_w, coded_h, stride, vis_w, vis_h, vis_x, vis_y, nominal_range, color_range, yuv_matrix
         );
-        (coded_w, coded_h, stride, vis_x, vis_y, vis_w, vis_h)
+        (coded_w, coded_h, stride, vis_x, vis_y, vis_w, vis_h, color_range)
     }
 
     unsafe fn configure_nv12_output_for_mft(
@@ -539,7 +552,7 @@ impl WmfVideoDecoder {
         mft: &IMFTransform,
         fallback_w: u32,
         fallback_h: u32,
-    ) -> std::result::Result<(u32, u32, u32, u32, u32, u32, u32), (Option<String>, String)> {
+    ) -> std::result::Result<(u32, u32, u32, u32, u32, u32, u32, ColorRange), (Option<String>, String)> {
         let mut idx = 0u32;
         loop {
             match mft.GetOutputAvailableType(0, idx) {
@@ -600,6 +613,7 @@ impl WmfVideoDecoder {
         self.crop_y = geom.4;
         self.width = geom.5;
         self.height = geom.6;
+        self.color_range = geom.7;
         // Output media type changed; invalidate cached output stream info & reusable output sample
         self.cached_out_stream_info = None;
         self.reusable_out_buf = None;
@@ -892,6 +906,7 @@ impl WmfVideoDecoder {
                                                 stride: out_stride,
                                                 nv12_data: pooled_bytes,
                                                 from_gpu_surface: true,
+                                                color_range: self.color_range,
                                             }));
                                         }
                                         Err(e) => {
@@ -948,6 +963,7 @@ impl WmfVideoDecoder {
                             stride: self.width,
                             nv12_data,
                             from_gpu_surface: false,
+                            color_range: self.color_range,
                         }));
                     }
                     return Ok(None);

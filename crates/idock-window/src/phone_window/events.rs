@@ -421,6 +421,12 @@ impl PhoneWindow {
                 self.refresh_title();
 
                 let present_t0 = Instant::now();
+                let hud_lines = if self.hud_overlay_enabled {
+                    Some(self.hud_lines.as_slice())
+                } else {
+                    None
+                };
+                let scale_factor = self.window.scale_factor() as f32;
                 match self.gpu.render(
                     self.layout,
                     self.orientation,
@@ -429,6 +435,8 @@ impl PhoneWindow {
                     self.pressed_button,
                     self.pending_present_id,
                     self.last_uploaded_id.is_some(),
+                    hud_lines,
+                    scale_factor,
                 ) {
                     Ok(outcome) => {
                         let present_done = Instant::now();

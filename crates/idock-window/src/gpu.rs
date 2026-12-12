@@ -1,7 +1,7 @@
 use crate::layout::{PhoneFrameLayout, PhoneOrientation};
 use crate::scheduler::PresentModePolicy;
 use bytemuck::{Pod, Zeroable};
-use idock_core::{IdockError, PixelFormat, Result, VideoFrame};
+use idock_core::{ColorRange, IdockError, PixelFormat, Result, VideoFrame};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
@@ -29,6 +29,11 @@ struct Uniforms {
     extra: [f32; 4],
 }
 
+struct HudOverlayState {
+    ctx: egui::Context,
+    renderer: egui_wgpu::Renderer,
+}
+
 pub struct GpuRenderer {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -45,8 +50,10 @@ pub struct GpuRenderer {
     tex_size: (u32, u32),
     allocated_format: PixelFormat,
     active_format: PixelFormat,
+    active_color_range: ColorRange,
     premultiplied: bool,
     adapter_name: String,
+    hud_overlay: Option<HudOverlayState>,
 }
 
 impl GpuRenderer {
@@ -264,9 +271,15 @@ impl GpuRenderer {
             tex_size: (2, 2),
             allocated_format: PixelFormat::Rgba8,
             active_format: PixelFormat::Rgba8,
+            active_color_range: ColorRange::Full,
             premultiplied,
             adapter_name,
+            hud_overlay: None,
         })
+    }
+
+    pub fn active_color_range(&self) -> ColorRange {
+        self.active_color_range
     }
 
     pub fn adapter_name(&self) -> &str {
@@ -309,6 +322,7 @@ impl GpuRenderer {
         }
 
         self.active_format = frame.format;
+        self.active_color_range = frame.meta.color_range;
 
         match frame.format {
             PixelFormat::Rgba8 => {
@@ -399,6 +413,8 @@ impl GpuRenderer {
         pressed_button: f32,
         pending_frame_id: Option<idock_core::MediaId>,
         has_uploaded_frame: bool,
+        hud_lines: Option<&[String]>,
+        scale_factor: f32,
     ) -> Result<idock_core::RenderOutcome> {
         let video_is_landscape = if self.tex_size.0 > self.tex_size.1 {
             1.0
@@ -436,7 +452,16 @@ impl GpuRenderer {
                 hover_button,
                 pressed_button,
             ],
-            extra: [orientation.as_shader_f32(), video_is_landscape, 0.0, 0.0],
+            extra: [
+                orientation.as_shader_f32(),
+                video_is_landscape,
+                if self.active_color_range == ColorRange::Limited {
+                    1.0
+                } else {
+                    0.0
+                },
+                0.0,
+            ],
         };
         self.queue
             .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
@@ -485,8 +510,117 @@ impl GpuRenderer {
             rpass.draw(0..6, 0..1);
         }
 
+        // Optional translucent on-screen FPS/Bitrate/Latency HUD (lazy-initialized; zero cost when OFF)
+        let mut freed_hud_textures: Vec<egui::TextureId> = Vec::new();
+        if let Some(lines) = hud_lines.filter(|l| !l.is_empty()) {
+            let hud = self.hud_overlay.get_or_insert_with(|| HudOverlayState {
+                ctx: egui::Context::default(),
+                renderer: egui_wgpu::Renderer::new(
+                    &self.device,
+                    self.config.format,
+                    None,
+                    1,
+                    false,
+                ),
+            });
+            let ppp = scale_factor.clamp(1.0, 4.0);
+            let logical_w = self.config.width as f32 / ppp;
+            let logical_h = self.config.height as f32 / ppp;
+            let (anchor_x, anchor_y) = match orientation {
+                PhoneOrientation::Portrait => (
+                    layout.screen_x0 * logical_w + 10.0,
+                    layout.screen_y0 * logical_h + 48.0,
+                ),
+                PhoneOrientation::LandscapeLeft | PhoneOrientation::LandscapeRight => (
+                    layout.screen_y0 * logical_w + 14.0,
+                    layout.screen_x0 * logical_h + 14.0,
+                ),
+            };
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(logical_w, logical_h),
+                )),
+                ..Default::default()
+            };
+            hud.ctx.set_pixels_per_point(ppp);
+            let full_output = hud.ctx.run(raw_input, |ctx| {
+                egui::Area::new(egui::Id::new("idock_live_fps_hud"))
+                    .fixed_pos(egui::pos2(anchor_x, anchor_y))
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        egui::Frame::NONE
+                            .fill(egui::Color32::from_rgba_unmultiplied(10, 12, 16, 212))
+                            .stroke(egui::Stroke::new(
+                                1.0_f32,
+                                egui::Color32::from_rgba_unmultiplied(120, 210, 255, 85),
+                            ))
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(10, 7))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                for (idx, line) in lines.iter().enumerate() {
+                                    let color = match idx {
+                                        0 => egui::Color32::from_rgb(108, 240, 180),
+                                        1 => egui::Color32::from_rgb(138, 206, 255),
+                                        _ => egui::Color32::from_rgb(232, 236, 242),
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(line)
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(color),
+                                    );
+                                }
+                            });
+                    });
+            });
+            let tris = hud
+                .ctx
+                .tessellate(full_output.shapes, full_output.pixels_per_point);
+            for (id, delta) in &full_output.textures_delta.set {
+                hud.renderer
+                    .update_texture(&self.device, &self.queue, *id, delta);
+            }
+            let screen_desc = egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [self.config.width, self.config.height],
+                pixels_per_point: full_output.pixels_per_point,
+            };
+            hud.renderer.update_buffers(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &tris,
+                &screen_desc,
+            );
+            {
+                let rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("idock_hud_overlay_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                let mut rpass = rpass.forget_lifetime();
+                hud.renderer.render(&mut rpass, &tris, &screen_desc);
+            }
+            freed_hud_textures = full_output.textures_delta.free;
+        }
+
         self.queue.submit(Some(encoder.finish()));
         output.present();
+        if let Some(ref mut hud) = self.hud_overlay {
+            for id in freed_hud_textures {
+                hud.renderer.free_texture(&id);
+            }
+        }
         if let Some(id) = pending_frame_id {
             Ok(idock_core::RenderOutcome::NewFrameSubmitted(id))
         } else if has_uploaded_frame {

@@ -12,9 +12,9 @@ use idock_core::{
 };
 use idock_ios::{
     inspect_usb_device, is_wifi_pairing_revoked_error, list_saved_wireless_meta,
-    probe_cached_wireless_endpoint, start_coredevice_mirror_session,
+    probe_cached_wireless_endpoint, start_coredevice_mirror_session_with_mode,
     start_wireless_coredevice_mirror_session, wake_ios_remote_pairing_over_usb,
-    CoreDeviceMirrorSession, UsbmuxdClient,
+    CoreDeviceMirrorSession, CoreDeviceNegotiatorPreference, UsbmuxdClient,
 };
 use idock_video::{
     is_any_audio_decoder_available, spawn_coredevice_audio_engine_for_transport,
@@ -364,11 +364,14 @@ pub fn spawn_hotswap_supervisor(
                         old_pump.stop_cleanly(Duration::from_millis(450)).await;
                     }
                     tokio::time::sleep(Duration::from_millis(250)).await;
-                    match start_coredevice_mirror_session(
+                    let usb_mode =
+                        CoreDeviceNegotiatorPreference::Auto.resolve(streaming_profile, false);
+                    match start_coredevice_mirror_session_with_mode(
                         &usbmuxd_addr,
                         &usb_udid,
                         dev_id,
                         telemetry.clone(),
+                        usb_mode,
                     )
                     .await
                     {
@@ -452,11 +455,14 @@ pub fn spawn_hotswap_supervisor(
                     {
                         if let Ok(p) = inspect_usb_device(&usbmuxd_addr, &usb_udid, dev_id).await {
                             if p.coredevice_has_display_stream && p.coredevice_has_hid {
-                                if let Ok(usb_session) = start_coredevice_mirror_session(
+                                let usb_mode = CoreDeviceNegotiatorPreference::Auto
+                                    .resolve(streaming_profile, false);
+                                if let Ok(usb_session) = start_coredevice_mirror_session_with_mode(
                                     &usbmuxd_addr,
                                     &usb_udid,
                                     dev_id,
                                     telemetry.clone(),
+                                    usb_mode,
                                 )
                                 .await
                                 {

@@ -20,7 +20,9 @@ use crate::logging::{show_windows_startup_error_dialog, GuiLogMakeWriter};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use idock_core::{ConnectionType, IdockConfig, VideoBackendPreference};
-use idock_ios::discover_all_devices;
+use idock_ios::{
+    discover_all_devices, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference,
+};
 use idock_tui::{run_tui_dashboard, TuiAction};
 use idock_window::run_control_hub_app;
 use std::sync::Arc;
@@ -58,6 +60,39 @@ impl From<VideoBackendArg> for VideoBackendPreference {
             VideoBackendArg::Airplay => VideoBackendPreference::Airplay,
             VideoBackendArg::Mjpeg => VideoBackendPreference::Mjpeg,
             VideoBackendArg::Mock => VideoBackendPreference::Mock,
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, ValueEnum)]
+enum NegotiatorModeArg {
+    Auto,
+    #[value(name = "2")]
+    Mode2,
+    #[value(name = "5")]
+    Mode5,
+    #[value(name = "7")]
+    Mode7,
+    #[value(name = "9")]
+    Mode9,
+}
+
+impl From<NegotiatorModeArg> for CoreDeviceNegotiatorPreference {
+    fn from(v: NegotiatorModeArg) -> Self {
+        match v {
+            NegotiatorModeArg::Auto => CoreDeviceNegotiatorPreference::Auto,
+            NegotiatorModeArg::Mode2 => {
+                CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode2HighBitrate)
+            }
+            NegotiatorModeArg::Mode5 => {
+                CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode5Default)
+            }
+            NegotiatorModeArg::Mode7 => {
+                CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode7UltraBitrate)
+            }
+            NegotiatorModeArg::Mode9 => {
+                CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode9LowLatency)
+            }
         }
     }
 }
@@ -161,6 +196,10 @@ enum Commands {
         #[arg(long, default_value_t = 60)]
         fps: u32,
 
+        /// CoreDevice AVCMediaStreamNegotiatorMode override (auto, 2, 5, 7, 9)
+        #[arg(long, value_enum, default_value = "auto")]
+        negotiator_mode: NegotiatorModeArg,
+
         /// Output machine-readable Phase 05 TelemetrySnapshot JSON
         #[arg(long)]
         json: bool,
@@ -210,6 +249,10 @@ enum Commands {
         /// Target FPS for mirror/demo rendering
         #[arg(long, default_value_t = 60)]
         fps: u32,
+
+        /// CoreDevice AVCMediaStreamNegotiatorMode override on USB (auto, 2, 5, 7, 9)
+        #[arg(long, value_enum, default_value = "auto")]
+        negotiator_mode: NegotiatorModeArg,
 
         /// Enable isolated First-Audible-Sound PoC (PT 101 AAC-ELD -> out-of-process FFmpeg -> WASAPI)
         #[arg(long)]
@@ -314,6 +357,7 @@ fn run_app() -> Result<()> {
                     None,
                     false,
                     VideoBackendPreference::Auto,
+                    CoreDeviceNegotiatorPreference::Auto,
                     false,
                 ),
             }
@@ -341,6 +385,7 @@ fn run_app() -> Result<()> {
             audio_device,
             progress_secs,
             fps,
+            negotiator_mode,
             json,
         } => run_probe_stream(
             &rt,
@@ -357,6 +402,7 @@ fn run_app() -> Result<()> {
                 audio_device,
                 progress_secs,
                 requested_fps: fps,
+                negotiator_mode: negotiator_mode.into(),
                 json,
             },
         ),
@@ -371,6 +417,7 @@ fn run_app() -> Result<()> {
             no_auto_wda,
             backend,
             fps,
+            negotiator_mode,
             poc_audio,
         } => {
             let mut cfg = config;
@@ -409,6 +456,7 @@ fn run_app() -> Result<()> {
                 wda_bundle,
                 no_auto_wda,
                 pref,
+                negotiator_mode.into(),
                 poc_audio,
             )
         }

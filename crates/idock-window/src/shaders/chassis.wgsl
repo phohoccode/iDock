@@ -6,7 +6,7 @@ struct Uniforms {
     body_rect: vec4<f32>,    // (x0, y0, x1, y1)
     screen_rect: vec4<f32>,  // (x0, y0, x1, y1)
     flags: vec4<f32>,        // x = premultiplied_alpha, y = framed_mode, z = hover_btn (0=none,1=vol+,2=vol-,3=pwr,4=mute), w = pressed_btn
-    extra: vec4<f32>,        // x = orient_mode (0=portrait, 1=landscape_left, 2=landscape_right), y = video_is_landscape (0/1)
+    extra: vec4<f32>,        // x = orient_mode (0=portrait, 1=landscape_left, 2=landscape_right), y = video_is_landscape (0/1), z = is_limited_range (0=420f full, 1=420v limited)
 };
 
 @group(0) @binding(0) var t_rgba: texture_2d<f32>;
@@ -124,10 +124,15 @@ fn sample_video_srgb(uv: vec2<f32>) -> vec3<f32> {
         // non-uniform screen fast-path branches under strict WGSL/Naga validation.
         let y_val = textureSampleLevel(t_y, s_linear, uv, 0.0).r;
         let uv_val = textureSampleLevel(t_uv, s_linear, uv, 0.0).rg;
-        // Apple CoreDevice HEVC BT.709 Full-Range (0..255)
-        let y = y_val;
-        let cb = uv_val.x - 0.5;
-        let cr = uv_val.y - 0.5;
+        // Apple CoreDevice HEVC BT.709: Full-Range (420f: 0..255) vs Limited-Range (420v: 16..235 / 16..240)
+        var y = y_val;
+        var cb = uv_val.x - 0.5;
+        var cr = uv_val.y - 0.5;
+        if (u.extra.z > 0.5) {
+            y = (y_val - (16.0 / 255.0)) * (255.0 / 219.0);
+            cb = (uv_val.x - (128.0 / 255.0)) * (255.0 / 224.0);
+            cr = (uv_val.y - (128.0 / 255.0)) * (255.0 / 224.0);
+        }
         return vec3<f32>(
             clamp(y + 1.5748 * cr, 0.0, 1.0),
             clamp(y - 0.187324 * cb - 0.468124 * cr, 0.0, 1.0),

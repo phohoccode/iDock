@@ -9,8 +9,9 @@ use idock_diagnostics::CapabilityRegistry;
 use idock_input::{MockInputBackend, WdaInputBackend};
 use idock_ios::{
     inspect_usb_device, launch_wda_session, list_saved_wireless_meta,
-    start_coredevice_mirror_session, start_wireless_coredevice_mirror_session,
-    CoreDeviceMirrorSession, LaunchedWdaSession, UsbPortForwarder, UsbmuxdClient,
+    start_coredevice_mirror_session_with_mode, start_wireless_coredevice_mirror_session,
+    CoreDeviceMirrorSession, CoreDeviceNegotiatorPreference, LaunchedWdaSession, UsbPortForwarder,
+    UsbmuxdClient,
 };
 use idock_video::{
     spawn_poc_coredevice_audio_pipeline, AirPlayConfig, AirPlayReceiver, MjpegVideoSource,
@@ -137,6 +138,7 @@ pub(crate) fn run_device_mirror(
     wda_bundle: Option<String>,
     no_auto_wda: bool,
     video_pref: VideoBackendPreference,
+    negotiator_mode: CoreDeviceNegotiatorPreference,
     poc_audio: bool,
 ) -> Result<()> {
     let telemetry = TelemetryTracker::new();
@@ -289,15 +291,20 @@ pub(crate) fn run_device_mirror(
                                     return Err(preflight_err.into());
                                 }
                             } else {
+                                let usb_mode =
+                                    negotiator_mode.resolve(config.streaming_profile, false);
                                 info!(
-                                    "Zero-WDA Native CoreDevice Display + HID detected on {} (iOS {})! Launching native HEVC + HID mirror...",
-                                    profile.device_name, profile.ios_version
+                                    "Zero-WDA Native CoreDevice Display + HID detected on {} (iOS {})! Launching native HEVC + HID mirror [{}]...",
+                                    profile.device_name,
+                                    profile.ios_version,
+                                    usb_mode.label()
                                 );
-                                match rt.block_on(start_coredevice_mirror_session(
+                                match rt.block_on(start_coredevice_mirror_session_with_mode(
                                     &config.usbmuxd_addr,
                                     &dev.udid,
                                     dev_id,
                                     telemetry.clone(),
+                                    usb_mode,
                                 )) {
                                     Ok(session) => {
                                         return launch_coredevice_window(
@@ -571,6 +578,8 @@ pub(crate) fn launch_coredevice_window(
         let _ = rt.block_on(handle.finish());
     }
     // Brief grace period so DisplayService::stop_media_stream() flushes cleanly on exit
-    rt.block_on(tokio::time::sleep(Duration::from_millis(120)));
+    rt.block_on(async {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    });
     Ok(())
 }

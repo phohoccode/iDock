@@ -11,6 +11,18 @@ pub enum PixelFormat {
     Nv12,
 }
 
+/// YUV luminance/chrominance nominal range carried by NV12 video frames.
+///
+/// - `Full` (`420f`, `MFNominalRange_0_255`): Y in `[0..255]`, Cb/Cr in `[0..255]` (CoreDevice Mode 5 / Mode 7).
+/// - `Limited` (`420v`, `MFNominalRange_16_235`): Y in `[16..235]`, Cb/Cr in `[16..240]` (CoreDevice Mode 2 / Mode 9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorRange {
+    #[default]
+    Full,
+    Limited,
+}
+
 /// Raw CoreDevice system audio RTP packet (e.g. PT 101, 48 kHz AAC-ELD 480 samples/frame).
 #[derive(Debug, Clone)]
 pub struct CoreDeviceAudioPacket {
@@ -65,6 +77,7 @@ pub struct FrameMeta {
     pub ingress_at: Option<Instant>,
     pub decoded_at: Option<Instant>,
     pub is_keyframe: bool,
+    pub color_range: ColorRange,
 }
 
 impl Default for FrameMeta {
@@ -77,6 +90,7 @@ impl Default for FrameMeta {
             ingress_at: None,
             decoded_at: None,
             is_keyframe: false,
+            color_range: ColorRange::Full,
         }
     }
 }

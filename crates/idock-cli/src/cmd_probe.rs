@@ -9,7 +9,8 @@ use idock_diagnostics::{
 };
 use idock_ios::{
     inspect_usb_device, probe_coredevice_audio_bitmasks_usb, probe_coredevice_video_fps_usb,
-    start_coredevice_mirror_session, start_wireless_coredevice_mirror_session, UsbmuxdClient,
+    start_coredevice_mirror_session_with_mode, start_wireless_coredevice_mirror_session,
+    CoreDeviceNegotiatorPreference, UsbmuxdClient,
 };
 use idock_video::{
     spawn_coredevice_audio_engine_for_transport, spawn_poc_coredevice_audio_pipeline,
@@ -33,6 +34,7 @@ pub(crate) struct ProbeStreamOptions {
     pub audio_device: Option<String>,
     pub progress_secs: u64,
     pub requested_fps: u32,
+    pub negotiator_mode: CoreDeviceNegotiatorPreference,
     pub json: bool,
 }
 
@@ -206,8 +208,10 @@ pub(crate) fn run_probe_stream(
         audio_device,
         progress_secs,
         requested_fps,
+        negotiator_mode,
         json,
     } = opts;
+    let resolved_mode = negotiator_mode.resolve(config.streaming_profile, wifi);
     let registry = CapabilityRegistry::default();
     ensure_host_preflight(
         &registry,
@@ -234,13 +238,14 @@ pub(crate) fn run_probe_stream(
             .into_iter()
             .find(|d| d.connection_type == ConnectionType::Usb)
             .ok_or_else(|| anyhow::anyhow!("No USB iPhone detected via usbmuxd."))?;
-        let s = rt.block_on(start_coredevice_mirror_session(
+        let s = rt.block_on(start_coredevice_mirror_session_with_mode(
             &config.usbmuxd_addr,
             &usb_dev.udid,
             usb_dev.device_id,
             telemetry.clone(),
+            resolved_mode,
         ))?;
-        (s, "USB Zero-WDA".to_string())
+        (s, format!("USB Zero-WDA [{}]", resolved_mode.label()))
     };
 
     let (frame_tx, mut frame_rx) = watch::channel(None);
@@ -315,6 +320,9 @@ pub(crate) fn run_probe_stream(
         };
         let mut decoded_frames = 0u64;
         let mut last_dims = (0u32, 0u32);
+        let mut last_stride = 0u32;
+        let mut last_color_range = idock_core::ColorRange::Full;
+        let mut y_hist = [0u64; 256];
         while tokio::time::Instant::now() < deadline {
             let now = tokio::time::Instant::now();
             let rem = deadline.saturating_duration_since(now);
@@ -326,6 +334,23 @@ pub(crate) fn run_probe_stream(
                     if let Some(f) = frame_rx.borrow().as_ref() {
                         decoded_frames += 1;
                         last_dims = (f.width, f.height);
+                        last_stride = f.nv12_row_stride();
+                        last_color_range = f.meta.color_range;
+                        // Sample NV12 luma plane sparsely (every 32nd pixel on every 15th frame)
+                        // to empirically verify 420f (0..255) vs 420v (16..235) range.
+                        if decoded_frames % 15 == 1 {
+                            let st = f.nv12_row_stride() as usize;
+                            let w = f.width as usize;
+                            let h = f.height as usize;
+                            if f.data.len() >= st * h {
+                                for row in (0..h).step_by(8) {
+                                    let base = row * st;
+                                    for col in (0..w).step_by(8) {
+                                        y_hist[f.data[base + col] as usize] += 1;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Err(_) => {
@@ -381,12 +406,63 @@ pub(crate) fn run_probe_stream(
             return decoded_frames;
         }
         println!("Zero-WDA CoreDevice Stream Probe ({seconds}s, {transport_desc}):");
+        let neg = &session.negotiated_stream;
+        println!(
+            "  Negotiator     : req={} -> eff={} (fallback={}, stream_mode={:?}, jbm={:?}, pixfmt={}, bitrate={:.1}..{:.1} Mbps, custom={}x{})",
+            neg.requested_mode,
+            neg.effective_mode,
+            neg.fell_back_to_mode5,
+            neg.video_stream_mode,
+            neg.jitter_buffer_mode,
+            neg.pixel_format_str().as_deref().unwrap_or("?"),
+            neg.tx_min_bitrate_bps.unwrap_or(0) as f64 / 1_000_000.0,
+            neg.tx_max_bitrate_bps.unwrap_or(0) as f64 / 1_000_000.0,
+            neg.custom_width.unwrap_or(0),
+            neg.custom_height.unwrap_or(0),
+        );
+        if let Some(ref reason) = neg.fallback_reason {
+            println!("  Mode Fallback  : {reason}");
+        }
         println!(
             "  Logical Screen : {}x{}",
             session.screen_size.width, session.screen_size.height
         );
+        let y_total: u64 = y_hist.iter().sum();
+        let (y_min, y_p01, y_p99, y_max, y_lt16_pct, y_gt235_pct) = if y_total > 0 {
+            let min_v = y_hist.iter().position(|&c| c > 0).unwrap_or(0);
+            let max_v = y_hist.iter().rposition(|&c| c > 0).unwrap_or(0);
+            let p01_target = (y_total / 100).max(1);
+            let p99_target = (y_total * 99 / 100).max(1);
+            let mut acc = 0u64;
+            let mut p01 = min_v;
+            let mut p99 = max_v;
+            let mut got_p01 = false;
+            for (v, &c) in y_hist.iter().enumerate() {
+                acc += c;
+                if !got_p01 && acc >= p01_target {
+                    p01 = v;
+                    got_p01 = true;
+                }
+                if acc >= p99_target {
+                    p99 = v;
+                    break;
+                }
+            }
+            let lt16: u64 = y_hist[..16].iter().sum();
+            let gt235: u64 = y_hist[236..].iter().sum();
+            (
+                min_v,
+                p01,
+                p99,
+                max_v,
+                lt16 as f64 * 100.0 / y_total as f64,
+                gt235 as f64 * 100.0 / y_total as f64,
+            )
+        } else {
+            (0, 0, 0, 0, 0.0, 0.0)
+        };
         println!(
-            "  Decoded Frames : {decoded_frames} (NV12 {}x{})",
+            "  Decoded Frames : {decoded_frames} (NV12 {}x{}, stride={last_stride}, range={last_color_range:?}) | Y luma: min={y_min} p1={y_p01} p99={y_p99} max={y_max} (<16:{y_lt16_pct:.2}% >235:{y_gt235_pct:.2}%)",
             last_dims.0, last_dims.1
         );
         println!(

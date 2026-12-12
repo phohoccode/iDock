@@ -86,6 +86,7 @@ impl VideoSource for MockVideoSource {
                     ingress_at: Some(t0),
                     decoded_at: Some(decoded_at),
                     is_keyframe: true,
+                    color_range: idock_core::ColorRange::Full,
                 },
                 data: PooledBytes::from_vec(pixels),
             };

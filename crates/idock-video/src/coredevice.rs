@@ -327,6 +327,7 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                                 ingress_at: Some(au.ingress_at),
                                 decoded_at: Some(decoded_at),
                                 is_keyframe: au.is_keyframe,
+                                color_range: decoded.color_range,
                             },
                             data: decoded.nv12_data,
                         };

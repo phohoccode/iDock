@@ -1,12 +1,16 @@
 use super::clipboard::SavedClipboardState;
 use super::hid_input::CoreDeviceInputBackend;
+use super::offer::{
+    build_video_offer_for_mode, extract_negotiated_stream_info, CoreDeviceNegotiatorMode,
+    NegotiatedStreamInfo,
+};
 use super::rtp_loop::spawn_rtp_av_pump;
 use super::touch_worker::spawn_live_touch_worker;
 use super::{LiveTouchCmd, MAX_COMPRESSED_QUEUE_UNITS};
 use crate::inspect::make_usbmuxd_provider;
 use idevice::services::core_device::display_stream::{
-    build_screen_audio_offer, build_screen_video_offer, build_start_audio_parameters,
-    build_start_video_parameters, parse_answer_media_blob, CallInfoBlob, DisplayServiceClient,
+    build_screen_audio_offer, build_start_audio_parameters, build_start_video_parameters,
+    parse_answer_media_blob, CallInfoBlob, DisplayServiceClient,
 };
 use idevice::services::core_device::hid::{IndigoHidClient, UniversalHidServiceClient};
 use idevice::services::core_device::PasteboardServiceClient;
@@ -26,6 +30,7 @@ use tracing::{debug, info, warn};
 /// Active Zero-WDA Native CoreDevice Display + HID session.
 pub struct CoreDeviceMirrorSession {
     pub screen_size: ScreenSize,
+    pub negotiated_stream: NegotiatedStreamInfo,
     pub input: Arc<CoreDeviceInputBackend>,
     pub hevc_rx: mpsc::Receiver<CompressedAccessUnit>,
     pub hevc_queued_bytes: Arc<AtomicUsize>,
@@ -40,12 +45,32 @@ pub struct CoreDeviceMirrorSession {
 }
 
 /// Starts a Zero-WDA Native CoreDevice session (`com.apple.coredevice.displayservice` RTP/HEVC
-/// stream + `dtuhidd` touchscreen/keyboard/button HID) over the USB `CoreDeviceProxy` tunnel.
+/// stream + `dtuhidd` touchscreen/keyboard/button HID) over the USB `CoreDeviceProxy` tunnel
+/// using the default Mode 5 video offer.
 pub async fn start_coredevice_mirror_session(
     usbmuxd_addr: &str,
     udid: &str,
     device_id: u32,
     telemetry: TelemetryTracker,
+) -> Result<CoreDeviceMirrorSession> {
+    start_coredevice_mirror_session_with_mode(
+        usbmuxd_addr,
+        udid,
+        device_id,
+        telemetry,
+        CoreDeviceNegotiatorMode::Mode5Default,
+    )
+    .await
+}
+
+/// Starts a Zero-WDA Native CoreDevice USB session with an explicit `AVCMediaStreamNegotiatorMode`
+/// and automatic fail-safe fallback to Mode 5 if iOS rejects the requested mode.
+pub async fn start_coredevice_mirror_session_with_mode(
+    usbmuxd_addr: &str,
+    udid: &str,
+    device_id: u32,
+    telemetry: TelemetryTracker,
+    negotiator_mode: CoreDeviceNegotiatorMode,
 ) -> Result<CoreDeviceMirrorSession> {
     let provider = make_usbmuxd_provider(usbmuxd_addr, udid, device_id)?;
     // Keep iOS wireless lockdown & Wi-Fi debugging awake while USB is connected so pulling
@@ -66,16 +91,42 @@ pub async fn start_coredevice_mirror_session(
         })?
         .to_async_handle();
 
-    start_coredevice_mirror_over_tunnel(handle, rsd_port, None, telemetry).await
+    start_coredevice_mirror_over_tunnel_with_mode(
+        handle,
+        rsd_port,
+        None,
+        telemetry,
+        negotiator_mode,
+    )
+    .await
 }
 
 /// Starts a Zero-WDA Native CoreDevice session over any established userspace `AdapterHandle`
 /// (shared between USB `CoreDeviceProxy` and Wi-Fi `RemotePairing` TLS-PSK `CdTunnel`).
 pub async fn start_coredevice_mirror_over_tunnel(
+    handle: idevice::tcp::handle::AdapterHandle,
+    rsd_port: u16,
+    keepalive: Option<Box<dyn std::any::Any + Send>>,
+    telemetry: TelemetryTracker,
+) -> Result<CoreDeviceMirrorSession> {
+    start_coredevice_mirror_over_tunnel_with_mode(
+        handle,
+        rsd_port,
+        keepalive,
+        telemetry,
+        CoreDeviceNegotiatorMode::Mode5Default,
+    )
+    .await
+}
+
+/// Starts a Zero-WDA Native CoreDevice session over any established userspace `AdapterHandle`
+/// using the requested `AVCMediaStreamNegotiatorMode`, falling back to Mode 5 if rejected.
+pub async fn start_coredevice_mirror_over_tunnel_with_mode(
     mut handle: idevice::tcp::handle::AdapterHandle,
     rsd_port: u16,
     keepalive: Option<Box<dyn std::any::Any + Send>>,
     telemetry: TelemetryTracker,
+    negotiator_mode: CoreDeviceNegotiatorMode,
 ) -> Result<CoreDeviceMirrorSession> {
     let rsd_stream = tokio::time::timeout(Duration::from_secs(4), handle.connect(rsd_port))
         .await
@@ -179,11 +230,11 @@ pub async fn start_coredevice_mirror_over_tunnel(
     // 2. Start video stream (HEVC plaintext RTP -> video_udp).
     // Right after an unclean USB unplug, iOS DisplayService may need a brief moment to release
     // the previous USB AVConference call; retry once after an explicit stop_media_stream().
+    // If a non-default negotiator mode (2/7/9) fails negotiation, automatically fall back to Mode 5.
     let our_ssrc: u32 = 0x1D0C_0001;
-    let build_video_start = || {
+    let build_video_start = |mode: CoreDeviceNegotiatorMode| {
         let video_call_id = uuid::Uuid::new_v4().to_string().to_uppercase();
-        let video_offer = build_screen_video_offer(&video_call_id, &call_info, our_ssrc)
-            .map_err(|e| IdockError::Video(format!("video offer: {e}")))?;
+        let video_offer = build_video_offer_for_mode(&video_call_id, &call_info, our_ssrc, mode)?;
         Result::Ok(build_start_video_parameters(
             &host_ip,
             video_udp.local_port(),
@@ -195,7 +246,11 @@ pub async fn start_coredevice_mirror_over_tunnel(
             client_session_id,
         ))
     };
-    let video_params = build_video_start()?;
+    let mut effective_mode = negotiator_mode;
+    let mut fell_back_to_mode5 = false;
+    let mut mode_fallback_reason: Option<String> = None;
+
+    let video_params = build_video_start(negotiator_mode)?;
     let video_resp = match tokio::time::timeout(
         Duration::from_secs(5),
         display_client.start_media_stream(video_params),
@@ -214,15 +269,30 @@ pub async fn start_coredevice_mirror_over_tunnel(
                 warn!("CoreDevice start_media_stream(video) rejected by iOS state (non-retryable): {friendly_first}");
                 return Err(IdockError::Video(friendly_first));
             }
-            warn!(
-                "CoreDevice start_media_stream(video) initial attempt failed ({friendly_first}); retrying once after teardown settle..."
-            );
+            let retry_mode = if negotiator_mode != CoreDeviceNegotiatorMode::Mode5Default {
+                effective_mode = CoreDeviceNegotiatorMode::Mode5Default;
+                fell_back_to_mode5 = true;
+                mode_fallback_reason = Some(format!(
+                    "Negotiator mode {} failed ({friendly_first}); auto-fallback to Mode 5",
+                    negotiator_mode.as_i64()
+                ));
+                warn!(
+                    "CoreDevice start_media_stream(video, mode={}) failed ({friendly_first}); falling back to Mode 5...",
+                    negotiator_mode.as_i64()
+                );
+                CoreDeviceNegotiatorMode::Mode5Default
+            } else {
+                warn!(
+                    "CoreDevice start_media_stream(video) initial attempt failed ({friendly_first}); retrying once after teardown settle..."
+                );
+                CoreDeviceNegotiatorMode::Mode5Default
+            };
             tokio::time::sleep(Duration::from_millis(300)).await;
             let _ =
                 tokio::time::timeout(Duration::from_secs(2), display_client.stop_media_stream())
                     .await;
             tokio::time::sleep(Duration::from_millis(150)).await;
-            let retry_params = build_video_start()?;
+            let retry_params = build_video_start(retry_mode)?;
             tokio::time::timeout(
                 Duration::from_secs(5),
                 display_client.start_media_stream(retry_params),
@@ -240,28 +310,46 @@ pub async fn start_coredevice_mirror_over_tunnel(
             })?
         }
     };
-    info!(
-        "CoreDevice HEVC video stream active on tunnel UDP port {}",
-        video_udp.local_port()
-    );
+    let mut negotiated_stream = NegotiatedStreamInfo {
+        requested_mode: negotiator_mode.as_i64(),
+        effective_mode: effective_mode.as_i64(),
+        fell_back_to_mode5,
+        fallback_reason: mode_fallback_reason,
+        ..Default::default()
+    };
     log_negotiated_answer("video", &video_resp);
-    let mut negotiated_fps = extract_negotiated_framerate(&video_resp);
+    extract_negotiated_stream_info(&video_resp, &mut negotiated_stream);
     if let Ok(Ok(status)) = tokio::time::timeout(
         Duration::from_secs(2),
         display_client.get_media_stream_server_status(),
     )
     .await
     {
-        if negotiated_fps.is_none() {
-            negotiated_fps = extract_negotiated_framerate(&status);
-        }
+        extract_negotiated_stream_info(&status, &mut negotiated_stream);
         debug!("CoreDevice DisplayService server status: {status:?}");
     }
-    if let Some(neg) = negotiated_fps {
+    info!(
+        "CoreDevice HEVC video stream active on UDP {} (mode={} [req={}], stream_mode={:?}, res={}x{}, bitrate={:.1}..{:.1} Mbps, pixfmt={}, jbm={:?})",
+        video_udp.local_port(),
+        negotiated_stream.effective_mode,
+        negotiated_stream.requested_mode,
+        negotiated_stream.video_stream_mode,
+        negotiated_stream.custom_width.unwrap_or(0),
+        negotiated_stream.custom_height.unwrap_or(0),
+        negotiated_stream.tx_min_bitrate_bps.unwrap_or(0) as f64 / 1_000_000.0,
+        negotiated_stream.tx_max_bitrate_bps.unwrap_or(0) as f64 / 1_000_000.0,
+        negotiated_stream
+            .pixel_format_str()
+            .as_deref()
+            .unwrap_or("?"),
+        negotiated_stream.jitter_buffer_mode,
+    );
+    if let Some(neg) = negotiated_stream.framerate {
         let req = telemetry.snapshot().requested_fps;
         let fallback_reason = if req > neg {
             let reason = format!(
-                "Fallback {req} -> {neg} FPS: iOS CoreDevice DisplayService negotiated Framerate={neg} (formats=0x200)"
+                "Fallback {req} -> {neg} FPS: iOS CoreDevice DisplayService negotiated Framerate={neg} (mode={})",
+                negotiated_stream.effective_mode
             );
             warn!("{reason}");
             Some(reason)
@@ -409,6 +497,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
 
     Ok(CoreDeviceMirrorSession {
         screen_size,
+        negotiated_stream,
         input,
         hevc_rx,
         hevc_queued_bytes,
@@ -460,47 +549,6 @@ fn extract_sender_port(resp: &plist::Value) -> Option<u16> {
         .or_else(|| dict.get("port"))
         .and_then(|v| v.as_unsigned_integer())
         .map(|p| p as u16)
-}
-
-fn extract_negotiated_framerate(val: &plist::Value) -> Option<u32> {
-    let dict = val.as_dictionary()?;
-    if let Some(fps) = dict
-        .get("connection")
-        .and_then(|c| c.as_dictionary())
-        .and_then(|c| c.get("streamConfig"))
-        .and_then(|s| s.as_dictionary())
-        .and_then(|s| s.get("Framerate"))
-        .and_then(|v| v.as_unsigned_integer())
-    {
-        if fps > 0 {
-            return Some(fps as u32);
-        }
-    }
-    if let Some(sessions) = dict.get("sessions").and_then(|s| s.as_array()) {
-        for sess in sessions {
-            let Some(conn) = sess
-                .as_dictionary()
-                .and_then(|d| d.get("connection"))
-                .and_then(|c| c.as_dictionary())
-            else {
-                continue;
-            };
-            if conn.get("type").and_then(|t| t.as_string()) != Some("video") {
-                continue;
-            }
-            if let Some(fps) = conn
-                .get("streamConfig")
-                .and_then(|s| s.as_dictionary())
-                .and_then(|s| s.get("Framerate"))
-                .and_then(|v| v.as_unsigned_integer())
-            {
-                if fps > 0 {
-                    return Some(fps as u32);
-                }
-            }
-        }
-    }
-    None
 }
 
 fn extract_display_logical_size(val: &plist::Value) -> Option<ScreenSize> {

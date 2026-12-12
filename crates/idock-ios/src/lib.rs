@@ -16,8 +16,11 @@ pub use video_fps_probe::{
     probe_coredevice_video_fps_usb, VideoFpsProbeReport, VideoFpsTrialResult,
 };
 pub use coredevice_stream::{
-    start_coredevice_mirror_over_tunnel, start_coredevice_mirror_session, CoreDeviceInputBackend,
-    CoreDeviceMirrorSession,
+    start_coredevice_mirror_over_tunnel, start_coredevice_mirror_over_tunnel_with_mode,
+    start_coredevice_mirror_session, start_coredevice_mirror_session_with_mode,
+    CoreDeviceInputBackend, CoreDeviceMirrorSession, CoreDeviceNegotiatorMode,
+    CoreDeviceNegotiatorPreference, NegotiatedStreamInfo, PIXEL_FORMAT_420F, PIXEL_FORMAT_420V,
+    PIXEL_FORMAT_444F,
 };
 pub use ddi::{mount_ddi_auto, DdiMountOutcome};
 pub use discovery::{discover_all_devices, discover_wifi_devices};

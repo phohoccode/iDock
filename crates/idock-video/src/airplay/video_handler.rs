@@ -282,6 +282,7 @@ fn run_airplay_decoder_loop(
                                     ingress_at: Some(t0),
                                     decoded_at: Some(decoded_at),
                                     is_keyframe: is_idr,
+                                    color_range: nv12.color_range,
                                 },
                             }));
                         }

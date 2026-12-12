@@ -74,6 +74,7 @@ pub(crate) struct PhoneWindow {
     pub(super) hover_button: f32,
     pub(super) pressed_button: f32,
     pub(super) hud_overlay_enabled: bool,
+    pub(super) hud_lines: Vec<String>,
 }
 
 impl PhoneWindow {
@@ -190,6 +191,7 @@ impl PhoneWindow {
             hover_button: 0.0,
             pressed_button: 0.0,
             hud_overlay_enabled: false,
+            hud_lines: Vec::new(),
         })
     }
 
@@ -222,6 +224,7 @@ impl PhoneWindow {
         );
         self.last_title_update = Instant::now() - Duration::from_secs(2);
         self.refresh_title();
+        self.window.request_redraw();
         self.hud_overlay_enabled
     }
 
@@ -370,6 +373,50 @@ impl PhoneWindow {
                 .av_offset_ms
                 .map(|o| format!("{o:+.1}ms"))
                 .unwrap_or_else(|| "n/a".into());
+            let ppm_s = snap
+                .av_drift_ppm
+                .map(|p| format!("{p:+.0}ppm"))
+                .unwrap_or_else(|| "n/a".into());
+            let range_s = match self.gpu.active_color_range() {
+                idock_core::ColorRange::Limited => "420v Ltd",
+                idock_core::ColorRange::Full => "420f Full",
+            };
+            let mbps = snap.bitrate_kbps as f32 / 1000.0;
+            self.hud_lines = vec![
+                format!(
+                    "FPS  src {:.1} | dec {:.1} | pres {:.1} | 1%L {:.1} ({})",
+                    snap.source_fps, snap.fps, snap.unique_presented_fps, snap.fps_1pct_low, hz_s
+                ),
+                format!(
+                    "VID  {}x{} | {:.1} Mbps | {} | {:?}",
+                    snap.frame_width,
+                    snap.frame_height,
+                    mbps,
+                    range_s,
+                    self.gpu.present_mode()
+                ),
+                format!(
+                    "LAT  dec {:.1}/{:.1}/{:.1}ms | ft95 {:.1}ms | pr {:.1}ms",
+                    snap.decode_p50_ms,
+                    snap.decode_p95_ms,
+                    snap.decode_p99_ms,
+                    snap.frame_time_p95_ms,
+                    snap.present_p95_ms
+                ),
+                format!(
+                    "SYS  drop {}/{} | dup {} | CPU {} | aud {}/{}",
+                    snap.compressed_drops,
+                    snap.decoded_drops,
+                    snap.duplicate_presents,
+                    cpu_s,
+                    snap.audio_underruns,
+                    snap.audio_overruns
+                ),
+                format!(
+                    "AV   {} ({}, {})  [Ctrl+Shift+F]",
+                    snap.av_sync_state, drift_s, ppm_s
+                ),
+            ];
             format!(
                 "{} [HUD] req:{} neg:{} src:{:.1} dec:{:.1} pres:{:.1} 1%low:{:.1} {} | ft95:{:.1}ms dec95:{:.1}ms | drop:{} dup:{} | cpu:{} | av:{}",
                 self.options.title,
@@ -388,6 +435,7 @@ impl PhoneWindow {
                 drift_s,
             )
         } else {
+            self.hud_lines.clear();
             format!(
                 "{} — {:.1} FPS | dec {:.1}ms | {}",
                 self.options.title, snap.fps, snap.decode_ms, snap.active_video_backend
