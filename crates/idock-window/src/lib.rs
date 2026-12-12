@@ -12,7 +12,10 @@ mod screenshot_gen;
 use crate::phone_window::{PhoneWindow, StandaloneMirrorApp, StandaloneMirrorPending};
 use crate::scheduler::{FrameReadyNotifier, PresentModePolicy};
 use idock_core::config::RightClickAction;
-use idock_core::{IdockError, InputBackend, Result, ScreenSize, TelemetryTracker, VideoFrame};
+use idock_core::{
+    AvSyncTracker, IdockError, InputBackend, Result, ScreenSize, StreamingProfile,
+    TelemetryTracker, VideoFrame,
+};
 use std::sync::Arc;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -32,6 +35,8 @@ pub struct MirrorWindowOptions {
     pub default_height: f64,
     pub always_on_top: bool,
     pub present_policy: PresentModePolicy,
+    pub streaming_profile: StreamingProfile,
+    pub av_sync: Option<AvSyncTracker>,
 }
 
 impl Default for MirrorWindowOptions {
@@ -44,6 +49,8 @@ impl Default for MirrorWindowOptions {
             default_height: 840.0,
             always_on_top: false,
             present_policy: PresentModePolicy::LowLatencyMailbox,
+            streaming_profile: StreamingProfile::Balanced,
+            av_sync: None,
         }
     }
 }

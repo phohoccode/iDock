@@ -1,9 +1,10 @@
-use crate::wmf::{WmfCodec, WmfVideoDecoder};
+use crate::wmf::{WmfCodec, WmfDecoderOptions, WmfVideoDecoder};
 use async_trait::async_trait;
 use idock_core::{
     CompressedAccessUnit, FrameMeta, IdockError, MediaId, PixelFormat, Result, SessionState,
     TelemetryTracker, TimestampProvenance, VideoFrame, VideoSource,
 };
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -52,6 +53,76 @@ impl HevcRecoveryGate {
         }
     }
 }
+
+/// If multiple compressed access units are already buffered (e.g. after a transient CPU stall)
+/// and a newer self-contained IRAP/IDR keyframe with parameter sets is present, skips obsolete
+/// earlier frames to recover low latency immediately without corrupting the HEVC DPB.
+pub(crate) fn skip_stale_to_latest_idr(
+    pending: &mut VecDeque<CompressedAccessUnit>,
+) -> (usize, usize) {
+    if pending.len() <= 1 {
+        return (0, 0);
+    }
+    let Some(latest_idr_idx) = pending
+        .iter()
+        .rposition(|au| au.is_keyframe && au.has_param_sets)
+    else {
+        return (0, 0);
+    };
+    if latest_idr_idx == 0 {
+        return (0, 0);
+    }
+    let mut dropped_count = 0usize;
+    let mut dropped_bytes = 0usize;
+    for _ in 0..latest_idr_idx {
+        if let Some(old) = pending.pop_front() {
+            dropped_count += 1;
+            dropped_bytes = dropped_bytes.saturating_add(old.data.len());
+        }
+    }
+    (dropped_count, dropped_bytes)
+}
+
+#[cfg(target_os = "windows")]
+fn boost_decode_thread_priority() {
+    use std::ffi::c_void;
+    use windows::core::{PCSTR, PCWSTR};
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    type FnGetCurrentThread = unsafe extern "system" fn() -> *mut c_void;
+    type FnSetThreadPriority = unsafe extern "system" fn(*mut c_void, i32) -> i32;
+    const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
+
+    let wide: Vec<u16> = "kernel32.dll\0".encode_utf16().collect();
+    unsafe {
+        let Ok(module) = LoadLibraryExW(
+            PCWSTR::from_raw(wide.as_ptr()),
+            None,
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        ) else {
+            return;
+        };
+        let (Some(p_cur), Some(p_set)) = (
+            GetProcAddress(
+                module,
+                PCSTR::from_raw(c"GetCurrentThread".as_ptr().cast::<u8>()),
+            ),
+            GetProcAddress(
+                module,
+                PCSTR::from_raw(c"SetThreadPriority".as_ptr().cast::<u8>()),
+            ),
+        ) else {
+            return;
+        };
+        let get_cur: FnGetCurrentThread = std::mem::transmute_copy(&p_cur);
+        let set_prio: FnSetThreadPriority = std::mem::transmute_copy(&p_set);
+        let _ = set_prio(get_cur(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn boost_decode_thread_priority() {}
 
 /// Decodes Zero-WDA CoreDevice Annex-B HEVC NAL bursts via Windows Media Foundation HEVC MFT
 /// directly into GPU-ready NV12 `VideoFrame`s on a dedicated OS thread so synchronous WMF COM
@@ -116,8 +187,18 @@ impl VideoSource for CoreDeviceHevcVideoSource {
         });
 
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let (mut decoder, init_info) =
-                WmfVideoDecoder::new_codec_detailed(WmfCodec::Hevc, 1179, 2556).map_err(|e| {
+            boost_decode_thread_priority();
+            let (mut decoder, init_info) = WmfVideoDecoder::new_codec_with_options(
+                WmfCodec::Hevc,
+                1179,
+                2556,
+                WmfDecoderOptions {
+                    enable_d3d11_dxva: true,
+                    enable_buffer_pool: true,
+                    preserve_gpu_stride: true,
+                },
+            )
+            .map_err(|e| {
                     let msg = format!("[CAPABILITY:{}] {e}", e.reason_code());
                     telemetry.record_error(msg.clone());
                     if e.is_permanent_capability_error() {
@@ -148,7 +229,37 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                 init_info.transfer_mode
             );
 
-            while let Some(au) = hevc_rx.blocking_recv() {
+            let mut pending_aus: VecDeque<CompressedAccessUnit> = VecDeque::with_capacity(8);
+
+            loop {
+                if pending_aus.is_empty() {
+                    let Some(first) = hevc_rx.blocking_recv() else {
+                        break;
+                    };
+                    pending_aus.push_back(first);
+                }
+                // Drain any additional AUs already waiting so we can catch up cleanly if a
+                // newer self-contained IDR keyframe is already in the queue.
+                while pending_aus.len() < 8 {
+                    match hevc_rx.try_recv() {
+                        Ok(next) => pending_aus.push_back(next),
+                        Err(_) => break,
+                    }
+                }
+                let (skipped, skipped_bytes) = skip_stale_to_latest_idr(&mut pending_aus);
+                if skipped > 0 {
+                    if let Some(qb) = &queued_bytes {
+                        qb.fetch_sub(skipped_bytes.min(qb.load(Ordering::Acquire)), Ordering::AcqRel);
+                    }
+                    for _ in 0..skipped {
+                        telemetry.record_compressed_drop();
+                    }
+                    decoder.flush();
+                }
+
+                let Some(au) = pending_aus.pop_front() else {
+                    continue;
+                };
                 let raw_len = au.data.len();
                 if let Some(qb) = &queued_bytes {
                     qb.fetch_sub(raw_len.min(qb.load(Ordering::Acquire)), Ordering::AcqRel);
@@ -204,6 +315,7 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                         let frame = VideoFrame {
                             width: decoded.width,
                             height: decoded.height,
+                            stride: decoded.stride,
                             format: PixelFormat::Nv12,
                             pts_us: started.elapsed().as_micros() as u64,
                             frame_seq: seq,
@@ -211,6 +323,7 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                                 id: MediaId::new(session_epoch, seq),
                                 pts_provenance: provenance,
                                 source_timestamp: au.rtp_timestamp.map(|t| t as i64),
+                                ntp_media_time_us: au.ntp_media_time_us,
                                 ingress_at: Some(au.ingress_at),
                                 decoded_at: Some(decoded_at),
                                 is_keyframe: au.is_keyframe,
@@ -241,6 +354,7 @@ mod tests {
         CompressedAccessUnit {
             data: vec![0, 0, 0, 1, if is_keyframe { 0x26 } else { 0x02 }, 0x01],
             rtp_timestamp: Some(90_000),
+            ntp_media_time_us: None,
             ingress_at: Instant::now(),
             is_keyframe,
             has_param_sets: is_keyframe,
@@ -290,5 +404,20 @@ mod tests {
             gate.on_access_unit(&mk_au(true, true)),
             RecoveryDecision::Decode { flush_first: true }
         );
+    }
+
+    #[test]
+    fn skip_stale_to_latest_idr_drops_only_obsolete_prefix_before_self_contained_idr() {
+        let mut q = VecDeque::new();
+        q.push_back(mk_au(false, false));
+        q.push_back(mk_au(false, false));
+        q.push_back(mk_au(true, false));
+        q.push_back(mk_au(false, false));
+
+        let (dropped, dropped_bytes) = skip_stale_to_latest_idr(&mut q);
+        assert_eq!(dropped, 2);
+        assert_eq!(dropped_bytes, 12);
+        assert_eq!(q.len(), 2);
+        assert!(q.front().unwrap().is_keyframe);
     }
 }

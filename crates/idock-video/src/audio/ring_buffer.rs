@@ -1,12 +1,32 @@
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
+const MAX_RING_CHANNELS: usize = 8;
+
+/// Consumer-side click-free smoothing state owned exclusively by the real-time audio callback.
+#[derive(Debug, Clone)]
+pub(crate) struct ConsumerSmoothState {
+    pub(crate) current_gain: f32,
+    pub(crate) channels: usize,
+    pub(crate) last_output: [f32; MAX_RING_CHANNELS],
+}
+
+impl ConsumerSmoothState {
+    pub(crate) fn new(channels: usize) -> Self {
+        Self {
+            current_gain: 0.0,
+            channels: channels.clamp(1, MAX_RING_CHANNELS),
+            last_output: [0.0; MAX_RING_CHANNELS],
+        }
+    }
+}
+
 /// Lock-free, wait-free single-producer single-consumer (SPSC) audio sample ring buffer.
 /// Capacity is always a power of two; one slot stays empty to distinguish full from empty.
 pub(crate) struct SpscAudioRing {
     buf: Box<[UnsafeCell<f32>]>,
     mask: usize,
-    preroll_samples: usize,
+    preroll_samples: AtomicUsize,
     primed: AtomicBool,
     read_pos: AtomicUsize,
     write_pos: AtomicUsize,
@@ -39,7 +59,7 @@ impl SpscAudioRing {
         Self {
             buf: vec.into_boxed_slice(),
             mask: cap - 1,
-            preroll_samples: clamped_preroll,
+            preroll_samples: AtomicUsize::new(clamped_preroll),
             primed: AtomicBool::new(clamped_preroll == 0),
             read_pos: AtomicUsize::new(0),
             write_pos: AtomicUsize::new(0),
@@ -47,6 +67,17 @@ impl SpscAudioRing {
             overruns: AtomicU64::new(0),
             flush_requested: AtomicBool::new(false),
         }
+    }
+
+    /// Updates the adaptive pre-roll target (clamped safely to `<= capacity / 2`).
+    pub(crate) fn set_preroll_samples(&self, samples: usize) {
+        let clamped = samples.min(self.mask.div_ceil(2));
+        self.preroll_samples.store(clamped, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_primed(&self) -> bool {
+        self.primed.load(Ordering::Acquire)
     }
 
     #[inline]
@@ -93,57 +124,84 @@ impl SpscAudioRing {
         self.write_pos.store(w, Ordering::Release);
     }
 
-    /// Consumer-only real-time pull: fills `out` with buffered samples (or silence on underrun),
-    /// applying smooth click-free gain ramping. Never locks, allocates, or logs.
-    pub(crate) fn pop_with_gain(
+    /// Consumer-only real-time pull: fills `out` with buffered samples, performing click-free
+    /// exponential fade-out on underrun and automatic re-priming to prevent cascading underruns.
+    /// Never locks, allocates, or logs.
+    pub(crate) fn pop_with_smooth(
         &self,
         out: &mut [f32],
         target_gain: f32,
-        current_gain: &mut f32,
+        smooth: &mut ConsumerSmoothState,
     ) -> usize {
+        let preroll = self.preroll_samples.load(Ordering::Acquire);
         if self.flush_requested.swap(false, Ordering::AcqRel) {
             let w = self.write_pos.load(Ordering::Acquire);
             self.read_pos.store(w, Ordering::Release);
-            self.primed
-                .store(self.preroll_samples == 0, Ordering::Release);
+            self.primed.store(preroll == 0, Ordering::Release);
+            smooth.current_gain = 0.0;
         }
 
         let mut r = self.read_pos.load(Ordering::Relaxed);
         let w = self.write_pos.load(Ordering::Acquire);
         let avail = w.wrapping_sub(r) & self.mask;
         let ramp_step = 0.002_f32; // ~10ms smooth ramp at 48kHz to prevent audible pops
+        let ch_count = smooth.channels.clamp(1, MAX_RING_CHANNELS);
 
-        // Wait cleanly for initial pre-roll cushion without reporting a false startup underrun.
+        // Wait cleanly for initial or post-underrun pre-roll cushion without false underruns.
         if !self.primed.load(Ordering::Acquire) {
-            if avail < self.preroll_samples {
-                for slot in out.iter_mut() {
-                    *current_gain = approach(*current_gain, 0.0, ramp_step);
-                    *slot = 0.0;
-                }
+            if avail < preroll {
+                decay_tail_to_silence(out, smooth, ch_count);
+                smooth.current_gain = 0.0;
                 return 0;
             }
             self.primed.store(true, Ordering::Release);
+            // Fade smoothly in from 0 after re-priming so playback resumes click-free
+            smooth.current_gain = 0.0;
         }
 
         let to_read = out.len().min(avail);
 
-        for slot in &mut out[..to_read] {
+        for (i, slot) in out[..to_read].iter_mut().enumerate() {
             // SAFETY: Single consumer exclusively reads `[r, r + to_read)` published with Release.
             let raw = unsafe { *self.buf[r & self.mask].get() };
             r = r.wrapping_add(1);
-            *current_gain = approach(*current_gain, target_gain, ramp_step);
-            *slot = (raw * *current_gain).clamp(-1.0, 1.0);
+            smooth.current_gain = approach(smooth.current_gain, target_gain, ramp_step);
+            let sample = (raw * smooth.current_gain).clamp(-1.0, 1.0);
+            *slot = sample;
+            smooth.last_output[i % ch_count] = sample;
         }
         self.read_pos.store(r, Ordering::Release);
 
         if to_read < out.len() {
-            for slot in &mut out[to_read..] {
-                *current_gain = approach(*current_gain, 0.0, ramp_step);
-                *slot = 0.0;
+            // Click-free exponential fade-out from `last_output` instead of hard jump to 0.0
+            decay_tail_to_silence(&mut out[to_read..], smooth, ch_count);
+            smooth.current_gain = 0.0;
+            // Automatically re-prime if pre-roll is configured so the next callback doesn't
+            // suffer cascading underruns on a single 10ms packet.
+            if preroll > 0 {
+                self.primed.store(false, Ordering::Release);
             }
             self.underruns.fetch_add(1, Ordering::Relaxed);
         }
         to_read
+    }
+
+    /// Backwards-compatible wrapper used by existing tests.
+    #[cfg(test)]
+    pub(crate) fn pop_with_gain(
+        &self,
+        out: &mut [f32],
+        target_gain: f32,
+        current_gain: &mut f32,
+    ) -> usize {
+        let mut smooth = ConsumerSmoothState {
+            current_gain: *current_gain,
+            channels: 2,
+            last_output: [0.0; MAX_RING_CHANNELS],
+        };
+        let n = self.pop_with_smooth(out, target_gain, &mut smooth);
+        *current_gain = smooth.current_gain;
+        n
     }
 
     pub(crate) fn underruns(&self) -> u64 {
@@ -152,6 +210,22 @@ impl SpscAudioRing {
 
     pub(crate) fn overruns(&self) -> u64 {
         self.overruns.load(Ordering::Relaxed)
+    }
+}
+
+/// Smoothly decays the last played sample per channel down to 0.0 (~2-3 ms @ 48 kHz)
+/// to eliminate audible pops/clicks on underrun or pre-roll transitions.
+#[inline]
+fn decay_tail_to_silence(tail: &mut [f32], smooth: &mut ConsumerSmoothState, ch_count: usize) {
+    const DECAY_PER_FRAME: f32 = 0.96_f32;
+    let mut i = 0;
+    while i < tail.len() {
+        let ch = i % ch_count;
+        let v = smooth.last_output[ch] * DECAY_PER_FRAME;
+        let clamped = if v.abs() < 1e-5 { 0.0 } else { v };
+        smooth.last_output[ch] = clamped;
+        tail[i] = clamped;
+        i += 1;
     }
 }
 
@@ -293,5 +367,30 @@ mod tests {
         convert_and_resample_f32_interleaved(&src, 44_100, 2, 44_100, 1, &mut out);
         assert_eq!(out.len(), 441);
         assert!(out.iter().all(|&v| v.abs() < 1e-4));
+    }
+
+    #[test]
+    fn underrun_fades_out_smoothly_and_triggers_automatic_reprime() {
+        let ring = SpscAudioRing::with_min_capacity_and_preroll(4096, 256);
+        let mut smooth = ConsumerSmoothState::new(2);
+        smooth.current_gain = 1.0;
+
+        // Fill exactly preroll (256 samples) -> primes cleanly
+        ring.push_slice(&vec![0.8_f32; 256], 2048);
+        let mut out = vec![0.0_f32; 384];
+        let read = ring.pop_with_smooth(&mut out, 1.0, &mut smooth);
+        assert_eq!(read, 256);
+        assert_eq!(ring.underruns(), 1);
+        // Must automatically reset primed=false to prevent cascading underruns!
+        assert!(!ring.is_primed());
+        // Tail immediately after `to_read` must decay smoothly from ~0.8 instead of hard-snapping to 0.0
+        let last_real = out[255];
+        let first_tail = out[256];
+        assert!(
+            (last_real - first_tail).abs() < 0.08,
+            "hard click detected at underrun boundary: {last_real} -> {first_tail}"
+        );
+        // And tail must decay close to 0 by the end of 64 frames (128 interleaved samples)
+        assert!(out[383].abs() < 0.1);
     }
 }

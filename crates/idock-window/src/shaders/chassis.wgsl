@@ -120,8 +120,10 @@ fn render_side_button(
 
 fn sample_video_srgb(uv: vec2<f32>) -> vec3<f32> {
     if (u.is_nv12 > 0.5) {
-        let y_val = textureSample(t_y, s_linear, uv).r;
-        let uv_val = textureSample(t_uv, s_linear, uv).rg;
+        // Use explicit LOD 0.0 (textures have 1 mip level) so sampling is legal inside
+        // non-uniform screen fast-path branches under strict WGSL/Naga validation.
+        let y_val = textureSampleLevel(t_y, s_linear, uv, 0.0).r;
+        let uv_val = textureSampleLevel(t_uv, s_linear, uv, 0.0).rg;
         // Apple CoreDevice HEVC BT.709 Full-Range (0..255)
         let y = y_val;
         let cb = uv_val.x - 0.5;
@@ -133,7 +135,7 @@ fn sample_video_srgb(uv: vec2<f32>) -> vec3<f32> {
         );
     }
     // t_rgba is Rgba8UnormSrgb -> already linear; keep linear path consistent
-    return textureSample(t_rgba, s_linear, uv).rgb;
+    return textureSampleLevel(t_rgba, s_linear, uv, 0.0).rgb;
 }
 
 @vertex
@@ -193,6 +195,32 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let s_radius = s_half.x * 0.255;
     let d_screen = sd_rounded_box(p, s_center, s_half, s_radius);
 
+    // Anti-aliasing width (~1.1px)
+    let aa = 0.0020;
+
+    // Sample video texture helper coordinates (used only inside screen pixels)
+    let screen_uv = clamp(
+        (p_uv - u.screen_rect.xy) / (u.screen_rect.zw - u.screen_rect.xy),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+    );
+    var tex_uv = screen_uv;
+    if (u.extra.y > 0.5) {
+        if (orient > 0.5 && orient < 1.5) {
+            tex_uv = vec2<f32>(screen_uv.y, 1.0 - screen_uv.x);
+        } else if (orient >= 1.5) {
+            tex_uv = vec2<f32>(1.0 - screen_uv.y, screen_uv.x);
+        }
+    }
+
+    // Fast-path early exit (~85% of window pixels lie strictly inside the OLED screen):
+    // skips 4 side-button SDFs, drop shadow, titanium rim, antenna lines, and speaker slit.
+    if (d_screen < -aa && u.hover_close <= 0.01) {
+        let video_col_raw = sample_video_srgb(tex_uv);
+        let video_lin = select(video_col_raw, to_output_rgb(video_col_raw), u.is_nv12 > 0.5);
+        return vec4<f32>(video_lin, 1.0);
+    }
+
     // Body geometry in aspect-corrected space (concentric with OLED screen)
     let b_center = vec2<f32>(
         (u.body_rect.x + u.body_rect.z) * 0.5 * chassis_aspect,
@@ -217,28 +245,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let btn_vol_up = render_side_button(p, body_left_x,  0.258, 0.0315, 0.0044, true,  false, hov > 0.5 && hov < 1.5, prs > 0.5 && prs < 1.5, aa_btn);
     let btn_vol_dn = render_side_button(p, body_left_x,  0.340, 0.0315, 0.0044, true,  false, hov > 1.5 && hov < 2.5, prs > 1.5 && prs < 2.5, aa_btn);
     let btn_power  = render_side_button(p, body_right_x, 0.296, 0.0490, 0.0044, false, false, hov > 2.5 && hov < 3.5, prs > 2.5 && prs < 3.5, aa_btn);
-
-    // Sample video texture inside screen UV:
-    // - If video is already landscape (width > height) and chassis is landscape, keep video upright.
-    // - If video is portrait and chassis is manually rotated, rotate video with the chassis.
-    let screen_uv = clamp(
-        (p_uv - u.screen_rect.xy) / (u.screen_rect.zw - u.screen_rect.xy),
-        vec2<f32>(0.0, 0.0),
-        vec2<f32>(1.0, 1.0),
-    );
-    var tex_uv = screen_uv;
-    if (u.extra.y > 0.5) {
-        if (orient > 0.5 && orient < 1.5) {
-            tex_uv = vec2<f32>(screen_uv.y, 1.0 - screen_uv.x);
-        } else if (orient >= 1.5) {
-            tex_uv = vec2<f32>(1.0 - screen_uv.y, screen_uv.x);
-        }
-    }
-    let video_col_raw = sample_video_srgb(tex_uv);
-    let video_lin = select(video_col_raw, to_output_rgb(video_col_raw), u.is_nv12 > 0.5);
-
-    // Anti-aliasing width (~1.1px)
-    let aa = 0.0020;
 
     // 1. Soft drop shadow around phone silhouette
     let shadow_alpha = smoothstep(0.018, 0.0, d_body) * 0.30;
@@ -295,9 +301,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         out_a = max(out_a, body_mask);
     }
 
-    // 4. Inner OLED screen (anti-aliased rounded cutout)
+    // 4. Inner OLED screen (anti-aliased rounded cutout; sample video only for screen pixels)
     let screen_mask = 1.0 - smoothstep(-aa, aa, d_screen);
     if (screen_mask > 0.001) {
+        let video_col_raw = sample_video_srgb(tex_uv);
+        let video_lin = select(video_col_raw, to_output_rgb(video_col_raw), u.is_nv12 > 0.5);
         out_rgb = mix(out_rgb, video_lin, screen_mask);
         out_a = max(out_a, screen_mask);
     }

@@ -3,7 +3,7 @@ use super::airplay_aac_eld_asc;
 #[cfg(test)]
 use super::bitstream::derive_mirror_aes_key_iv;
 use super::bitstream::{avcc_to_annex_b, parse_avcc_sps_pps, parse_hvcc_vps_sps_pps};
-use crate::wmf::{WmfCodec, WmfVideoDecoder};
+use crate::wmf::{WmfCodec, WmfDecoderOptions, WmfVideoDecoder};
 use idock_core::{PixelFormat, SessionState, TelemetryTracker, VideoFrame};
 use shairplay::{PacketKind, VideoHandler, VideoPacket, VideoSession};
 use std::sync::mpsc::{self, SyncSender};
@@ -97,7 +97,16 @@ fn run_airplay_decoder_loop(
                 if !sps_pps.is_empty() {
                     param_sets = sps_pps;
                 }
-                match WmfVideoDecoder::new_codec_detailed(WmfCodec::H264, 1170, 2532) {
+                match WmfVideoDecoder::new_codec_with_options(
+                    WmfCodec::H264,
+                    1170,
+                    2532,
+                    WmfDecoderOptions {
+                        enable_d3d11_dxva: true,
+                        enable_buffer_pool: true,
+                        preserve_gpu_stride: true,
+                    },
+                ) {
                     Ok((mut d, _)) => {
                         if !param_sets.is_empty() {
                             let _ = d.decode_annex_b(&param_sets, pts_100ns);
@@ -127,7 +136,16 @@ fn run_airplay_decoder_loop(
                 if !vps_sps_pps.is_empty() {
                     param_sets = vps_sps_pps;
                 }
-                match WmfVideoDecoder::new_codec_detailed(WmfCodec::Hevc, 1170, 2532) {
+                match WmfVideoDecoder::new_codec_with_options(
+                    WmfCodec::Hevc,
+                    1170,
+                    2532,
+                    WmfDecoderOptions {
+                        enable_d3d11_dxva: true,
+                        enable_buffer_pool: true,
+                        preserve_gpu_stride: true,
+                    },
+                ) {
                     Ok((mut d, _)) => {
                         if !param_sets.is_empty() {
                             let _ = d.decode_annex_b(&param_sets, pts_100ns);
@@ -222,6 +240,7 @@ fn run_airplay_decoder_loop(
                             let _ = tx.send(Some(VideoFrame {
                                 width: nv12.width,
                                 height: nv12.height,
+                                stride: nv12.stride,
                                 format: PixelFormat::Nv12,
                                 data: nv12.nv12_data,
                                 pts_us: if timestamp != 0 {
@@ -234,6 +253,7 @@ fn run_airplay_decoder_loop(
                                     id: idock_core::MediaId::new(0, seq),
                                     pts_provenance: provenance,
                                     source_timestamp: src_ts_opt,
+                                    ntp_media_time_us: None,
                                     ingress_at: Some(t0),
                                     decoded_at: Some(decoded_at),
                                     is_keyframe: is_idr,

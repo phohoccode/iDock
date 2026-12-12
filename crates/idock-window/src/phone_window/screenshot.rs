@@ -25,7 +25,12 @@ impl PhoneWindow {
         let rgba_slice: &[u8] = match frame.format {
             idock_core::PixelFormat::Rgba8 => &frame.data,
             idock_core::PixelFormat::Nv12 => {
-                rgba_owned = nv12_to_rgba8(&frame.data, frame.width, frame.height);
+                rgba_owned = nv12_to_rgba8(
+                    &frame.data,
+                    frame.width,
+                    frame.height,
+                    frame.nv12_row_stride(),
+                );
                 &rgba_owned
             }
         };
@@ -48,19 +53,21 @@ impl PhoneWindow {
     }
 }
 
-pub(super) fn nv12_to_rgba8(nv12: &[u8], width: u32, height: u32) -> Vec<u8> {
+pub(super) fn nv12_to_rgba8(nv12: &[u8], width: u32, height: u32, stride: u32) -> Vec<u8> {
     let w = width as usize;
     let h = height as usize;
-    let y_len = w * h;
+    let st = stride.max(width) as usize;
+    let y_len = st * h;
     let mut out = vec![255u8; w * h * 4];
-    if nv12.len() < y_len + (w * (h / 2)) {
+    if nv12.len() < y_len + (st * (h / 2)) {
         return out;
     }
     let uv_plane = &nv12[y_len..];
     for y in 0..h {
-        let uv_row = (y / 2) * w;
+        let y_row = y * st;
+        let uv_row = (y / 2) * st;
         for x in 0..w {
-            let y_val = nv12[y * w + x] as f32 / 255.0;
+            let y_val = nv12[y_row + x] as f32 / 255.0;
             let uv_idx = uv_row + (x & !1);
             let u = uv_plane[uv_idx] as f32 / 255.0 - 0.5;
             let v = uv_plane[uv_idx + 1] as f32 / 255.0 - 0.5;
@@ -75,4 +82,36 @@ pub(super) fn nv12_to_rgba8(nv12: &[u8], width: u32, height: u32) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_strided_256b_aligned_nv12_to_rgba8_without_row_skew() {
+        let (w, h, stride) = (16u32, 8u32, 256u32);
+        let st = stride as usize;
+        let y_len = st * h as usize;
+        let uv_len = st * (h as usize / 2);
+        let mut nv12 = vec![0u8; y_len + uv_len];
+        // Fill visible area with neutral bright gray (Y=200, U=128, V=128) and poison padding
+        for y in 0..h as usize {
+            nv12[y * st..y * st + w as usize].fill(200);
+            nv12[y * st + w as usize..(y + 1) * st].fill(0x11);
+        }
+        for y in 0..(h as usize / 2) {
+            let base = y_len + y * st;
+            nv12[base..base + w as usize].fill(128);
+            nv12[base + w as usize..base + st].fill(0xFF);
+        }
+        let rgba = nv12_to_rgba8(&nv12, w, h, stride);
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        for px in rgba.chunks_exact(4) {
+            assert!((px[0] as i32 - 200).abs() <= 2);
+            assert!((px[1] as i32 - 200).abs() <= 2);
+            assert!((px[2] as i32 - 200).abs() <= 2);
+            assert_eq!(px[3], 255);
+        }
+    }
 }

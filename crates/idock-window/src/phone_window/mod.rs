@@ -5,11 +5,12 @@ use crate::gpu::GpuRenderer;
 use crate::icon::create_winit_icon;
 use crate::input_dispatch::{InputCommand, OrderedInputDispatcher};
 use crate::layout::{ChassisHit, PhoneFrameLayout, PhoneOrientation};
-use crate::scheduler::FrameReadyNotifier;
+use crate::scheduler::{FramePacer, FrameReadyNotifier};
 use crate::MirrorWindowOptions;
 use idock_core::{
-    HardwareButton, IdockError, InputBackend, MediaId, Point, Result, ScreenSize, TelemetryTracker,
-    VideoFrame, VietnameseInputMode,
+    AvSyncTracker, HardwareButton, HostAdaptiveController, IdockError, InputBackend, MediaId,
+    Point, Result, RollingPressureSignals, ScreenSize, SessionMode, TelemetryTracker,
+    TimestampProvenance, VideoFrame, VietnameseInputMode,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,7 +22,7 @@ use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
-use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
+use winit::window::{CursorIcon, Window, WindowAttributes, WindowId, WindowLevel};
 
 pub(super) struct PressState {
     win_start: (f64, f64),
@@ -49,7 +50,18 @@ pub(crate) struct PhoneWindow {
     pub(super) last_uploaded_id: Option<MediaId>,
     pub(super) pending_present_id: Option<MediaId>,
     pub(super) pending_present_ingress: Option<Instant>,
+    pub(super) pending_present_ntp_us: Option<i64>,
+    pub(super) pending_present_provenance: TimestampProvenance,
+    pub(super) av_sync: Option<AvSyncTracker>,
+    pub(super) frame_pacer: FramePacer,
+    adaptive_ctrl: HostAdaptiveController,
+    last_adaptive_eval: Instant,
+    last_perf_log: Instant,
+    prev_c_drops: u64,
+    prev_d_drops: u64,
     last_title_update: Instant,
+    last_title: String,
+    pub(super) last_cursor: CursorIcon,
     pub(super) cursor_pos: (f64, f64),
     pub(super) modifiers: ModifiersState,
     left_press: Option<PressState>,
@@ -112,6 +124,13 @@ impl PhoneWindow {
             .and_then(|m| m.refresh_rate_millihertz())
             .map(|mh| mh as f32 / 1000.0);
         telemetry.set_monitor_refresh_hz(refresh_hz);
+        let av_sync = options.av_sync.clone();
+        if let Some(ref sync) = av_sync {
+            sync.set_present_video_clock_active(true);
+        }
+        let frame_pacer = FramePacer::new(options.streaming_profile, refresh_hz);
+        let adaptive_ctrl =
+            HostAdaptiveController::new(SessionMode::CoreDeviceUsb, telemetry.session_epoch());
         let input_dispatcher = OrderedInputDispatcher::spawn(
             &rt_handle,
             Arc::clone(&input),
@@ -121,6 +140,7 @@ impl PhoneWindow {
         win.request_redraw();
         info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)");
 
+        let init_title = options.title.clone();
         Ok(Self {
             always_on_top: options.always_on_top,
             orientation,
@@ -150,7 +170,18 @@ impl PhoneWindow {
             last_uploaded_id: None,
             pending_present_id: None,
             pending_present_ingress: None,
+            pending_present_ntp_us: None,
+            pending_present_provenance: TimestampProvenance::Unavailable,
+            av_sync,
+            frame_pacer,
+            adaptive_ctrl,
+            last_adaptive_eval: Instant::now(),
+            last_perf_log: Instant::now(),
+            prev_c_drops: 0,
+            prev_d_drops: 0,
             last_title_update: Instant::now(),
+            last_title: init_title,
+            last_cursor: CursorIcon::Default,
             cursor_pos: (0.0, 0.0),
             modifiers: ModifiersState::empty(),
             left_press: None,
@@ -264,10 +295,42 @@ impl PhoneWindow {
         }
         self.last_title_update = Instant::now();
         let snap = self.telemetry.snapshot();
-        self.window.set_title(&format!(
+        // Evaluate receiver-side adaptive pressure at ~1Hz (off the 60fps hot path)
+        if self.last_adaptive_eval.elapsed() >= Duration::from_secs(1) {
+            let dt = self.last_adaptive_eval.elapsed();
+            self.last_adaptive_eval = Instant::now();
+            let signals =
+                RollingPressureSignals::from_snapshot(&snap, self.prev_c_drops, self.prev_d_drops);
+            self.prev_c_drops = snap.compressed_drops;
+            self.prev_d_drops = snap.decoded_drops;
+            let _ = self.adaptive_ctrl.evaluate(signals, dt);
+        }
+        if self.last_perf_log.elapsed() >= Duration::from_secs(5)
+            && snap.unique_frames_presented > 0
+        {
+            self.last_perf_log = Instant::now();
+            info!(
+                "PhoneWindow perf (5s): presented={:.1} fps (1%low={:.1}) | decoded={:.1} fps | dec_p95={:.1}ms | upload_p95={:.1}ms | present_p95={:.1}ms | qwait_p95={:.1}ms | drops(c/d)={}/{} | mode={:?}",
+                snap.unique_presented_fps,
+                snap.fps_1pct_low,
+                snap.fps,
+                snap.decode_p95_ms,
+                snap.gpu_upload_p95_ms,
+                snap.present_p95_ms,
+                snap.queue_wait_p95_ms,
+                snap.compressed_drops,
+                snap.decoded_drops,
+                self.gpu.present_mode(),
+            );
+        }
+        let next_title = format!(
             "{} — {:.1} FPS | dec {:.1}ms | {}",
             self.options.title, snap.fps, snap.decode_ms, snap.active_video_backend
-        ));
+        );
+        if next_title != self.last_title {
+            self.last_title = next_title;
+            self.window.set_title(&self.last_title);
+        }
     }
 
     pub(super) fn poll_latest_frame(&mut self) {
@@ -346,9 +409,24 @@ impl PhoneWindow {
             self.gpu.upload_frame(&frame);
             self.telemetry
                 .record_gpu_upload(upload_t0.elapsed().as_secs_f32() * 1000.0);
+            if let (Some(src_ts), TimestampProvenance::SourceTicks { clock_hz }) =
+                (frame.meta.source_timestamp, frame.meta.pts_provenance)
+            {
+                self.frame_pacer.observe_source_timestamp(src_ts, clock_hz);
+            }
             self.pending_present_id = Some(candidate_id);
             self.pending_present_ingress = frame.meta.ingress_at.or(frame.meta.decoded_at);
+            self.pending_present_ntp_us = frame.meta.ntp_media_time_us;
+            self.pending_present_provenance = frame.meta.pts_provenance;
             self.last_frame = Some(frame);
+        }
+    }
+}
+
+impl Drop for PhoneWindow {
+    fn drop(&mut self) {
+        if let Some(ref sync) = self.av_sync {
+            sync.set_present_video_clock_active(false);
         }
     }
 }

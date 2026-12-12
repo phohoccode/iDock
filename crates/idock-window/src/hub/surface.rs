@@ -18,6 +18,7 @@ pub(super) struct HubGpuSurface {
     pub(super) egui_ctx: egui::Context,
     pub(super) egui_state: egui_winit::State,
     pub(super) egui_renderer: egui_wgpu::Renderer,
+    pub(super) applied_theme: UiThemeMode,
 }
 
 impl HubGpuSurface {
@@ -114,15 +115,33 @@ impl HubGpuSurface {
             caps.alpha_modes[0]
         };
 
+        // Prefer non-blocking Mailbox on Control Hub so its periodic telemetry redraws NEVER
+        // stall the shared `winit` event loop on VSync while the floating PhoneWindow renders 60fps.
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            caps.present_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::PresentMode::Fifo)
+        };
+        let desired_maximum_frame_latency = if present_mode == wgpu::PresentMode::Mailbox {
+            1
+        } else {
+            2
+        };
+
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             alpha_mode,
             view_formats: vec![],
-            desired_maximum_frame_latency: 1,
+            desired_maximum_frame_latency,
         };
         surface.configure(&device, &config);
 
@@ -150,7 +169,15 @@ impl HubGpuSurface {
             egui_ctx,
             egui_state,
             egui_renderer,
+            applied_theme: theme,
         })
+    }
+
+    pub(super) fn ensure_theme(&mut self, theme: UiThemeMode) {
+        if self.applied_theme != theme {
+            apply_ios_visuals(&self.egui_ctx, IosPalette::for_mode(theme));
+            self.applied_theme = theme;
+        }
     }
 
     pub(super) fn resize(&mut self, width: u32, height: u32) {

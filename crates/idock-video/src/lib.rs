@@ -17,8 +17,9 @@ pub use audio::{list_audio_output_devices, AudioOutput, AudioOutputConfig, Audio
 pub use coredevice::CoreDeviceHevcVideoSource;
 pub use coredevice_audio::{
     discover_ffmpeg_binary, is_any_audio_decoder_available, is_external_ffmpeg_available,
-    spawn_coredevice_audio_engine, AudioBufferPolicy, AudioDecoderBackendPreference,
-    CoreDeviceAudioEngineHandle, CoreDeviceAudioMetrics, CoreDeviceAudioMetricsHandle,
+    spawn_coredevice_audio_engine, spawn_coredevice_audio_engine_for_transport, AudioBufferPolicy,
+    AudioDecoderBackendPreference, CoreDeviceAudioEngineHandle, CoreDeviceAudioMetrics,
+    CoreDeviceAudioMetricsHandle,
 };
 pub use decoder::{
     CandidateAttempt, DecoderCapabilityState, DecoderError, DecoderProbe, DecoderProbeReport,

@@ -60,6 +60,8 @@ pub struct FrameMeta {
     pub id: MediaId,
     pub pts_provenance: TimestampProvenance,
     pub source_timestamp: Option<i64>,
+    /// Verified RTCP-SR NTP media timestamp in microseconds (present when anchored by RTCP SR).
+    pub ntp_media_time_us: Option<i64>,
     pub ingress_at: Option<Instant>,
     pub decoded_at: Option<Instant>,
     pub is_keyframe: bool,
@@ -71,6 +73,7 @@ impl Default for FrameMeta {
             id: MediaId::default(),
             pts_provenance: TimestampProvenance::Unavailable,
             source_timestamp: None,
+            ntp_media_time_us: None,
             ingress_at: None,
             decoded_at: None,
             is_keyframe: false,
@@ -96,11 +99,23 @@ pub enum RenderOutcome {
 pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
+    /// Optional row stride in bytes for `PixelFormat::Nv12` (when `>= width`, allows preserving
+    /// 256-byte GPU-aligned D3D11 staging row pitch directly into `wgpu::Queue::write_texture`
+    /// without row-by-row repacking). `0` means tightly packed (`width`).
+    pub stride: u32,
     pub format: PixelFormat,
     pub pts_us: u64,
     pub frame_seq: u64,
     pub meta: FrameMeta,
     pub data: PooledBytes,
+}
+
+impl VideoFrame {
+    /// Effective row stride in bytes for NV12 luma/chroma planes (`>= width`).
+    #[inline]
+    pub fn nv12_row_stride(&self) -> u32 {
+        self.stride.max(self.width)
+    }
 }
 
 /// Complete compressed Annex-B video access unit passed from network/depacketizer ingress
@@ -109,6 +124,8 @@ pub struct VideoFrame {
 pub struct CompressedAccessUnit {
     pub data: Vec<u8>,
     pub rtp_timestamp: Option<u32>,
+    /// Verified RFC 3550 RTCP-SR NTP media time in microseconds when available.
+    pub ntp_media_time_us: Option<i64>,
     pub ingress_at: Instant,
     pub is_keyframe: bool,
     pub has_param_sets: bool,

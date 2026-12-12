@@ -7,8 +7,8 @@ use crate::session_recovery::{
     classify_pump_error, select_matching_usb_device, PumpExit, RecoveryBudget, SessionFault,
 };
 use idock_core::{
-    ConnectionType, InputBackend, LiveAudioController, SessionState, StreamingProfile,
-    TelemetryTracker, VideoFrame, VideoSource,
+    AvSyncTracker, ConnectionType, InputBackend, LiveAudioController, SessionState,
+    StreamingProfile, TelemetryTracker, VideoFrame, VideoSource,
 };
 use idock_ios::{
     inspect_usb_device, is_wifi_pairing_revoked_error, list_saved_wireless_meta,
@@ -17,7 +17,8 @@ use idock_ios::{
     CoreDeviceMirrorSession, UsbmuxdClient,
 };
 use idock_video::{
-    is_any_audio_decoder_available, spawn_coredevice_audio_engine, CoreDeviceHevcVideoSource,
+    is_any_audio_decoder_available, spawn_coredevice_audio_engine_for_transport,
+    CoreDeviceHevcVideoSource,
 };
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
@@ -45,11 +46,18 @@ impl RunningPump {
         frame_tx: watch::Sender<Option<VideoFrame>>,
         seq_counter: Arc<AtomicU64>,
         audio_ctrl: LiveAudioController,
+        shared_av_sync: AvSyncTracker,
         streaming_profile: StreamingProfile,
+        is_wifi: bool,
         telemetry: TelemetryTracker,
         generation: u64,
     ) -> Self {
         let session_stop_tx = session.stop_tx;
+        // Suppress RTP-ingress video clock updates on this session because PhoneWindow drives
+        // `shared_av_sync` directly at the true GPU presentation boundary across hot-swaps.
+        session.av_sync.set_present_video_clock_active(true);
+        shared_av_sync.reset_for_epoch(generation);
+
         let (decoder_stop_tx, decoder_stop_rx) = watch::channel(false);
         let (ended_tx, ended_rx) = oneshot::channel();
 
@@ -64,13 +72,14 @@ impl RunningPump {
         // Spawn generation-scoped Production CoreDevice Native Audio Engine (Phase 3)
         // when `audio_rx` has not already been consumed by an explicit CLI `--poc-audio` hook.
         if let Some(audio_rx) = session.audio_rx {
-            let _audio_handle = spawn_coredevice_audio_engine(
+            let _audio_handle = spawn_coredevice_audio_engine_for_transport(
                 audio_rx,
                 decoder_stop_rx.clone(),
                 audio_ctrl,
-                session.av_sync,
+                shared_av_sync,
                 generation,
                 streaming_profile,
+                is_wifi,
                 telemetry.clone(),
             );
         }
@@ -203,13 +212,16 @@ pub fn spawn_hotswap_supervisor(
         };
 
         let has_coredevice_audio = initial_session.audio_rx.is_some();
+        let shared_av_sync = initial_session.av_sync.clone();
 
         let mut pump = Some(RunningPump::spawn(
             initial_session,
             frame_tx.clone(),
             Arc::clone(&seq_counter),
             audio_ctrl.clone(),
+            shared_av_sync.clone(),
             streaming_profile,
+            matches!(transport, ActiveTransport::Wifi { .. }),
             telemetry.clone(),
             generation,
         ));
@@ -372,7 +384,9 @@ pub fn spawn_hotswap_supervisor(
                                 frame_tx.clone(),
                                 Arc::clone(&seq_counter),
                                 audio_ctrl.clone(),
+                                shared_av_sync.clone(),
                                 streaming_profile,
+                                false,
                                 telemetry.clone(),
                                 generation,
                             ));
@@ -457,7 +471,9 @@ pub fn spawn_hotswap_supervisor(
                                         frame_tx.clone(),
                                         Arc::clone(&seq_counter),
                                         audio_ctrl.clone(),
+                                        shared_av_sync.clone(),
                                         streaming_profile,
+                                        false,
                                         telemetry.clone(),
                                         generation,
                                     ));
@@ -498,7 +514,9 @@ pub fn spawn_hotswap_supervisor(
                                     frame_tx.clone(),
                                     Arc::clone(&seq_counter),
                                     audio_ctrl.clone(),
+                                    shared_av_sync.clone(),
                                     streaming_profile,
+                                    true,
                                     telemetry.clone(),
                                     generation,
                                 ));

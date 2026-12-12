@@ -22,7 +22,7 @@ pub enum StreamingProfile {
     /// Default balanced latency and smoothness (Mailbox/Fifo safe fallback).
     #[default]
     Balanced,
-    /// Prioritizes tear-free steady pacing (Fifo VSync, frame latency 2).
+    /// Prioritizes steady audio cushion and smooth triple-buffered DWM presentation (latency 2).
     HighQuality,
 }
 
@@ -37,9 +37,13 @@ impl StreamingProfile {
     }
 
     /// Whether this profile prefers `Mailbox` over `Fifo` when the surface supports both.
-    /// Default `Balanced` retains `Mailbox` to match baseline low-latency behavior with zero regression.
+    /// On Windows DWM transparent desktop windows, `Mailbox` is always VSync-composited (tear-free)
+    /// while avoiding the 60->30 FPS stall cliff when integrated GPUs briefly exceed 16.67 ms.
     pub const fn prefers_mailbox_present(self) -> bool {
-        matches!(self, Self::Auto | Self::LowLatency | Self::Balanced)
+        matches!(
+            self,
+            Self::Auto | Self::LowLatency | Self::Balanced | Self::HighQuality
+        )
     }
 }
 
@@ -417,7 +421,7 @@ mod tests {
             60,
             SessionMode::CoreDeviceUsb,
         );
-        assert!(!hq.prefer_mailbox_present);
+        assert!(hq.prefer_mailbox_present);
         assert!(hq.constraint_reason.is_none());
     }
 }

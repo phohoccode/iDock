@@ -111,6 +111,7 @@ pub fn spawn_poc_coredevice_audio_pipeline(
             device_name: None,
             max_buffer_ms: 160,
             preroll_ms: 30,
+            target_buffer_ms: Some(30.0),
         })?;
         out.set_volume(cfg.volume.clamp(0.0, 1.0));
         out.set_muted(false);

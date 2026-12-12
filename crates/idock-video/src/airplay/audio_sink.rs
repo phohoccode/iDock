@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
@@ -91,6 +92,7 @@ impl AudioHandler for IdockAirPlayAudioHandler {
             packets: 0,
             logged_first_packet: false,
             logged_first_audible: false,
+            last_recover_at: None,
         };
         sink.apply_control_state(&state);
         let shared_sink = Arc::new(Mutex::new(sink));
@@ -143,13 +145,18 @@ struct AirPlayPcmSink {
     packets: u64,
     logged_first_packet: bool,
     logged_first_audible: bool,
+    last_recover_at: Option<Instant>,
 }
 
 impl AirPlayPcmSink {
     fn open_output(&mut self, device_name: Option<String>) {
+        // AirPlay streams over Wi-Fi (often 44.1 kHz -> 48 kHz WASAPI): give 45ms pre-roll/target
+        // with smooth stateful cubic resampling and PI drift compensation inside `AudioOutput`.
         let cfg = AudioOutputConfig {
             device_name: device_name.clone(),
-            ..Default::default()
+            max_buffer_ms: 200,
+            preroll_ms: 45,
+            target_buffer_ms: Some(45.0),
         };
         match AudioOutput::open_with_config(cfg) {
             Ok(output) => {
@@ -192,6 +199,26 @@ impl AirPlayPcmSink {
             self.open_output(state.device_name.clone());
         }
 
+        if let Some(ref out) = self.output {
+            if !out.is_healthy()
+                && self
+                    .last_recover_at
+                    .map(|t| t.elapsed() >= Duration::from_millis(500))
+                    .unwrap_or(true)
+            {
+                self.last_recover_at = Some(Instant::now());
+                let state = self.ctrl_rx.borrow().clone();
+                warn!("AirPlay WASAPI endpoint invalidated; auto-reopening audio device...");
+                self.output = None;
+                self.open_output(state.device_name.clone());
+                if let Some(new_out) = &self.output {
+                    let ap_gain = f32::from_bits(self.airplay_gain_bits.load(Ordering::Relaxed));
+                    new_out.set_muted(state.muted);
+                    new_out.set_volume((state.volume * ap_gain).clamp(0.0, 1.0));
+                }
+            }
+        }
+
         if let Some(out) = &self.output {
             let ap_gain = f32::from_bits(self.airplay_gain_bits.load(Ordering::Relaxed));
             out.set_muted(state.muted);
@@ -229,6 +256,26 @@ impl AirPlayPcmSink {
                     "AirPlay non-silent PCM audio confirmed (peak={:.4}, packets={})",
                     peak, self.packets
                 );
+            }
+        }
+
+        if let Some(ref out) = self.output {
+            if !out.is_healthy()
+                && self
+                    .last_recover_at
+                    .map(|t| t.elapsed() >= Duration::from_millis(500))
+                    .unwrap_or(true)
+            {
+                self.last_recover_at = Some(Instant::now());
+                let state = self.ctrl_rx.borrow().clone();
+                warn!("AirPlay WASAPI endpoint invalidated; auto-reopening audio device...");
+                self.output = None;
+                self.open_output(state.device_name.clone());
+                if let Some(new_out) = &self.output {
+                    let ap_gain = f32::from_bits(self.airplay_gain_bits.load(Ordering::Relaxed));
+                    new_out.set_muted(state.muted);
+                    new_out.set_volume((state.volume * ap_gain).clamp(0.0, 1.0));
+                }
             }
         }
 

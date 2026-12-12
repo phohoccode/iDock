@@ -10,7 +10,7 @@ use idock_core::{
     TimestampProvenance,
 };
 use std::collections::VecDeque;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 /// Direct in-process FFmpeg LGPL `libavcodec` AAC-ELD -> lock-free WASAPI pipeline
@@ -35,6 +35,8 @@ pub(super) struct DirectLibavcodecPipeline {
     high_occ_streak: u32,
     chunks_seen: u64,
     started_stream: bool,
+    wasapi_recover_attempts: u32,
+    last_wasapi_recover_at: Option<Instant>,
 }
 
 impl DirectLibavcodecPipeline {
@@ -100,7 +102,77 @@ impl DirectLibavcodecPipeline {
             high_occ_streak: 0,
             chunks_seen: 0,
             started_stream: false,
+            wasapi_recover_attempts: 0,
+            last_wasapi_recover_at: None,
         })
+    }
+
+    /// Automatically reopens WASAPI if the output endpoint was unplugged or invalidated
+    /// (falling back to Windows' default output device if the preferred device disappeared).
+    pub(super) fn check_and_recover_wasapi(&mut self, state: &AudioControlState) {
+        if self.wasapi.is_healthy() {
+            self.wasapi_recover_attempts = 0;
+            return;
+        }
+        if self.wasapi_recover_attempts >= 5 {
+            return;
+        }
+        let backoff = Duration::from_millis(250 * (1u64 << self.wasapi_recover_attempts.min(3)));
+        if let Some(last) = self.last_wasapi_recover_at {
+            if last.elapsed() < backoff {
+                return;
+            }
+        }
+        self.last_wasapi_recover_at = Some(Instant::now());
+        self.wasapi_recover_attempts += 1;
+        warn!(
+            "WASAPI audio endpoint unhealthy/invalidated (direct libavcodec); auto-recovering (attempt {}/5)...",
+            self.wasapi_recover_attempts
+        );
+        match open_wasapi_for_state(state, self.policy) {
+            Ok(new_out) => {
+                let st = new_out.stats();
+                self.wasapi = new_out;
+                self.wasapi_recover_attempts = 0;
+                info!(
+                    "WASAPI audio endpoint auto-recovered on '{}'",
+                    st.device_name
+                );
+                self.flush_metrics(&st);
+            }
+            Err(e) => {
+                warn!("WASAPI auto-recovery failed: {e}");
+                self.metrics.update(|m| m.last_error = Some(e));
+            }
+        }
+    }
+
+    /// Conceals a confirmed missing 10ms RTP packet with a soft attenuated frame so ring
+    /// occupancy doesn't drop into an audible underrun.
+    pub(super) fn push_missing_frame(&mut self) {
+        let samples_per_frame = 480 * COREDEVICE_AUDIO_CHANNELS as usize;
+        if self.pcm_buf.len() >= samples_per_frame {
+            // Smooth exponential fade-out of the previous decoded frame (click-free PLC)
+            let tail_start = self.pcm_buf.len() - samples_per_frame;
+            let mut plc = Vec::with_capacity(samples_per_frame);
+            for (i, &s) in self.pcm_buf[tail_start..].iter().enumerate() {
+                let progress = i as f32 / samples_per_frame as f32;
+                let env = (1.0 - progress).powi(2) * 0.5;
+                plc.push(s * env);
+            }
+            self.wasapi.push_pcm_f32(
+                &plc,
+                COREDEVICE_AUDIO_RATE_HZ,
+                COREDEVICE_AUDIO_CHANNELS as usize,
+            );
+        } else {
+            let silence = [0.0_f32; 480 * 2];
+            self.wasapi.push_pcm_f32(
+                &silence,
+                COREDEVICE_AUDIO_RATE_HZ,
+                COREDEVICE_AUDIO_CHANNELS as usize,
+            );
+        }
     }
 
     pub(super) fn apply_live_controls(&mut self, state: &AudioControlState) {
@@ -188,10 +260,12 @@ impl DirectLibavcodecPipeline {
         self.latencies_ms.push_back(lat_ms);
 
         let pre_stats = self.wasapi.stats();
+        // Smooth PI drift compensation inside `AudioOutput::push_pcm_f32` handles steady-state
+        // clock drift with zero hard drops; only trigger emergency ceiling trim under extreme bursts.
         let mut trimmed = false;
         if pre_stats.occupancy_ms > self.policy.drift_trim_threshold_ms {
             self.high_occ_streak = self.high_occ_streak.saturating_add(1);
-            if self.high_occ_streak >= 50 && (chunk_peak < 0.02 || self.high_occ_streak >= 120) {
+            if self.high_occ_streak >= 10 && (chunk_peak < 0.02 || self.high_occ_streak >= 30) {
                 self.drift_trims += 1;
                 self.high_occ_streak = 0;
                 trimmed = true;

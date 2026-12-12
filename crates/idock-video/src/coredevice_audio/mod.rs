@@ -3,10 +3,11 @@
 mod engine;
 mod ffmpeg_discovery;
 mod ffmpeg_pipeline;
+mod jitter_buffer;
 mod libav_pipeline;
 mod mkv_mux;
 
-pub use engine::spawn_coredevice_audio_engine;
+pub use engine::{spawn_coredevice_audio_engine, spawn_coredevice_audio_engine_for_transport};
 pub use ffmpeg_discovery::{
     discover_ffmpeg_binary, is_any_audio_decoder_available, is_external_ffmpeg_available,
     AudioDecoderBackendPreference,
@@ -18,33 +19,43 @@ use idock_core::{AudioControlState, CoreDeviceAudioPacket, StreamingProfile, Tel
 use libav_pipeline::DirectLibavcodecPipeline;
 use std::sync::{Arc, Mutex};
 
-/// Audio buffer targets tuned by [`StreamingProfile`].
+/// Audio buffer targets tuned by [`StreamingProfile`] and transport (USB vs Wi-Fi).
 #[derive(Debug, Clone, Copy)]
 pub struct AudioBufferPolicy {
     pub max_buffer_ms: u32,
     pub preroll_ms: u32,
-    /// Soft steady-state ceiling (ms): if WASAPI occupancy stays above this threshold due to
-    /// long-duration clock drift, gently drop one 10ms frame on a low-energy boundary.
+    /// Soft steady-state target occupancy (ms) maintained by `AudioOutput`'s smooth PI resampler.
+    pub target_buffer_ms: f32,
+    /// Emergency ceiling (ms): only drops a 10ms frame if extreme network bursts push occupancy
+    /// right up against `max_buffer_ms` despite smooth PI micro-resampling.
     pub drift_trim_threshold_ms: f32,
 }
 
 impl AudioBufferPolicy {
     pub fn from_profile(profile: StreamingProfile) -> Self {
+        Self::from_profile_and_transport(profile, false)
+    }
+
+    pub fn from_profile_and_transport(profile: StreamingProfile, is_wifi: bool) -> Self {
+        let wifi_bonus: u32 = if is_wifi { 10 } else { 0 };
         match profile {
             StreamingProfile::LowLatency => Self {
-                max_buffer_ms: 120,
-                preroll_ms: 20,
-                drift_trim_threshold_ms: 60.0,
+                max_buffer_ms: 120 + wifi_bonus * 2,
+                preroll_ms: 25 + wifi_bonus,
+                target_buffer_ms: (25 + wifi_bonus) as f32,
+                drift_trim_threshold_ms: (105 + wifi_bonus * 2) as f32,
             },
             StreamingProfile::Balanced | StreamingProfile::Auto => Self {
-                max_buffer_ms: 160,
-                preroll_ms: 30,
-                drift_trim_threshold_ms: 75.0,
+                max_buffer_ms: 180 + wifi_bonus * 2,
+                preroll_ms: 35 + wifi_bonus,
+                target_buffer_ms: (35 + wifi_bonus) as f32,
+                drift_trim_threshold_ms: (155 + wifi_bonus * 2) as f32,
             },
             StreamingProfile::HighQuality => Self {
-                max_buffer_ms: 200,
-                preroll_ms: 35,
-                drift_trim_threshold_ms: 95.0,
+                max_buffer_ms: 220 + wifi_bonus * 2,
+                preroll_ms: 50 + wifi_bonus,
+                target_buffer_ms: (50 + wifi_bonus) as f32,
+                drift_trim_threshold_ms: (195 + wifi_bonus * 2) as f32,
             },
         }
     }
@@ -121,6 +132,28 @@ impl ActiveDecoderBackend {
         match self {
             Self::DirectLibavcodec(p) => p.push_packet(pkt),
             Self::ExternalFfmpeg(p) => p.push_packet(pkt),
+        }
+    }
+
+    pub(super) fn push_missing_frame(&mut self) {
+        match self {
+            Self::DirectLibavcodec(p) => p.push_missing_frame(),
+            Self::ExternalFfmpeg(p) => p.push_missing_frame(),
+        }
+    }
+
+    pub(super) fn check_and_recover_wasapi(
+        &mut self,
+        state: &AudioControlState,
+        policy: AudioBufferPolicy,
+        telemetry: &TelemetryTracker,
+        metrics: &CoreDeviceAudioMetricsHandle,
+    ) {
+        match self {
+            Self::DirectLibavcodec(p) => p.check_and_recover_wasapi(state),
+            Self::ExternalFfmpeg(p) => {
+                p.check_and_recover_wasapi(state, policy, telemetry, metrics)
+            }
         }
     }
 

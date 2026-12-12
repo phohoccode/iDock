@@ -4,7 +4,7 @@ use crate::hub::model::{
 };
 use crate::hub::surface::HubGpuSurface;
 use crate::hub::views::draw_ios_control_hub;
-use crate::ios_ui::{apply_ios_visuals, is_transient_backend, IosPalette};
+use crate::ios_ui::{is_transient_backend, IosPalette};
 use crate::{spawn_frame_wakeup, wake_proxy, PhoneWindow};
 use idock_core::{IdockConfig, IdockError, Result, SessionState};
 use idock_diagnostics::FixAction;
@@ -69,6 +69,7 @@ pub fn run_control_hub_app(
         audio_ctrl: None,
         audio_devices,
         ffmpeg_available,
+        hub_tick_counter: 0,
     };
 
     event_loop
@@ -103,6 +104,7 @@ struct ControlHubApp {
     audio_ctrl: Option<idock_core::LiveAudioController>,
     audio_devices: Vec<String>,
     ffmpeg_available: bool,
+    hub_tick_counter: u64,
 }
 
 impl ControlHubApp {
@@ -452,13 +454,19 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 if expired {
                     self.toast = None;
                 }
+                self.hub_tick_counter = self.hub_tick_counter.wrapping_add(1);
                 if let Some(hub) = &self.hub {
-                    if expired
-                        || self.phone.is_some()
+                    // Skip Hub redraws completely while minimized so hidden UI never steals GPU/CPU
+                    // cycles from the floating PhoneWindow; when steady streaming with no spinner or
+                    // toast transition, refresh Dynamic Island at ~900ms cadence instead of 450ms.
+                    let minimized = hub.window.is_minimized().unwrap_or(false);
+                    let high_priority_ui = expired
                         || self.scanning
                         || self.busy_label.is_some()
-                        || self.doctor_running
-                    {
+                        || self.doctor_running;
+                    let periodic_phone_refresh =
+                        self.phone.is_some() && self.hub_tick_counter.is_multiple_of(2);
+                    if !minimized && (high_priority_ui || periodic_phone_refresh) {
                         hub.window.request_redraw();
                     }
                 }
@@ -672,9 +680,9 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 let audio_devices = self.audio_devices.clone();
                 let ffmpeg_available = self.ffmpeg_available;
 
+                hub.ensure_theme(config.ui_theme);
                 hub.render(|ctx| {
                     let pal = IosPalette::for_mode(config.ui_theme);
-                    apply_ios_visuals(ctx, pal);
                     draw_ios_control_hub(
                         ctx,
                         pal,

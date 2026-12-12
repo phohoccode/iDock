@@ -2,7 +2,7 @@ use super::{PhoneWindow, PressState};
 use crate::input_dispatch::InputCommand;
 use crate::layout::{ChassisHit, PhoneOrientation};
 use idock_core::config::RightClickAction;
-use idock_core::{HardwareButton, KeyAction, Point, RenderOutcome};
+use idock_core::{ClockAnchor, HardwareButton, KeyAction, Point, RenderOutcome};
 use idock_input::DesktopClipboard;
 use std::time::{Duration, Instant};
 use tracing::warn;
@@ -65,7 +65,10 @@ impl PhoneWindow {
                     ChassisHit::BezelDrag => CursorIcon::Grab,
                     _ => CursorIcon::Default,
                 };
-                self.window.set_cursor(cursor);
+                if cursor != self.last_cursor {
+                    self.last_cursor = cursor;
+                    self.window.set_cursor(cursor);
+                }
                 if visual_changed {
                     self.window.request_redraw();
                 }
@@ -420,11 +423,30 @@ impl PhoneWindow {
                     self.last_uploaded_id.is_some(),
                 ) {
                     Ok(outcome) => {
-                        let present_ms = present_t0.elapsed().as_secs_f32() * 1000.0;
-                        if matches!(outcome, RenderOutcome::NewFrameSubmitted(_)) {
+                        let present_done = Instant::now();
+                        let present_ms =
+                            present_done.duration_since(present_t0).as_secs_f32() * 1000.0;
+                        if let RenderOutcome::NewFrameSubmitted(media_id) = outcome {
+                            self.frame_pacer.on_presented(present_done);
                             if let Some(ingress_at) = self.pending_present_ingress.take() {
+                                self.telemetry.record_frame_age(
+                                    present_done
+                                        .saturating_duration_since(ingress_at)
+                                        .as_secs_f32()
+                                        * 1000.0,
+                                );
+                            }
+                            if let (Some(ref sync), Some(ntp_us)) =
+                                (&self.av_sync, self.pending_present_ntp_us.take())
+                            {
+                                let dec = sync.update_video(ClockAnchor {
+                                    epoch: media_id.epoch.max(1),
+                                    provenance: self.pending_present_provenance,
+                                    media_time_us: ntp_us,
+                                    host_time_us: sync.host_time_us_at(present_done),
+                                });
                                 self.telemetry
-                                    .record_frame_age(ingress_at.elapsed().as_secs_f32() * 1000.0);
+                                    .set_av_sync(dec.state.as_str(), dec.offset_ms);
                             }
                             self.pending_present_id = None;
                         }

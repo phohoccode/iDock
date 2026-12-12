@@ -86,6 +86,8 @@ pub(crate) fn run_demo_session(
             present_policy: idock_window::scheduler::PresentModePolicy::from_profile(
                 config.streaming_profile,
             ),
+            streaming_profile: config.streaming_profile,
+            av_sync: None,
         },
         frame_rx,
         shutdown_tx,
@@ -164,6 +166,8 @@ pub(crate) fn run_device_mirror(
                 present_policy: idock_window::scheduler::PresentModePolicy::from_profile(
                     config.streaming_profile,
                 ),
+                streaming_profile: config.streaming_profile,
+                av_sync: None,
             },
             frame_rx,
             shutdown_tx,
@@ -440,6 +444,8 @@ pub(crate) fn run_device_mirror(
             present_policy: idock_window::scheduler::PresentModePolicy::from_profile(
                 config.streaming_profile,
             ),
+            streaming_profile: config.streaming_profile,
+            av_sync: None,
         },
         frame_rx,
         shutdown_tx,
@@ -494,6 +500,7 @@ pub(crate) fn launch_coredevice_window(
         None
     };
 
+    let shared_av_sync = session.av_sync.clone();
     let audio_ctrl = LiveAudioController::from_config(config);
     spawn_hotswap_supervisor(
         rt.handle(),
@@ -520,6 +527,8 @@ pub(crate) fn launch_coredevice_window(
             present_policy: idock_window::scheduler::PresentModePolicy::from_profile(
                 config.streaming_profile,
             ),
+            streaming_profile: config.streaming_profile,
+            av_sync: Some(shared_av_sync),
         },
         frame_rx,
         shutdown_tx.clone(),

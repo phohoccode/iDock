@@ -230,7 +230,13 @@ mod imp {
         }
 
         /// Copies a GPU-resident NV12 `ID3D11Texture2D` subresource from WMF DXVA decode into
-        /// a cached staging texture and crops/extracts directly into a recycled [`PooledBytes`] buffer.
+        /// a cached staging texture and extracts into a recycled [`PooledBytes`] buffer.
+        /// Returns `(nv12_bytes, effective_row_stride)`.
+        ///
+        /// When `preserve_gpu_stride` is `true` and there is no crop offset/trim, copies the
+        /// entire strided NV12 buffer in ONE contiguous `memcpy` (AVX2/ERMS) and returns the
+        /// 256-byte aligned `RowPitch` directly so `wgpu::Queue::write_texture` hits its
+        /// zero-repack fast path as well.
         ///
         /// # Safety
         /// `src_tex` must belong to this context's D3D11 device (or a compatible device on the
@@ -244,8 +250,9 @@ mod imp {
             crop_y: u32,
             vis_w: u32,
             vis_h: u32,
+            preserve_gpu_stride: bool,
             pool: &FrameBufferPool,
-        ) -> std::result::Result<PooledBytes, DecoderError> {
+        ) -> std::result::Result<(PooledBytes, u32), DecoderError> {
             let mut src_desc = D3D11_TEXTURE2D_DESC::default();
             src_tex.GetDesc(&mut src_desc);
 
@@ -328,6 +335,21 @@ mod imp {
                 })?;
 
             let slice = mapped.as_slice(mapped_bytes);
+            if preserve_gpu_stride
+                && crop_x == 0
+                && crop_y == 0
+                && vis_w == src_desc.Width
+                && vis_h == src_desc.Height
+                && row_pitch >= vis_w
+            {
+                // Single contiguous memcpy preserving GPU 256B-aligned row pitch (0 row loops!)
+                let mut out = pool.checkout(mapped_bytes);
+                out[..mapped_bytes].copy_from_slice(slice);
+                drop(mapped);
+                let _ = &staging.tex;
+                return Ok((pool.wrap(out), row_pitch));
+            }
+
             let out = crop_nv12_planes_into(
                 slice,
                 src_desc.Width,
@@ -341,7 +363,7 @@ mod imp {
             )?;
             drop(mapped);
             let _ = &staging.tex;
-            Ok(out)
+            Ok((out, vis_w))
         }
     }
 

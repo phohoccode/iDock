@@ -37,6 +37,8 @@ pub(super) struct ActiveAudioPipeline {
     base_rtp_ts: Option<u32>,
     last_cluster_ms: i64,
     cluster_active: bool,
+    wasapi_recover_attempts: u32,
+    last_wasapi_recover_at: Option<Instant>,
 }
 
 impl ActiveAudioPipeline {
@@ -238,14 +240,14 @@ impl ActiveAudioPipeline {
                             let out_opt = slot_r.read().ok().and_then(|g| g.clone());
                             if let Some(out) = out_opt {
                                 let pre_stats = out.stats();
-                                // Long-duration steady-state drift protection: if occupancy stays
-                                // above threshold for > 500ms (~50 chunks), trim one 10ms frame
-                                // preferentially on low-energy audio to keep latency bounded.
+                                // Steady-state drift is compensated smoothly via PI micro-resampling
+                                // inside `AudioOutput::push_pcm_f32`; keep emergency ceiling trim
+                                // only if severe network bursts approach `max_buffer_ms`.
                                 let mut trimmed = false;
                                 if pre_stats.occupancy_ms > policy.drift_trim_threshold_ms {
                                     high_occ_streak = high_occ_streak.saturating_add(1);
-                                    if high_occ_streak >= 50
-                                        && (chunk_peak < 0.02 || high_occ_streak >= 120)
+                                    if high_occ_streak >= 10
+                                        && (chunk_peak < 0.02 || high_occ_streak >= 30)
                                     {
                                         drift_trims += 1;
                                         high_occ_streak = 0;
@@ -382,7 +384,87 @@ impl ActiveAudioPipeline {
             base_rtp_ts: None,
             last_cluster_ms: 0,
             cluster_active: false,
+            wasapi_recover_attempts: 0,
+            last_wasapi_recover_at: None,
         })
+    }
+
+    pub(super) fn push_missing_frame(&mut self) {
+        if let Ok(guard) = self.wasapi_slot.read() {
+            if let Some(ref out) = *guard {
+                let silence = [0.0_f32; 480 * 2];
+                out.push_pcm_f32(
+                    &silence,
+                    COREDEVICE_AUDIO_RATE_HZ,
+                    COREDEVICE_AUDIO_CHANNELS as usize,
+                );
+            }
+        }
+    }
+
+    pub(super) fn check_and_recover_wasapi(
+        &mut self,
+        state: &AudioControlState,
+        policy: AudioBufferPolicy,
+        telemetry: &TelemetryTracker,
+        metrics: &CoreDeviceAudioMetricsHandle,
+    ) {
+        let healthy = self
+            .wasapi_slot
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|o| o.is_healthy()))
+            .unwrap_or(true);
+        if healthy {
+            self.wasapi_recover_attempts = 0;
+            return;
+        }
+        if self.wasapi_recover_attempts >= 5 {
+            return;
+        }
+        let backoff = Duration::from_millis(250 * (1u64 << self.wasapi_recover_attempts.min(3)));
+        if let Some(last) = self.last_wasapi_recover_at {
+            if last.elapsed() < backoff {
+                return;
+            }
+        }
+        self.last_wasapi_recover_at = Some(Instant::now());
+        self.wasapi_recover_attempts += 1;
+        warn!(
+            "WASAPI audio endpoint unhealthy/invalidated (FFmpeg); auto-recovering (attempt {}/5)...",
+            self.wasapi_recover_attempts
+        );
+        match open_wasapi_for_state(state, policy) {
+            Ok(new_out) => {
+                let st = new_out.stats();
+                if let Ok(mut guard) = self.wasapi_slot.write() {
+                    *guard = Some(Arc::new(new_out));
+                }
+                self.wasapi_recover_attempts = 0;
+                info!(
+                    "WASAPI audio endpoint auto-recovered on '{}'",
+                    st.device_name
+                );
+                let label = format!("AAC-ELD (FFmpeg) -> {}", st.device_name);
+                telemetry.set_audio_status(
+                    label.clone(),
+                    st.sample_rate_hz,
+                    st.channels,
+                    st.occupancy_ms,
+                    st.underruns,
+                );
+                metrics.update(|m| {
+                    m.backend_label = label;
+                    m.device_name = st.device_name;
+                    m.sample_rate_hz = st.sample_rate_hz;
+                    m.channels = st.channels;
+                });
+            }
+            Err(e) => {
+                warn!("WASAPI auto-recovery failed: {e}");
+                metrics.update(|m| m.last_error = Some(e));
+            }
+        }
     }
 
     pub(super) fn apply_live_controls(

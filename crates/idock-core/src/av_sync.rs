@@ -10,6 +10,7 @@
 
 use crate::video::TimestampProvenance;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -329,6 +330,7 @@ impl RtcpSrClockMapper {
 pub struct AvSyncTracker {
     origin: Instant,
     inner: Arc<Mutex<AvSyncEngine>>,
+    present_video_clock_active: Arc<AtomicBool>,
 }
 
 impl Default for AvSyncTracker {
@@ -342,7 +344,20 @@ impl AvSyncTracker {
         Self {
             origin: Instant::now(),
             inner: Arc::new(Mutex::new(AvSyncEngine::new(epoch))),
+            present_video_clock_active: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Marks whether a live window renderer is driving `update_video()` at the actual GPU
+    /// present boundary, suppressing redundant RTP-ingress video clock updates.
+    pub fn set_present_video_clock_active(&self, active: bool) {
+        self.present_video_clock_active
+            .store(active, Ordering::Release);
+    }
+
+    #[inline]
+    pub fn is_present_video_clock_active(&self) -> bool {
+        self.present_video_clock_active.load(Ordering::Acquire)
     }
 
     pub fn host_time_us_at(&self, at: Instant) -> i64 {

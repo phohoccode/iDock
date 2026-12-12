@@ -8,6 +8,7 @@
 //! - Supports `F32`, `I16`, and `U16` WASAPI shared output formats cleanly.
 //! - Endpoint failures stay completely isolated from video rendering and HID input.
 
+mod resampler;
 mod ring_buffer;
 mod wasapi;
 
@@ -23,17 +24,21 @@ pub struct AudioOutputConfig {
     pub device_name: Option<String>,
     /// Maximum buffered audio cushion in milliseconds before dropping oldest samples.
     pub max_buffer_ms: u32,
-    /// Startup pre-roll cushion in milliseconds before releasing decoded PCM to speakers
-    /// (prevents startup clicks and false startup underruns). `0` disables pre-roll.
+    /// Startup / post-underrun pre-roll cushion in milliseconds before releasing decoded PCM to
+    /// speakers (prevents startup clicks and cascading underruns). `0` disables pre-roll.
     pub preroll_ms: u32,
+    /// Soft steady-state target occupancy (ms) maintained via smooth PI micro-resampling.
+    /// When `None`, defaults to `preroll_ms.max(35)`.
+    pub target_buffer_ms: Option<f32>,
 }
 
 impl Default for AudioOutputConfig {
     fn default() -> Self {
         Self {
             device_name: None,
-            max_buffer_ms: 160,
-            preroll_ms: 30,
+            max_buffer_ms: 180,
+            preroll_ms: 35,
+            target_buffer_ms: None,
         }
     }
 }

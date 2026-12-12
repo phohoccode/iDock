@@ -427,6 +427,7 @@ fn p03_benchmark_dxva_reduced_copy_vs_cpu_baseline() {
                 WmfDecoderOptions {
                     enable_d3d11_dxva: false,
                     enable_buffer_pool: false,
+                    preserve_gpu_stride: false,
                 },
             ),
             (
@@ -434,6 +435,7 @@ fn p03_benchmark_dxva_reduced_copy_vs_cpu_baseline() {
                 WmfDecoderOptions {
                     enable_d3d11_dxva: true,
                     enable_buffer_pool: true,
+                    preserve_gpu_stride: false,
                 },
             ),
         ];

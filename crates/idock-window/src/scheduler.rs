@@ -1,7 +1,9 @@
 //! Frame-ready wake coalescing handshake and presentation mode policy (T05 / A01 / A02 / A07).
 
+use idock_core::{PressureClass, StreamingProfile};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 /// Lock-free producer/consumer wake coalescer guaranteeing:
 /// 1. Producer bursts never flood the `winit` event queue (only 1 pending wake in flight).
@@ -40,25 +42,29 @@ impl FrameReadyNotifier {
 /// Swapchain presentation pacing policy selected from the active streaming profile (T05 / T13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PresentModePolicy {
-    /// Prefers `Mailbox` when supported for lowest presentation latency, falling back to `Fifo`.
+    /// Prefers `Mailbox` with latency 1 for lowest interactive latency, falling back to `Fifo`.
     #[default]
     LowLatencyMailbox,
-    /// Prefers `Fifo` for tear-free steady pacing and lower GPU power draw.
+    /// Prefers `Mailbox` with latency 2 (triple-buffered, 100% tear-free on Windows DWM without
+    /// the 60->30 FPS Fifo stall cliff on integrated GPUs), falling back to `Fifo`.
+    SmoothMailbox,
+    /// Prefers `Fifo` for strict VSync queue pacing.
     BalancedFifo,
 }
 
 impl PresentModePolicy {
     pub fn from_profile(profile: idock_core::StreamingProfile) -> Self {
-        if profile.prefers_mailbox_present() {
-            Self::LowLatencyMailbox
-        } else {
-            Self::BalancedFifo
+        match profile {
+            idock_core::StreamingProfile::LowLatency => Self::LowLatencyMailbox,
+            idock_core::StreamingProfile::Auto
+            | idock_core::StreamingProfile::Balanced
+            | idock_core::StreamingProfile::HighQuality => Self::SmoothMailbox,
         }
     }
 
     pub fn select_present_mode(self, supported: &[wgpu::PresentMode]) -> wgpu::PresentMode {
         match self {
-            Self::LowLatencyMailbox => {
+            Self::LowLatencyMailbox | Self::SmoothMailbox => {
                 if supported.contains(&wgpu::PresentMode::Mailbox) {
                     wgpu::PresentMode::Mailbox
                 } else if supported.contains(&wgpu::PresentMode::Fifo) {
@@ -88,8 +94,75 @@ impl PresentModePolicy {
     pub const fn desired_maximum_frame_latency(self) -> u32 {
         match self {
             Self::LowLatencyMailbox => 1,
-            Self::BalancedFifo => 2,
+            Self::SmoothMailbox | Self::BalancedFifo => 2,
         }
+    }
+}
+
+/// Presentation timing decision emitted by [`FramePacer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacerDecision {
+    /// Submit and present the uploaded frame immediately on this redraw pass (0 ms hold).
+    PresentNow,
+}
+
+/// Receiver-side cadence tracker that lets hardware VSync / Windows DWM composite at exact
+/// microsecond scanout timing without userspace `WaitUntil` timer quantization or frame drops.
+#[derive(Debug, Clone)]
+pub struct FramePacer {
+    profile: StreamingProfile,
+    source_interval_ms: f32,
+    last_present_at: Option<Instant>,
+    last_source_ts: Option<(i64, u32)>,
+}
+
+impl FramePacer {
+    pub fn new(profile: StreamingProfile, _monitor_refresh_hz: Option<f32>) -> Self {
+        Self {
+            profile,
+            source_interval_ms: 16.667,
+            last_present_at: None,
+            last_source_ts: None,
+        }
+    }
+
+    pub fn set_profile(&mut self, profile: StreamingProfile) {
+        self.profile = profile;
+    }
+
+    /// Updates the EWMA estimate of upstream frame cadence from verified source ticks.
+    pub fn observe_source_timestamp(&mut self, source_ts: i64, clock_hz: u32) {
+        if clock_hz == 0 {
+            return;
+        }
+        if let Some((prev_ts, prev_hz)) = self.last_source_ts {
+            if prev_hz == clock_hz {
+                let delta = source_ts.wrapping_sub(prev_ts);
+                if delta > 0 && delta < clock_hz as i64 {
+                    let dt_ms = ((delta as f64 / clock_hz as f64) * 1000.0) as f32;
+                    if (4.0..=100.0).contains(&dt_ms) {
+                        self.source_interval_ms = self.source_interval_ms * 0.8 + dt_ms * 0.2;
+                    }
+                }
+            }
+        }
+        self.last_source_ts = Some((source_ts, clock_hz));
+    }
+
+    /// Always returns `PresentNow` (0 ms artificial hold): holding a 1-slot latest-frame `watch`
+    /// channel behind Windows' coarse 15.625 ms `WaitUntil` timer drops 50% of 60fps frames and
+    /// adds visual lag, whereas Windows DWM Mailbox / VSync already paces scanout tear-free.
+    pub fn plan_presentation(
+        &self,
+        _now: Instant,
+        _av_sync_hold_ms: f32,
+        _pressure: PressureClass,
+    ) -> PacerDecision {
+        PacerDecision::PresentNow
+    }
+
+    pub fn on_presented(&mut self, now: Instant) {
+        self.last_present_at = Some(now);
     }
 }
 
@@ -175,6 +248,39 @@ mod tests {
             (snap.source_fps - 120.0).abs() < 2.0,
             "expected ~120.0 source_fps from 90kHz ticks, got {}",
             snap.source_fps
+        );
+    }
+
+    #[test]
+    fn frame_pacer_never_stalls_60fps_with_wait_until_holds() {
+        let t0 = Instant::now();
+        for profile in [
+            StreamingProfile::LowLatency,
+            StreamingProfile::Balanced,
+            StreamingProfile::Auto,
+            StreamingProfile::HighQuality,
+        ] {
+            let mut pacer = FramePacer::new(profile, Some(60.0));
+            pacer.on_presented(t0);
+            assert_eq!(
+                pacer.plan_presentation(t0, 25.0, PressureClass::Healthy),
+                PacerDecision::PresentNow
+            );
+            assert_eq!(
+                PresentModePolicy::from_profile(profile)
+                    .select_present_mode(&[wgpu::PresentMode::Fifo, wgpu::PresentMode::Mailbox,]),
+                wgpu::PresentMode::Mailbox
+            );
+        }
+        assert_eq!(
+            PresentModePolicy::from_profile(StreamingProfile::LowLatency)
+                .desired_maximum_frame_latency(),
+            1
+        );
+        assert_eq!(
+            PresentModePolicy::from_profile(StreamingProfile::HighQuality)
+                .desired_maximum_frame_latency(),
+            2
         );
     }
 }

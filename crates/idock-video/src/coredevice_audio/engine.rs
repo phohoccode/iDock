@@ -1,5 +1,6 @@
 use super::ffmpeg_discovery::{discover_ffmpeg_binary, AudioDecoderBackendPreference};
 use super::ffmpeg_pipeline::ActiveAudioPipeline;
+use super::jitter_buffer::{AudioJitterEvent, AudioRtpJitterBuffer};
 use super::libav_pipeline::DirectLibavcodecPipeline;
 use super::{
     ActiveDecoderBackend, AudioBufferPolicy, CoreDeviceAudioEngineHandle,
@@ -14,9 +15,9 @@ use idock_core::{
 };
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
-use tracing::warn;
+use tracing::{debug, warn};
 
 pub(super) fn open_wasapi_for_state(
     state: &AudioControlState,
@@ -26,6 +27,7 @@ pub(super) fn open_wasapi_for_state(
         device_name: state.device_name.clone(),
         max_buffer_ms: policy.max_buffer_ms,
         preroll_ms: policy.preroll_ms,
+        target_buffer_ms: Some(policy.target_buffer_ms),
     })
     .map_err(|e| format!("Không mở được thiết bị âm thanh Windows (WASAPI): {e}"))?;
     out.set_volume(state.volume.clamp(0.0, 1.0));
@@ -54,17 +56,42 @@ pub(super) fn compute_lat_stats(samples: &VecDeque<f32>) -> (f32, f32) {
 /// - Graceful degradation when external FFmpeg is absent (never impacts video/HID).
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_coredevice_audio_engine(
-    mut audio_rx: mpsc::Receiver<CoreDeviceAudioPacket>,
-    mut shutdown_rx: watch::Receiver<bool>,
+    audio_rx: mpsc::Receiver<CoreDeviceAudioPacket>,
+    shutdown_rx: watch::Receiver<bool>,
     audio_ctrl: LiveAudioController,
     av_sync: AvSyncTracker,
     session_epoch: u64,
     profile: StreamingProfile,
     telemetry: TelemetryTracker,
 ) -> CoreDeviceAudioEngineHandle {
+    spawn_coredevice_audio_engine_for_transport(
+        audio_rx,
+        shutdown_rx,
+        audio_ctrl,
+        av_sync,
+        session_epoch,
+        profile,
+        false,
+        telemetry,
+    )
+}
+
+/// Transport-aware variant of [`spawn_coredevice_audio_engine`] that sizes initial audio
+/// pre-roll/target cushions for USB vs Wi-Fi jitter profiles.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_coredevice_audio_engine_for_transport(
+    mut audio_rx: mpsc::Receiver<CoreDeviceAudioPacket>,
+    mut shutdown_rx: watch::Receiver<bool>,
+    audio_ctrl: LiveAudioController,
+    av_sync: AvSyncTracker,
+    session_epoch: u64,
+    profile: StreamingProfile,
+    is_wifi: bool,
+    telemetry: TelemetryTracker,
+) -> CoreDeviceAudioEngineHandle {
     let metrics = CoreDeviceAudioMetricsHandle::default();
     let metrics_task = metrics.clone();
-    let policy = AudioBufferPolicy::from_profile(profile);
+    let policy = AudioBufferPolicy::from_profile_and_transport(profile, is_wifi);
 
     tokio::spawn(async move {
         let mut ctrl_rx = audio_ctrl.subscribe();
@@ -193,6 +220,13 @@ pub fn spawn_coredevice_audio_engine(
             start_if_enabled(&ctrl_state, &mut missing_ffmpeg_warned, &metrics_task);
         while audio_rx.try_recv().is_ok() {}
 
+        let mut jitter_buf = AudioRtpJitterBuffer::default();
+        let mut jitter_events: Vec<AudioJitterEvent> = Vec::with_capacity(8);
+        let mut jitter_tick = tokio::time::interval(Duration::from_millis(10));
+        jitter_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut health_tick = tokio::time::interval(Duration::from_millis(500));
+        health_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
         loop {
             tokio::select! {
                 biased;
@@ -210,6 +244,7 @@ pub fn spawn_coredevice_audio_engine(
                     ctrl_state = next_state;
 
                     if !ctrl_state.enabled {
+                        jitter_buf.reset();
                         if let Some(old) = active.take() {
                             tokio::task::spawn_blocking(move || old.stop()).await.ok();
                         }
@@ -220,11 +255,53 @@ pub fn spawn_coredevice_audio_engine(
                         });
                     } else if !was_enabled || active.is_none() {
                         missing_ffmpeg_warned = false;
+                        jitter_buf.reset();
                         active = start_if_enabled(&ctrl_state, &mut missing_ffmpeg_warned, &metrics_task);
                         // Drain stale RTP packets accumulated while disabled or while FFmpeg booted
                         while audio_rx.try_recv().is_ok() {}
                     } else if let Some(ref mut pipe) = active {
                         pipe.apply_live_controls(&ctrl_state, policy, &telemetry, &metrics_task);
+                    }
+                }
+                _ = jitter_tick.tick(), if jitter_buf.has_pending() => {
+                    jitter_events.clear();
+                    jitter_buf.poll_timeouts(Instant::now(), &mut jitter_events);
+                    if ctrl_state.enabled {
+                        let mut pipe_failed = false;
+                        if let Some(ref mut pipe) = active {
+                            for ev in jitter_events.drain(..) {
+                                match ev {
+                                    AudioJitterEvent::Packet(p) => {
+                                        if !pipe.push_packet(&p) {
+                                            pipe_failed = true;
+                                            break;
+                                        }
+                                    }
+                                    AudioJitterEvent::MissingFrame { expected_seq } => {
+                                        debug!("CoreDevice audio RTP seq {expected_seq} missing after reorder window; concealing 10ms frame");
+                                        pipe.push_missing_frame();
+                                    }
+                                }
+                            }
+                        }
+                        if pipe_failed {
+                            warn!("CoreDevice audio pipeline closed during jitter flush; attempting bounded recovery...");
+                            if let Some(old) = active.take() {
+                                tokio::task::spawn_blocking(move || old.stop()).await.ok();
+                            }
+                            jitter_buf.reset();
+                            if restart_count < 3 {
+                                restart_count += 1;
+                                tokio::time::sleep(Duration::from_millis(150)).await;
+                                while audio_rx.try_recv().is_ok() {}
+                                active = start_if_enabled(&ctrl_state, &mut missing_ffmpeg_warned, &metrics_task);
+                            }
+                        }
+                    }
+                }
+                _ = health_tick.tick(), if ctrl_state.enabled && active.is_some() => {
+                    if let Some(ref mut pipe) = active {
+                        pipe.check_and_recover_wasapi(&ctrl_state, policy, &telemetry, &metrics_task);
                     }
                 }
                 maybe_pkt = audio_rx.recv() => {
@@ -257,24 +334,41 @@ pub fn spawn_coredevice_audio_engine(
                         continue;
                     }
 
+                    jitter_events.clear();
+                    jitter_buf.push(pkt, Instant::now(), &mut jitter_events);
+                    let mut pipe_failed = false;
                     if let Some(ref mut pipe) = active {
-                        if !pipe.push_packet(&pkt) {
-                            warn!("CoreDevice audio FFmpeg pipe closed unexpectedly; attempting bounded recovery...");
-                            if let Some(old) = active.take() {
-                                tokio::task::spawn_blocking(move || old.stop()).await.ok();
+                        for ev in jitter_events.drain(..) {
+                            match ev {
+                                AudioJitterEvent::Packet(ordered_pkt) => {
+                                    if !pipe.push_packet(&ordered_pkt) {
+                                        pipe_failed = true;
+                                        break;
+                                    }
+                                }
+                                AudioJitterEvent::MissingFrame { .. } => {
+                                    pipe.push_missing_frame();
+                                }
                             }
-                            if restart_count < 3 {
-                                restart_count += 1;
-                                tokio::time::sleep(Duration::from_millis(150)).await;
-                                while audio_rx.try_recv().is_ok() {}
-                                active = start_if_enabled(&ctrl_state, &mut missing_ffmpeg_warned, &metrics_task);
-                            } else {
-                                telemetry.set_audio_status("Âm thanh tạm dừng (FFmpeg lỗi)", 0, 0, 0.0, 0);
-                                metrics_task.update(|m| {
-                                    m.active = false;
-                                    m.last_error = Some("FFmpeg exited repeatedly; stopped auto-restart".into());
-                                });
-                            }
+                        }
+                    }
+                    if pipe_failed {
+                        warn!("CoreDevice audio FFmpeg pipe closed unexpectedly; attempting bounded recovery...");
+                        if let Some(old) = active.take() {
+                            tokio::task::spawn_blocking(move || old.stop()).await.ok();
+                        }
+                        jitter_buf.reset();
+                        if restart_count < 3 {
+                            restart_count += 1;
+                            tokio::time::sleep(Duration::from_millis(150)).await;
+                            while audio_rx.try_recv().is_ok() {}
+                            active = start_if_enabled(&ctrl_state, &mut missing_ffmpeg_warned, &metrics_task);
+                        } else {
+                            telemetry.set_audio_status("Âm thanh tạm dừng (FFmpeg lỗi)", 0, 0, 0.0, 0);
+                            metrics_task.update(|m| {
+                                m.active = false;
+                                m.last_error = Some("FFmpeg exited repeatedly; stopped auto-restart".into());
+                            });
                         }
                     }
                 }
@@ -305,6 +399,9 @@ mod tests {
         let hq = AudioBufferPolicy::from_profile(StreamingProfile::HighQuality);
         assert!(low.preroll_ms < bal.preroll_ms && bal.preroll_ms < hq.preroll_ms);
         assert!(low.max_buffer_ms < bal.max_buffer_ms && bal.max_buffer_ms < hq.max_buffer_ms);
+        let bal_wifi =
+            AudioBufferPolicy::from_profile_and_transport(StreamingProfile::Balanced, true);
+        assert!(bal_wifi.preroll_ms > bal.preroll_ms);
     }
 
     #[test]

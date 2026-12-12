@@ -303,6 +303,7 @@ impl CliHubCallbacks {
         ))?;
 
         let logical_size = session.screen_size;
+        let shared_av_sync = session.av_sync.clone();
         let swappable_input = Arc::new(SwappableInputBackend::new(session.input.clone()));
         swappable_input.set_vietnamese_input_mode(config.vietnamese_input_mode);
         let input: Arc<dyn InputBackend> = swappable_input.clone();
@@ -337,6 +338,8 @@ impl CliHubCallbacks {
                 default_height: config.default_phone_height,
                 always_on_top: config.default_always_on_top,
                 present_policy: PresentModePolicy::from_profile(config.streaming_profile),
+                streaming_profile: config.streaming_profile,
+                av_sync: Some(shared_av_sync),
             },
             frame_rx,
             shutdown_tx,
@@ -364,6 +367,7 @@ impl CliHubCallbacks {
             ))?;
 
         let logical_size = w.session.screen_size;
+        let shared_av_sync = w.session.av_sync.clone();
         let swappable_input = Arc::new(SwappableInputBackend::new(w.session.input.clone()));
         swappable_input.set_vietnamese_input_mode(config.vietnamese_input_mode);
         let input: Arc<dyn InputBackend> = swappable_input.clone();
@@ -396,6 +400,8 @@ impl CliHubCallbacks {
                 default_height: config.default_phone_height,
                 always_on_top: config.default_always_on_top,
                 present_policy: PresentModePolicy::from_profile(config.streaming_profile),
+                streaming_profile: config.streaming_profile,
+                av_sync: Some(shared_av_sync),
             },
             frame_rx,
             shutdown_tx,
@@ -447,6 +453,8 @@ impl CliHubCallbacks {
                 default_height: config.default_phone_height,
                 always_on_top: config.default_always_on_top,
                 present_policy: PresentModePolicy::from_profile(config.streaming_profile),
+                streaming_profile: config.streaming_profile,
+                av_sync: None,
             },
             frame_rx,
             shutdown_tx,

@@ -89,6 +89,11 @@ impl PipelineTransferMode {
 pub struct WmfDecoderOptions {
     pub enable_d3d11_dxva: bool,
     pub enable_buffer_pool: bool,
+    /// When `true` and the decoded surface has no crop padding (`crop == 0` and `vis == coded`),
+    /// preserves the GPU staging `RowPitch` directly into `DecodedNv12Frame::stride` using a single
+    /// contiguous `memcpy` instead of row-by-row repacking (eliminating both D3D11 and `wgpu`
+    /// 256-byte row-alignment repacking loops on live 60fps streams).
+    pub preserve_gpu_stride: bool,
 }
 
 impl Default for WmfDecoderOptions {
@@ -96,6 +101,7 @@ impl Default for WmfDecoderOptions {
         Self {
             enable_d3d11_dxva: true,
             enable_buffer_pool: true,
+            preserve_gpu_stride: false,
         }
     }
 }
@@ -115,11 +121,14 @@ pub struct DecoderInitInfo {
     pub attempts: Vec<CandidateAttempt>,
 }
 
-/// Decoded NV12 frame (Y plane `w * h` followed by interleaved UV plane `w * (h / 2)`).
+/// Decoded NV12 frame (Y plane `stride * h` followed by interleaved UV plane `stride * (h / 2)`).
 #[derive(Debug, Clone)]
 pub struct DecodedNv12Frame {
     pub width: u32,
     pub height: u32,
+    /// Row stride in bytes (`>= width`). Equals `width` when tightly packed, or the GPU staging
+    /// `RowPitch` (typically 256-byte aligned) when `preserve_gpu_stride` fast path is active.
+    pub stride: u32,
     pub nv12_data: PooledBytes,
     /// True iff this frame was read directly from a hardware D3D11 `IMFDXGIBuffer` GPU surface.
     pub from_gpu_surface: bool,

@@ -1,6 +1,7 @@
 use crate::video::{MediaId, RenderOutcome, TimestampProvenance};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -212,6 +213,8 @@ struct InnerTelemetry {
 #[derive(Debug, Clone)]
 pub struct TelemetryTracker {
     inner: Arc<Mutex<InnerTelemetry>>,
+    session_epoch_atomic: Arc<AtomicU64>,
+    audio_rtp_packets_atomic: Arc<AtomicU64>,
 }
 
 impl Default for TelemetryTracker {
@@ -246,7 +249,21 @@ impl TelemetryTracker {
                 present_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 hid_queue_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
             })),
+            session_epoch_atomic: Arc::new(AtomicU64::new(0)),
+            audio_rtp_packets_atomic: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    /// Lock-free hot-path getter for the current monotonic session epoch.
+    #[inline]
+    pub fn session_epoch(&self) -> u64 {
+        self.session_epoch_atomic.load(Ordering::Relaxed)
+    }
+
+    /// Lock-free hot-path getter for total observed audio RTP packets.
+    #[inline]
+    pub fn audio_rtp_packets(&self) -> u64 {
+        self.audio_rtp_packets_atomic.load(Ordering::Relaxed)
     }
 
     pub fn reset_session_clock(&self) {
@@ -283,6 +300,7 @@ impl TelemetryTracker {
     }
 
     pub fn set_session_epoch(&self, epoch: u64) {
+        self.session_epoch_atomic.store(epoch, Ordering::Relaxed);
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.session_epoch = epoch;
         }
@@ -352,6 +370,8 @@ impl TelemetryTracker {
     }
 
     pub fn record_audio_rtp_packet(&self, payload_type: u8) {
+        self.audio_rtp_packets_atomic
+            .fetch_add(1, Ordering::Relaxed);
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.audio_rtp_packets += 1;
             guard.snapshot.audio_rtp_payload_type = Some(payload_type);
@@ -728,10 +748,16 @@ mod tests {
 
         let snap = tel.snapshot();
         assert_eq!(snap.session_epoch, 7);
+        assert_eq!(tel.session_epoch(), 7);
         assert_eq!(snap.timestamp_provenance, TimestampProvenance::Synthetic);
         assert!(snap.gpu_upload_p95_ms >= 1.39);
         assert!(snap.queue_wait_p95_ms >= 2.49);
         assert!(snap.frame_age_p95_ms >= 5.99);
         assert!(snap.hid_queue_p95_ms >= 0.39);
+
+        tel.record_audio_rtp_packet(101);
+        tel.record_audio_rtp_packet(101);
+        assert_eq!(tel.audio_rtp_packets(), 2);
+        assert_eq!(tel.snapshot().audio_rtp_packets, 2);
     }
 }

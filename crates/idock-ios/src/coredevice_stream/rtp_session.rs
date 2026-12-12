@@ -370,7 +370,7 @@ pub async fn start_coredevice_mirror_over_tunnel(
     let (audio_tx, audio_rx) = mpsc::channel::<CoreDeviceAudioPacket>(256);
     let hevc_queued_bytes = Arc::new(AtomicUsize::new(0));
     let hevc_queued_bytes_prod = Arc::clone(&hevc_queued_bytes);
-    let av_sync = AvSyncTracker::new(telemetry.snapshot().session_epoch.max(1));
+    let av_sync = AvSyncTracker::new(telemetry.session_epoch().max(1));
     let av_sync_stream = av_sync.clone();
     let stream_telemetry = telemetry;
 

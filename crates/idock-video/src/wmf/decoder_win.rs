@@ -42,10 +42,14 @@ pub struct WmfVideoDecoder {
     mft: Option<IMFTransform>,
     reusable_in_buf: Option<(IMFMediaBuffer, usize)>,
     reusable_in_sample: Option<IMFSample>,
+    reusable_out_buf: Option<(IMFMediaBuffer, u32)>,
+    reusable_out_sample: Option<IMFSample>,
+    cached_out_stream_info: Option<MFT_OUTPUT_STREAM_INFO>,
     dxva: Option<D3d11DxvaContext>,
     dxva_bound: bool,
     verified_gpu_surface: bool,
     enable_buffer_pool: bool,
+    preserve_gpu_stride: bool,
     frame_pool: FrameBufferPool,
     coded_width: u32,
     coded_height: u32,
@@ -337,10 +341,14 @@ impl WmfVideoDecoder {
                             mft: Some(ready_mft),
                             reusable_in_buf: None,
                             reusable_in_sample: None,
+                            reusable_out_buf: None,
+                            reusable_out_sample: None,
+                            cached_out_stream_info: None,
                             dxva,
                             dxva_bound,
                             verified_gpu_surface: false,
                             enable_buffer_pool: options.enable_buffer_pool,
+                            preserve_gpu_stride: options.preserve_gpu_stride,
                             frame_pool: FrameBufferPool::default(),
                             coded_width: coded_w,
                             coded_height: coded_h,
@@ -402,10 +410,14 @@ impl WmfVideoDecoder {
                             mft: Some(ready_mft),
                             reusable_in_buf: None,
                             reusable_in_sample: None,
+                            reusable_out_buf: None,
+                            reusable_out_sample: None,
+                            cached_out_stream_info: None,
                             dxva,
                             dxva_bound,
                             verified_gpu_surface: false,
                             enable_buffer_pool: options.enable_buffer_pool,
+                            preserve_gpu_stride: options.preserve_gpu_stride,
                             frame_pool: FrameBufferPool::default(),
                             coded_width: coded_w,
                             coded_height: coded_h,
@@ -588,6 +600,10 @@ impl WmfVideoDecoder {
         self.crop_y = geom.4;
         self.width = geom.5;
         self.height = geom.6;
+        // Output media type changed; invalidate cached output stream info & reusable output sample
+        self.cached_out_stream_info = None;
+        self.reusable_out_buf = None;
+        self.reusable_out_sample = None;
         Ok(())
     }
 
@@ -734,13 +750,20 @@ impl WmfVideoDecoder {
     ) -> std::result::Result<Option<DecodedNv12Frame>, DecoderError> {
         for _change_iter in 0..=MAX_STREAM_CHANGES {
             let mft = self.mft()?.clone();
-            let stream_info: MFT_OUTPUT_STREAM_INFO =
-                mft.GetOutputStreamInfo(0)
-                    .map_err(|e| DecoderError::DecodeFailed {
-                        stage: DecoderStage::Decode,
-                        hresult: Some(hr_hex(&e)),
-                        detail: format!("GetOutputStreamInfo: {e}"),
-                    })?;
+            let stream_info: MFT_OUTPUT_STREAM_INFO = match self.cached_out_stream_info {
+                Some(info) => info,
+                None => {
+                    let info =
+                        mft.GetOutputStreamInfo(0)
+                            .map_err(|e| DecoderError::DecodeFailed {
+                                stage: DecoderStage::Decode,
+                                hresult: Some(hr_hex(&e)),
+                                detail: format!("GetOutputStreamInfo: {e}"),
+                            })?;
+                    self.cached_out_stream_info = Some(info);
+                    info
+                }
+            };
 
             let mft_provides_samples = (stream_info.dwFlags & 0x0000_0100) != 0
                 || (stream_info.dwFlags & 0x0000_0200) != 0;
@@ -761,30 +784,67 @@ impl WmfVideoDecoder {
                         ),
                     })?;
                 let min_bytes = stream_info.cbSize.max(computed);
-                let out_buf: IMFMediaBuffer = self
-                    .platform
-                    .mf_create_memory_buffer(min_bytes)
-                    .map_err(|e| DecoderError::DecodeFailed {
-                        stage: DecoderStage::Decode,
-                        hresult: Some(hr_hex(&e)),
-                        detail: format!("out MFCreateMemoryBuffer: {e}"),
-                    })?;
-                let out_sample: IMFSample =
-                    self.platform
-                        .mf_create_sample()
+                if self.enable_buffer_pool {
+                    let need_new = match &self.reusable_out_buf {
+                        Some((_, cap)) => *cap < min_bytes,
+                        None => true,
+                    };
+                    if need_new {
+                        let out_buf: IMFMediaBuffer = self
+                            .platform
+                            .mf_create_memory_buffer(min_bytes)
+                            .map_err(|e| DecoderError::DecodeFailed {
+                                stage: DecoderStage::Decode,
+                                hresult: Some(hr_hex(&e)),
+                                detail: format!("out MFCreateMemoryBuffer: {e}"),
+                            })?;
+                        let out_sample: IMFSample =
+                            self.platform.mf_create_sample().map_err(|e| {
+                                DecoderError::DecodeFailed {
+                                    stage: DecoderStage::Decode,
+                                    hresult: Some(hr_hex(&e)),
+                                    detail: format!("out MFCreateSample: {e}"),
+                                }
+                            })?;
+                        out_sample
+                            .AddBuffer(&out_buf)
+                            .map_err(|e| DecoderError::DecodeFailed {
+                                stage: DecoderStage::Decode,
+                                hresult: Some(hr_hex(&e)),
+                                detail: format!("out AddBuffer: {e}"),
+                            })?;
+                        self.reusable_out_buf = Some((out_buf, min_bytes));
+                        self.reusable_out_sample = Some(out_sample);
+                    }
+                    if let Some((ref out_buf, _)) = self.reusable_out_buf {
+                        let _ = out_buf.SetCurrentLength(0);
+                    }
+                    self.reusable_out_sample.clone()
+                } else {
+                    let out_buf: IMFMediaBuffer = self
+                        .platform
+                        .mf_create_memory_buffer(min_bytes)
                         .map_err(|e| DecoderError::DecodeFailed {
                             stage: DecoderStage::Decode,
                             hresult: Some(hr_hex(&e)),
-                            detail: format!("out MFCreateSample: {e}"),
+                            detail: format!("out MFCreateMemoryBuffer: {e}"),
                         })?;
-                out_sample
-                    .AddBuffer(&out_buf)
-                    .map_err(|e| DecoderError::DecodeFailed {
-                        stage: DecoderStage::Decode,
-                        hresult: Some(hr_hex(&e)),
-                        detail: format!("out AddBuffer: {e}"),
+                    let out_sample: IMFSample = self.platform.mf_create_sample().map_err(|e| {
+                        DecoderError::DecodeFailed {
+                            stage: DecoderStage::Decode,
+                            hresult: Some(hr_hex(&e)),
+                            detail: format!("out MFCreateSample: {e}"),
+                        }
                     })?;
-                Some(out_sample)
+                    out_sample
+                        .AddBuffer(&out_buf)
+                        .map_err(|e| DecoderError::DecodeFailed {
+                            stage: DecoderStage::Decode,
+                            hresult: Some(hr_hex(&e)),
+                            detail: format!("out AddBuffer: {e}"),
+                        })?;
+                    Some(out_sample)
+                }
             };
 
             let mut out_data = [MFT_OUTPUT_DATA_BUFFER {
@@ -821,13 +881,15 @@ impl WmfVideoDecoder {
                                         self.crop_y,
                                         self.width,
                                         self.height,
+                                        self.preserve_gpu_stride,
                                         &self.frame_pool,
                                     ) {
-                                        Ok(pooled_bytes) => {
+                                        Ok((pooled_bytes, out_stride)) => {
                                             self.verified_gpu_surface = true;
                                             return Ok(Some(DecodedNv12Frame {
                                                 width: self.width,
                                                 height: self.height,
+                                                stride: out_stride,
                                                 nv12_data: pooled_bytes,
                                                 from_gpu_surface: true,
                                             }));
@@ -883,6 +945,7 @@ impl WmfVideoDecoder {
                         return Ok(Some(DecodedNv12Frame {
                             width: self.width,
                             height: self.height,
+                            stride: self.width,
                             nv12_data,
                             from_gpu_surface: false,
                         }));

@@ -12,8 +12,8 @@ use idock_ios::{
     start_wireless_coredevice_mirror_session, UsbmuxdClient,
 };
 use idock_video::{
-    spawn_coredevice_audio_engine, spawn_poc_coredevice_audio_pipeline, CoreDeviceHevcVideoSource,
-    PocCoreDeviceAudioConfig,
+    spawn_coredevice_audio_engine_for_transport, spawn_poc_coredevice_audio_pipeline,
+    CoreDeviceHevcVideoSource, PocCoreDeviceAudioConfig,
 };
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -269,13 +269,14 @@ pub(crate) fn run_probe_stream(
                 auto_mute_iphone_on_connect: config.auto_mute_iphone_on_connect,
             });
             let handle = rt.block_on(async {
-                spawn_coredevice_audio_engine(
+                spawn_coredevice_audio_engine_for_transport(
                     audio_rx,
                     stop_rx.clone(),
                     ctrl,
                     session.av_sync.clone(),
                     1,
                     config.streaming_profile,
+                    opts.wifi,
                     telemetry.clone(),
                 )
             });

@@ -74,6 +74,7 @@ impl VideoSource for MockVideoSource {
             let frame = VideoFrame {
                 width: self.width,
                 height: self.height,
+                stride: 0,
                 format: PixelFormat::Rgba8,
                 pts_us: started.elapsed().as_micros() as u64,
                 frame_seq: seq,
@@ -81,6 +82,7 @@ impl VideoSource for MockVideoSource {
                     id: MediaId::new(0, seq),
                     pts_provenance: TimestampProvenance::Synthetic,
                     source_timestamp: None,
+                    ntp_media_time_us: None,
                     ingress_at: Some(t0),
                     decoded_at: Some(decoded_at),
                     is_keyframe: true,

@@ -43,6 +43,7 @@ pub struct GpuRenderer {
     uv_texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
     tex_size: (u32, u32),
+    allocated_format: PixelFormat,
     active_format: PixelFormat,
     premultiplied: bool,
     adapter_name: String,
@@ -237,8 +238,15 @@ impl GpuRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
-        let (rgba_texture, y_texture, uv_texture, bind_group) =
-            create_frame_textures(&device, &bind_group_layout, &sampler, &uniform_buf, 2, 2);
+        let (rgba_texture, y_texture, uv_texture, bind_group) = create_frame_textures(
+            &device,
+            &bind_group_layout,
+            &sampler,
+            &uniform_buf,
+            2,
+            2,
+            PixelFormat::Rgba8,
+        );
 
         Ok(Self {
             surface,
@@ -254,6 +262,7 @@ impl GpuRenderer {
             uv_texture,
             bind_group,
             tex_size: (2, 2),
+            allocated_format: PixelFormat::Rgba8,
             active_format: PixelFormat::Rgba8,
             premultiplied,
             adapter_name,
@@ -262,6 +271,10 @@ impl GpuRenderer {
 
     pub fn adapter_name(&self) -> &str {
         &self.adapter_name
+    }
+
+    pub fn present_mode(&self) -> wgpu::PresentMode {
+        self.config.present_mode
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -277,7 +290,7 @@ impl GpuRenderer {
         if frame.width < 2 || frame.height < 2 {
             return;
         }
-        if self.tex_size != (frame.width, frame.height) {
+        if self.tex_size != (frame.width, frame.height) || self.allocated_format != frame.format {
             let (rgba, y, uv, bg) = create_frame_textures(
                 &self.device,
                 &self.bind_group_layout,
@@ -285,12 +298,14 @@ impl GpuRenderer {
                 &self.uniform_buf,
                 frame.width,
                 frame.height,
+                frame.format,
             );
             self.rgba_texture = rgba;
             self.y_texture = y;
             self.uv_texture = uv;
             self.bind_group = bg;
             self.tex_size = (frame.width, frame.height);
+            self.allocated_format = frame.format;
         }
 
         self.active_format = frame.format;
@@ -322,10 +337,13 @@ impl GpuRenderer {
                 );
             }
             PixelFormat::Nv12 => {
-                let y_len = (frame.width * frame.height) as usize;
+                // Preserve GPU-aligned row stride (e.g. 256-byte aligned D3D11 staging pitch)
+                // directly into `wgpu::Queue::write_texture` so `wgpu` takes its zero-repack fast path.
+                let row_stride = frame.nv12_row_stride();
+                let y_len = (row_stride * frame.height) as usize;
                 let uv_w = (frame.width / 2).max(1);
                 let uv_h = (frame.height / 2).max(1);
-                let uv_len = (uv_w * uv_h * 2) as usize;
+                let uv_len = (row_stride * uv_h) as usize;
                 if frame.data.len() < y_len + uv_len {
                     return;
                 }
@@ -339,7 +357,7 @@ impl GpuRenderer {
                     &frame.data[..y_len],
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
-                        bytes_per_row: Some(frame.width),
+                        bytes_per_row: Some(row_stride),
                         rows_per_image: Some(frame.height),
                     },
                     wgpu::Extent3d {
@@ -358,7 +376,7 @@ impl GpuRenderer {
                     &frame.data[y_len..y_len + uv_len],
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
-                        bytes_per_row: Some(uv_w * 2),
+                        bytes_per_row: Some(row_stride),
                         rows_per_image: Some(uv_h),
                     },
                     wgpu::Extent3d {
@@ -499,8 +517,9 @@ fn create_frame_textures(
     uniform_buf: &wgpu::Buffer,
     width: u32,
     height: u32,
+    format: PixelFormat,
 ) -> (wgpu::Texture, wgpu::Texture, wgpu::Texture, wgpu::BindGroup) {
-    let make_tex = |label, w, h, format| {
+    let make_tex = |label, w, h, tex_format| {
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
@@ -511,23 +530,30 @@ fn create_frame_textures(
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format,
+            format: tex_format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         })
     };
 
+    // Only allocate full-resolution GPU textures for the active pixel format; keep the inactive
+    // format as a tiny 2x2 placeholder (~12 MiB VRAM saved when streaming full-res NV12).
+    let (rgba_w, rgba_h, y_w, y_h) = match format {
+        PixelFormat::Rgba8 => (width, height, 2, 2),
+        PixelFormat::Nv12 => (2, 2, width, height),
+    };
+
     let rgba_tex = make_tex(
         "idock_rgba",
-        width,
-        height,
+        rgba_w,
+        rgba_h,
         wgpu::TextureFormat::Rgba8UnormSrgb,
     );
-    let y_tex = make_tex("idock_nv12_y", width, height, wgpu::TextureFormat::R8Unorm);
+    let y_tex = make_tex("idock_nv12_y", y_w, y_h, wgpu::TextureFormat::R8Unorm);
     let uv_tex = make_tex(
         "idock_nv12_uv",
-        (width / 2).max(1),
-        (height / 2).max(1),
+        (y_w / 2).max(1),
+        (y_h / 2).max(1),
         wgpu::TextureFormat::Rg8Unorm,
     );
 
