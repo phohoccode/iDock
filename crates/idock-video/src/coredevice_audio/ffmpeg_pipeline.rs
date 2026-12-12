@@ -279,7 +279,11 @@ impl ActiveAudioPipeline {
                                             media_time_us: a_ntp_us,
                                             host_time_us: playback_host_us,
                                         });
-                                        tel_r.set_av_sync(dec.state.as_str(), dec.offset_ms);
+                                        tel_r.set_av_sync_full(
+                                            dec.state.as_str(),
+                                            dec.offset_ms,
+                                            Some(dec.drift_ppm),
+                                        );
                                     }
                                 }
 
@@ -306,6 +310,7 @@ impl ActiveAudioPipeline {
                                         st.occupancy_ms,
                                         st.underruns,
                                     );
+                                    tel_r.set_audio_overruns(st.overruns);
                                     metrics_r.update(|m| {
                                         m.backend_label = backend_label;
                                         m.device_name = st.device_name.clone();

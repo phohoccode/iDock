@@ -85,6 +85,8 @@ pub struct RaopServerBuilder {
     pin: Option<String>,
     #[cfg(feature = "video")]
     video_handler: Option<Arc<dyn crate::raop::video::VideoHandler>>,
+    #[cfg(feature = "video")]
+    mirroring_fps: i64,
     #[cfg(feature = "hls")]
     hls_handler: Option<Arc<dyn crate::raop::hls::HlsHandler>>,
 }
@@ -121,6 +123,8 @@ impl RaopServerBuilder {
             pin: None,
             #[cfg(feature = "video")]
             video_handler: None,
+            #[cfg(feature = "video")]
+            mirroring_fps: super::config::MIRRORING_FPS,
             #[cfg(feature = "hls")]
             hls_handler: None,
         }
@@ -284,6 +288,13 @@ impl RaopServerBuilder {
         self
     }
 
+    #[cfg(feature = "video")]
+    /// Set the advertised `maxFPS` and `refreshRate` for screen mirroring `GET /info`.
+    pub fn mirroring_fps(mut self, fps: u32) -> Self {
+        self.mirroring_fps = (fps.clamp(15, 120)) as i64;
+        self
+    }
+
     #[cfg(feature = "hls")]
     /// Set an HLS handler for YouTube/video URL playback.
     pub fn hls_handler(mut self, handler: Arc<dyn crate::raop::hls::HlsHandler>) -> Self {
@@ -369,6 +380,8 @@ impl RaopServerBuilder {
             pin: self.pin,
             #[cfg(feature = "video")]
             video_handler: self.video_handler,
+            #[cfg(feature = "video")]
+            mirroring_fps: self.mirroring_fps,
             #[cfg(feature = "video")]
             video_ekey: Arc::new(std::sync::RwLock::new(None)),
             #[cfg(feature = "video")]

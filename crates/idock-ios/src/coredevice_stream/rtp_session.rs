@@ -245,13 +245,30 @@ pub async fn start_coredevice_mirror_over_tunnel(
         video_udp.local_port()
     );
     log_negotiated_answer("video", &video_resp);
+    let mut negotiated_fps = extract_negotiated_framerate(&video_resp);
     if let Ok(Ok(status)) = tokio::time::timeout(
         Duration::from_secs(2),
         display_client.get_media_stream_server_status(),
     )
     .await
     {
+        if negotiated_fps.is_none() {
+            negotiated_fps = extract_negotiated_framerate(&status);
+        }
         debug!("CoreDevice DisplayService server status: {status:?}");
+    }
+    if let Some(neg) = negotiated_fps {
+        let req = telemetry.snapshot().requested_fps;
+        let fallback_reason = if req > neg {
+            let reason = format!(
+                "Fallback {req} -> {neg} FPS: iOS CoreDevice DisplayService negotiated Framerate={neg} (formats=0x200)"
+            );
+            warn!("{reason}");
+            Some(reason)
+        } else {
+            None
+        };
+        telemetry.set_negotiated_fps(Some(neg), fallback_reason);
     }
     let initial_peer_port = extract_sender_port(&video_resp);
 
@@ -443,6 +460,47 @@ fn extract_sender_port(resp: &plist::Value) -> Option<u16> {
         .or_else(|| dict.get("port"))
         .and_then(|v| v.as_unsigned_integer())
         .map(|p| p as u16)
+}
+
+fn extract_negotiated_framerate(val: &plist::Value) -> Option<u32> {
+    let dict = val.as_dictionary()?;
+    if let Some(fps) = dict
+        .get("connection")
+        .and_then(|c| c.as_dictionary())
+        .and_then(|c| c.get("streamConfig"))
+        .and_then(|s| s.as_dictionary())
+        .and_then(|s| s.get("Framerate"))
+        .and_then(|v| v.as_unsigned_integer())
+    {
+        if fps > 0 {
+            return Some(fps as u32);
+        }
+    }
+    if let Some(sessions) = dict.get("sessions").and_then(|s| s.as_array()) {
+        for sess in sessions {
+            let Some(conn) = sess
+                .as_dictionary()
+                .and_then(|d| d.get("connection"))
+                .and_then(|c| c.as_dictionary())
+            else {
+                continue;
+            };
+            if conn.get("type").and_then(|t| t.as_string()) != Some("video") {
+                continue;
+            }
+            if let Some(fps) = conn
+                .get("streamConfig")
+                .and_then(|s| s.as_dictionary())
+                .and_then(|s| s.get("Framerate"))
+                .and_then(|v| v.as_unsigned_integer())
+            {
+                if fps > 0 {
+                    return Some(fps as u32);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn extract_display_logical_size(val: &plist::Value) -> Option<ScreenSize> {

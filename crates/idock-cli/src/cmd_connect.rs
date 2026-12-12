@@ -27,16 +27,41 @@ pub(crate) fn run_airplay(
     config: &IdockConfig,
     name: String,
     rtsp_port: u16,
+    fps: u32,
 ) -> Result<()> {
     let (_tx, rx) = watch::channel(false);
     let audio_ctrl = LiveAudioController::from_config(&config);
+    let telemetry = TelemetryTracker::new();
+    let (frame_tx, _frame_rx) = watch::channel(None);
     let receiver = AirPlayReceiver::new(AirPlayConfig {
         display_name: name,
         rtsp_port,
+        target_fps: fps,
         enable_audio: config.enable_audio,
         ..Default::default()
     })
+    .with_video_sink(frame_tx, telemetry.clone())
     .with_audio_controller(audio_ctrl);
+    rt.spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            tick.tick().await;
+            let snap = telemetry.snapshot();
+            if snap.frames_ingressed > 0 {
+                info!(
+                    "AirPlay live telemetry (req={}fps): source={:.1} fps | recv={:.1} fps | dec={:.1} fps | dec_p95={:.2}ms | {}x{} | {} kbps",
+                    fps,
+                    snap.source_fps,
+                    snap.received_fps,
+                    snap.fps,
+                    snap.decode_p95_ms,
+                    snap.frame_width,
+                    snap.frame_height,
+                    snap.bitrate_kbps
+                );
+            }
+        }
+    });
     rt.block_on(receiver.run(rx))?;
     Ok(())
 }
@@ -47,6 +72,8 @@ pub(crate) fn run_demo_session(
     fps: u32,
 ) -> Result<()> {
     let telemetry = TelemetryTracker::new();
+    telemetry.set_requested_fps(fps);
+    telemetry.set_negotiated_fps(Some(fps.clamp(15, 120)), None);
     let last_touch: Arc<Mutex<Option<Point>>> = Arc::new(Mutex::new(None));
     let logical_size = ScreenSize::new(390, 844);
 
@@ -113,6 +140,7 @@ pub(crate) fn run_device_mirror(
     poc_audio: bool,
 ) -> Result<()> {
     let telemetry = TelemetryTracker::new();
+    telemetry.set_requested_fps(config.target_fps);
     let registry = CapabilityRegistry::default();
     telemetry.set_state(SessionState::Probing);
 
@@ -141,6 +169,7 @@ pub(crate) fn run_device_mirror(
             display_name: config.airplay_name.clone(),
             rtsp_port: config.airplay_rtsp_port,
             mirror_port: config.airplay_mirror_port,
+            target_fps: config.target_fps,
             enable_audio: config.enable_audio,
             ..Default::default()
         };

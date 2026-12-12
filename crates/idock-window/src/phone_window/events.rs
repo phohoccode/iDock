@@ -21,7 +21,11 @@ impl PhoneWindow {
             }
             WindowEvent::Resized(new_size) => {
                 self.gpu.resize(new_size.width, new_size.height);
+                self.refresh_monitor_refresh_rate();
                 self.window.request_redraw();
+            }
+            WindowEvent::Moved(_) => {
+                self.refresh_monitor_refresh_rate();
             }
             WindowEvent::Focused(false) => {
                 // Release any active press when window loses focus so iPhone touch never sticks (T04)
@@ -308,6 +312,10 @@ impl PhoneWindow {
                             self.toggle_always_on_top();
                             return false;
                         }
+                        Key::Character(c) if c.eq_ignore_ascii_case("f") => {
+                            self.toggle_hud_overlay();
+                            return false;
+                        }
                         Key::Character(c) if c.eq_ignore_ascii_case("h") => {
                             self.press_hardware_button(HardwareButton::Home);
                             return false;
@@ -445,8 +453,11 @@ impl PhoneWindow {
                                     media_time_us: ntp_us,
                                     host_time_us: sync.host_time_us_at(present_done),
                                 });
-                                self.telemetry
-                                    .set_av_sync(dec.state.as_str(), dec.offset_ms);
+                                self.telemetry.set_av_sync_full(
+                                    dec.state.as_str(),
+                                    dec.offset_ms,
+                                    Some(dec.drift_ppm),
+                                );
                             }
                             self.pending_present_id = None;
                         }

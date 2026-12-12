@@ -11,7 +11,8 @@ mod session_recovery;
 
 use crate::cmd_connect::{run_airplay, run_demo_session, run_device_mirror};
 use crate::cmd_probe::{
-    run_doctor, run_inspect, run_probe_audio_masks, run_probe_stream, ProbeStreamOptions,
+    run_doctor, run_inspect, run_probe_audio_masks, run_probe_stream, run_probe_video_caps,
+    ProbeStreamOptions,
 };
 use crate::cmd_setup::{run_ddi_mount, run_devices, run_wifi_forget, run_wifi_pair};
 use crate::gui_backend::CliHubCallbacks;
@@ -155,10 +156,25 @@ enum Commands {
         /// Optional periodic progress report interval in seconds (e.g. 60 for 30-min soak tests)
         #[arg(long, default_value_t = 0)]
         progress_secs: u64,
+
+        /// Requested target FPS (30, 60, or experimental 90 to verify fallback telemetry)
+        #[arg(long, default_value_t = 60)]
+        fps: u32,
+
+        /// Output machine-readable Phase 05 TelemetrySnapshot JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Lab PoC-A02: Probe CoreDevice DisplayService audioPayloads bitmask (0x5E7F) over USB to discover supported codecs
     ProbeAudioMasks,
+
+    /// Phase 02 Lab Probe: Probe CoreDevice DisplayService video FPS negotiation & capabilities over USB
+    ProbeVideoCaps {
+        /// Capture duration per trial in milliseconds (default 2000ms)
+        #[arg(long, default_value_t = 2000)]
+        capture_ms: u64,
+    },
 
     /// Connect to an iPhone over USB or Wi-Fi and open the GPU-accelerated control window
     #[command(alias = "mirror")]
@@ -216,6 +232,10 @@ enum Commands {
         /// RTSP control port
         #[arg(long, default_value_t = 7000)]
         rtsp_port: u16,
+
+        /// Requested maxFPS / refreshRate advertised in AirPlay GET /info (default 60; experimental 90/120)
+        #[arg(long, default_value_t = 60)]
+        fps: u32,
     },
 }
 
@@ -320,6 +340,8 @@ fn run_app() -> Result<()> {
             audio_muted,
             audio_device,
             progress_secs,
+            fps,
+            json,
         } => run_probe_stream(
             &rt,
             &config,
@@ -334,9 +356,12 @@ fn run_app() -> Result<()> {
                 audio_muted,
                 audio_device,
                 progress_secs,
+                requested_fps: fps,
+                json,
             },
         ),
         Commands::ProbeAudioMasks => run_probe_audio_masks(&rt, &config),
+        Commands::ProbeVideoCaps { capture_ms } => run_probe_video_caps(&rt, &config, capture_ms),
         Commands::Connect {
             udid,
             wifi,
@@ -388,6 +413,10 @@ fn run_app() -> Result<()> {
             )
         }
         Commands::Demo { fps } => run_demo_session(&rt, &config, fps),
-        Commands::Airplay { name, rtsp_port } => run_airplay(&rt, &config, name, rtsp_port),
+        Commands::Airplay {
+            name,
+            rtsp_port,
+            fps,
+        } => run_airplay(&rt, &config, name, rtsp_port, fps),
     }
 }

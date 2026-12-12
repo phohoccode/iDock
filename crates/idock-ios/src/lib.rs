@@ -5,11 +5,15 @@ pub mod discovery;
 pub mod forwarder;
 pub mod inspect;
 pub mod usbmuxd;
+pub mod video_fps_probe;
 pub mod wda_launcher;
 pub mod wireless;
 
 pub use audio_mask_probe::{
     probe_coredevice_audio_bitmasks_usb, AudioMaskProbeReport, AudioMaskTrialResult,
+};
+pub use video_fps_probe::{
+    probe_coredevice_video_fps_usb, VideoFpsProbeReport, VideoFpsTrialResult,
 };
 pub use coredevice_stream::{
     start_coredevice_mirror_over_tunnel, start_coredevice_mirror_session, CoreDeviceInputBackend,

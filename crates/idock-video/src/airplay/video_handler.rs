@@ -78,8 +78,10 @@ fn run_airplay_decoder_loop(
     let mut decoder: Option<ActiveDecoder> = None;
     let mut param_sets: Vec<u8> = Vec::new();
     let mut seq = 0u64;
-    let mut pts_100ns: i64 = 0;
+    let started = Instant::now();
     let mut logged_first = false;
+    let mut prev_raw_ts: Option<u64> = None;
+    let mut logged_ts_samples = 0u32;
 
     if let Some(tel) = &telemetry {
         tel.set_state(SessionState::Streaming);
@@ -108,9 +110,10 @@ fn run_airplay_decoder_loop(
                     },
                 ) {
                     Ok((mut d, _)) => {
-                        if !param_sets.is_empty() {
-                            let _ = d.decode_annex_b(&param_sets, pts_100ns);
-                        }
+                let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
+                if !param_sets.is_empty() {
+                    let _ = d.decode_annex_b(&param_sets, pts_100ns);
+                }
                         decoder = Some(ActiveDecoder::H264(d));
                     }
                     Err(e) => {
@@ -147,9 +150,10 @@ fn run_airplay_decoder_loop(
                     },
                 ) {
                     Ok((mut d, _)) => {
-                        if !param_sets.is_empty() {
-                            let _ = d.decode_annex_b(&param_sets, pts_100ns);
-                        }
+                let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
+                if !param_sets.is_empty() {
+                    let _ = d.decode_annex_b(&param_sets, pts_100ns);
+                }
                         decoder = Some(ActiveDecoder::Hevc(d));
                     }
                     Err(e) => {
@@ -200,20 +204,45 @@ fn run_airplay_decoder_loop(
                     annex_b
                 };
 
-                pts_100ns += 166_667;
-                let (provenance, src_ts_opt) = if timestamp != 0 {
+                // Monotonic host 100ns PTS for WMF (never assume fixed 60fps 166_667 ticks).
+                let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
+                // AirPlay mirroring 128-byte header timestamp (u64) is NTP 32.32 fixed-point
+                // monotonic uptime (empirically verified on iPhone 14 Pro iOS 27.3:
+                // delta ~71,638,578 / 2^32 = 16.680 ms = 59.95 FPS).
+                let (provenance, src_ts_opt, src_us_opt) = if timestamp != 0 {
+                    let us = airplay_ntp32_32_to_us(timestamp);
                     (
                         idock_core::TimestampProvenance::SourceTicks {
-                            clock_hz: 1_000_000_000,
+                            clock_hz: 1_000_000,
                         },
-                        Some(timestamp as i64),
+                        Some(us as i64),
+                        Some(us),
                     )
                 } else {
-                    (idock_core::TimestampProvenance::Synthetic, None)
+                    (idock_core::TimestampProvenance::Synthetic, None, None)
                 };
+                if let Some(us) = src_us_opt {
+                    if let Some(prev) = prev_raw_ts {
+                        let dt_us = us.saturating_sub(prev);
+                        if dt_us > 0 && logged_ts_samples < 5 {
+                            logged_ts_samples += 1;
+                            info!(
+                                "AirPlay video source timestamp delta #{}: raw=0x{:016X}, dt={}us ({:.1} fps)",
+                                logged_ts_samples,
+                                timestamp,
+                                dt_us,
+                                1_000_000.0 / dt_us as f64
+                            );
+                        }
+                    }
+                    prev_raw_ts = Some(us);
+                }
                 if let Some(tel) = &telemetry {
                     tel.set_timestamp_provenance(provenance);
                     tel.record_ingress();
+                    if let Some(us) = src_us_opt {
+                        tel.record_source_timestamp((us & 0xFFFF_FFFF) as u32, 1_000_000);
+                    }
                 }
                 let t0 = Instant::now();
                 let decoded = match active {
@@ -243,11 +272,7 @@ fn run_airplay_decoder_loop(
                                 stride: nv12.stride,
                                 format: PixelFormat::Nv12,
                                 data: nv12.nv12_data,
-                                pts_us: if timestamp != 0 {
-                                    timestamp / 1000
-                                } else {
-                                    (pts_100ns / 10) as u64
-                                },
+                                pts_us: src_us_opt.unwrap_or((pts_100ns / 10) as u64),
                                 frame_seq: seq,
                                 meta: idock_core::FrameMeta {
                                     id: idock_core::MediaId::new(0, seq),
@@ -269,10 +294,30 @@ fn run_airplay_decoder_loop(
     }
 }
 
+fn airplay_ntp32_32_to_us(ntp: u64) -> u64 {
+    let secs = ntp >> 32;
+    let frac = ntp & 0xFFFF_FFFF;
+    secs.saturating_mul(1_000_000)
+        .saturating_add((frac.saturating_mul(1_000_000)) >> 32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::audio_sink::SilentAudioHandler;
     use super::super::bitstream::parse_mac_bytes;
+    use super::airplay_ntp32_32_to_us;
+
+    #[test]
+    fn airplay_ntp32_32_converts_real_ios27_capture_deltas_to_60fps() {
+        // Real captured consecutive AirPlay 2 header timestamps from iPhone 14 Pro iOS 27.3
+        let t1 = airplay_ntp32_32_to_us(0x0000_7C9A_FA8F_9096);
+        let t2 = airplay_ntp32_32_to_us(0x0000_7C9A_FED4_AE42);
+        let dt_us = t2.saturating_sub(t1);
+        assert!(
+            (16_500..=16_850).contains(&dt_us),
+            "expected ~16680us (60fps), got {dt_us}us"
+        );
+    }
     use super::*;
     use shairplay::RaopServer;
     use std::sync::Arc;

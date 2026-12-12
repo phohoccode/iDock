@@ -63,6 +63,7 @@ pub struct EffectiveStreamingPlan {
     pub effective: StreamingProfile,
     pub mode: SessionMode,
     pub prefer_mailbox_present: bool,
+    pub requested_fps: u32,
     pub effective_max_fps: u32,
     pub adaptation_scope: AdaptationScope,
     pub source_quality_control: SourceQualityControl,
@@ -87,8 +88,8 @@ pub fn resolve_effective_profile(
     let mut reasons = Vec::new();
     if requested_fps > caps.verified_max_fps {
         reasons.push(format!(
-            "Giới hạn {} FPS (chưa xác minh >{} FPS trên phần cứng)",
-            caps.verified_max_fps, caps.verified_max_fps
+            "Fallback {} -> {} FPS: iOS khóa nguồn ở {} FPS trên {:?}",
+            requested_fps, caps.verified_max_fps, caps.verified_max_fps, mode
         ));
     }
     if requested == StreamingProfile::Auto
@@ -108,6 +109,7 @@ pub fn resolve_effective_profile(
         effective: requested,
         mode,
         prefer_mailbox_present: requested.prefers_mailbox_present(),
+        requested_fps,
         effective_max_fps,
         adaptation_scope,
         source_quality_control: caps.source_quality_control,

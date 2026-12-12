@@ -8,8 +8,8 @@ use idock_diagnostics::{
     apply_fix, run_diagnostics, CapabilityRegistry, CheckStatus, DiagnosticReport,
 };
 use idock_ios::{
-    inspect_usb_device, probe_coredevice_audio_bitmasks_usb, start_coredevice_mirror_session,
-    start_wireless_coredevice_mirror_session, UsbmuxdClient,
+    inspect_usb_device, probe_coredevice_audio_bitmasks_usb, probe_coredevice_video_fps_usb,
+    start_coredevice_mirror_session, start_wireless_coredevice_mirror_session, UsbmuxdClient,
 };
 use idock_video::{
     spawn_coredevice_audio_engine_for_transport, spawn_poc_coredevice_audio_pipeline,
@@ -32,6 +32,8 @@ pub(crate) struct ProbeStreamOptions {
     pub audio_muted: bool,
     pub audio_device: Option<String>,
     pub progress_secs: u64,
+    pub requested_fps: u32,
+    pub json: bool,
 }
 
 pub(crate) fn run_doctor(
@@ -203,6 +205,8 @@ pub(crate) fn run_probe_stream(
         audio_muted,
         audio_device,
         progress_secs,
+        requested_fps,
+        json,
     } = opts;
     let registry = CapabilityRegistry::default();
     ensure_host_preflight(
@@ -214,6 +218,7 @@ pub(crate) fn run_probe_stream(
         },
     )?;
     let telemetry = TelemetryTracker::new();
+    telemetry.set_requested_fps(requested_fps);
     let (mut session, transport_desc) = if wifi {
         let w = rt.block_on(start_wireless_coredevice_mirror_session(
             None,
@@ -369,6 +374,12 @@ pub(crate) fn run_probe_stream(
         };
         let prod_stats = prod_audio_handle.map(|h| h.metrics.snapshot());
         let snap = telemetry.snapshot();
+        if json {
+            if let Ok(text) = serde_json::to_string_pretty(&snap) {
+                println!("{text}");
+            }
+            return decoded_frames;
+        }
         println!("Zero-WDA CoreDevice Stream Probe ({seconds}s, {transport_desc}):");
         println!(
             "  Logical Screen : {}x{}",
@@ -379,8 +390,26 @@ pub(crate) fn run_probe_stream(
             last_dims.0, last_dims.1
         );
         println!(
-            "  Measured FPS   : decoded={:.1} fps | source={:.1} fps | received={:.1} fps | 1%_low={:.1} fps",
-            snap.fps, snap.source_fps, snap.received_fps, snap.fps_1pct_low
+            "  FPS Pipeline   : requested={} | negotiated={:?} | source={:.1} | received={:.1} | decoded={:.1} | unique_pres={:.1} | gpu_render={:.1} | 1%_low={:.1}",
+            snap.requested_fps,
+            snap.negotiated_fps,
+            snap.source_fps,
+            snap.received_fps,
+            snap.fps,
+            snap.unique_presented_fps,
+            snap.gpu_render_fps,
+            snap.fps_1pct_low
+        );
+        if let Some(ref reason) = snap.fps_fallback_reason {
+            println!("  FPS Fallback   : {reason}");
+        }
+        println!(
+            "  Frame Time     : p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms | dup_presents={} | cpu={:?}%",
+            snap.frame_time_p50_ms,
+            snap.frame_time_p95_ms,
+            snap.frame_time_p99_ms,
+            snap.duplicate_presents,
+            snap.cpu_usage_pct.map(|v| (v * 10.0).round() / 10.0)
         );
         println!(
             "  Decode Latency : avg {:.2} ms | p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms | max {:.2} ms",
@@ -407,8 +436,12 @@ pub(crate) fn run_probe_stream(
             }
         );
         println!(
-            "  Audio RTP (P08): packets={} | payload_type={:?} | backend={}",
-            snap.audio_rtp_packets, snap.audio_rtp_payload_type, snap.audio_backend
+            "  Audio RTP (P08): packets={} | payload_type={:?} | backend={} | underrun={} | overrun={}",
+            snap.audio_rtp_packets,
+            snap.audio_rtp_payload_type,
+            snap.audio_backend,
+            snap.audio_underruns,
+            snap.audio_overruns
         );
         if let Some(st) = poc_stats {
             println!(
@@ -561,6 +594,91 @@ pub(crate) fn run_probe_audio_masks(
         }
         if t.start_ok && !t.answer_summary.is_empty() {
             println!("    startResp:    {}", t.answer_summary);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_probe_video_caps(
+    rt: &tokio::runtime::Runtime,
+    config: &IdockConfig,
+    capture_ms: u64,
+) -> Result<()> {
+    let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+    let devs = rt.block_on(mux.list_devices())?;
+    let usb_dev = devs
+        .into_iter()
+        .find(|d| d.connection_type == ConnectionType::Usb)
+        .ok_or_else(|| anyhow::anyhow!("No USB iPhone detected via usbmuxd."))?;
+
+    println!("Phase 02 Lab Probe: CoreDevice DisplayService Video FPS & Capability Research");
+    println!("{}", "=".repeat(110));
+    let report = rt.block_on(probe_coredevice_video_fps_usb(
+        &config.usbmuxd_addr,
+        &usb_dev.udid,
+        usb_dev.device_id,
+        Some(capture_ms),
+    ))?;
+    println!("get_media_support_info():");
+    println!("  {}", report.support_info);
+    println!("{}", "-".repeat(110));
+    println!(
+        "{:<24} {:<5} {:<5} {:<11} {:<9} {:<6} {:<8} {:<10} {:<10} {}",
+        "Trial",
+        "OK",
+        "NegF",
+        "WxH",
+        "MaxBR",
+        "Frms",
+        "ObsFPS",
+        "MedDT/FPS",
+        "Kbps",
+        "Top ts_deltas / Error"
+    );
+    println!("{}", "-".repeat(110));
+    for t in &report.trials {
+        let neg_f = t
+            .negotiated_framerate
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into());
+        let wxh = match (t.custom_width, t.custom_height) {
+            (Some(w), Some(h)) => format!("{w}x{h}"),
+            _ => "-".into(),
+        };
+        let max_br = t
+            .tx_max_bitrate
+            .map(|v| format!("{}k", v / 1000))
+            .unwrap_or_else(|| "-".into());
+        let dt_fps = match (t.median_ts_delta, t.ts_derived_fps) {
+            (Some(d), Some(f)) => format!("{d}/{f:.1}"),
+            _ => "-".into(),
+        };
+        let tail = if let Some(ref e) = t.start_error {
+            format!("ERR: {e}")
+        } else {
+            t.top_ts_deltas.clone()
+        };
+        println!(
+            "{:<24} {:<5} {:<5} {:<11} {:<9} {:<6} {:<8.1} {:<10} {:<10} {}",
+            t.label,
+            t.start_ok,
+            neg_f,
+            wxh,
+            max_br,
+            t.video_frames,
+            t.observed_frame_fps,
+            dt_fps,
+            t.bitrate_kbps,
+            tail
+        );
+        if t.start_ok && !t.stream_config_summary.is_empty() {
+            println!("    streamConfig: {}", t.stream_config_summary);
+        }
+        if t.start_ok && !t.answer_summary.is_empty() {
+            println!("    answerResp:   {}", t.answer_summary);
+        }
+        if t.start_ok && !t.answer_blob_hex.is_empty() {
+            println!("    answerBlobHex: {}", t.answer_blob_hex);
         }
     }
     Ok(())

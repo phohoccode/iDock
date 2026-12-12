@@ -44,6 +44,12 @@ pub struct TelemetrySnapshot {
     pub gpu_adapter: String,
     pub monitor_refresh_hz: Option<f32>,
     pub timestamp_provenance: TimestampProvenance,
+    /// User/CLI requested target FPS (e.g., 30, 60, or experimental 90).
+    pub requested_fps: u32,
+    /// Actual negotiated FPS reported by the source protocol (e.g. CoreDevice `streamConfig.Framerate`).
+    pub negotiated_fps: Option<u32>,
+    /// Explicit fallback explanation when `requested_fps` exceeds what the device/protocol negotiated.
+    pub fps_fallback_reason: Option<String>,
     /// Upstream source frame rate derived strictly from real source timestamp deltas (T09 / P06).
     pub source_fps: f32,
     /// Host AU arrival rate on monotonic host clock.
@@ -52,11 +58,14 @@ pub struct TelemetrySnapshot {
     pub fps: f32,
     /// Unique newly decoded video frames presented to the swapchain per second (T01 / S03).
     pub unique_presented_fps: f32,
+    /// GPU swapchain render submission rate per second (includes repeated UI redraws; distinct from `unique_presented_fps`).
+    pub gpu_render_fps: f32,
     /// 1% Low FPS derived from the 99th-percentile inter-present frame time (`1000 / frame_time_p99_ms`).
     pub fps_1pct_low: f32,
     /// Total swapchain redraw rate including repeated UI/chrome redraws.
     pub redraw_rate_hz: f32,
     pub frame_time_ms: f32,
+    pub frame_time_p50_ms: f32,
     pub frame_time_p95_ms: f32,
     pub frame_time_p99_ms: f32,
     pub decode_ms: f32,
@@ -104,10 +113,16 @@ pub struct TelemetrySnapshot {
     pub audio_channels: u16,
     pub audio_buffer_ms: f32,
     pub audio_underruns: u64,
+    pub audio_overruns: u64,
     pub audio_rtp_packets: u64,
     pub audio_rtp_payload_type: Option<u8>,
     pub av_sync_state: String,
     pub av_offset_ms: Option<f32>,
+    pub av_drift_ppm: Option<f32>,
+    /// Process CPU utilization percentage (0..100 normalized across logical cores) when available.
+    pub cpu_usage_pct: Option<f32>,
+    /// GPU utilization percentage when directly instrumented (honest `None` otherwise).
+    pub gpu_usage_pct: Option<f32>,
     /// Optical end-to-end capture-to-display latency requires a calibrated optical rig.
     pub capture_to_display_confidence: MetricConfidence,
     /// Optical end-to-end input-to-photon latency requires a calibrated optical rig.
@@ -127,13 +142,18 @@ impl Default for TelemetrySnapshot {
             gpu_adapter: "unknown".to_string(),
             monitor_refresh_hz: None,
             timestamp_provenance: TimestampProvenance::Unavailable,
+            requested_fps: 60,
+            negotiated_fps: None,
+            fps_fallback_reason: None,
             source_fps: 0.0,
             received_fps: 0.0,
             fps: 0.0,
             unique_presented_fps: 0.0,
+            gpu_render_fps: 0.0,
             fps_1pct_low: 0.0,
             redraw_rate_hz: 0.0,
             frame_time_ms: 0.0,
+            frame_time_p50_ms: 0.0,
             frame_time_p95_ms: 0.0,
             frame_time_p99_ms: 0.0,
             decode_ms: 0.0,
@@ -175,10 +195,14 @@ impl Default for TelemetrySnapshot {
             audio_channels: 0,
             audio_buffer_ms: 0.0,
             audio_underruns: 0,
+            audio_overruns: 0,
             audio_rtp_packets: 0,
             audio_rtp_payload_type: None,
             av_sync_state: "independent_unverified".to_string(),
             av_offset_ms: None,
+            av_drift_ppm: None,
+            cpu_usage_pct: None,
+            gpu_usage_pct: None,
             capture_to_display_confidence: MetricConfidence::Unavailable,
             input_to_photon_confidence: MetricConfidence::Unavailable,
             last_error: None,
@@ -208,6 +232,7 @@ struct InnerTelemetry {
     frame_age_samples_ms: VecDeque<f32>,
     present_samples_ms: VecDeque<f32>,
     hid_queue_samples_ms: VecDeque<f32>,
+    last_cpu_sample: Option<(Instant, u64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -248,6 +273,7 @@ impl TelemetryTracker {
                 frame_age_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 present_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 hid_queue_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                last_cpu_sample: sample_process_cpu_time_100ns().map(|t| (now, t)),
             })),
             session_epoch_atomic: Arc::new(AtomicU64::new(0)),
             audio_rtp_packets_atomic: Arc::new(AtomicU64::new(0)),
@@ -282,6 +308,7 @@ impl TelemetryTracker {
             guard.snapshot.received_fps = 0.0;
             guard.snapshot.fps = 0.0;
             guard.snapshot.unique_presented_fps = 0.0;
+            guard.snapshot.gpu_render_fps = 0.0;
             guard.snapshot.fps_1pct_low = 0.0;
             guard.snapshot.redraw_rate_hz = 0.0;
             guard.snapshot.decode_ms = 0.0;
@@ -349,6 +376,45 @@ impl TelemetryTracker {
     pub fn set_monitor_refresh_hz(&self, hz: Option<f32>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.monitor_refresh_hz = hz;
+        }
+    }
+
+    pub fn set_requested_fps(&self, fps: u32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.requested_fps = fps;
+        }
+    }
+
+    pub fn set_negotiated_fps(&self, negotiated: Option<u32>, fallback_reason: Option<String>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.negotiated_fps = negotiated;
+            guard.snapshot.fps_fallback_reason = fallback_reason;
+        }
+    }
+
+    pub fn set_audio_overruns(&self, overruns: u64) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.audio_overruns = overruns;
+        }
+    }
+
+    pub fn set_av_sync_full(
+        &self,
+        state: impl Into<String>,
+        offset_ms: Option<f32>,
+        drift_ppm: Option<f32>,
+    ) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.av_sync_state = state.into();
+            guard.snapshot.av_offset_ms = offset_ms;
+            guard.snapshot.av_drift_ppm = drift_ppm;
+        }
+    }
+
+    pub fn set_cpu_gpu_usage(&self, cpu_pct: Option<f32>, gpu_pct: Option<f32>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.cpu_usage_pct = cpu_pct;
+            guard.snapshot.gpu_usage_pct = gpu_pct;
         }
     }
 
@@ -522,8 +588,11 @@ impl TelemetryTracker {
 
             let elapsed = guard.present_window_start.elapsed().as_secs_f32();
             if elapsed >= 0.5 {
-                guard.snapshot.unique_presented_fps = guard.present_window_unique as f32 / elapsed;
-                guard.snapshot.redraw_rate_hz = guard.present_window_redraws as f32 / elapsed;
+                let unique_rate = guard.present_window_unique as f32 / elapsed;
+                let redraw_rate = guard.present_window_redraws as f32 / elapsed;
+                guard.snapshot.unique_presented_fps = unique_rate;
+                guard.snapshot.redraw_rate_hz = redraw_rate;
+                guard.snapshot.gpu_render_fps = redraw_rate;
                 guard.present_window_unique = 0;
                 guard.present_window_redraws = 0;
                 guard.present_window_start = Instant::now();
@@ -593,9 +662,27 @@ impl TelemetryTracker {
 
     /// Produces a point-in-time snapshot, computing stage quantiles off the frame hot path (A01).
     pub fn snapshot(&self) -> TelemetrySnapshot {
-        let Ok(guard) = self.inner.lock() else {
+        let Ok(mut guard) = self.inner.lock() else {
             return TelemetrySnapshot::default();
         };
+        if let Some(cur_cpu_100ns) = sample_process_cpu_time_100ns() {
+            let now = Instant::now();
+            if let Some((prev_t, prev_cpu)) = guard.last_cpu_sample {
+                let wall_100ns = now.saturating_duration_since(prev_t).as_nanos() / 100;
+                if wall_100ns >= 2_500_000 {
+                    let cpu_delta = cur_cpu_100ns.saturating_sub(prev_cpu) as f64;
+                    let cores = std::thread::available_parallelism()
+                        .map(|n| n.get() as f64)
+                        .unwrap_or(1.0)
+                        .max(1.0);
+                    let pct = ((cpu_delta / (wall_100ns as f64 * cores)) * 100.0).clamp(0.0, 100.0);
+                    guard.snapshot.cpu_usage_pct = Some(pct as f32);
+                    guard.last_cpu_sample = Some((now, cur_cpu_100ns));
+                }
+            } else {
+                guard.last_cpu_sample = Some((now, cur_cpu_100ns));
+            }
+        }
         let mut snap = guard.snapshot.clone();
         let (d50, d95, d99, dmax) = compute_quantiles(&guard.decode_samples_ms);
         snap.decode_p50_ms = d50;
@@ -607,7 +694,8 @@ impl TelemetryTracker {
         snap.frame_age_p95_ms = compute_quantile(&guard.frame_age_samples_ms, 0.95);
         snap.present_p95_ms = compute_quantile(&guard.present_samples_ms, 0.95);
         snap.hid_queue_p95_ms = compute_quantile(&guard.hid_queue_samples_ms, 0.95);
-        let (_, ft95, ft99, _) = compute_quantiles(&guard.frame_time_samples_ms);
+        let (ft50, ft95, ft99, _) = compute_quantiles(&guard.frame_time_samples_ms);
+        snap.frame_time_p50_ms = ft50;
         snap.frame_time_p95_ms = ft95;
         snap.frame_time_p99_ms = ft99;
         snap.fps_1pct_low = if ft99 > 0.1 { 1000.0 / ft99 } else { 0.0 };
@@ -619,6 +707,50 @@ impl TelemetryTracker {
         }
         snap
     }
+}
+
+#[cfg(target_os = "windows")]
+fn sample_process_cpu_time_100ns() -> Option<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn GetProcessTimes(
+            process: *mut std::ffi::c_void,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+    }
+    let mut create = FileTime::default();
+    let mut exit = FileTime::default();
+    let mut kernel = FileTime::default();
+    let mut user = FileTime::default();
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut create,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let k = ((kernel.high as u64) << 32) | (kernel.low as u64);
+    let u = ((user.high as u64) << 32) | (user.low as u64);
+    Some(k.saturating_add(u))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn sample_process_cpu_time_100ns() -> Option<u64> {
+    None
 }
 
 fn ewma(prev: f32, sample: f32, alpha: f32) -> f32 {
@@ -759,5 +891,32 @@ mod tests {
         tel.record_audio_rtp_packet(101);
         assert_eq!(tel.audio_rtp_packets(), 2);
         assert_eq!(tel.snapshot().audio_rtp_packets, 2);
+    }
+
+    #[test]
+    fn phase05_tracks_requested_negotiated_fallback_overruns_drift_and_p50() {
+        let tel = TelemetryTracker::new();
+        tel.set_requested_fps(90);
+        tel.set_negotiated_fps(
+            Some(60),
+            Some("iOS CoreDevice capped source stream at 60 FPS".to_string()),
+        );
+        tel.set_audio_overruns(3);
+        tel.set_av_sync_full("locked", Some(-4.5), Some(12.3));
+        tel.set_monitor_refresh_hz(Some(144.0));
+
+        let snap = tel.snapshot();
+        assert_eq!(snap.requested_fps, 90);
+        assert_eq!(snap.negotiated_fps, Some(60));
+        assert!(snap
+            .fps_fallback_reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("60 FPS"));
+        assert_eq!(snap.audio_overruns, 3);
+        assert_eq!(snap.av_sync_state, "locked");
+        assert_eq!(snap.av_offset_ms, Some(-4.5));
+        assert_eq!(snap.av_drift_ppm, Some(12.3));
+        assert_eq!(snap.monitor_refresh_hz, Some(144.0));
     }
 }

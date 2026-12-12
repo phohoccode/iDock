@@ -262,7 +262,11 @@ pub(crate) fn handle_info(
             ),
             (
                 "maxFPS".to_string(),
-                plist::Value::Integer(config::MIRRORING_FPS.into()),
+                plist::Value::Integer(conn.shared.mirroring_fps.into()),
+            ),
+            (
+                "refreshRate".to_string(),
+                plist::Value::Real(1.0 / (conn.shared.mirroring_fps.max(1) as f64)),
             ),
             (
                 "features".to_string(),

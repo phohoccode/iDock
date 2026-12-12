@@ -293,7 +293,11 @@ pub(super) fn spawn_rtp_av_pump(
                                         media_time_us: ntp_us,
                                         host_time_us: av_sync_stream.host_time_us_at(last_video_frame_rx_at),
                                     });
-                                    stream_telemetry.set_av_sync(dec.state.as_str(), dec.offset_ms);
+                                    stream_telemetry.set_av_sync_full(
+                                        dec.state.as_str(),
+                                        dec.offset_ms,
+                                        Some(dec.drift_ppm),
+                                    );
                                 }
                             }
                             frame_count = frame_count.wrapping_add(1);

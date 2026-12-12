@@ -73,6 +73,7 @@ pub(crate) struct PhoneWindow {
     pub(super) hover_close: f32,
     pub(super) hover_button: f32,
     pub(super) pressed_button: f32,
+    pub(super) hud_overlay_enabled: bool,
 }
 
 impl PhoneWindow {
@@ -138,7 +139,7 @@ impl PhoneWindow {
             shutdown_tx.subscribe(),
         );
         win.request_redraw();
-        info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)");
+        info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+Shift+F FPS HUD, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)");
 
         let init_title = options.title.clone();
         Ok(Self {
@@ -188,6 +189,7 @@ impl PhoneWindow {
             hover_close: 0.0,
             hover_button: 0.0,
             pressed_button: 0.0,
+            hud_overlay_enabled: false,
         })
     }
 
@@ -210,6 +212,26 @@ impl PhoneWindow {
 
     pub(crate) fn set_vietnamese_input_mode(&self, mode: VietnameseInputMode) {
         self.input.set_vietnamese_input_mode(mode);
+    }
+
+    pub(crate) fn toggle_hud_overlay(&mut self) -> bool {
+        self.hud_overlay_enabled = !self.hud_overlay_enabled;
+        info!(
+            "Advanced FPS HUD overlay: {}",
+            if self.hud_overlay_enabled { "ON" } else { "OFF" }
+        );
+        self.last_title_update = Instant::now() - Duration::from_secs(2);
+        self.refresh_title();
+        self.hud_overlay_enabled
+    }
+
+    pub(super) fn refresh_monitor_refresh_rate(&self) {
+        let refresh_hz = self
+            .window
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz())
+            .map(|mh| mh as f32 / 1000.0);
+        self.telemetry.set_monitor_refresh_hz(refresh_hz);
     }
 
     pub(crate) fn toggle_always_on_top(&mut self) -> bool {
@@ -305,28 +327,72 @@ impl PhoneWindow {
             self.prev_d_drops = snap.decoded_drops;
             let _ = self.adaptive_ctrl.evaluate(signals, dt);
         }
-        if self.last_perf_log.elapsed() >= Duration::from_secs(5)
+        if self.last_perf_log.elapsed() >= Duration::from_secs(if self.hud_overlay_enabled { 2 } else { 5 })
             && snap.unique_frames_presented > 0
         {
             self.last_perf_log = Instant::now();
             info!(
-                "PhoneWindow perf (5s): presented={:.1} fps (1%low={:.1}) | decoded={:.1} fps | dec_p95={:.1}ms | upload_p95={:.1}ms | present_p95={:.1}ms | qwait_p95={:.1}ms | drops(c/d)={}/{} | mode={:?}",
-                snap.unique_presented_fps,
-                snap.fps_1pct_low,
+                "PhoneWindow perf: req={} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1}) | ft(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | pres_p95={:.1}ms | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} | drift={:?}ppm | mode={:?}",
+                snap.requested_fps,
+                snap.negotiated_fps,
+                snap.source_fps,
+                snap.received_fps,
                 snap.fps,
+                snap.unique_presented_fps,
+                snap.gpu_render_fps,
+                snap.monitor_refresh_hz,
+                snap.fps_1pct_low,
+                snap.frame_time_p50_ms,
+                snap.frame_time_p95_ms,
+                snap.frame_time_p99_ms,
                 snap.decode_p95_ms,
-                snap.gpu_upload_p95_ms,
                 snap.present_p95_ms,
-                snap.queue_wait_p95_ms,
+                snap.duplicate_presents,
                 snap.compressed_drops,
                 snap.decoded_drops,
+                snap.cpu_usage_pct.map(|v| (v * 10.0).round() / 10.0),
+                snap.audio_underruns,
+                snap.audio_overruns,
+                snap.av_drift_ppm.map(|v| (v * 10.0).round() / 10.0),
                 self.gpu.present_mode(),
             );
         }
-        let next_title = format!(
-            "{} — {:.1} FPS | dec {:.1}ms | {}",
-            self.options.title, snap.fps, snap.decode_ms, snap.active_video_backend
-        );
+        let next_title = if self.hud_overlay_enabled {
+            let hz_s = snap
+                .monitor_refresh_hz
+                .map(|h| format!("{h:.0}Hz"))
+                .unwrap_or_else(|| "?Hz".into());
+            let cpu_s = snap
+                .cpu_usage_pct
+                .map(|c| format!("{c:.1}%"))
+                .unwrap_or_else(|| "n/a".into());
+            let drift_s = snap
+                .av_offset_ms
+                .map(|o| format!("{o:+.1}ms"))
+                .unwrap_or_else(|| "n/a".into());
+            format!(
+                "{} [HUD] req:{} neg:{} src:{:.1} dec:{:.1} pres:{:.1} 1%low:{:.1} {} | ft95:{:.1}ms dec95:{:.1}ms | drop:{} dup:{} | cpu:{} | av:{}",
+                self.options.title,
+                snap.requested_fps,
+                snap.negotiated_fps.map(|n| n.to_string()).unwrap_or_else(|| "?".into()),
+                snap.source_fps,
+                snap.fps,
+                snap.unique_presented_fps,
+                snap.fps_1pct_low,
+                hz_s,
+                snap.frame_time_p95_ms,
+                snap.decode_p95_ms,
+                snap.frames_dropped,
+                snap.duplicate_presents,
+                cpu_s,
+                drift_s,
+            )
+        } else {
+            format!(
+                "{} — {:.1} FPS | dec {:.1}ms | {}",
+                self.options.title, snap.fps, snap.decode_ms, snap.active_video_backend
+            )
+        };
         if next_title != self.last_title {
             self.last_title = next_title;
             self.window.set_title(&self.last_title);
