@@ -292,11 +292,8 @@ impl DirectLibavcodecPipeline {
                 media_time_us: a_ntp_us,
                 host_time_us: playback_host_us,
             });
-            self.telemetry.set_av_sync_full(
-                dec.state.as_str(),
-                dec.offset_ms,
-                Some(dec.drift_ppm),
-            );
+            self.telemetry
+                .set_av_sync_full(dec.state.as_str(), dec.offset_ms, Some(dec.drift_ppm));
         }
 
         self.chunks_seen += 1;

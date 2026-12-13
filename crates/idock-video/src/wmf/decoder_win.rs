@@ -165,7 +165,11 @@ impl WmfVideoDecoder {
                                           is_async: bool,
                                           dxva_opt: Option<&D3d11DxvaContext>|
          -> std::result::Result<
-            (IMFTransform, (u32, u32, u32, u32, u32, u32, u32, ColorRange), bool),
+            (
+                IMFTransform,
+                (u32, u32, u32, u32, u32, u32, u32, ColorRange),
+                bool,
+            ),
             CandidateAttempt,
         > {
             unsafe {
@@ -544,7 +548,16 @@ impl WmfVideoDecoder {
             "WMF {:?} NV12 geometry: coded {}x{} (stride {}) -> visible {}x{} @ ({},{}), nominal_range={:?} ({:?}), yuv_matrix={:?}",
             codec, coded_w, coded_h, stride, vis_w, vis_h, vis_x, vis_y, nominal_range, color_range, yuv_matrix
         );
-        (coded_w, coded_h, stride, vis_x, vis_y, vis_w, vis_h, color_range)
+        (
+            coded_w,
+            coded_h,
+            stride,
+            vis_x,
+            vis_y,
+            vis_w,
+            vis_h,
+            color_range,
+        )
     }
 
     unsafe fn configure_nv12_output_for_mft(
@@ -552,7 +565,10 @@ impl WmfVideoDecoder {
         mft: &IMFTransform,
         fallback_w: u32,
         fallback_h: u32,
-    ) -> std::result::Result<(u32, u32, u32, u32, u32, u32, u32, ColorRange), (Option<String>, String)> {
+    ) -> std::result::Result<
+        (u32, u32, u32, u32, u32, u32, u32, ColorRange),
+        (Option<String>, String),
+    > {
         let mut idx = 0u32;
         loop {
             match mft.GetOutputAvailableType(0, idx) {

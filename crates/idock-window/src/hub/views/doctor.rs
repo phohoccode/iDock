@@ -41,7 +41,9 @@ pub(super) fn draw_ios_doctor_tab(
                 .map(|g| format!("{g:.1}%"))
                 .unwrap_or_else(|| "n/a".into());
             let av_s = match (snap.av_offset_ms, snap.av_drift_ppm) {
-                (Some(off), Some(ppm)) => format!("{} ({off:+.1} ms, {ppm:+.1} ppm)", snap.av_sync_state),
+                (Some(off), Some(ppm)) => {
+                    format!("{} ({off:+.1} ms, {ppm:+.1} ppm)", snap.av_sync_state)
+                }
                 (Some(off), None) => format!("{} ({off:+.1} ms)", snap.av_sync_state),
                 _ => snap.av_sync_state.clone(),
             };
@@ -96,7 +98,10 @@ pub(super) fn draw_ios_doctor_tab(
                         snap.decoded_drops
                     ),
                 ),
-                ("CPU / GPU Usage", format!("CPU {cpu_s}  ·  GPU {gpu_s} ({})", snap.gpu_adapter)),
+                (
+                    "CPU / GPU Usage",
+                    format!("CPU {cpu_s}  ·  GPU {gpu_s} ({})", snap.gpu_adapter),
+                ),
                 (
                     "Audio & A/V Drift",
                     format!(

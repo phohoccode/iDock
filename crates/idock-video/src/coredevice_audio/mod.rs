@@ -207,17 +207,23 @@ mod tests {
 
     #[test]
     fn usb_audio_buffer_targets_are_tight_while_wifi_retains_jitter_cushion() {
-        let usb_ll = AudioBufferPolicy::from_profile_and_transport(StreamingProfile::LowLatency, false);
-        let usb_bal = AudioBufferPolicy::from_profile_and_transport(StreamingProfile::Balanced, false);
-        let usb_hq = AudioBufferPolicy::from_profile_and_transport(StreamingProfile::HighQuality, false);
+        let usb_ll =
+            AudioBufferPolicy::from_profile_and_transport(StreamingProfile::LowLatency, false);
+        let usb_bal =
+            AudioBufferPolicy::from_profile_and_transport(StreamingProfile::Balanced, false);
+        let usb_hq =
+            AudioBufferPolicy::from_profile_and_transport(StreamingProfile::HighQuality, false);
         assert_eq!(usb_ll.target_buffer_ms, 25.0);
         assert_eq!(usb_bal.target_buffer_ms, 32.0);
         assert_eq!(usb_hq.target_buffer_ms, 110.0);
         assert_eq!(usb_hq.max_buffer_ms, 280);
 
-        let wifi_ll = AudioBufferPolicy::from_profile_and_transport(StreamingProfile::LowLatency, true);
-        let wifi_bal = AudioBufferPolicy::from_profile_and_transport(StreamingProfile::Balanced, true);
-        let wifi_hq = AudioBufferPolicy::from_profile_and_transport(StreamingProfile::HighQuality, true);
+        let wifi_ll =
+            AudioBufferPolicy::from_profile_and_transport(StreamingProfile::LowLatency, true);
+        let wifi_bal =
+            AudioBufferPolicy::from_profile_and_transport(StreamingProfile::Balanced, true);
+        let wifi_hq =
+            AudioBufferPolicy::from_profile_and_transport(StreamingProfile::HighQuality, true);
         assert_eq!(wifi_ll.target_buffer_ms, 35.0);
         assert_eq!(wifi_bal.target_buffer_ms, 45.0);
         assert_eq!(wifi_hq.target_buffer_ms, 130.0);

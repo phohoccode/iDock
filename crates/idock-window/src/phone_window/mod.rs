@@ -224,7 +224,11 @@ impl PhoneWindow {
         self.hud_overlay_enabled = !self.hud_overlay_enabled;
         info!(
             "Advanced FPS HUD overlay: {}",
-            if self.hud_overlay_enabled { "ON" } else { "OFF" }
+            if self.hud_overlay_enabled {
+                "ON"
+            } else {
+                "OFF"
+            }
         );
         self.last_title_update = Instant::now() - Duration::from_secs(2);
         self.refresh_title();
@@ -334,7 +338,8 @@ impl PhoneWindow {
             self.prev_d_drops = snap.decoded_drops;
             let _ = self.adaptive_ctrl.evaluate(signals, dt);
         }
-        if self.last_perf_log.elapsed() >= Duration::from_secs(if self.hud_overlay_enabled { 2 } else { 5 })
+        if self.last_perf_log.elapsed()
+            >= Duration::from_secs(if self.hud_overlay_enabled { 2 } else { 5 })
             && snap.unique_frames_presented > 0
         {
             self.last_perf_log = Instant::now();

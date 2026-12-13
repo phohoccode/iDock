@@ -20,9 +20,7 @@ use crate::logging::{show_windows_startup_error_dialog, GuiLogMakeWriter};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use idock_core::{ConnectionType, IdockConfig, VideoBackendPreference};
-use idock_ios::{
-    discover_all_devices, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference,
-};
+use idock_ios::{discover_all_devices, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference};
 use idock_tui::{run_tui_dashboard, TuiAction};
 use idock_window::run_control_hub_app;
 use std::sync::Arc;

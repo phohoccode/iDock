@@ -12,9 +12,6 @@ pub mod wireless;
 pub use audio_mask_probe::{
     probe_coredevice_audio_bitmasks_usb, AudioMaskProbeReport, AudioMaskTrialResult,
 };
-pub use video_fps_probe::{
-    probe_coredevice_video_fps_usb, VideoFpsProbeReport, VideoFpsTrialResult,
-};
 pub use coredevice_stream::{
     start_coredevice_mirror_over_tunnel, start_coredevice_mirror_over_tunnel_with_mode,
     start_coredevice_mirror_session, start_coredevice_mirror_session_with_mode,
@@ -29,6 +26,9 @@ pub use inspect::{
     inspect_usb_device, make_usbmuxd_provider, reveal_developer_mode_ui, LiveDeviceProfile,
 };
 pub use usbmuxd::{UsbmuxdClient, UsbmuxdDevice};
+pub use video_fps_probe::{
+    probe_coredevice_video_fps_usb, VideoFpsProbeReport, VideoFpsTrialResult,
+};
 pub use wda_launcher::{launch_wda_session, LaunchedWdaSession};
 pub use wireless::{
     discover_wireless_coredevices, forget_wireless_pairing, is_wifi_pairing_revoked_error,

@@ -144,7 +144,11 @@ mod tests {
             assert_eq!(px, &[0, 0, 0, 255], "420v Y=16 must map to pure OLED black");
         }
         for px in rgba[8 * 4..].chunks_exact(4) {
-            assert_eq!(px, &[255, 255, 255, 255], "420v Y=235 must map to pure white");
+            assert_eq!(
+                px,
+                &[255, 255, 255, 255],
+                "420v Y=235 must map to pure white"
+            );
         }
     }
 }

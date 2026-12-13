@@ -450,8 +450,9 @@ impl PhoneWindow {
                                     if prev_hz == cur_hz && cur_hz > 0 {
                                         let delta = cur_ts.wrapping_sub(prev_ts);
                                         if delta > 0 && delta < (cur_hz as i64) * 2 {
-                                            source_dt_ms =
-                                                Some((delta as f64 / cur_hz as f64 * 1000.0) as f32);
+                                            source_dt_ms = Some(
+                                                (delta as f64 / cur_hz as f64 * 1000.0) as f32,
+                                            );
                                         }
                                     }
                                 }

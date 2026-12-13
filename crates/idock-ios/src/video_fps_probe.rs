@@ -231,7 +231,8 @@ pub async fn probe_coredevice_video_fps_usb(
         {
             let mut v = VideoOfferVariant::base("m07_rr6_hts4");
             v.negotiator_mode = 7;
-            v.hevc_fls = "FLS;MS:-1;LF:-1;LTR;CABAC;POS:0;EOD:1;HTS:4;RR:6;AR:16/9,5/8;XR:16/9,5/8;";
+            v.hevc_fls =
+                "FLS;MS:-1;LF:-1;LTR;CABAC;POS:0;EOD:1;HTS:4;RR:6;AR:16/9,5/8;XR:16/9,5/8;";
             v.formats = 0xFFFF_FFFF;
             v.formats_ext1 = Some(0xFFFF_FFFF);
             v.high_bandwidth = true;
@@ -539,63 +540,60 @@ pub async fn probe_coredevice_video_fps_usb(
                     }
                     let rem = deadline.saturating_duration_since(Instant::now());
                     let wait = rem.min(Duration::from_millis(50));
-                    match tokio::time::timeout(wait, video_udp.recv()).await {
-                        Ok(Ok(dg)) => {
-                            if peer_port.is_none() && dg.source_port != 0 {
-                                peer_port = Some(dg.source_port);
+                    if let Ok(Ok(dg)) = tokio::time::timeout(wait, video_udp.recv()).await {
+                        if peer_port.is_none() && dg.source_port != 0 {
+                            peer_port = Some(dg.source_port);
+                        }
+                        if is_rtcp(&dg.data) {
+                            res.rtcp_packets += 1;
+                            if let (Some(sr), Some(pp)) =
+                                (SenderReport::parse_first(&dg.data), peer_port)
+                            {
+                                media_ssrc = sr.ssrc;
+                                let blocks = [ReportBlock {
+                                    source_ssrc: sr.ssrc,
+                                    highest_seq,
+                                    lsr: sr.ntp_middle,
+                                    ..Default::default()
+                                }];
+                                let pkt = if !requested_kf {
+                                    requested_kf = true;
+                                    let r = build_keyframe_request(
+                                        our_ssrc, "idock", sr.ssrc, &blocks, fir_seq,
+                                    );
+                                    fir_seq = fir_seq.wrapping_add(1);
+                                    r
+                                } else {
+                                    build_liveness(our_ssrc, "idock", &blocks)
+                                };
+                                let _ = video_udp.send_to(pp, pkt).await;
                             }
-                            if is_rtcp(&dg.data) {
-                                res.rtcp_packets += 1;
-                                if let (Some(sr), Some(pp)) =
-                                    (SenderReport::parse_first(&dg.data), peer_port)
-                                {
-                                    media_ssrc = sr.ssrc;
-                                    let blocks = [ReportBlock {
-                                        source_ssrc: sr.ssrc,
-                                        highest_seq,
-                                        lsr: sr.ntp_middle,
-                                        ..Default::default()
-                                    }];
-                                    let pkt = if !requested_kf {
-                                        requested_kf = true;
-                                        let r = build_keyframe_request(
-                                            our_ssrc, "idock", sr.ssrc, &blocks, fir_seq,
-                                        );
-                                        fir_seq = fir_seq.wrapping_add(1);
-                                        r
-                                    } else {
-                                        build_liveness(our_ssrc, "idock", &blocks)
-                                    };
-                                    let _ = video_udp.send_to(pp, pkt).await;
-                                }
-                            } else if let Some(pkt) = RtpPacket::parse(&dg.data) {
-                                res.rtp_packets += 1;
-                                total_bytes += pkt.payload.len() as u64;
-                                if pkt.ssrc != 0 {
-                                    media_ssrc = pkt.ssrc;
-                                }
-                                if base_seq.is_none() {
-                                    base_seq = Some(pkt.sequence_number);
-                                }
-                                highest_seq = pkt.sequence_number as u32;
-                                if pkt.marker {
-                                    res.video_frames += 1;
-                                    frame_counter = frame_counter.wrapping_add(1);
-                                    if let Some(prev) = last_frame_ts {
-                                        let dt = pkt.timestamp.wrapping_sub(prev);
-                                        if dt > 0 && dt < 24_000 {
-                                            ts_deltas.push(dt);
-                                        }
+                        } else if let Some(pkt) = RtpPacket::parse(&dg.data) {
+                            res.rtp_packets += 1;
+                            total_bytes += pkt.payload.len() as u64;
+                            if pkt.ssrc != 0 {
+                                media_ssrc = pkt.ssrc;
+                            }
+                            if base_seq.is_none() {
+                                base_seq = Some(pkt.sequence_number);
+                            }
+                            highest_seq = pkt.sequence_number as u32;
+                            if pkt.marker {
+                                res.video_frames += 1;
+                                frame_counter = frame_counter.wrapping_add(1);
+                                if let Some(prev) = last_frame_ts {
+                                    let dt = pkt.timestamp.wrapping_sub(prev);
+                                    if dt > 0 && dt < 24_000 {
+                                        ts_deltas.push(dt);
                                     }
-                                    last_frame_ts = Some(pkt.timestamp);
-                                    if let Some(pp) = peer_port {
-                                        let ack = build_frame_ack(our_ssrc, pkt.timestamp);
-                                        let _ = video_udp.send_to(pp, ack).await;
-                                    }
+                                }
+                                last_frame_ts = Some(pkt.timestamp);
+                                if let Some(pp) = peer_port {
+                                    let ack = build_frame_ack(our_ssrc, pkt.timestamp);
+                                    let _ = video_udp.send_to(pp, ack).await;
                                 }
                             }
                         }
-                        _ => {}
                     }
                     if last_rctl.elapsed() >= Duration::from_millis(50) {
                         last_rctl = Instant::now();
@@ -609,7 +607,11 @@ pub async fn probe_coredevice_video_fps_usb(
                             if !requested_kf && media_ssrc != 0 {
                                 requested_kf = true;
                                 let kf = build_keyframe_request(
-                                    our_ssrc, "idock", media_ssrc, &[], fir_seq,
+                                    our_ssrc,
+                                    "idock",
+                                    media_ssrc,
+                                    &[],
+                                    fir_seq,
                                 );
                                 fir_seq = fir_seq.wrapping_add(1);
                                 let _ = video_udp.send_to(pp, kf).await;
@@ -649,7 +651,7 @@ pub async fn probe_coredevice_video_fps_usb(
                         *counts.entry(*d).or_insert(0) += 1;
                     }
                     let mut top: Vec<(u32, u32)> = counts.into_iter().collect();
-                    top.sort_by(|a, b| b.1.cmp(&a.1));
+                    top.sort_by_key(|a| std::cmp::Reverse(a.1));
                     res.top_ts_deltas = top
                         .into_iter()
                         .take(5)
@@ -857,7 +859,11 @@ fn push_format_desc(
     push_bytes_field(out, 2, &m);
 }
 
-fn build_custom_video_media_blob(session_id: u32, ntp_time: u64, var: &VideoOfferVariant) -> Vec<u8> {
+fn build_custom_video_media_blob(
+    session_id: u32,
+    ntp_time: u64,
+    var: &VideoOfferVariant,
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(512);
     push_uint_field(&mut out, 1, 1);
     push_uint_field(&mut out, 2, 1);

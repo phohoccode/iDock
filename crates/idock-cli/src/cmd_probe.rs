@@ -643,8 +643,8 @@ pub(crate) fn run_probe_audio_masks(
     println!("{}", report.support_info);
     println!("=== PoC-A02 Audio Bitmask Probe Results ===");
     println!(
-        "{:<26} {:<10} {:<5} {:<6} {:<5} {:<5} {:<9} {:<10} {:<10} {}",
-        "TRIAL", "MASK", "OK", "TX_PT", "MODE", "SRTP", "RTP/RTCP", "OBS_PT/DT", "LEN", "HEAD/ERR"
+        "{:<26} {:<10} {:<5} {:<6} {:<5} {:<5} {:<9} {:<10} {:<10} HEAD/ERR",
+        "TRIAL", "MASK", "OK", "TX_PT", "MODE", "SRTP", "RTP/RTCP", "OBS_PT/DT", "LEN"
     );
     for t in &report.trials {
         let pt_dt = format!(
@@ -719,17 +719,8 @@ pub(crate) fn run_probe_video_caps(
     println!("  {}", report.support_info);
     println!("{}", "-".repeat(110));
     println!(
-        "{:<24} {:<5} {:<5} {:<11} {:<9} {:<6} {:<8} {:<10} {:<10} {}",
-        "Trial",
-        "OK",
-        "NegF",
-        "WxH",
-        "MaxBR",
-        "Frms",
-        "ObsFPS",
-        "MedDT/FPS",
-        "Kbps",
-        "Top ts_deltas / Error"
+        "{:<24} {:<5} {:<5} {:<11} {:<9} {:<6} {:<8} {:<10} {:<10} Top ts_deltas / Error",
+        "Trial", "OK", "NegF", "WxH", "MaxBR", "Frms", "ObsFPS", "MedDT/FPS", "Kbps",
     );
     println!("{}", "-".repeat(110));
     for t in &report.trials {

@@ -80,7 +80,11 @@ impl CoreDeviceNegotiatorPreference {
     ///     lowest P50/P95/P99/max decode latency and 6.9x higher bitrate than Mode 5).
     ///   - `HighQuality` -> **Mode 2** (`20..40 Mbps`, `JBM=1` steady jitter cushion, native `1180x2556`).
     /// - **`Fixed(mode)`**: honors explicit CLI override for benchmarking or troubleshooting.
-    pub const fn resolve(self, profile: StreamingProfile, is_wifi: bool) -> CoreDeviceNegotiatorMode {
+    pub const fn resolve(
+        self,
+        profile: StreamingProfile,
+        is_wifi: bool,
+    ) -> CoreDeviceNegotiatorMode {
         match self {
             Self::Fixed(m) => m,
             Self::Auto => {
@@ -158,10 +162,7 @@ pub fn build_video_offer_for_mode(
 
 /// Extracts `NegotiatedStreamInfo` from a `start_media_stream` or `get_media_stream_server_status`
 /// plist response, merging missing fields from `existing` when available.
-pub fn extract_negotiated_stream_info(
-    val: &plist::Value,
-    existing: &mut NegotiatedStreamInfo,
-) {
+pub fn extract_negotiated_stream_info(val: &plist::Value, existing: &mut NegotiatedStreamInfo) {
     let Some(stream_cfg) = find_video_stream_config(val) else {
         return;
     };
@@ -516,7 +517,10 @@ mod tests {
             "PixelFormat".into(),
             plist::Value::Integer(875_704_438u64.into()),
         );
-        sc.insert("JitterBufferMode".into(), plist::Value::Integer(0u64.into()));
+        sc.insert(
+            "JitterBufferMode".into(),
+            plist::Value::Integer(0u64.into()),
+        );
         sc.insert(
             "TxCodecFeatureListString".into(),
             plist::Value::String("FLS;HTS:2".into()),
@@ -587,7 +591,8 @@ mod tests {
         }
 
         // Explicit Fixed override wins on both USB and Wi-Fi
-        let fixed7 = CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode7UltraBitrate);
+        let fixed7 =
+            CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode7UltraBitrate);
         assert_eq!(
             fixed7.resolve(StreamingProfile::Balanced, false),
             CoreDeviceNegotiatorMode::Mode7UltraBitrate

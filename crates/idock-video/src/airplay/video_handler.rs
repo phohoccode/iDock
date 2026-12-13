@@ -110,10 +110,10 @@ fn run_airplay_decoder_loop(
                     },
                 ) {
                     Ok((mut d, _)) => {
-                let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
-                if !param_sets.is_empty() {
-                    let _ = d.decode_annex_b(&param_sets, pts_100ns);
-                }
+                        let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
+                        if !param_sets.is_empty() {
+                            let _ = d.decode_annex_b(&param_sets, pts_100ns);
+                        }
                         decoder = Some(ActiveDecoder::H264(d));
                     }
                     Err(e) => {
@@ -150,10 +150,10 @@ fn run_airplay_decoder_loop(
                     },
                 ) {
                     Ok((mut d, _)) => {
-                let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
-                if !param_sets.is_empty() {
-                    let _ = d.decode_annex_b(&param_sets, pts_100ns);
-                }
+                        let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
+                        if !param_sets.is_empty() {
+                            let _ = d.decode_annex_b(&param_sets, pts_100ns);
+                        }
                         decoder = Some(ActiveDecoder::Hevc(d));
                     }
                     Err(e) => {
