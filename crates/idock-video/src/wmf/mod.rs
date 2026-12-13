@@ -10,7 +10,7 @@ mod stub;
 
 use crate::decoder::CandidateAttempt;
 use crate::native_test_schema::AccelerationEvidence;
-use idock_core::PooledBytes;
+use idock_core::{ColorRange, PooledBytes};
 use serde::{Deserialize, Serialize};
 
 /// Maximum Annex-B access unit size accepted by `WmfVideoDecoder` (16 MiB guard against OOM / u32 truncation).
@@ -132,6 +132,8 @@ pub struct DecodedNv12Frame {
     pub nv12_data: PooledBytes,
     /// True iff this frame was read directly from a hardware D3D11 `IMFDXGIBuffer` GPU surface.
     pub from_gpu_surface: bool,
+    /// Authoritative YUV nominal range reported by WMF (`MF_MT_VIDEO_NOMINAL_RANGE` from HEVC/H.264 VUI).
+    pub color_range: ColorRange,
 }
 
 #[cfg(target_os = "windows")]

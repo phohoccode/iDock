@@ -9,7 +9,7 @@ use idock_core::{
     inspect_hevc_annex_b, AvSyncTracker, ClockAnchor, CompressedAccessUnit, CoreDeviceAudioPacket,
     RtcpSrClockMapper, TelemetryTracker, TimestampProvenance,
 };
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
@@ -44,6 +44,8 @@ pub(crate) fn classify_rtp_sequence(prev_seq: Option<u16>, seq: u16) -> RtpSeqOr
 }
 
 const FIR_MIN_INTERVAL: Duration = Duration::from_millis(150);
+const RECOVERY_FIR_INTERVAL: Duration = Duration::from_millis(500);
+const MAX_IN_WINDOW_REORDER_BEHIND: u16 = 16;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_rtp_av_pump(
@@ -58,6 +60,7 @@ pub(super) fn spawn_rtp_av_pump(
     audio_tx: mpsc::Sender<CoreDeviceAudioPacket>,
     hevc_queued_bytes_prod: Arc<AtomicUsize>,
     av_sync_stream: AvSyncTracker,
+    awaiting_keyframe: Arc<AtomicBool>,
     stream_telemetry: TelemetryTracker,
     mut stop_rx: watch::Receiver<bool>,
 ) {
@@ -229,14 +232,25 @@ pub(super) fn spawn_rtp_av_pump(
                         }
                         // Distinguish duplicate/late packets from genuine forward packet loss so
                         // minor Wi-Fi reordering/duplication NEVER flushes the WMF decoder (T03).
+                        let mut advance_frontier = true;
                         match classify_rtp_sequence(prev_seq, pkt.sequence_number) {
                             RtpSeqOrder::InOrder => {}
                             RtpSeqOrder::DuplicateOrLate => {
-                                debug!(
-                                    "Ignoring duplicate/late video RTP seq {} (frontier={:?})",
-                                    pkt.sequence_number, prev_seq
-                                );
-                                continue;
+                                let behind = prev_seq
+                                    .map(|p| p.wrapping_sub(pkt.sequence_number))
+                                    .unwrap_or(0);
+                                if (1..=MAX_IN_WINDOW_REORDER_BEHIND).contains(&behind) {
+                                    // Mild Wi-Fi reordering inside HevcDepacketizer's 32-pkt reorder window:
+                                    // feed to depacketizer so buffered future packets can drain cleanly without
+                                    // regressing `prev_seq` or triggering a false discontinuity.
+                                    advance_frontier = false;
+                                } else {
+                                    debug!(
+                                        "Ignoring duplicate/late video RTP seq {} (frontier={:?})",
+                                        pkt.sequence_number, prev_seq
+                                    );
+                                    continue;
+                                }
                             }
                             RtpSeqOrder::ForwardGap { lost } => {
                                 debug!(
@@ -248,6 +262,7 @@ pub(super) fn spawn_rtp_av_pump(
                                     stream_telemetry.record_compressed_drop();
                                 }
                                 pending_discontinuity = true;
+                                awaiting_keyframe.store(true, Ordering::Release);
                                 stream_telemetry.record_discontinuity();
                                 if let Some(pp) = peer_port {
                                     if media_ssrc != 0 && last_fir_at.elapsed() >= FIR_MIN_INTERVAL {
@@ -259,9 +274,11 @@ pub(super) fn spawn_rtp_av_pump(
                                 }
                             }
                         }
-                        prev_seq = Some(pkt.sequence_number);
-                        highest_seq_u16 = pkt.sequence_number;
-                        highest_seq = pkt.sequence_number as u32;
+                        if advance_frontier {
+                            prev_seq = Some(pkt.sequence_number);
+                            highest_seq_u16 = pkt.sequence_number;
+                            highest_seq = pkt.sequence_number as u32;
+                        }
 
                         depacketizer.push(pkt.sequence_number, pkt.timestamp, pkt.payload);
                         let chunk = depacketizer.take_output();
@@ -293,24 +310,31 @@ pub(super) fn spawn_rtp_av_pump(
                                         media_time_us: ntp_us,
                                         host_time_us: av_sync_stream.host_time_us_at(last_video_frame_rx_at),
                                     });
-                                    stream_telemetry.set_av_sync(dec.state.as_str(), dec.offset_ms);
+                                    stream_telemetry.set_av_sync_full(
+                                        dec.state.as_str(),
+                                        dec.offset_ms,
+                                        Some(dec.drift_ppm),
+                                    );
                                 }
                             }
                             frame_count = frame_count.wrapping_add(1);
-                            if let Some(pp) = peer_port {
-                                let ack = build_frame_ack(our_ssrc, pkt.timestamp);
-                                let _ = video_udp.send_to(pp, ack).await;
-                            }
+                            let mut allow_frame_ack =
+                                !pending_discontinuity && !awaiting_keyframe.load(Ordering::Acquire);
                             if !pending_au.is_empty() {
                                 let au_bytes = std::mem::take(&mut pending_au);
                                 let au_len = au_bytes.len();
                                 let flags = inspect_hevc_annex_b(&au_bytes);
+                                if flags.is_irap {
+                                    allow_frame_ack = true;
+                                }
                                 let cur_bytes = hevc_queued_bytes_prod.load(Ordering::Acquire);
                                 let over_budget = cur_bytes.saturating_add(au_len) > MAX_COMPRESSED_QUEUE_BYTES
                                     && !flags.is_irap;
 
                                 if over_budget {
+                                    allow_frame_ack = false;
                                     pending_discontinuity = true;
+                                    awaiting_keyframe.store(true, Ordering::Release);
                                     stream_telemetry.record_compressed_drop();
                                     stream_telemetry.record_discontinuity();
                                     if let Some(pp) = peer_port {
@@ -338,7 +362,9 @@ pub(super) fn spawn_rtp_av_pump(
                                         }
                                         Err(_) => {
                                             // Queue full: mark discontinuity so decoder flushes & waits for a clean IDR (T03 / S02)
+                                            allow_frame_ack = false;
                                             pending_discontinuity = true;
+                                            awaiting_keyframe.store(true, Ordering::Release);
                                             stream_telemetry.record_compressed_drop();
                                             stream_telemetry.record_discontinuity();
                                             if let Some(pp) = peer_port {
@@ -351,6 +377,12 @@ pub(super) fn spawn_rtp_av_pump(
                                             }
                                         }
                                     }
+                                }
+                            }
+                            if allow_frame_ack {
+                                if let Some(pp) = peer_port {
+                                    let ack = build_frame_ack(our_ssrc, pkt.timestamp);
+                                    let _ = video_udp.send_to(pp, ack).await;
                                 }
                             }
                         }
@@ -367,6 +399,30 @@ pub(super) fn spawn_rtp_av_pump(
                         if video_udp.send_to(pp, rctl).await.is_err() {
                             warn!("CoreDevice RCTL send failed (tunnel closed) -> exiting stream");
                             break;
+                        }
+                        // Periodic FIR retry while HevcRecoveryGate is waiting for a clean IDR:
+                        // iOS Mode 5 uses infinite GOP (0 periodic IDRs while P-frames flow), so a
+                        // single lost UDP FIR or corrupted IDR would otherwise stall video forever.
+                        if awaiting_keyframe.load(Ordering::Acquire)
+                            && media_ssrc != 0
+                            && last_fir_at.elapsed() >= RECOVERY_FIR_INTERVAL
+                        {
+                            let blocks = [ReportBlock {
+                                source_ssrc: media_ssrc,
+                                highest_seq,
+                                lsr: last_lsr,
+                                ..Default::default()
+                            }];
+                            let kf_req = build_keyframe_request(
+                                our_ssrc,
+                                "idock",
+                                media_ssrc,
+                                &blocks,
+                                fir_seq,
+                            );
+                            fir_seq = fir_seq.wrapping_add(1);
+                            last_fir_at = Instant::now();
+                            let _ = video_udp.send_to(pp, kf_req).await;
                         }
                     }
                 }
@@ -401,6 +457,7 @@ pub(super) fn spawn_rtp_av_pump(
                             vec![]
                         };
                         let need_refresh = (!depacketizer.has_parameter_sets()
+                            || awaiting_keyframe.load(Ordering::Acquire)
                             || (frame_count == 0 && video_frame_silent >= Duration::from_secs(2))
                             || video_channel_silent >= Duration::from_secs(2))
                             && media_ssrc != 0;

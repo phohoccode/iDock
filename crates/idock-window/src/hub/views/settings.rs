@@ -444,7 +444,19 @@ pub(super) fn draw_ios_settings_tab(
                     .color(pal.text_primary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for (fps, lbl) in [(30u32, "30 FPS"), (60u32, "60 FPS")] {
+                // Capability-gated 90 FPS indicator (honest read-only state: iOS caps CoreDevice & AirPlay at 60 FPS)
+                let _ = ios_pill_button(
+                    ui,
+                    "90 FPS (Khóa iOS)",
+                    pal.tile_bg.linear_multiply(0.55),
+                    pal.text_tertiary,
+                    112.0,
+                    26.0,
+                )
+                .on_hover_text(
+                    "iOS khóa luồng nguồn CoreDevice & AirPlay tối đa 60 FPS ngay cả trên iPhone ProMotion 120 Hz. Dùng CLI --fps 90 để kiểm chứng fallback.",
+                );
+                for (fps, lbl) in [(60u32, "60 FPS"), (30u32, "30 FPS")] {
                     let active = config.target_fps == fps;
                     if ios_pill_button(
                         ui,
@@ -455,7 +467,7 @@ pub(super) fn draw_ios_settings_tab(
                         } else {
                             pal.text_secondary
                         },
-                        70.0,
+                        66.0,
                         26.0,
                     )
                     .clicked()
@@ -466,6 +478,14 @@ pub(super) fn draw_ios_settings_tab(
                 }
             });
         });
+        ui.add_space(3.0);
+        ui.label(
+            RichText::new(
+                "60 FPS (Ổn định) là mức tối đa iOS hỗ trợ qua CoreDevice & AirPlay; không giả lập 90 FPS bằng nội suy khung hình. Bấm Ctrl+Shift+F trên cửa sổ iPhone để bật/tắt HUD FPS.",
+            )
+            .size(11.1)
+            .color(pal.text_tertiary),
+        );
 
         ios_hairline(ui, pal, 0.0);
 

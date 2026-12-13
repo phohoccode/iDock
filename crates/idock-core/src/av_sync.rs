@@ -10,6 +10,7 @@
 
 use crate::video::TimestampProvenance;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -20,6 +21,15 @@ pub const MAX_VIDEO_HOLD_MS: f32 = 33.0;
 pub const SYNC_DISCONTINUITY_MS: f32 = 150.0;
 /// Maximum drift rate (parts per million) clamped for resampler stability.
 pub const MAX_DRIFT_PPM: f32 = 500.0;
+/// Minimum spacing between OLS drift regression samples (500 ms).
+const DRIFT_SAMPLE_INTERVAL_US: i64 = 500_000;
+/// Minimum time span required before reporting an OLS clock-drift estimate (8.0 s).
+const DRIFT_MIN_SPAN_US: i64 = 8_000_000;
+/// Rolling window capacity for OLS clock-drift regression (40 samples @ 500 ms = 20 s).
+const DRIFT_WINDOW_CAPACITY: usize = 40;
+/// Number of initial EWMA offset updates to skip before seeding the OLS drift window
+/// so a single noisy startup anchor cannot create a false transient drift slope.
+const DRIFT_WARMUP_UPDATES: u32 = 25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,8 +94,12 @@ pub struct AvSyncEngine {
     last_audio: Option<ClockAnchor>,
     last_video: Option<ClockAnchor>,
     smoothed_offset_ms: Option<f32>,
-    prev_offset_ms: Option<f32>,
-    prev_update_host_us: Option<i64>,
+    /// Heavy low-pass filtered offset dedicated to clock-drift OLS regression so WASAPI's
+    /// 10 ms shared-mode quantum sawtooth doesn't create false ±300 ppm transient slopes.
+    drift_lpf_offset_ms: Option<f64>,
+    /// Rolling long-baseline `(host_time_us, drift_lpf_offset_ms)` window for OLS drift estimation.
+    drift_window: VecDeque<(i64, f64)>,
+    warmup_updates: u32,
     drift_ppm: f32,
     discontinuities: u64,
 }
@@ -104,8 +118,9 @@ impl AvSyncEngine {
             last_audio: None,
             last_video: None,
             smoothed_offset_ms: None,
-            prev_offset_ms: None,
-            prev_update_host_us: None,
+            drift_lpf_offset_ms: None,
+            drift_window: VecDeque::with_capacity(DRIFT_WINDOW_CAPACITY),
+            warmup_updates: 0,
             drift_ppm: 0.0,
             discontinuities: 0,
         }
@@ -117,8 +132,9 @@ impl AvSyncEngine {
         self.last_audio = None;
         self.last_video = None;
         self.smoothed_offset_ms = None;
-        self.prev_offset_ms = None;
-        self.prev_update_host_us = None;
+        self.drift_lpf_offset_ms = None;
+        self.drift_window.clear();
+        self.warmup_updates = 0;
         self.drift_ppm = 0.0;
     }
 
@@ -191,37 +207,87 @@ impl AvSyncEngine {
             if (raw_offset_ms - prev).abs() > SYNC_DISCONTINUITY_MS {
                 self.discontinuities = self.discontinuities.saturating_add(1);
                 self.smoothed_offset_ms = Some(raw_offset_ms);
-                self.prev_offset_ms = Some(raw_offset_ms);
-                self.prev_update_host_us = Some(v.host_time_us);
+                self.drift_lpf_offset_ms = Some(raw_offset_ms as f64);
+                self.drift_window.clear();
+                self.warmup_updates = 0;
                 self.drift_ppm = 0.0;
                 self.state = AvSyncState::DiscontinuityReset;
                 return self.current_decision();
             }
 
-            // Estimate relative drift in PPM over elapsed host span >= 200ms
-            if let (Some(prev_off), Some(prev_t)) = (self.prev_offset_ms, self.prev_update_host_us)
-            {
-                let dt_us = v.host_time_us.saturating_sub(prev_t);
-                if dt_us >= 200_000 {
-                    let delta_ms = raw_offset_ms - prev_off;
-                    let inst_ppm = ((delta_ms * 1000.0) / dt_us as f32) * 1_000_000.0;
-                    let clamped = inst_ppm.clamp(-MAX_DRIFT_PPM, MAX_DRIFT_PPM);
-                    self.drift_ppm = self.drift_ppm * 0.8 + clamped * 0.2;
-                    self.prev_offset_ms = Some(raw_offset_ms);
-                    self.prev_update_host_us = Some(v.host_time_us);
-                }
+            let next_smoothed = prev * 0.85 + raw_offset_ms * 0.15;
+            self.smoothed_offset_ms = Some(next_smoothed);
+            let next_lpf = self
+                .drift_lpf_offset_ms
+                .map(|p| p * 0.96 + (raw_offset_ms as f64) * 0.04)
+                .unwrap_or(raw_offset_ms as f64);
+            self.drift_lpf_offset_ms = Some(next_lpf);
+            self.warmup_updates = self.warmup_updates.saturating_add(1);
+            if self.warmup_updates >= DRIFT_WARMUP_UPDATES {
+                self.record_drift_sample(v.host_time_us, next_lpf);
             }
-
-            self.smoothed_offset_ms = Some(prev * 0.85 + raw_offset_ms * 0.15);
             self.state = AvSyncState::Locked;
         } else {
             self.smoothed_offset_ms = Some(raw_offset_ms);
-            self.prev_offset_ms = Some(raw_offset_ms);
-            self.prev_update_host_us = Some(v.host_time_us);
+            self.drift_lpf_offset_ms = Some(raw_offset_ms as f64);
+            self.drift_window.clear();
+            self.warmup_updates = 0;
             self.state = AvSyncState::Locked;
         }
 
         self.current_decision()
+    }
+
+    /// Updates the long-baseline (3–15 s) Ordinary Least Squares slope estimator for clock drift.
+    fn record_drift_sample(&mut self, host_time_us: i64, smoothed_offset_ms: f64) {
+        if let Some(&(last_t, _)) = self.drift_window.back() {
+            if host_time_us <= last_t {
+                return;
+            }
+            if host_time_us.saturating_sub(last_t) < DRIFT_SAMPLE_INTERVAL_US {
+                return;
+            }
+        }
+        if self.drift_window.len() >= DRIFT_WINDOW_CAPACITY {
+            self.drift_window.pop_front();
+        }
+        self.drift_window
+            .push_back((host_time_us, smoothed_offset_ms));
+
+        if self.drift_window.len() < 6 {
+            return;
+        }
+        let (t0, _) = self.drift_window[0];
+        let (t_end, _) = *self.drift_window.back().unwrap();
+        if t_end.saturating_sub(t0) < DRIFT_MIN_SPAN_US {
+            return;
+        }
+
+        let n = self.drift_window.len() as f64;
+        let mut sum_x = 0.0f64;
+        let mut sum_y = 0.0f64;
+        for &(t, y) in &self.drift_window {
+            let x = (t - t0) as f64 / 1_000_000.0;
+            sum_x += x;
+            sum_y += y;
+        }
+        let mean_x = sum_x / n;
+        let mean_y = sum_y / n;
+
+        let mut s_xx = 0.0f64;
+        let mut s_xy = 0.0f64;
+        for &(t, y) in &self.drift_window {
+            let dx = ((t - t0) as f64 / 1_000_000.0) - mean_x;
+            let dy = y - mean_y;
+            s_xx += dx * dx;
+            s_xy += dx * dy;
+        }
+        if s_xx > 1e-6 {
+            // slope is in ms/s; 1 ms/s == 1000 us/s == 1000 ppm
+            let inst_ppm = ((s_xy / s_xx) * 1000.0) as f32;
+            let clamped = inst_ppm.clamp(-MAX_DRIFT_PPM, MAX_DRIFT_PPM);
+            self.drift_ppm = self.drift_ppm * 0.85 + clamped * 0.15;
+        }
     }
 
     pub fn current_decision(&self) -> AvSyncDecision {
@@ -512,5 +578,62 @@ mod tests {
         // Epoch bump resets cleanly
         sync.reset_for_epoch(2);
         assert_eq!(sync.state(), AvSyncState::IndependentUnverified);
+    }
+
+    #[test]
+    fn ols_drift_estimator_rejects_short_term_jitter_and_tracks_true_crystal_drift() {
+        let src_v = TimestampProvenance::SourceTicks { clock_hz: 24_000 };
+        let src_a = TimestampProvenance::SourceTicks { clock_hz: 48_000 };
+
+        // Case 1: 0 ppm true drift with ±2.0 ms alternating frame/packet jitter over 12s
+        // Previously a 200ms raw differentiator amplified this to ±250..500 ppm; OLS must stay calm.
+        let mut sync_zero = AvSyncEngine::new(1);
+        for step in 0..=240i64 {
+            let host_us = step * 50_000; // 50 ms step -> 12 s total
+            let jitter_us = if step % 2 == 0 { 2_000 } else { -2_000 };
+            sync_zero.update_audio(ClockAnchor {
+                epoch: 1,
+                provenance: src_a,
+                media_time_us: host_us,
+                host_time_us: host_us,
+            });
+            sync_zero.update_video(ClockAnchor {
+                epoch: 1,
+                provenance: src_v,
+                media_time_us: host_us + 25_000 + jitter_us,
+                host_time_us: host_us,
+            });
+        }
+        let d_zero = sync_zero.current_decision();
+        assert!(
+            d_zero.drift_ppm.abs() < 25.0,
+            "expected <25 ppm under 0 ppm + ±2ms jitter, got {} ppm",
+            d_zero.drift_ppm
+        );
+
+        // Case 2: True +40 ppm relative clock drift over 20s -> converges cleanly near +40 ppm
+        let mut sync_40 = AvSyncEngine::new(1);
+        for step in 0..=400i64 {
+            let host_us = step * 50_000; // 20 s total
+            let drift_us = (host_us * 40) / 1_000_000; // +40 ppm
+            sync_40.update_audio(ClockAnchor {
+                epoch: 1,
+                provenance: src_a,
+                media_time_us: host_us,
+                host_time_us: host_us,
+            });
+            sync_40.update_video(ClockAnchor {
+                epoch: 1,
+                provenance: src_v,
+                media_time_us: host_us + 25_000 + drift_us,
+                host_time_us: host_us,
+            });
+        }
+        let d_40 = sync_40.current_decision();
+        assert!(
+            (d_40.drift_ppm - 40.0).abs() < 10.0,
+            "expected ~+40 ppm drift convergence, got {} ppm",
+            d_40.drift_ppm
+        );
     }
 }

@@ -94,9 +94,9 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             verified_max_fps: 60,
             high_refresh_proven: false,
             audio_supported: false,
-            timestamp_provenance: TimestampProvenance::SourceTicks { clock_hz: 90_000 },
+            timestamp_provenance: TimestampProvenance::SourceTicks { clock_hz: 24_000 },
             supports_live_touch: true,
-            notes: "USB Zero-WDA HEVC (90 kHz RTP clock, read-only source encoder, 120Hz HID)."
+            notes: "USB Zero-WDA HEVC (24 kHz RTP clock, iOS AVConference capped at 60 FPS, 120Hz HID)."
                 .to_string(),
         },
         SessionMode::CoreDeviceWifi => BackendStreamingCaps {
@@ -106,9 +106,9 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             verified_max_fps: 60,
             high_refresh_proven: false,
             audio_supported: false,
-            timestamp_provenance: TimestampProvenance::SourceTicks { clock_hz: 90_000 },
+            timestamp_provenance: TimestampProvenance::SourceTicks { clock_hz: 24_000 },
             supports_live_touch: true,
-            notes: "Wi-Fi Zero-WDA HEVC (90 kHz RTP clock, read-only source encoder, 120Hz HID)."
+            notes: "Wi-Fi Zero-WDA HEVC (24 kHz RTP clock, iOS AVConference capped at 60 FPS, 120Hz HID)."
                 .to_string(),
         },
         SessionMode::AirPlayViewOnly => BackendStreamingCaps {
@@ -195,7 +195,7 @@ mod tests {
         );
         assert_eq!(
             backend_streaming_caps(SessionMode::CoreDeviceUsb).timestamp_provenance,
-            TimestampProvenance::SourceTicks { clock_hz: 90_000 }
+            TimestampProvenance::SourceTicks { clock_hz: 24_000 }
         );
     }
 }

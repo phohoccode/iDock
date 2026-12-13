@@ -8,9 +8,9 @@ use idock_diagnostics::{apply_fix, run_diagnostics_with_registry, CapabilityRegi
 use idock_input::MockInputBackend;
 use idock_ios::{
     discover_wireless_coredevices, inspect_usb_device, list_saved_wireless_meta, mount_ddi_auto,
-    pair_wireless_over_usb, reveal_developer_mode_ui, start_coredevice_mirror_session,
-    start_wireless_coredevice_mirror_session, verify_wireless_pairing_over_usb, UsbmuxdClient,
-    WirelessPairingStatus,
+    pair_wireless_over_usb, reveal_developer_mode_ui, start_coredevice_mirror_session_with_mode,
+    start_wireless_coredevice_mirror_session, verify_wireless_pairing_over_usb,
+    CoreDeviceNegotiatorPreference, UsbmuxdClient, WirelessPairingStatus,
 };
 use idock_video::{
     is_any_audio_decoder_available, list_audio_output_devices, AirPlayConfig, AirPlayReceiver,
@@ -276,6 +276,7 @@ impl CliHubCallbacks {
     ) -> Result<HubMirrorLaunch> {
         ensure_host_preflight(&self.registry, SessionMode::CoreDeviceUsb)?;
         let telemetry = TelemetryTracker::new();
+        telemetry.set_requested_fps(config.target_fps);
         let profile =
             self.rt_handle
                 .block_on(inspect_usb_device(&config.usbmuxd_addr, udid, device_id))?;
@@ -295,12 +296,17 @@ impl CliHubCallbacks {
                     .block_on(mount_ddi_auto(&config.usbmuxd_addr, udid, device_id))?;
         }
 
-        let session = self.rt_handle.block_on(start_coredevice_mirror_session(
-            &config.usbmuxd_addr,
-            udid,
-            device_id,
-            telemetry.clone(),
-        ))?;
+        let usb_mode =
+            CoreDeviceNegotiatorPreference::Auto.resolve(config.streaming_profile, false);
+        let session = self
+            .rt_handle
+            .block_on(start_coredevice_mirror_session_with_mode(
+                &config.usbmuxd_addr,
+                udid,
+                device_id,
+                telemetry.clone(),
+                usb_mode,
+            ))?;
 
         let logical_size = session.screen_size;
         let shared_av_sync = session.av_sync.clone();
@@ -358,6 +364,7 @@ impl CliHubCallbacks {
     ) -> Result<HubMirrorLaunch> {
         ensure_host_preflight(&self.registry, SessionMode::CoreDeviceWifi)?;
         let telemetry = TelemetryTracker::new();
+        telemetry.set_requested_fps(config.target_fps);
         let w = self
             .rt_handle
             .block_on(start_wireless_coredevice_mirror_session(
@@ -415,6 +422,7 @@ impl CliHubCallbacks {
     fn start_airplay_mirror(&self, config: &IdockConfig) -> Result<HubMirrorLaunch> {
         ensure_host_preflight(&self.registry, SessionMode::AirPlayViewOnly)?;
         let telemetry = TelemetryTracker::new();
+        telemetry.set_requested_fps(config.target_fps);
         let last_touch: Arc<Mutex<Option<Point>>> = Arc::new(Mutex::new(None));
         let logical_size = ScreenSize::new(393, 852);
         let input: Arc<dyn InputBackend> = Arc::new(MockInputBackend::new(
@@ -432,6 +440,7 @@ impl CliHubCallbacks {
             display_name: config.airplay_name.clone(),
             rtsp_port: config.airplay_rtsp_port,
             mirror_port: config.airplay_mirror_port,
+            target_fps: config.target_fps,
             enable_audio: true,
             ..Default::default()
         };

@@ -21,7 +21,11 @@ impl PhoneWindow {
             }
             WindowEvent::Resized(new_size) => {
                 self.gpu.resize(new_size.width, new_size.height);
+                self.refresh_monitor_refresh_rate();
                 self.window.request_redraw();
+            }
+            WindowEvent::Moved(_) => {
+                self.refresh_monitor_refresh_rate();
             }
             WindowEvent::Focused(false) => {
                 // Release any active press when window loses focus so iPhone touch never sticks (T04)
@@ -308,6 +312,10 @@ impl PhoneWindow {
                             self.toggle_always_on_top();
                             return false;
                         }
+                        Key::Character(c) if c.eq_ignore_ascii_case("f") => {
+                            self.toggle_hud_overlay();
+                            return false;
+                        }
                         Key::Character(c) if c.eq_ignore_ascii_case("h") => {
                             self.press_hardware_button(HardwareButton::Home);
                             return false;
@@ -413,6 +421,12 @@ impl PhoneWindow {
                 self.refresh_title();
 
                 let present_t0 = Instant::now();
+                let hud_lines = if self.hud_overlay_enabled {
+                    Some(self.hud_lines.as_slice())
+                } else {
+                    None
+                };
+                let scale_factor = self.window.scale_factor() as f32;
                 match self.gpu.render(
                     self.layout,
                     self.orientation,
@@ -421,13 +435,29 @@ impl PhoneWindow {
                     self.pressed_button,
                     self.pending_present_id,
                     self.last_uploaded_id.is_some(),
+                    hud_lines,
+                    scale_factor,
                 ) {
                     Ok(outcome) => {
                         let present_done = Instant::now();
                         let present_ms =
                             present_done.duration_since(present_t0).as_secs_f32() * 1000.0;
+                        let mut source_dt_ms: Option<f32> = None;
                         if let RenderOutcome::NewFrameSubmitted(media_id) = outcome {
                             self.frame_pacer.on_presented(present_done);
+                            if let Some((cur_ts, cur_hz)) = self.pending_present_source_ts.take() {
+                                if let Some((prev_ts, prev_hz)) = self.last_presented_source_ts {
+                                    if prev_hz == cur_hz && cur_hz > 0 {
+                                        let delta = cur_ts.wrapping_sub(prev_ts);
+                                        if delta > 0 && delta < (cur_hz as i64) * 2 {
+                                            source_dt_ms = Some(
+                                                (delta as f64 / cur_hz as f64 * 1000.0) as f32,
+                                            );
+                                        }
+                                    }
+                                }
+                                self.last_presented_source_ts = Some((cur_ts, cur_hz));
+                            }
                             if let Some(ingress_at) = self.pending_present_ingress.take() {
                                 self.telemetry.record_frame_age(
                                     present_done
@@ -445,12 +475,19 @@ impl PhoneWindow {
                                     media_time_us: ntp_us,
                                     host_time_us: sync.host_time_us_at(present_done),
                                 });
-                                self.telemetry
-                                    .set_av_sync(dec.state.as_str(), dec.offset_ms);
+                                self.telemetry.set_av_sync_full(
+                                    dec.state.as_str(),
+                                    dec.offset_ms,
+                                    Some(dec.drift_ppm),
+                                );
                             }
                             self.pending_present_id = None;
                         }
-                        self.telemetry.record_render_outcome(outcome, present_ms);
+                        self.telemetry.record_render_outcome_with_source_dt(
+                            outcome,
+                            present_ms,
+                            source_dt_ms,
+                        );
                     }
                     Err(e) => {
                         warn!("GPU render warning: {e}");

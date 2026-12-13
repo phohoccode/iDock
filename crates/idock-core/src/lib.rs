@@ -40,8 +40,8 @@ pub use session_epoch::{
 };
 pub use telemetry::{MetricConfidence, SessionState, TelemetrySnapshot, TelemetryTracker};
 pub use video::{
-    inspect_hevc_annex_b, CompressedAccessUnit, CoreDeviceAudioPacket, FrameMeta, HevcAuFlags,
-    MediaId, PixelFormat, RenderOutcome, TimestampProvenance, VideoFrame, VideoSource,
+    inspect_hevc_annex_b, ColorRange, CompressedAccessUnit, CoreDeviceAudioPacket, FrameMeta,
+    HevcAuFlags, MediaId, PixelFormat, RenderOutcome, TimestampProvenance, VideoFrame, VideoSource,
 };
 pub use vietnamese::{
     is_hid_transcodable_text, vietnamese_char_for_mode, vietnamese_char_to_telex,

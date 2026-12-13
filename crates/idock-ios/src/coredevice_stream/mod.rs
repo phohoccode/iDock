@@ -1,12 +1,19 @@
 mod clipboard;
 mod hid_input;
+mod offer;
 mod rtp_loop;
 mod rtp_session;
 mod touch_worker;
 
 pub use hid_input::CoreDeviceInputBackend;
+pub use offer::{
+    build_video_offer_for_mode, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference,
+    NegotiatedStreamInfo, PIXEL_FORMAT_420F, PIXEL_FORMAT_420V, PIXEL_FORMAT_444F,
+};
 pub use rtp_session::{
-    start_coredevice_mirror_over_tunnel, start_coredevice_mirror_session, CoreDeviceMirrorSession,
+    start_coredevice_mirror_over_tunnel, start_coredevice_mirror_over_tunnel_with_mode,
+    start_coredevice_mirror_session, start_coredevice_mirror_session_with_mode,
+    CoreDeviceMirrorSession,
 };
 
 use idock_core::{IdockError, Point, Result};

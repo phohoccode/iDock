@@ -293,7 +293,7 @@ impl DirectLibavcodecPipeline {
                 host_time_us: playback_host_us,
             });
             self.telemetry
-                .set_av_sync(dec.state.as_str(), dec.offset_ms);
+                .set_av_sync_full(dec.state.as_str(), dec.offset_ms, Some(dec.drift_ppm));
         }
 
         self.chunks_seen += 1;
@@ -328,6 +328,7 @@ impl DirectLibavcodecPipeline {
             st.occupancy_ms,
             st.underruns,
         );
+        self.telemetry.set_audio_overruns(st.overruns);
         self.metrics.update(|m| {
             m.backend_label = label;
             m.device_name = st.device_name.clone();

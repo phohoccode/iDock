@@ -5,6 +5,7 @@ pub mod discovery;
 pub mod forwarder;
 pub mod inspect;
 pub mod usbmuxd;
+pub mod video_fps_probe;
 pub mod wda_launcher;
 pub mod wireless;
 
@@ -12,8 +13,11 @@ pub use audio_mask_probe::{
     probe_coredevice_audio_bitmasks_usb, AudioMaskProbeReport, AudioMaskTrialResult,
 };
 pub use coredevice_stream::{
-    start_coredevice_mirror_over_tunnel, start_coredevice_mirror_session, CoreDeviceInputBackend,
-    CoreDeviceMirrorSession,
+    start_coredevice_mirror_over_tunnel, start_coredevice_mirror_over_tunnel_with_mode,
+    start_coredevice_mirror_session, start_coredevice_mirror_session_with_mode,
+    CoreDeviceInputBackend, CoreDeviceMirrorSession, CoreDeviceNegotiatorMode,
+    CoreDeviceNegotiatorPreference, NegotiatedStreamInfo, PIXEL_FORMAT_420F, PIXEL_FORMAT_420V,
+    PIXEL_FORMAT_444F,
 };
 pub use ddi::{mount_ddi_auto, DdiMountOutcome};
 pub use discovery::{discover_all_devices, discover_wifi_devices};
@@ -22,6 +26,9 @@ pub use inspect::{
     inspect_usb_device, make_usbmuxd_provider, reveal_developer_mode_ui, LiveDeviceProfile,
 };
 pub use usbmuxd::{UsbmuxdClient, UsbmuxdDevice};
+pub use video_fps_probe::{
+    probe_coredevice_video_fps_usb, VideoFpsProbeReport, VideoFpsTrialResult,
+};
 pub use wda_launcher::{launch_wda_session, LaunchedWdaSession};
 pub use wireless::{
     discover_wireless_coredevices, forget_wireless_pairing, is_wifi_pairing_revoked_error,

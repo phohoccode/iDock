@@ -26,6 +26,8 @@ pub struct AirPlayConfig {
     pub device_id: String,
     pub rtsp_port: u16,
     pub mirror_port: u16,
+    /// Target mirroring FPS advertised in AirPlay 2 `GET /info` (`maxFPS` & `refreshRate`).
+    pub target_fps: u32,
     /// Enables AirPlay PCM audio output via lock-free WASAPI engine (default `true`;
     /// live toggle, mute, volume, and output device switching are driven by `LiveAudioController`).
     pub enable_audio: bool,
@@ -54,6 +56,7 @@ impl Default for AirPlayConfig {
             device_id: default_host_airplay_mac(),
             rtsp_port: 7000,
             mirror_port: 7100,
+            target_fps: 60,
             enable_audio: true,
         }
     }
@@ -115,6 +118,20 @@ impl AirPlayReceiver {
             } else {
                 Arc::new(SilentAudioHandler)
             };
+        if let Some(tel) = &self.telemetry {
+            tel.set_requested_fps(self.config.target_fps);
+            if self.config.target_fps > 60 {
+                tel.set_negotiated_fps(
+                    Some(60),
+                    Some(format!(
+                        "Fallback {} -> 60 FPS: iOS AirPlay Mirroring encoder giới hạn ở 60 FPS",
+                        self.config.target_fps
+                    )),
+                );
+            } else {
+                tel.set_negotiated_fps(Some(self.config.target_fps), None);
+            }
+        }
         let video_handler = Arc::new(IdockAirPlayVideoHandler {
             frame_tx: self.frame_tx,
             telemetry: self.telemetry,
@@ -124,6 +141,7 @@ impl AirPlayReceiver {
             .name(&self.config.display_name)
             .hwaddr(mac)
             .port(self.config.rtsp_port)
+            .mirroring_fps(self.config.target_fps)
             .video_handler(video_handler)
             .build(audio_handler)
             .map_err(|e| IdockError::Video(format!("AirPlay server init failed: {e}")))?;

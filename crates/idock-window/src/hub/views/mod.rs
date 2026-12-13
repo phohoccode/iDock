@@ -25,7 +25,7 @@ pub(crate) fn draw_ios_control_hub(
     busy_label: Option<&str>,
     toast: Option<(bool, &str)>,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
-    _live_snap: Option<&idock_core::TelemetrySnapshot>,
+    live_snap: Option<&idock_core::TelemetrySnapshot>,
     recovery_note: Option<&str>,
     connect_error: Option<&idock_core::LocalizedError>,
     can_retry_wifi: bool,
@@ -200,6 +200,7 @@ pub(crate) fn draw_ios_control_hub(
                                     doctor,
                                     doctor_running,
                                     busy_label.is_some(),
+                                    live_snap,
                                     intents,
                                 ),
                                 HubTab::Settings => draw_ios_settings_tab(

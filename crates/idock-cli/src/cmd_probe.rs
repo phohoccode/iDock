@@ -8,8 +8,9 @@ use idock_diagnostics::{
     apply_fix, run_diagnostics, CapabilityRegistry, CheckStatus, DiagnosticReport,
 };
 use idock_ios::{
-    inspect_usb_device, probe_coredevice_audio_bitmasks_usb, start_coredevice_mirror_session,
-    start_wireless_coredevice_mirror_session, UsbmuxdClient,
+    inspect_usb_device, probe_coredevice_audio_bitmasks_usb, probe_coredevice_video_fps_usb,
+    start_coredevice_mirror_session_with_mode, start_wireless_coredevice_mirror_session,
+    CoreDeviceNegotiatorPreference, UsbmuxdClient,
 };
 use idock_video::{
     spawn_coredevice_audio_engine_for_transport, spawn_poc_coredevice_audio_pipeline,
@@ -32,6 +33,9 @@ pub(crate) struct ProbeStreamOptions {
     pub audio_muted: bool,
     pub audio_device: Option<String>,
     pub progress_secs: u64,
+    pub requested_fps: u32,
+    pub negotiator_mode: CoreDeviceNegotiatorPreference,
+    pub json: bool,
 }
 
 pub(crate) fn run_doctor(
@@ -203,7 +207,11 @@ pub(crate) fn run_probe_stream(
         audio_muted,
         audio_device,
         progress_secs,
+        requested_fps,
+        negotiator_mode,
+        json,
     } = opts;
+    let resolved_mode = negotiator_mode.resolve(config.streaming_profile, wifi);
     let registry = CapabilityRegistry::default();
     ensure_host_preflight(
         &registry,
@@ -214,6 +222,7 @@ pub(crate) fn run_probe_stream(
         },
     )?;
     let telemetry = TelemetryTracker::new();
+    telemetry.set_requested_fps(requested_fps);
     let (mut session, transport_desc) = if wifi {
         let w = rt.block_on(start_wireless_coredevice_mirror_session(
             None,
@@ -229,13 +238,14 @@ pub(crate) fn run_probe_stream(
             .into_iter()
             .find(|d| d.connection_type == ConnectionType::Usb)
             .ok_or_else(|| anyhow::anyhow!("No USB iPhone detected via usbmuxd."))?;
-        let s = rt.block_on(start_coredevice_mirror_session(
+        let s = rt.block_on(start_coredevice_mirror_session_with_mode(
             &config.usbmuxd_addr,
             &usb_dev.udid,
             usb_dev.device_id,
             telemetry.clone(),
+            resolved_mode,
         ))?;
-        (s, "USB Zero-WDA".to_string())
+        (s, format!("USB Zero-WDA [{}]", resolved_mode.label()))
     };
 
     let (frame_tx, mut frame_rx) = watch::channel(None);
@@ -291,6 +301,7 @@ pub(crate) fn run_probe_stream(
     let source: Box<dyn VideoSource> = Box::new(
         CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry.clone())
             .with_queued_bytes(session.hevc_queued_bytes)
+            .with_keyframe_wait_flag(session.awaiting_keyframe)
             .with_session_epoch(1),
     );
 
@@ -300,6 +311,7 @@ pub(crate) fn run_probe_stream(
         }
     });
 
+    session.av_sync.set_present_video_clock_active(true);
     let decoded_frames = rt.block_on(async {
         let start = tokio::time::Instant::now();
         let deadline = start + Duration::from_secs(seconds);
@@ -310,6 +322,9 @@ pub(crate) fn run_probe_stream(
         };
         let mut decoded_frames = 0u64;
         let mut last_dims = (0u32, 0u32);
+        let mut last_stride = 0u32;
+        let mut last_color_range = idock_core::ColorRange::Full;
+        let mut y_hist = [0u64; 256];
         while tokio::time::Instant::now() < deadline {
             let now = tokio::time::Instant::now();
             let rem = deadline.saturating_duration_since(now);
@@ -321,6 +336,36 @@ pub(crate) fn run_probe_stream(
                     if let Some(f) = frame_rx.borrow().as_ref() {
                         decoded_frames += 1;
                         last_dims = (f.width, f.height);
+                        last_stride = f.nv12_row_stride();
+                        last_color_range = f.meta.color_range;
+                        if let Some(ntp_us) = f.meta.ntp_media_time_us {
+                            let dec = session.av_sync.update_video(idock_core::ClockAnchor {
+                                epoch: f.meta.id.epoch.max(1),
+                                provenance: f.meta.pts_provenance,
+                                media_time_us: ntp_us,
+                                host_time_us: session.av_sync.now_host_time_us(),
+                            });
+                            telemetry.set_av_sync_full(
+                                dec.state.as_str(),
+                                dec.offset_ms,
+                                Some(dec.drift_ppm),
+                            );
+                        }
+                        // Sample NV12 luma plane sparsely (every 32nd pixel on every 15th frame)
+                        // to empirically verify 420f (0..255) vs 420v (16..235) range.
+                        if decoded_frames % 15 == 1 {
+                            let st = f.nv12_row_stride() as usize;
+                            let w = f.width as usize;
+                            let h = f.height as usize;
+                            if f.data.len() >= st * h {
+                                for row in (0..h).step_by(8) {
+                                    let base = row * st;
+                                    for col in (0..w).step_by(8) {
+                                        y_hist[f.data[base + col] as usize] += 1;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Err(_) => {
@@ -359,6 +404,7 @@ pub(crate) fn run_probe_stream(
                 Ok(Err(_)) => break,
             }
         }
+        session.av_sync.set_present_video_clock_active(false);
         let _ = stop_tx.send(true);
         let _ = session.stop_tx.send(true);
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -369,18 +415,97 @@ pub(crate) fn run_probe_stream(
         };
         let prod_stats = prod_audio_handle.map(|h| h.metrics.snapshot());
         let snap = telemetry.snapshot();
+        if json {
+            if let Ok(text) = serde_json::to_string_pretty(&snap) {
+                println!("{text}");
+            }
+            return decoded_frames;
+        }
         println!("Zero-WDA CoreDevice Stream Probe ({seconds}s, {transport_desc}):");
+        let neg = &session.negotiated_stream;
+        println!(
+            "  Negotiator     : req={} -> eff={} (fallback={}, stream_mode={:?}, jbm={:?}, pixfmt={}, bitrate={:.1}..{:.1} Mbps, custom={}x{})",
+            neg.requested_mode,
+            neg.effective_mode,
+            neg.fell_back_to_mode5,
+            neg.video_stream_mode,
+            neg.jitter_buffer_mode,
+            neg.pixel_format_str().as_deref().unwrap_or("?"),
+            neg.tx_min_bitrate_bps.unwrap_or(0) as f64 / 1_000_000.0,
+            neg.tx_max_bitrate_bps.unwrap_or(0) as f64 / 1_000_000.0,
+            neg.custom_width.unwrap_or(0),
+            neg.custom_height.unwrap_or(0),
+        );
+        if let Some(ref reason) = neg.fallback_reason {
+            println!("  Mode Fallback  : {reason}");
+        }
         println!(
             "  Logical Screen : {}x{}",
             session.screen_size.width, session.screen_size.height
         );
+        let y_total: u64 = y_hist.iter().sum();
+        let (y_min, y_p01, y_p99, y_max, y_lt16_pct, y_gt235_pct) = if y_total > 0 {
+            let min_v = y_hist.iter().position(|&c| c > 0).unwrap_or(0);
+            let max_v = y_hist.iter().rposition(|&c| c > 0).unwrap_or(0);
+            let p01_target = (y_total / 100).max(1);
+            let p99_target = (y_total * 99 / 100).max(1);
+            let mut acc = 0u64;
+            let mut p01 = min_v;
+            let mut p99 = max_v;
+            let mut got_p01 = false;
+            for (v, &c) in y_hist.iter().enumerate() {
+                acc += c;
+                if !got_p01 && acc >= p01_target {
+                    p01 = v;
+                    got_p01 = true;
+                }
+                if acc >= p99_target {
+                    p99 = v;
+                    break;
+                }
+            }
+            let lt16: u64 = y_hist[..16].iter().sum();
+            let gt235: u64 = y_hist[236..].iter().sum();
+            (
+                min_v,
+                p01,
+                p99,
+                max_v,
+                lt16 as f64 * 100.0 / y_total as f64,
+                gt235 as f64 * 100.0 / y_total as f64,
+            )
+        } else {
+            (0, 0, 0, 0, 0.0, 0.0)
+        };
         println!(
-            "  Decoded Frames : {decoded_frames} (NV12 {}x{})",
+            "  Decoded Frames : {decoded_frames} (NV12 {}x{}, stride={last_stride}, range={last_color_range:?}) | Y luma: min={y_min} p1={y_p01} p99={y_p99} max={y_max} (<16:{y_lt16_pct:.2}% >235:{y_gt235_pct:.2}%)",
             last_dims.0, last_dims.1
         );
         println!(
-            "  Measured FPS   : decoded={:.1} fps | source={:.1} fps | received={:.1} fps | 1%_low={:.1} fps",
-            snap.fps, snap.source_fps, snap.received_fps, snap.fps_1pct_low
+            "  FPS Pipeline   : requested={} | negotiated={:?} | source={:.1} | received={:.1} | decoded={:.1} | unique_pres={:.1} | gpu_render={:.1} | 1%_low={:.1} (raw {:.1})",
+            snap.requested_fps,
+            snap.negotiated_fps,
+            snap.source_fps,
+            snap.received_fps,
+            snap.fps,
+            snap.unique_presented_fps,
+            snap.gpu_render_fps,
+            snap.fps_1pct_low,
+            snap.raw_fps_1pct_low
+        );
+        if let Some(ref reason) = snap.fps_fallback_reason {
+            println!("  FPS Fallback   : {reason}");
+        }
+        println!(
+            "  Frame Time     : act p50/95/99 {:.2}/{:.2}/{:.2} ms | raw {:.2}/{:.2}/{:.2} ms | dup_presents={} | cpu={:?}%",
+            snap.frame_time_p50_ms,
+            snap.frame_time_p95_ms,
+            snap.frame_time_p99_ms,
+            snap.raw_frame_time_p50_ms,
+            snap.raw_frame_time_p95_ms,
+            snap.raw_frame_time_p99_ms,
+            snap.duplicate_presents,
+            snap.cpu_usage_pct.map(|v| (v * 10.0).round() / 10.0)
         );
         println!(
             "  Decode Latency : avg {:.2} ms | p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms | max {:.2} ms",
@@ -407,8 +532,12 @@ pub(crate) fn run_probe_stream(
             }
         );
         println!(
-            "  Audio RTP (P08): packets={} | payload_type={:?} | backend={}",
-            snap.audio_rtp_packets, snap.audio_rtp_payload_type, snap.audio_backend
+            "  Audio RTP (P08): packets={} | payload_type={:?} | backend={} | underrun={} | overrun={}",
+            snap.audio_rtp_packets,
+            snap.audio_rtp_payload_type,
+            snap.audio_backend,
+            snap.audio_underruns,
+            snap.audio_overruns
         );
         if let Some(st) = poc_stats {
             println!(
@@ -514,8 +643,8 @@ pub(crate) fn run_probe_audio_masks(
     println!("{}", report.support_info);
     println!("=== PoC-A02 Audio Bitmask Probe Results ===");
     println!(
-        "{:<26} {:<10} {:<5} {:<6} {:<5} {:<5} {:<9} {:<10} {:<10} {}",
-        "TRIAL", "MASK", "OK", "TX_PT", "MODE", "SRTP", "RTP/RTCP", "OBS_PT/DT", "LEN", "HEAD/ERR"
+        "{:<26} {:<10} {:<5} {:<6} {:<5} {:<5} {:<9} {:<10} {:<10} HEAD/ERR",
+        "TRIAL", "MASK", "OK", "TX_PT", "MODE", "SRTP", "RTP/RTCP", "OBS_PT/DT", "LEN"
     );
     for t in &report.trials {
         let pt_dt = format!(
@@ -561,6 +690,82 @@ pub(crate) fn run_probe_audio_masks(
         }
         if t.start_ok && !t.answer_summary.is_empty() {
             println!("    startResp:    {}", t.answer_summary);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_probe_video_caps(
+    rt: &tokio::runtime::Runtime,
+    config: &IdockConfig,
+    capture_ms: u64,
+) -> Result<()> {
+    let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+    let devs = rt.block_on(mux.list_devices())?;
+    let usb_dev = devs
+        .into_iter()
+        .find(|d| d.connection_type == ConnectionType::Usb)
+        .ok_or_else(|| anyhow::anyhow!("No USB iPhone detected via usbmuxd."))?;
+
+    println!("Phase 02 Lab Probe: CoreDevice DisplayService Video FPS & Capability Research");
+    println!("{}", "=".repeat(110));
+    let report = rt.block_on(probe_coredevice_video_fps_usb(
+        &config.usbmuxd_addr,
+        &usb_dev.udid,
+        usb_dev.device_id,
+        Some(capture_ms),
+    ))?;
+    println!("get_media_support_info():");
+    println!("  {}", report.support_info);
+    println!("{}", "-".repeat(110));
+    println!(
+        "{:<24} {:<5} {:<5} {:<11} {:<9} {:<6} {:<8} {:<10} {:<10} Top ts_deltas / Error",
+        "Trial", "OK", "NegF", "WxH", "MaxBR", "Frms", "ObsFPS", "MedDT/FPS", "Kbps",
+    );
+    println!("{}", "-".repeat(110));
+    for t in &report.trials {
+        let neg_f = t
+            .negotiated_framerate
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into());
+        let wxh = match (t.custom_width, t.custom_height) {
+            (Some(w), Some(h)) => format!("{w}x{h}"),
+            _ => "-".into(),
+        };
+        let max_br = t
+            .tx_max_bitrate
+            .map(|v| format!("{}k", v / 1000))
+            .unwrap_or_else(|| "-".into());
+        let dt_fps = match (t.median_ts_delta, t.ts_derived_fps) {
+            (Some(d), Some(f)) => format!("{d}/{f:.1}"),
+            _ => "-".into(),
+        };
+        let tail = if let Some(ref e) = t.start_error {
+            format!("ERR: {e}")
+        } else {
+            t.top_ts_deltas.clone()
+        };
+        println!(
+            "{:<24} {:<5} {:<5} {:<11} {:<9} {:<6} {:<8.1} {:<10} {:<10} {}",
+            t.label,
+            t.start_ok,
+            neg_f,
+            wxh,
+            max_br,
+            t.video_frames,
+            t.observed_frame_fps,
+            dt_fps,
+            t.bitrate_kbps,
+            tail
+        );
+        if t.start_ok && !t.stream_config_summary.is_empty() {
+            println!("    streamConfig: {}", t.stream_config_summary);
+        }
+        if t.start_ok && !t.answer_summary.is_empty() {
+            println!("    answerResp:   {}", t.answer_summary);
+        }
+        if t.start_ok && !t.answer_blob_hex.is_empty() {
+            println!("    answerBlobHex: {}", t.answer_blob_hex);
         }
     }
     Ok(())

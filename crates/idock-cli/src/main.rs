@@ -11,7 +11,8 @@ mod session_recovery;
 
 use crate::cmd_connect::{run_airplay, run_demo_session, run_device_mirror};
 use crate::cmd_probe::{
-    run_doctor, run_inspect, run_probe_audio_masks, run_probe_stream, ProbeStreamOptions,
+    run_doctor, run_inspect, run_probe_audio_masks, run_probe_stream, run_probe_video_caps,
+    ProbeStreamOptions,
 };
 use crate::cmd_setup::{run_ddi_mount, run_devices, run_wifi_forget, run_wifi_pair};
 use crate::gui_backend::CliHubCallbacks;
@@ -19,7 +20,7 @@ use crate::logging::{show_windows_startup_error_dialog, GuiLogMakeWriter};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use idock_core::{ConnectionType, IdockConfig, VideoBackendPreference};
-use idock_ios::discover_all_devices;
+use idock_ios::{discover_all_devices, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference};
 use idock_tui::{run_tui_dashboard, TuiAction};
 use idock_window::run_control_hub_app;
 use std::sync::Arc;
@@ -57,6 +58,39 @@ impl From<VideoBackendArg> for VideoBackendPreference {
             VideoBackendArg::Airplay => VideoBackendPreference::Airplay,
             VideoBackendArg::Mjpeg => VideoBackendPreference::Mjpeg,
             VideoBackendArg::Mock => VideoBackendPreference::Mock,
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, ValueEnum)]
+enum NegotiatorModeArg {
+    Auto,
+    #[value(name = "2")]
+    Mode2,
+    #[value(name = "5")]
+    Mode5,
+    #[value(name = "7")]
+    Mode7,
+    #[value(name = "9")]
+    Mode9,
+}
+
+impl From<NegotiatorModeArg> for CoreDeviceNegotiatorPreference {
+    fn from(v: NegotiatorModeArg) -> Self {
+        match v {
+            NegotiatorModeArg::Auto => CoreDeviceNegotiatorPreference::Auto,
+            NegotiatorModeArg::Mode2 => {
+                CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode2HighBitrate)
+            }
+            NegotiatorModeArg::Mode5 => {
+                CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode5Default)
+            }
+            NegotiatorModeArg::Mode7 => {
+                CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode7UltraBitrate)
+            }
+            NegotiatorModeArg::Mode9 => {
+                CoreDeviceNegotiatorPreference::Fixed(CoreDeviceNegotiatorMode::Mode9LowLatency)
+            }
         }
     }
 }
@@ -155,10 +189,29 @@ enum Commands {
         /// Optional periodic progress report interval in seconds (e.g. 60 for 30-min soak tests)
         #[arg(long, default_value_t = 0)]
         progress_secs: u64,
+
+        /// Requested target FPS (30, 60, or experimental 90 to verify fallback telemetry)
+        #[arg(long, default_value_t = 60)]
+        fps: u32,
+
+        /// CoreDevice AVCMediaStreamNegotiatorMode override (auto, 2, 5, 7, 9)
+        #[arg(long, value_enum, default_value = "auto")]
+        negotiator_mode: NegotiatorModeArg,
+
+        /// Output machine-readable Phase 05 TelemetrySnapshot JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Lab PoC-A02: Probe CoreDevice DisplayService audioPayloads bitmask (0x5E7F) over USB to discover supported codecs
     ProbeAudioMasks,
+
+    /// Phase 02 Lab Probe: Probe CoreDevice DisplayService video FPS negotiation & capabilities over USB
+    ProbeVideoCaps {
+        /// Capture duration per trial in milliseconds (default 2000ms)
+        #[arg(long, default_value_t = 2000)]
+        capture_ms: u64,
+    },
 
     /// Connect to an iPhone over USB or Wi-Fi and open the GPU-accelerated control window
     #[command(alias = "mirror")]
@@ -195,6 +248,10 @@ enum Commands {
         #[arg(long, default_value_t = 60)]
         fps: u32,
 
+        /// CoreDevice AVCMediaStreamNegotiatorMode override on USB (auto, 2, 5, 7, 9)
+        #[arg(long, value_enum, default_value = "auto")]
+        negotiator_mode: NegotiatorModeArg,
+
         /// Enable isolated First-Audible-Sound PoC (PT 101 AAC-ELD -> out-of-process FFmpeg -> WASAPI)
         #[arg(long)]
         poc_audio: bool,
@@ -216,6 +273,10 @@ enum Commands {
         /// RTSP control port
         #[arg(long, default_value_t = 7000)]
         rtsp_port: u16,
+
+        /// Requested maxFPS / refreshRate advertised in AirPlay GET /info (default 60; experimental 90/120)
+        #[arg(long, default_value_t = 60)]
+        fps: u32,
     },
 }
 
@@ -294,6 +355,7 @@ fn run_app() -> Result<()> {
                     None,
                     false,
                     VideoBackendPreference::Auto,
+                    CoreDeviceNegotiatorPreference::Auto,
                     false,
                 ),
             }
@@ -320,6 +382,9 @@ fn run_app() -> Result<()> {
             audio_muted,
             audio_device,
             progress_secs,
+            fps,
+            negotiator_mode,
+            json,
         } => run_probe_stream(
             &rt,
             &config,
@@ -334,9 +399,13 @@ fn run_app() -> Result<()> {
                 audio_muted,
                 audio_device,
                 progress_secs,
+                requested_fps: fps,
+                negotiator_mode: negotiator_mode.into(),
+                json,
             },
         ),
         Commands::ProbeAudioMasks => run_probe_audio_masks(&rt, &config),
+        Commands::ProbeVideoCaps { capture_ms } => run_probe_video_caps(&rt, &config, capture_ms),
         Commands::Connect {
             udid,
             wifi,
@@ -346,6 +415,7 @@ fn run_app() -> Result<()> {
             no_auto_wda,
             backend,
             fps,
+            negotiator_mode,
             poc_audio,
         } => {
             let mut cfg = config;
@@ -384,10 +454,15 @@ fn run_app() -> Result<()> {
                 wda_bundle,
                 no_auto_wda,
                 pref,
+                negotiator_mode.into(),
                 poc_audio,
             )
         }
         Commands::Demo { fps } => run_demo_session(&rt, &config, fps),
-        Commands::Airplay { name, rtsp_port } => run_airplay(&rt, &config, name, rtsp_port),
+        Commands::Airplay {
+            name,
+            rtsp_port,
+            fps,
+        } => run_airplay(&rt, &config, name, rtsp_port, fps),
     }
 }

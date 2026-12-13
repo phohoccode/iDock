@@ -338,16 +338,35 @@ mod imp {
             if preserve_gpu_stride
                 && crop_x == 0
                 && crop_y == 0
-                && vis_w == src_desc.Width
-                && vis_h == src_desc.Height
+                && vis_w <= src_desc.Width
+                && vis_h <= src_desc.Height
                 && row_pitch >= vis_w
             {
-                // Single contiguous memcpy preserving GPU 256B-aligned row pitch (0 row loops!)
-                let mut out = pool.checkout(mapped_bytes);
-                out[..mapped_bytes].copy_from_slice(slice);
-                drop(mapped);
-                let _ = &staging.tex;
-                return Ok((pool.wrap(out), row_pitch));
+                if vis_h == src_desc.Height {
+                    // Single contiguous memcpy preserving GPU 256B-aligned row pitch (0 row loops!)
+                    let mut out = pool.checkout(mapped_bytes);
+                    out[..mapped_bytes].copy_from_slice(slice);
+                    drop(mapped);
+                    let _ = &staging.tex;
+                    return Ok((pool.wrap(out), row_pitch));
+                }
+                // Conformance-cropped height (e.g. Mode 2/9: 1178x2556 inside 1184x2560):
+                // 2 contiguous plane memcpys (Y + UV) preserving GPU row pitch (0 per-row loops!).
+                let pitch = row_pitch as usize;
+                let y_bytes = pitch.saturating_mul(vis_h as usize);
+                let uv_rows = (vis_h as usize) / 2;
+                let uv_bytes = pitch.saturating_mul(uv_rows);
+                let src_uv_base = pitch.saturating_mul(src_desc.Height as usize);
+                if src_uv_base.saturating_add(uv_bytes) <= slice.len() {
+                    let out_len = y_bytes.saturating_add(uv_bytes);
+                    let mut out = pool.checkout(out_len);
+                    out[..y_bytes].copy_from_slice(&slice[..y_bytes]);
+                    out[y_bytes..out_len]
+                        .copy_from_slice(&slice[src_uv_base..src_uv_base + uv_bytes]);
+                    drop(mapped);
+                    let _ = &staging.tex;
+                    return Ok((pool.wrap(out), row_pitch));
+                }
             }
 
             let out = crop_nv12_planes_into(
