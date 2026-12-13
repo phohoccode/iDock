@@ -25,7 +25,7 @@ impl HubGpuSurface {
     pub(super) fn create(event_loop: &ActiveEventLoop, theme: UiThemeMode) -> Result<Self> {
         let mut attrs = WindowAttributes::default()
             .with_title("iDock")
-            .with_inner_size(LogicalSize::new(456.0, 566.0))
+            .with_inner_size(LogicalSize::new(448.0, 460.0))
             .with_min_inner_size(LogicalSize::new(420.0, 142.0))
             .with_decorations(false)
             .with_transparent(true)

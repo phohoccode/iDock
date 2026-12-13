@@ -1,10 +1,11 @@
 use crate::hub::model::UiIntent;
 use crate::ios_ui::{
-    glass_card_full, ios_hairline, ios_pill_button, ios_split_row, ios_switch, IosPalette,
+    glass_card_full, ios_button, ios_hairline, ios_segmented_control, ios_switch, IosButtonStyle,
+    IosIcon, IosPalette,
 };
-use egui::{Align, Color32, FontData, FontDefinitions, FontFamily, Layout, RichText, Sense};
+use egui::{Align, FontData, FontDefinitions, FontFamily, Layout, RichText};
 use idock_core::config::{RightClickAction, UiThemeMode, VietnameseInputMode};
-use idock_core::IdockConfig;
+use idock_core::{IdockConfig, StreamingProfile};
 use std::sync::Arc;
 use tracing::info;
 
@@ -12,13 +13,13 @@ pub(super) fn draw_ios_settings_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
     audio_devices: &[String],
-    ffmpeg_available: bool,
     config: &mut IdockConfig,
     intents: &mut Vec<UiIntent>,
 ) {
+    // 1. AUDIO
     ui.label(
         RichText::new("ÂM THANH")
-            .size(11.5)
+            .size(11.2)
             .strong()
             .color(pal.text_tertiary),
     );
@@ -27,8 +28,8 @@ pub(super) fn draw_ios_settings_tab(
     glass_card_full(ui, pal, |ui| {
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Phát âm thanh iPhone ra loa PC")
-                    .size(13.8)
+                RichText::new("Phát âm thanh iPhone ra loa máy tính")
+                    .size(13.5)
                     .color(pal.text_primary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -37,14 +38,6 @@ pub(super) fn draw_ios_settings_tab(
                 }
             });
         });
-        if !ffmpeg_available {
-            ui.add_space(3.0);
-            ui.label(
-                RichText::new("Cần cài FFmpeg để phát âm thanh (video & điều khiển vẫn hoạt động bình thường)")
-                    .size(11.4)
-                    .color(pal.amber),
-            );
-        }
 
         ios_hairline(ui, pal, 0.0);
 
@@ -55,7 +48,7 @@ pub(super) fn draw_ios_settings_tab(
                 pal.text_secondary
             };
             ui.label(
-                RichText::new("Tự động tắt loa iPhone khi kết nối")
+                RichText::new("Tự tắt loa iPhone khi kết nối")
                     .size(13.5)
                     .color(label_color),
             );
@@ -67,11 +60,9 @@ pub(super) fn draw_ios_settings_tab(
         });
         ui.add_space(2.0);
         ui.label(
-            RichText::new(
-                "Hạ loa iPhone về 0% khi phát ra loa PC để tránh vọng tiếng (giữ yên tĩnh khi ngắt kết nối; tự mở lại nếu tắt loa PC).",
-            )
-            .size(11.2)
-            .color(pal.text_tertiary),
+            RichText::new("Tránh vọng tiếng khi nghe âm thanh qua loa máy tính.")
+                .size(11.4)
+                .color(pal.text_tertiary),
         );
 
         ios_hairline(ui, pal, 0.0);
@@ -79,33 +70,34 @@ pub(super) fn draw_ios_settings_tab(
         ui.horizontal(|ui| {
             ui.label(RichText::new("Âm lượng").size(13.5).color(pal.text_primary));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let mute_bg = if config.audio_muted {
-                    pal.red.linear_multiply(0.22)
+                let mute_style = if config.audio_muted {
+                    IosButtonStyle::Destructive
                 } else {
-                    pal.tile_bg
+                    IosButtonStyle::Subtle
                 };
-                let mute_fg = if config.audio_muted {
-                    pal.red
-                } else {
-                    pal.text_secondary
-                };
-                if ios_pill_button(
+                if ios_button(
                     ui,
                     if config.audio_muted {
-                        "Đang tắt tiếng"
+                        "Bật tiếng"
                     } else {
                         "Tắt tiếng"
                     },
-                    mute_bg,
-                    mute_fg,
-                    92.0,
-                    24.0,
+                    Some(if config.audio_muted {
+                        IosIcon::VolumeOff
+                    } else {
+                        IosIcon::VolumeOn
+                    }),
+                    mute_style,
+                    None,
+                    26.0,
+                    pal,
                 )
                 .clicked()
                 {
                     config.audio_muted = !config.audio_muted;
                     intents.push(UiIntent::SaveConfig);
                 }
+                ui.add_space(4.0);
                 ui.label(
                     RichText::new(format!("{}%", (config.audio_volume * 100.0).round() as u32))
                         .size(12.6)
@@ -146,8 +138,16 @@ pub(super) fn draw_ios_settings_tab(
                     .color(pal.text_primary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ios_pill_button(ui, "Làm mới", pal.tile_bg, pal.text_secondary, 66.0, 24.0)
-                    .clicked()
+                if ios_button(
+                    ui,
+                    "Làm mới",
+                    Some(IosIcon::Refresh),
+                    IosButtonStyle::Subtle,
+                    None,
+                    26.0,
+                    pal,
+                )
+                .clicked()
                 {
                     intents.push(UiIntent::RefreshAudioDevices);
                 }
@@ -177,63 +177,40 @@ pub(super) fn draw_ios_settings_tab(
             });
     });
 
+    // 2. APPEARANCE & WINDOW
     ui.add_space(14.0);
     ui.label(
-        RichText::new("GIAO DIỆN & HIỂN THỊ")
-            .size(11.5)
+        RichText::new("GIAO DIỆN & CỬA SỔ")
+            .size(11.2)
             .strong()
             .color(pal.text_tertiary),
     );
     ui.add_space(6.0);
 
     glass_card_full(ui, pal, |ui| {
-        // Theme segmented pill (iOS Dark Liquid Glass / iOS Light)
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Giao diện")
-                    .size(13.8)
-                    .color(pal.text_primary),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let light_bg = if config.ui_theme == UiThemeMode::Light {
-                    pal.accent
-                } else {
-                    pal.tile_bg
-                };
-                let light_fg = if config.ui_theme == UiThemeMode::Light {
-                    Color32::WHITE
-                } else {
-                    pal.text_secondary
-                };
-                if ios_pill_button(ui, "Sáng", light_bg, light_fg, 66.0, 26.0).clicked() {
-                    config.ui_theme = UiThemeMode::Light;
-                    intents.push(UiIntent::SaveConfig);
-                }
-
-                let dark_bg = if config.ui_theme == UiThemeMode::Dark {
-                    pal.accent
-                } else {
-                    pal.tile_bg
-                };
-                let dark_fg = if config.ui_theme == UiThemeMode::Dark {
-                    Color32::WHITE
-                } else {
-                    pal.text_secondary
-                };
-                if ios_pill_button(ui, "Tối", dark_bg, dark_fg, 66.0, 26.0).clicked() {
-                    config.ui_theme = UiThemeMode::Dark;
-                    intents.push(UiIntent::SaveConfig);
-                }
-            });
-        });
+        ui.label(
+            RichText::new("Giao diện")
+                .size(13.5)
+                .color(pal.text_primary),
+        );
+        ui.add_space(6.0);
+        if ios_segmented_control(
+            ui,
+            "seg_theme",
+            &mut config.ui_theme,
+            &[(UiThemeMode::Dark, "Tối"), (UiThemeMode::Light, "Sáng")],
+            32.0,
+            pal,
+        ) {
+            intents.push(UiIntent::SaveConfig);
+        }
 
         ios_hairline(ui, pal, 0.0);
 
-        // Always on top iOS Switch
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("Ghim iPhone luôn nổi trên cùng")
-                    .size(13.8)
+                    .size(13.5)
                     .color(pal.text_primary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -245,11 +222,10 @@ pub(super) fn draw_ios_settings_tab(
 
         ios_hairline(ui, pal, 0.0);
 
-        // Clipboard sync iOS Switch
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Đồng bộ Clipboard Ctrl+C / V")
-                    .size(13.8)
+                RichText::new("Sao chép & dán hai chiều (Ctrl+C / V)")
+                    .size(13.5)
                     .color(pal.text_primary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -261,17 +237,16 @@ pub(super) fn draw_ios_settings_tab(
 
         ios_hairline(ui, pal, 0.0);
 
-        // Default iPhone Height Slider
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Chiều cao khung iPhone mặc định")
+                RichText::new("Kích thước cửa sổ mặc định")
                     .size(13.5)
                     .color(pal.text_primary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(format!("{} px", config.default_phone_height as u32))
-                        .size(12.8)
+                        .size(12.6)
                         .color(pal.accent)
                         .strong(),
                 );
@@ -296,10 +271,11 @@ pub(super) fn draw_ios_settings_tab(
         }
     });
 
+    // 3. CONTROLS & DISPLAY MODE
     ui.add_space(14.0);
     ui.label(
-        RichText::new("ĐIỀU KHIỂN & HIỆU NĂNG")
-            .size(11.5)
+        RichText::new("ĐIỀU KHIỂN & HIỂN THỊ")
+            .size(11.2)
             .strong()
             .color(pal.text_tertiary),
     );
@@ -307,80 +283,54 @@ pub(super) fn draw_ios_settings_tab(
 
     glass_card_full(ui, pal, |ui| {
         ui.label(
-            RichText::new("Kiểu gõ tiếng Việt (bàn phím iPhone)")
+            RichText::new("Kiểu gõ tiếng Việt")
                 .size(13.5)
                 .color(pal.text_primary),
         );
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            for (val, lbl) in [
+        // Normalize legacy Pasteboard setting visually to VNI/Telex choices while keeping saved value if untouched
+        if ios_segmented_control(
+            ui,
+            "seg_vn_input",
+            &mut config.vietnamese_input_mode,
+            &[
                 (VietnameseInputMode::Vni, "VNI"),
                 (VietnameseInputMode::Telex, "Telex"),
-                (VietnameseInputMode::Pasteboard, "Pasteboard"),
-            ] {
-                let active = config.vietnamese_input_mode == val;
-                if ios_pill_button(
-                    ui,
-                    lbl,
-                    if active { pal.accent } else { pal.tile_bg },
-                    if active {
-                        Color32::WHITE
-                    } else {
-                        pal.text_secondary
-                    },
-                    86.0,
-                    28.0,
-                )
-                .clicked()
-                {
-                    config.vietnamese_input_mode = val;
-                    intents.push(UiIntent::SaveConfig);
-                }
-            }
-        });
-        ui.add_space(3.0);
+            ],
+            32.0,
+            pal,
+        ) {
+            intents.push(UiIntent::SaveConfig);
+        }
+        ui.add_space(4.0);
         ui.label(
-            RichText::new(
-                "VNI (mặc định) khớp bàn phím cứng Tiếng Việt trên iOS, không hiện hộp thoại dán. Đổi sang Telex nếu iPhone cài bàn phím Telex.",
-            )
-            .size(11.2)
-            .color(pal.text_tertiary),
+            RichText::new("Chọn khớp với kiểu gõ tiếng Việt đang bật trên iPhone.")
+                .size(11.4)
+                .color(pal.text_tertiary),
         );
 
         ios_hairline(ui, pal, 0.0);
 
         ui.label(
-            RichText::new("Hành động khi bấm Chuột phải")
+            RichText::new("Khi bấm chuột phải")
                 .size(13.5)
                 .color(pal.text_primary),
         );
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            for (val, lbl) in [
+        if ios_segmented_control(
+            ui,
+            "seg_right_click",
+            &mut config.right_click_action,
+            &[
                 (RightClickAction::EdgeSwipeBack, "Quay lại"),
                 (RightClickAction::Home, "Home"),
                 (RightClickAction::None, "Tắt"),
-            ] {
-                let active = config.right_click_action == val;
-                if ios_pill_button(
-                    ui,
-                    lbl,
-                    if active { pal.accent } else { pal.tile_bg },
-                    if active {
-                        Color32::WHITE
-                    } else {
-                        pal.text_secondary
-                    },
-                    82.0,
-                    28.0,
-                )
-                .clicked()
-                {
-                    config.right_click_action = val;
-                    intents.push(UiIntent::SaveConfig);
-                }
-            }
-        });
+            ],
+            32.0,
+            pal,
+        ) {
+            intents.push(UiIntent::SaveConfig);
+        }
 
         ios_hairline(ui, pal, 0.0);
 
@@ -390,46 +340,33 @@ pub(super) fn draw_ios_settings_tab(
                 .color(pal.text_primary),
         );
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for prof in [
-                idock_core::StreamingProfile::Auto,
-                idock_core::StreamingProfile::LowLatency,
-                idock_core::StreamingProfile::Balanced,
-                idock_core::StreamingProfile::HighQuality,
-            ] {
-                let active = config.streaming_profile == prof;
-                if ios_pill_button(
-                    ui,
-                    prof.label_vi(),
-                    if active { pal.accent } else { pal.tile_bg },
-                    if active {
-                        Color32::WHITE
-                    } else {
-                        pal.text_secondary
-                    },
-                    84.0,
-                    26.0,
-                )
-                .clicked()
-                {
-                    config.streaming_profile = prof;
-                    intents.push(UiIntent::SaveConfig);
-                }
-            }
-        });
+        if ios_segmented_control(
+            ui,
+            "seg_profile",
+            &mut config.streaming_profile,
+            &[
+                (StreamingProfile::Auto, "Tự động"),
+                (StreamingProfile::LowLatency, "Nhanh"),
+                (StreamingProfile::Balanced, "Cân bằng"),
+                (StreamingProfile::HighQuality, "Êm"),
+            ],
+            32.0,
+            pal,
+        ) {
+            intents.push(UiIntent::SaveConfig);
+        }
         ui.add_space(4.0);
         let profile_desc = match config.streaming_profile {
-            idock_core::StreamingProfile::Auto => {
-                "Mặc định thông minh: tự thích nghi mạng, GPU, bộ đệm và nhận diện Game / Xem phim / Nhập chữ."
+            StreamingProfile::Auto => {
+                "Tự nhận diện Chơi game, Xem phim hay Nhập chữ và tự thích nghi khi mạng yếu."
             }
-            idock_core::StreamingProfile::LowLatency => {
-                "Ưu tiên phản hồi nhanh nhất khi thao tác chuột và phím."
+            StreamingProfile::LowLatency => {
+                "Ưu tiên phản hồi nhanh nhất khi thao tác chuột và bàn phím."
             }
-            idock_core::StreamingProfile::Balanced => {
-                "Cân bằng giữa hình ảnh mượt mà và độ trễ thấp."
+            StreamingProfile::Balanced => "Cân bằng giữa hình ảnh mượt mà và độ nhạy thao tác.",
+            StreamingProfile::HighQuality => {
+                "Ưu tiên hình ảnh và âm thanh êm ổn định khi xem phim hoặc nghe nhạc."
             }
-            idock_core::StreamingProfile::HighQuality => "Ưu tiên độ nét và độ ổn định hình ảnh.",
         };
         ui.label(
             RichText::new(profile_desc)
@@ -441,138 +378,63 @@ pub(super) fn draw_ios_settings_tab(
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Tốc độ khung hình")
-                    .size(13.5)
-                    .color(pal.text_primary),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // Capability-gated 90 FPS indicator (honest read-only state: iOS caps CoreDevice & AirPlay at 60 FPS)
-                let _ = ios_pill_button(
-                    ui,
-                    "90 FPS (Khóa iOS)",
-                    pal.tile_bg.linear_multiply(0.55),
-                    pal.text_tertiary,
-                    112.0,
-                    26.0,
-                )
-                .on_hover_text(
-                    "iOS khóa luồng nguồn CoreDevice & AirPlay tối đa 60 FPS ngay cả trên iPhone ProMotion 120 Hz. Dùng CLI --fps 90 để kiểm chứng fallback.",
-                );
-                for (fps, lbl) in [(60u32, "60 FPS"), (30u32, "30 FPS")] {
-                    let active = config.target_fps == fps;
-                    if ios_pill_button(
-                        ui,
-                        lbl,
-                        if active { pal.accent } else { pal.tile_bg },
-                        if active {
-                            Color32::WHITE
-                        } else {
-                            pal.text_secondary
-                        },
-                        66.0,
-                        26.0,
-                    )
-                    .clicked()
-                    {
-                        config.target_fps = fps;
-                        intents.push(UiIntent::SaveConfig);
-                    }
-                }
-            });
-        });
-        ui.add_space(3.0);
-        ui.label(
-            RichText::new(
-                "60 FPS (Ổn định) là mức tối đa iOS hỗ trợ qua CoreDevice & AirPlay; không giả lập 90 FPS bằng nội suy khung hình. Bấm Ctrl+Shift+F trên cửa sổ iPhone để bật/tắt HUD FPS.",
-            )
-            .size(11.1)
-            .color(pal.text_tertiary),
-        );
-
-        ios_hairline(ui, pal, 0.0);
-
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Khôi phục cấu hình gốc")
+                RichText::new("Khôi phục cài đặt mặc định")
                     .size(13.2)
                     .color(pal.text_secondary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ios_pill_button(ui, "Đặt lại", pal.tile_bg, pal.red, 76.0, 26.0).clicked() {
+                if ios_button(
+                    ui,
+                    "Đặt lại",
+                    Some(IosIcon::RotateReset),
+                    IosButtonStyle::Destructive,
+                    None,
+                    28.0,
+                    pal,
+                )
+                .clicked()
+                {
                     intents.push(UiIntent::ResetConfig);
                 }
             });
         });
     });
 
-    ui.add_space(14.0);
-    ui.label(
-        RichText::new("GIỚI THIỆU")
-            .size(11.5)
-            .strong()
-            .color(pal.text_tertiary),
-    );
-    ui.add_space(6.0);
-
+    // 4. Compact 1-line About footer card
+    ui.add_space(12.0);
     glass_card_full(ui, pal, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Ứng dụng").size(13.5).color(pal.text_primary));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.vertical(|ui| {
                 ui.label(
                     RichText::new(concat!("iDock v", env!("CARGO_PKG_VERSION")))
-                        .size(13.0)
-                        .color(pal.text_secondary),
-                );
-            });
-        });
-        ios_hairline(ui, pal, 0.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Tác giả").size(13.5).color(pal.text_primary));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let resp = ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new("phohoccode")
-                                .size(13.4)
-                                .strong()
-                                .color(pal.accent),
-                        )
-                        .sense(Sense::click()),
-                    )
-                    .on_hover_text("Mở GitHub của phohoccode");
-                if resp.clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(
-                        "https://github.com/phohoccode/iDock",
-                    ));
-                }
-            });
-        });
-        ios_hairline(ui, pal, 0.0);
-        ios_split_row(
-            ui,
-            82.0,
-            14.0,
-            |ui| {
-                ui.label(
-                    RichText::new("Mã nguồn mở")
-                        .size(13.5)
+                        .size(13.2)
+                        .strong()
                         .color(pal.text_primary),
                 );
                 ui.label(
-                    RichText::new("github.com/phohoccode/iDock · MIT / Apache-2.0")
-                        .size(11.6)
-                        .color(pal.text_secondary),
+                    RichText::new("Mã nguồn mở · bởi phohoccode")
+                        .size(11.4)
+                        .color(pal.text_tertiary),
                 );
-            },
-            |ui| {
-                ui.add_space(4.0);
-                if ios_pill_button(ui, "GitHub", pal.tile_bg, pal.accent, 78.0, 26.0).clicked() {
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ios_button(
+                    ui,
+                    "GitHub",
+                    Some(IosIcon::ExternalLink),
+                    IosButtonStyle::Subtle,
+                    None,
+                    28.0,
+                    pal,
+                )
+                .clicked()
+                {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(
                         "https://github.com/phohoccode/iDock",
                     ));
                 }
-            },
-        );
+            });
+        });
     });
 }
 

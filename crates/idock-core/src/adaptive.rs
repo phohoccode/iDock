@@ -32,9 +32,9 @@ impl StreamingProfile {
     pub fn label_vi(self) -> &'static str {
         match self {
             Self::Auto => "Tự động",
-            Self::LowLatency => "Độ trễ thấp",
+            Self::LowLatency => "Nhanh",
             Self::Balanced => "Cân bằng",
-            Self::HighQuality => "Ổn định",
+            Self::HighQuality => "Êm",
         }
     }
 

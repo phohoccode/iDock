@@ -179,7 +179,6 @@ fn render_hub_shot(
                 doctor,
                 false,
                 &["Speakers (Realtek(R) Audio)".to_string()],
-                true,
                 &mut cfg,
                 &mut intents,
             );
@@ -510,13 +509,17 @@ fn render_iphone_chassis_shot(
 #[ignore]
 fn capture_readme_screenshots() {
     let (device, queue) = create_headless_gpu();
-    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("docs")
-        .join("screenshots");
+    let out_dir = std::env::var_os("IDOCK_SCREENSHOT_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("docs")
+                .join("screenshots")
+        });
     std::fs::create_dir_all(&out_dir).unwrap();
 
     let demo_device = vec![MergedDevice {
@@ -619,12 +622,12 @@ fn capture_readme_screenshots() {
         },
     };
 
-    // 1. Control Hub — Dark Liquid Glass (Connected + Control Center 4x2 + Live Audio + Quick Setup + by phohoccode)
+    // 1. Control Hub — Dark Liquid Glass (Connected + Control Center 4x2 + Live Audio)
     render_hub_shot(
         &device,
         &queue,
-        456.0,
-        855.0,
+        448.0,
+        548.0,
         2.0,
         UiThemeMode::Dark,
         HubTab::Devices,
@@ -634,12 +637,12 @@ fn capture_readme_screenshots() {
         &out_dir.join("control-hub-devices.png"),
     );
 
-    // 2. Control Hub — iOS Light Mode (8-layer Diagnostics with strict 2-column non-overlapping Sửa ngay!)
+    // 2. Control Hub — iOS Light Mode (Plain-Vietnamese System Checks + Sửa ngay)
     render_hub_shot(
         &device,
         &queue,
-        456.0,
-        640.0,
+        448.0,
+        620.0,
         2.0,
         UiThemeMode::Light,
         HubTab::Doctor,
@@ -649,12 +652,12 @@ fn capture_readme_screenshots() {
         &out_dir.join("control-hub-diagnostics.png"),
     );
 
-    // 3. Control Hub — Dark Liquid Glass (Settings with Audio + Display + Streaming Profiles + full GIỚI THIỆU phohoccode card!)
+    // 3. Control Hub — Dark Liquid Glass (Settings with Unified iOS Segmented Controls)
     render_hub_shot(
         &device,
         &queue,
-        456.0,
-        1135.0,
+        448.0,
+        1180.0,
         2.0,
         UiThemeMode::Dark,
         HubTab::Settings,

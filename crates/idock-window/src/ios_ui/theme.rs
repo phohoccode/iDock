@@ -100,11 +100,11 @@ pub(super) fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
-pub(super) fn brighten(c: Color32, delta: u8) -> Color32 {
+pub(super) fn darken(c: Color32, delta: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(
-        c.r().saturating_add(delta),
-        c.g().saturating_add(delta),
-        c.b().saturating_add(delta),
+        c.r().saturating_sub(delta),
+        c.g().saturating_sub(delta),
+        c.b().saturating_sub(delta),
         c.a(),
     )
 }
