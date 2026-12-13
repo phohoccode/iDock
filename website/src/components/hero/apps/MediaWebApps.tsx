@@ -4,6 +4,7 @@ import { SIM_TRACKS } from '../webAudioSynth';
 import type { HeroSimCopy } from '../types';
 
 export function MusicApp({
+  locale,
   landscape,
   trackIndex,
   musicPlaying,
@@ -12,6 +13,7 @@ export function MusicApp({
   onToggleMusic,
   onStepTrack,
 }: {
+  locale: 'en' | 'vi';
   landscape: boolean;
   trackIndex: number;
   musicPlaying: boolean;
@@ -20,6 +22,7 @@ export function MusicApp({
   onToggleMusic: () => void;
   onStepTrack: (delta: -1 | 1) => void;
 }) {
+  const isVi = locale === 'vi';
   const track = SIM_TRACKS[trackIndex % SIM_TRACKS.length];
 
   return (
@@ -92,7 +95,13 @@ export function MusicApp({
       </div>
 
       <div className="text-center text-[8px] text-zinc-400">
-        {musicPlaying && soundActive ? 'Web Audio Live · WASAPI Mirror' : 'Tap Play or drag Volume in Control Hub'}
+        {musicPlaying && soundActive
+          ? isVi
+            ? 'Đang phát thử ra loa máy tính'
+            : 'Playing preview on PC speakers'
+          : isVi
+          ? 'Bấm Phát hoặc kéo âm lượng bên trái'
+          : 'Tap Play or adjust Volume on the left'}
       </div>
     </div>
   );
@@ -110,9 +119,9 @@ export function PhotosApp({
   const isVi = locale === 'vi';
   const [selected, setSelected] = useState<number | null>(null);
   const items = [
-    { src: `${screenshotsBase}control-hub-devices-360.webp`, label: 'Control Hub' },
+    { src: `${screenshotsBase}control-hub-devices-360.webp`, label: isVi ? 'Bảng điều khiển' : 'Control Panel' },
     { src: `${screenshotsBase}iphone-pro-floating-360.webp`, label: 'iPhone Pro' },
-    { src: `${screenshotsBase}control-hub-diagnostics-360.webp`, label: isVi ? 'Chẩn đoán' : 'Diagnostics' },
+    { src: `${screenshotsBase}control-hub-diagnostics-360.webp`, label: isVi ? 'Kiểm tra lỗi' : 'Diagnostics' },
     { src: `${screenshotsBase}control-hub-settings-360.webp`, label: isVi ? 'Cài đặt' : 'Settings' },
   ];
 

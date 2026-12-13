@@ -208,7 +208,7 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
             ))}
           </div>
           <div className="text-[7px] font-mono text-emerald-300">
-            {musicPlaying && soundActive ? 'WASAPI · LIVE' : isVi ? 'Đang tạm dừng' : 'Paused'}
+            {musicPlaying && soundActive ? (isVi ? 'Đang phát' : 'Playing') : isVi ? 'Đang tạm dừng' : 'Paused'}
           </div>
         </div>
       );
@@ -228,7 +228,7 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
               {isVi ? 'Gõ tiếng Việt từ laptop!' : 'Typing straight from PC!'}
             </div>
             <div className="w-[75%] rounded-lg rounded-bl-none bg-white/12 px-1.5 py-1 text-[7px] text-slate-200">
-              {isVi ? 'Nhìn mượt 60fps luôn' : 'Looks super smooth!'}
+              {isVi ? 'Nhìn mượt như cầm máy!' : 'Looks super smooth!'}
             </div>
           </div>
           <div className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[6.5px] text-slate-400">
@@ -242,8 +242,8 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
       return (
         <div className="flex h-full flex-col justify-between bg-[#0b1220] p-2.5 text-left">
           <div className="rounded-lg bg-gradient-to-br from-sky-500/30 to-indigo-600/30 p-2 border border-sky-400/25">
-            <div className="text-[8px] font-bold text-sky-200">iDock v0.4.0</div>
-            <div className="mt-0.5 text-[6.5px] text-slate-300">60 FPS · USB & Wi-Fi</div>
+            <div className="text-[8px] font-bold text-sky-200">iDock v0.5.0</div>
+            <div className="mt-0.5 text-[6.5px] text-slate-300">{isVi ? 'Mượt mà · USB & Wi-Fi' : 'Smooth · USB & Wi-Fi'}</div>
           </div>
           <div className="space-y-1">
             <div className="h-1.5 w-4/5 rounded bg-white/15" />
@@ -288,8 +288,8 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
               11
             </span>
             <div className="text-[7px] text-slate-200 leading-tight">
-              <div className="font-semibold">iDock v0.4.0</div>
-              <div className="text-slate-400">Release Day</div>
+              <div className="font-semibold">iDock v0.5.0</div>
+              <div className="text-slate-400">{isVi ? 'Bản mới nhất' : 'Latest Release'}</div>
             </div>
           </div>
           <div className="h-1.5 w-full rounded bg-white/10" />

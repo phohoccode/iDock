@@ -31,14 +31,14 @@ export const en: Dictionary = {
     navAria: 'Primary Navigation',
   },
   hero: {
-    badge: 'Free · Lightweight · Windows 10 & 11 (64-bit)',
+    badge: 'Free · Lightweight · Windows 10 & 11',
     titleLine1: 'Control your iPhone',
     titleLine2: 'right on Windows.',
     subtitle:
-      'Enjoy a super-sharp iPhone screen, type with your PC keyboard, and hear sound right on your speakers — smooth over USB or Wi-Fi.',
+      'Enjoy a super-sharp iPhone screen, click and type with your PC keyboard, and hear sound right on your speakers — smooth over USB or Wi-Fi.',
     primaryCta: 'Download for Windows',
     tertiaryCta: 'View on GitHub',
-    laptopCaption: 'iDock Control Hub and floating iPhone window running side by side on your Windows laptop',
+    laptopCaption: 'iDock Control Panel and floating iPhone window running side by side on your Windows PC',
     stats: [
       { value: 'Crisp & Smooth', label: 'Feels just like iPhone' },
       { value: 'Built-In Audio', label: 'Plays right on PC speakers' },
@@ -66,7 +66,7 @@ export const en: Dictionary = {
         eyebrow: 'Mouse & Keyboard',
         title: 'Click, type naturally & copy-paste',
         body: compatibility.highlights.input,
-        benefitTag: 'Mouse · VNI/Telex · Ctrl+C/V',
+        benefitTag: 'Mouse · Natural Typing · Ctrl+C/V',
       },
       {
         preset: 'audio',
@@ -96,13 +96,13 @@ export const en: Dictionary = {
         value: '60',
         unit: 'fps',
         label: 'Smooth like iPhone',
-        detail: 'Fluid motion over both USB cable and Wi-Fi',
+        detail: 'Responsive and fluid over both USB cable and Wi-Fi',
       },
       {
         value: '0',
         unit: 'drops / stalls',
         label: 'Steady & reliable',
-        detail: 'Zero frame drops or sound cuts in 5-minute tests',
+        detail: 'No freezing or sound cuts during continuous use',
       },
       {
         value: '~158',
@@ -113,8 +113,8 @@ export const en: Dictionary = {
       {
         value: '< 1',
         unit: '%',
-        label: 'Very light PC load',
-        detail: 'Runs cool without slowing down your other apps',
+        label: 'Barely touches your PC',
+        detail: 'Runs cool and quiet alongside your everyday work',
       },
     ],
     pillars: [
@@ -125,7 +125,7 @@ export const en: Dictionary = {
       },
       {
         badge: 'Simple & Safe',
-        title: 'No admin password, no extra sound tools',
+        title: 'Installs like a normal app, zero fuss',
         description: 'Audio works right out of the box — nothing extra to install and no invasive system changes.',
       },
       {
@@ -162,20 +162,20 @@ export const en: Dictionary = {
     tableTitle: 'Real-Device Test Results (v0.5.0)',
     tableSubtitle:
       'Tested continuously on an iPhone 14 Pro connected to an everyday Windows 11 laptop.',
-    tableHeaders: ['Test Scenario', 'Smoothness & Clarity', 'Frame Drops', 'PC Usage', 'Audio'],
+    tableHeaders: ['Test Scenario', 'Smoothness & Clarity', 'Freezes / Drops', 'PC Usage', 'Audio'],
     tableRows: [
       {
         scenario: 'USB Cable · Extra Sharp + Audio (5 min)',
         dxvaP95: '60 fps · Crisp text & deep blacks',
         drops: '0 drops',
-        resources: '~158 MB · < 1% PC',
+        resources: '~158 MB · Under 1% PC load',
         audioSync: 'In sync, zero audio cuts',
       },
       {
         scenario: 'Wireless Wi-Fi · Video + Audio (5 min)',
         dxvaP95: '60 fps · Steady, no freezing',
         drops: '0 drops',
-        resources: '~142 MB · < 1% PC',
+        resources: '~142 MB · Under 1% PC load',
         audioSync: 'In sync, zero audio cuts',
       },
       {
@@ -195,14 +195,14 @@ export const en: Dictionary = {
     ],
     methodologyNote:
       'Note: Actual memory and PC usage vary slightly depending on your computer, screen size, and Wi-Fi quality. Press Ctrl+Shift+F anytime while mirroring to view live speed right on screen.',
-    methodologyLinkText: 'Read test report on GitHub',
-    architectureLinkText: 'View project docs on GitHub',
+    methodologyLinkText: 'Read detailed test numbers (GitHub)',
+    architectureLinkText: 'View technical notes (GitHub)',
   },
   modes: {
     label: 'iDock interfaces',
     eyebrow: 'App Views',
-    title: 'Simple point-and-click. Shortcuts when you want them.',
-    subtitle: 'Use the clean desktop window every day, or open quick PowerShell commands whenever you prefer.',
+    title: 'Simple point-and-click. Optional commands if you prefer.',
+    subtitle: 'Use the clean desktop window every day, or switch to the PowerShell tab for quick keyboard commands.',
     tabs: {
       gui: { label: 'Desktop App' },
       cli: {
@@ -210,7 +210,7 @@ export const en: Dictionary = {
         headline: 'Optional PowerShell commands',
         description:
           'Check the command-line option during setup if you like launching iDock from PowerShell.',
-        sourceBuildLink: 'See source build guide',
+        sourceBuildLink: 'Advanced build guide (GitHub)',
         previewLabel: 'Preview',
         runningLabel: 'Running…',
         progressLabel: 'Simulated check',
@@ -310,13 +310,13 @@ export const en: Dictionary = {
     subtitle:
       '100% free for Windows 10 & 11 (64-bit). Download, open, and start using right away.',
     detectedOsWindows: 'Windows detected — the recommended installer is ready below.',
-    detectedOsOther: 'Viewing on another device — iDock runs on Windows 10 & 11 (64-bit).',
+    detectedOsOther: 'Viewing on another device — iDock runs on Windows 10 & 11.',
     recommendedTag: 'Recommended',
     downloadBtn: 'Download',
     allReleasesBtn: 'All releases on GitHub',
-    advancedToggle: 'Verify file safety & What’s New',
-    checksumTitle: 'Verify download safety & Windows notice',
-    checksumSub: 'Because iDock is a free independent app, you can run this PowerShell command to verify your downloaded file is untouched:',
+    advancedToggle: 'See What’s New & verify download (optional)',
+    checksumTitle: 'Verify download integrity & Windows notice',
+    checksumSub: 'Optional: if you want to verify your downloaded file is untouched, run this command in PowerShell:',
     copyChecksumBtn: 'Copy command',
     copiedBtn: 'Copied',
     changelogTitle: 'What’s New',
@@ -336,7 +336,7 @@ export const en: Dictionary = {
       performance: 'Smoother & faster', important: 'Important notes',
     },
     arm64Package: {
-      id: 'arm64', title: 'Windows ARM64', subtitle: 'For Windows PCs with ARM processors',
+      id: 'arm64', title: 'Windows ARM64', subtitle: 'For ARM Windows PCs (such as Surface / Snapdragon)',
       bullets: ['Check the release notes for setup instructions.'],
     },
     packages: [
@@ -384,9 +384,9 @@ export const en: Dictionary = {
       modes: 'App Views',
       gettingStarted: 'Quick Start',
       download: 'Download',
-      readme: 'Overview',
+      readme: 'Overview (GitHub)',
       compatibility: 'Compare Modes',
-      architectureDoc: 'Project Docs',
+      architectureDoc: 'Technical Docs (GitHub)',
       changelog: 'What’s New',
       github: 'GitHub Page',
       issues: 'Report an Issue',
@@ -398,6 +398,6 @@ export const en: Dictionary = {
     updateReady: 'New version of this page is available',
     reloadBtn: 'Reload',
     dismissAria: 'Dismiss update notification',
-    installWebApp: 'Install web app',
+    installWebApp: 'Install as app',
   },
 };

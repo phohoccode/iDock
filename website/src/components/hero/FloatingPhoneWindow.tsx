@@ -539,6 +539,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
                 )}
                 {activeApp === 'music' && (
                   <MusicApp
+                    locale={locale}
                     landscape={landscape}
                     trackIndex={trackIndex}
                     musicPlaying={musicPlaying}

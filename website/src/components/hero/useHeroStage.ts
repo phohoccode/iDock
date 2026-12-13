@@ -71,10 +71,10 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       darkMode: 'Tối OLED',
       lightMode: 'Sáng',
     },
-    mobileSwitchHub: 'Control Hub',
+    mobileSwitchHub: 'Bảng điều khiển',
     mobileSwitchPhone: 'Màn hình iPhone',
     phoneDisconnectedTitle: 'Chưa kết nối iPhone',
-    phoneDisconnectedSub: 'Bấm Kết nối trên Control Hub để mở luồng 60 FPS.',
+    phoneDisconnectedSub: 'Bấm Kết nối ở Bảng điều khiển để bắt đầu.',
     phoneAirplayBanner: 'AirPlay Chỉ xem · Hỗ trợ hình + âm thanh trên PC',
     phoneLockedTitle: 'Đã khóa màn hình iPhone',
     phoneLockedSub: 'Chạm để mở khóa',
@@ -91,7 +91,7 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
     notesSampleTitle: 'Ghi chú tiếng Việt (iDock v0.5.0)',
     notesInitial: 'Xin chào! Đang gõ tiếng Việt từ bàn phím laptop sang iPhone.',
     notesPlaceholder: 'Thử gõ chữ hoặc bấm nút dán bên dưới...',
-    notesQuickChips: ['Tiếng Việt có dấu', 'Mượt 60fps!'],
+    notesQuickChips: ['Tiếng Việt có dấu', 'Gõ rất mượt!'],
     notesPasteBtn: 'Dán Ctrl+V',
     musicTitle: 'Midnight City (Live)',
     musicArtist: 'Đang phát ra loa Windows',
@@ -178,10 +178,10 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       darkMode: 'Dark OLED',
       lightMode: 'Light',
     },
-    mobileSwitchHub: 'Control Hub',
+    mobileSwitchHub: 'Control Panel',
     mobileSwitchPhone: 'iPhone Screen',
     phoneDisconnectedTitle: 'iPhone Disconnected',
-    phoneDisconnectedSub: 'Click Connect on the Control Hub to start 60 FPS stream.',
+    phoneDisconnectedSub: 'Click Connect in the Control Panel to start.',
     phoneAirplayBanner: 'AirPlay View-Only · PC video + audio active',
     phoneLockedTitle: 'iPhone Locked',
     phoneLockedSub: 'Tap to unlock',
@@ -198,7 +198,7 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
     notesSampleTitle: 'Live Laptop Typing (iDock v0.5.0)',
     notesInitial: 'Hello! Typing directly from my Windows laptop keyboard into iPhone.',
     notesPlaceholder: 'Type here or click Paste Ctrl+V...',
-    notesQuickChips: ['Xin chào!', 'Smooth 60fps'],
+    notesQuickChips: ['Xin chào!', 'Super smooth!'],
     notesPasteBtn: 'Paste Ctrl+V',
     musicTitle: 'Midnight City (Live)',
     musicArtist: 'Playing on Windows Speakers',
@@ -356,7 +356,7 @@ export function useHeroStage({
         setLandscape(false);
         setActiveApp('notes');
         setRecentApps((prev) => ['notes', ...prev.filter((item) => item !== 'notes')]);
-        flashToast('VNI · Pasteboard Ready');
+        flashToast(isVi ? 'Sẵn sàng gõ VNI & Dán chữ' : 'Typing & Paste Ready');
       } else if (preset === 'audio') {
         setPcAudioEnabled(true);
         setPcMuted(false);
@@ -552,8 +552,8 @@ export function useHeroStage({
               ...c,
               status: 'pass',
               summary: isVi
-                ? 'Đã thêm quy tắc LocalSubnet UDP/5353 cho iDock vào tường lửa Windows.'
-                : 'Added LocalSubnet UDP/5353 rule to Windows Firewall.',
+                ? 'Đã cho phép iDock tìm iPhone qua Wi-Fi trên Tường lửa Windows.'
+                : 'Allowed iDock through Windows Firewall for Wi-Fi.',
             }
           : c
       )

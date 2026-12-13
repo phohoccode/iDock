@@ -99,7 +99,13 @@ export default function MobileShowcaseStage({
                 connected ? 'animate-pulse-soft bg-emerald-400' : 'bg-slate-500'
               }`}
             />
-            <span>{connected ? `60 FPS · ${channelLabel}` : 'OFFLINE'}</span>
+            <span>
+              {connected
+                ? `${isVi ? 'Đang nối' : 'Live'} · ${channelLabel}`
+                : isVi
+                ? 'Chưa nối'
+                : 'Offline'}
+            </span>
           </span>
           <span className="font-mono text-[10px] text-slate-400">
             iPhone 16 Pro · v0.5.0

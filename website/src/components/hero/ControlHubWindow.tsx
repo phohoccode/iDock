@@ -133,7 +133,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
     ? toast.text
     : !connected
     ? 'iDock'
-    : `iDock · ${channel === 'airplay' ? 'AirPlay' : channel === 'wifi' ? 'Wi-Fi' : 'USB'} · 60 FPS`;
+    : `iDock · ${channel === 'airplay' ? 'AirPlay' : channel === 'wifi' ? 'Wi-Fi' : 'USB'}`;
 
   const islandDot = toast
     ? toast.isError
@@ -284,7 +284,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
               <div className="mb-1.5 flex items-center justify-between px-0.5 text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
                 <span>{copy.sectionControlCenter}</span>
                 <span className="font-mono tabular-nums" style={{ color: pal.textSec }}>
-                  {connected ? '60 FPS · 6 ms' : 'IDLE'}
+                  {connected ? (isVi ? 'Mượt mà' : 'Smooth') : (isVi ? 'Đang chờ' : 'Standby')}
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-1.5">

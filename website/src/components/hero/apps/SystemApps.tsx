@@ -19,11 +19,11 @@ export function SafariApp({ locale, landscape }: { locale: 'en' | 'vi'; landscap
           <Globe className="h-3.5 w-3.5 text-sky-400" />
           <span className="text-[10.5px] font-semibold">
             {site === 'idock'
-              ? 'iDock v0.4.0'
+              ? 'iDock v0.5.0'
               : site === 'github'
               ? 'phohoccode/iDock'
               : isVi
-              ? 'Tài liệu tương thích'
+              ? 'Hướng dẫn tương thích'
               : 'Compatibility Guide'}
           </span>
         </div>
@@ -36,21 +36,25 @@ export function SafariApp({ locale, landscape }: { locale: 'en' | 'vi'; landscap
                   ? 'Điều khiển iPhone trên Windows'
                   : 'Control iPhone on Windows'
                 : site === 'github'
-                ? 'Rust Open Source · MIT / Apache-2.0'
-                : 'CoreDevice Zero-WDA + AirPlay 2'}
+                ? isVi
+                  ? 'Mã nguồn mở miễn phí · MIT / Apache-2.0'
+                  : 'Free Open Source · MIT / Apache-2.0'
+                : isVi
+                ? 'Kết nối USB & Wi-Fi + AirPlay'
+                : 'USB & Wi-Fi + AirPlay'}
             </div>
             <p className="mt-1 text-[8.5px] leading-relaxed text-slate-300">
               {site === 'idock'
                 ? isVi
-                  ? 'Chiếu 60fps Retina, âm thanh WASAPI, gõ tiếng Việt VNI/Telex & Hot-Swap USB/Wi-Fi.'
-                  : '60fps Retina mirroring, WASAPI audio, Vietnamese VNI/Telex & USB/Wi-Fi Hot-Swap.'
+                  ? 'Màn hình siêu nét, nghe loa máy tính, gõ tiếng Việt và chuyển nhanh USB / Wi-Fi.'
+                  : 'Crisp screen mirroring, PC speaker audio, Vietnamese typing & quick USB/Wi-Fi switch.'
                 : site === 'github'
                 ? isVi
-                  ? '8 workspace crates · D3D11 DXVA hardware decode · Zero cloud.'
-                  : '8 workspace crates · D3D11 DXVA hardware decode · Zero cloud.'
+                  ? 'Chạy 100% trên máy bạn · Nhẹ máy · Không gửi dữ liệu ra ngoài.'
+                  : '100% private on your PC · Lightweight · Zero cloud.'
                 : isVi
-                ? 'Hỗ trợ iOS 17–27+ không cần jailbreak hay sideload.'
-                : 'Supports iOS 17–27+ with no jailbreak or sideloading.'}
+                ? 'Dùng cho iOS 17 trở lên, không cần bẻ khóa hay cài app phức tạp.'
+                : 'Works on iOS 17+, no jailbreak or extra phone apps needed.'}
             </p>
           </div>
 
@@ -116,7 +120,7 @@ export function IosSettingsApp({
               </span>
               <span>Wi-Fi</span>
             </span>
-            <span className="text-zinc-400">{channel === 'usb' ? 'USB Tunnel' : 'iDock LAN'}</span>
+            <span className="text-zinc-400">{channel === 'usb' ? (isVi ? 'Cáp USB' : 'USB Cable') : 'Wi-Fi'}</span>
           </div>
           <div className="flex items-center justify-between py-2 text-[9.5px]">
             <span className="flex items-center gap-2">

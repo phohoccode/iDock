@@ -105,7 +105,7 @@ export default function DesktopLaptopStage({
                       connected ? 'animate-pulse-soft bg-emerald-400' : 'bg-slate-500'
                     }`}
                   />
-                  {connected ? '60 FPS' : 'OFFLINE'}
+                  {connected ? (controlHubProps.locale === 'vi' ? 'Đang nối' : 'Live') : (controlHubProps.locale === 'vi' ? 'Chưa nối' : 'Offline')}
                 </span>
                 <span className="font-mono text-[9px] text-slate-300/80">
                   {channel === 'airplay' ? 'AirPlay' : channel === 'wifi' ? 'Wi-Fi' : 'USB'}
@@ -128,7 +128,7 @@ export default function DesktopLaptopStage({
             >
               <div className="flex items-center gap-1.5 font-mono text-[9px] text-slate-400">
                 <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-                <span>{connected ? 'iDock Active' : 'iDock Idle'}</span>
+                <span>{connected ? (controlHubProps.locale === 'vi' ? 'iDock đang chạy' : 'iDock Active') : (controlHubProps.locale === 'vi' ? 'iDock đang chờ' : 'iDock Idle')}</span>
               </div>
 
               <div className="flex items-center gap-3">

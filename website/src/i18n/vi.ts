@@ -31,14 +31,14 @@ export const vi: Dictionary = {
     navAria: 'Điều hướng chính',
   },
   hero: {
-    badge: 'Miễn phí · Nhẹ máy · Windows 10 & 11 (64-bit)',
+    badge: 'Miễn phí · Nhẹ máy · Windows 10 & 11',
     titleLine1: 'Điều khiển iPhone',
     titleLine2: 'ngay trên máy tính Windows.',
     subtitle:
-      'Xem màn hình iPhone siêu nét, dùng chuột gõ tiếng Việt và nghe âm thanh trực tiếp qua loa máy tính — cắm cáp hay dùng Wi-Fi đều mượt mà.',
+      'Xem màn hình iPhone siêu nét, điều khiển bằng chuột, gõ tiếng Việt và nghe âm thanh trực tiếp qua loa máy tính — cắm cáp hay dùng Wi-Fi đều mượt mà.',
     primaryCta: 'Tải cho Windows',
     tertiaryCta: 'Xem trên GitHub',
-    laptopCaption: 'Bảng điều khiển iDock và cửa sổ iPhone nổi chạy song song trên laptop Windows',
+    laptopCaption: 'Cửa sổ điều khiển iDock và màn hình iPhone nổi chạy ngay trên máy tính Windows',
     stats: [
       { value: 'Siêu nét', label: 'Mượt như trên iPhone' },
       { value: 'Có tiếng sẵn', label: 'Nghe ngay qua loa PC' },
@@ -66,7 +66,7 @@ export const vi: Dictionary = {
         eyebrow: 'Chuột & Bàn phím',
         title: 'Bấm chuột, gõ tiếng Việt và sao chép dán',
         body: compatibility.highlights.input,
-        benefitTag: 'Chuột · VNI/Telex · Ctrl+C/V',
+        benefitTag: 'Chuột · Gõ tiếng Việt · Ctrl+C/V',
       },
       {
         preset: 'audio',
@@ -74,7 +74,7 @@ export const vi: Dictionary = {
         eyebrow: 'Âm thanh trên PC',
         title: 'Nghe trực tiếp qua loa hoặc tai nghe',
         body: compatibility.highlights.audio,
-        benefitTag: 'Sẵn âm thanh · Tự giảm loa iPhone',
+        benefitTag: 'Tự phát loa PC · Không bị vọng tiếng',
       },
       {
         preset: 'handoff',
@@ -96,25 +96,25 @@ export const vi: Dictionary = {
         value: '60',
         unit: 'hình/giây',
         label: 'Mượt như trên iPhone',
-        detail: 'Hiển thị trôi chảy cả khi cắm cáp USB lẫn dùng Wi-Fi',
+        detail: 'Mượt mà và phản hồi nhanh cả khi cắm cáp USB lẫn dùng Wi-Fi',
       },
       {
         value: '0',
         unit: 'giật / ngắt tiếng',
         label: 'Ổn định liên tục',
-        detail: 'Không rớt hình, không ngắt tiếng trong thử nghiệm 5 phút',
+        detail: 'Không đứng hình, không ngắt tiếng khi dùng liên tục',
       },
       {
         value: '~158',
         unit: 'MB',
-        label: 'Nhẹ bộ nhớ',
-        detail: 'Tốn rất ít bộ nhớ hơn các ứng dụng chạy nền trình duyệt',
+        label: 'Ít tốn bộ nhớ',
+        detail: 'Nhẹ hơn nhiều so với các phần mềm mở bằng trình duyệt web',
       },
       {
         value: '< 1',
         unit: '%',
-        label: 'Rất nhẹ máy',
-        detail: 'Gần như không làm nóng hay chậm máy khi dùng song song',
+        label: 'Gần như không nặng máy',
+        detail: 'Vừa dùng iPhone vừa làm việc mà máy vẫn chạy mát, êm',
       },
     ],
     pillars: [
@@ -125,7 +125,7 @@ export const vi: Dictionary = {
       },
       {
         badge: 'An toàn & Đơn giản',
-        title: 'Không đòi quyền quản trị, không cài phần mềm phụ',
+        title: 'Cài như ứng dụng thường, không cần cấu hình rườm rà',
         description: 'Âm thanh đã tích hợp sẵn bên trong — tải về là nghe được ngay, không can thiệp sâu hệ thống.',
       },
       {
@@ -140,13 +140,13 @@ export const vi: Dictionary = {
     pipelineSteps: [
       {
         stage: '1. Kết nối trực tiếp tại chỗ',
-        tech: 'Cáp USB hoặc Wi-Fi nội bộ',
-        detail: 'Hình ảnh và âm thanh truyền thẳng giữa iPhone và máy tính của bạn, không đi qua máy chủ bên ngoài.',
+        tech: 'Cáp USB hoặc chung Wi-Fi',
+        detail: 'Hình ảnh và âm thanh truyền thẳng giữa iPhone và máy tính trong nhà hoặc văn phòng, không đi qua mạng Internet.',
       },
       {
-        stage: '2. Xử lý hình ảnh rõ nét, nhẹ máy',
-        tech: 'Tận dụng sức mạnh sẵn có của PC',
-        detail: 'Tự dùng khả năng xử lý hình ảnh của máy tính để giữ chữ sắc nét mà máy vẫn chạy mát và êm.',
+        stage: '2. Hình ảnh rõ nét, máy vẫn chạy êm',
+        tech: 'Tự động tối ưu trên Windows',
+        detail: 'Tận dụng sẵn khả năng xử lý của máy Windows để chữ sắc nét mà laptop vẫn chạy mát, không ồn quạt.',
       },
       {
         stage: '3. Hiển thị mượt, đúng màu iPhone',
@@ -154,28 +154,28 @@ export const vi: Dictionary = {
         detail: 'Giữ màu sắc trung thực, vùng tối đen sâu như trên iPhone và hạn chế tối đa tình trạng đứng hình.',
       },
       {
-        stage: '4. Phát tiếng khớp hình & tự nối lại loa',
+        stage: '4. Phát tiếng khớp hình & tự có tiếng lại',
         tech: 'Âm thanh tích hợp sẵn',
-        detail: 'Phát tiếng ra loa hoặc tai nghe Windows đồng bộ với hình ảnh, tự nối lại tiếng khi bạn rút hoặc đổi tai nghe.',
+        detail: 'Phát tiếng ra loa hoặc tai nghe Windows khớp với hình, tự có tiếng lại khi bạn rút hoặc đổi tai nghe.',
       },
     ],
     tableTitle: 'Kết quả thử nghiệm thực tế trên bản v0.5.0',
     tableSubtitle:
       'Thử nghiệm liên tục trên iPhone 14 Pro kết nối tới laptop Windows 11 phổ thông.',
-    tableHeaders: ['Tình huống thử nghiệm', 'Độ mượt & Hình ảnh', 'Giật / Mất hình', 'Mức dùng máy', 'Âm thanh'],
+    tableHeaders: ['Tình huống thử nghiệm', 'Độ mượt & Hình ảnh', 'Đứng / Giật hình', 'Mức dùng máy', 'Âm thanh'],
     tableRows: [
       {
         scenario: 'Cắm cáp USB · Hình siêu nét + Âm thanh (5 phút)',
         dxvaP95: '60 hình/giây · Rõ nét, màu đen chuẩn',
         drops: '0 lần',
-        resources: '~158 MB · < 1% máy',
+        resources: '~158 MB · Dưới 1% sức máy',
         audioSync: 'Khớp hình, không ngắt tiếng',
       },
       {
         scenario: 'Không dây Wi-Fi · Hình ảnh + Âm thanh (5 phút)',
         dxvaP95: '60 hình/giây · Ổn định, không đứng hình',
         drops: '0 lần',
-        resources: '~142 MB · < 1% máy',
+        resources: '~142 MB · Dưới 1% sức máy',
         audioSync: 'Khớp hình, không ngắt tiếng',
       },
       {
@@ -183,7 +183,7 @@ export const vi: Dictionary = {
         dxvaP95: 'Giữ nguyên hình ảnh đang xem',
         drops: '0 lần',
         resources: 'Tự nhận loa mới',
-        audioSync: 'Tự nối lại tiếng, không cần mở lại',
+        audioSync: 'Tự có tiếng lại, không cần mở lại',
       },
       {
         scenario: 'Chỉ xem qua AirPlay (không cần cài iPhone)',
@@ -195,14 +195,14 @@ export const vi: Dictionary = {
     ],
     methodologyNote:
       'Ghi chú: Mức dùng máy và bộ nhớ thực tế có thể thay đổi nhẹ tùy cấu hình máy tính, độ phân giải màn hình và chất lượng mạng Wi-Fi của bạn. Bạn có thể bấm Ctrl+Shift+F khi đang xem để theo dõi tốc độ trực tiếp.',
-    methodologyLinkText: 'Xem báo cáo thử nghiệm trên GitHub',
-    architectureLinkText: 'Xem tài liệu dự án trên GitHub',
+    methodologyLinkText: 'Xem bảng số liệu đo chi tiết (tiếng Anh)',
+    architectureLinkText: 'Xem mô tả kỹ thuật trên GitHub',
   },
   modes: {
     label: 'Giao diện iDock',
     eyebrow: 'Giao diện ứng dụng',
-    title: 'Bấm chuột là dùng. Có sẵn dòng lệnh khi cần.',
-    subtitle: 'Dùng giao diện đồ họa trực quan mỗi ngày, hoặc gõ lệnh nhanh trong PowerShell nếu bạn quen dùng bàn phím.',
+    title: 'Dùng bằng chuột đơn giản. Có sẵn lệnh nhanh nếu thích gõ phím.',
+    subtitle: 'Dùng giao diện đồ họa quen thuộc mỗi ngày, hoặc chuyển sang tab PowerShell khi bạn muốn gõ lệnh nhanh.',
     tabs: {
       gui: { label: 'Ứng dụng đồ họa' },
       cli: {
@@ -210,7 +210,7 @@ export const vi: Dictionary = {
         headline: 'Một vài lệnh nhanh (không bắt buộc)',
         description:
           'Nếu bạn thích dùng bàn phím, hãy tick tùy chọn thêm lệnh iDock khi cài đặt để mở nhanh từ PowerShell.',
-        sourceBuildLink: 'Xem hướng dẫn cài từ mã nguồn',
+        sourceBuildLink: 'Hướng dẫn nâng cao (GitHub)',
         previewLabel: 'Minh họa',
         runningLabel: 'Đang chạy…',
         progressLabel: 'Đang mô phỏng kiểm tra',
@@ -228,12 +228,12 @@ export const vi: Dictionary = {
             command: 'idock doctor',
             summary: 'Tự kiểm tra máy tính đã đủ điều kiện kết nối iPhone chưa và gợi ý cách sửa',
             output: [
-              { delayMs: 0, lines: ['iDock Auto-Diagnostics Report (windows / x86_64)'] },
+              { delayMs: 0, lines: ['Báo cáo kiểm tra máy tính iDock (Windows)'] },
               { delayMs: 95, lines: ['[PASS] Ứng dụng Apple Devices trên Windows'] },
               { delayMs: 110, lines: ['[WARN] Kết nối USB: chưa thấy iPhone đang cắm cáp'] },
-              { delayMs: 110, lines: ['[PASS] Mạng Wi-Fi nội bộ sẵn sàng'] },
+              { delayMs: 110, lines: ['[PASS] Mạng Wi-Fi chung sẵn sàng'] },
               { delayMs: 130, lines: ['[WARN] Tường lửa Windows: nên cho phép tìm máy qua Wi-Fi'] },
-              { delayMs: 145, lines: ['[PASS] Xử lý hình ảnh & âm thanh Windows sẵn sàng'] },
+              { delayMs: 145, lines: ['[PASS] Hình ảnh & âm thanh trên Windows sẵn sàng'] },
               { delayMs: 120, lines: ['', 'Tóm tắt: Máy tính đã sẵn sàng kết nối iPhone.'] },
             ],
           },
@@ -298,9 +298,9 @@ export const vi: Dictionary = {
       { keys: 'Ctrl + Cuộn', action: 'Thu phóng 2 ngón' },
       { keys: 'Click phải', action: 'Quay lại (Back)' },
       { keys: 'Ctrl + Shift + R', action: 'Xoay ngang 90°' },
-      { keys: 'Ctrl + Shift + T', action: 'Ghim luôn nổi' },
+      { keys: 'Ctrl + Shift + T', action: 'Luôn hiện trên cùng' },
       { keys: 'Ctrl + Shift + S', action: 'Chụp ảnh màn hình' },
-      { keys: 'Ctrl + Shift + H', action: 'Nút Home' },
+      { keys: 'Ctrl + Shift + H', action: 'Về màn hình chính (Home)' },
       { keys: 'Ctrl + Shift + F', action: 'Xem tốc độ chạy' },
     ],
   },
@@ -310,13 +310,13 @@ export const vi: Dictionary = {
     subtitle:
       'Hoàn toàn miễn phí cho Windows 10 & 11 (64-bit). Tải về mở lên là dùng được ngay.',
     detectedOsWindows: 'Đã nhận diện máy tính Windows — khuyên dùng Bản cài đặt ở bên dưới.',
-    detectedOsOther: 'Bạn đang mở trên thiết bị khác — iDock dành cho máy tính Windows 10 & 11 (64-bit).',
+    detectedOsOther: 'Bạn đang mở trên thiết bị khác — iDock dành cho máy tính Windows 10 & 11.',
     recommendedTag: 'Khuyên dùng',
     downloadBtn: 'Tải về',
     allReleasesBtn: 'Xem mọi phiên bản trên GitHub',
-    advancedToggle: 'Kiểm tra tệp an toàn & Xem có gì mới',
-    checksumTitle: 'Kiểm tra tệp tải về & Cảnh báo Windows',
-    checksumSub: 'Vì iDock là ứng dụng miễn phí độc lập, bạn có thể chạy lệnh PowerShell dưới đây để kiểm tra tệp tải về hoàn toàn nguyên vẹn:',
+    advancedToggle: 'Xem bản mới có gì & Kiểm tra tệp tải về (tùy chọn)',
+    checksumTitle: 'Kiểm tra tệp tải về & Cảnh báo của Windows',
+    checksumSub: 'Không bắt buộc: nếu muốn tự kiểm tra xem tệp tải về có bị lỗi hay chỉnh sửa không, bạn có thể chạy lệnh sau trong PowerShell:',
     copyChecksumBtn: 'Sao chép lệnh',
     copiedBtn: 'Đã chép',
     changelogTitle: 'Có gì mới',
@@ -330,13 +330,13 @@ export const vi: Dictionary = {
     githubBtn: 'Xem trên GitHub',
     checksumMissing: 'Chưa có mã kiểm tra cho tệp này.',
     checksumConflict: 'Mã kiểm tra chưa khớp, tạm thời chưa hiển thị.',
-    notesEmpty: 'Chưa có ghi chú tiếng Việt cho phiên bản này.',
+    notesEmpty: 'Chưa có tóm tắt tiếng Việt cho bản này.',
     noteGroups: {
       features: 'Tính năng mới', improvements: 'Cải thiện trải nghiệm', fixes: 'Sửa lỗi',
       performance: 'Chạy mượt hơn', important: 'Lưu ý quan trọng',
     },
     arm64Package: {
-      id: 'arm64', title: 'Windows ARM64', subtitle: 'Dành cho máy tính Windows dùng chip ARM',
+      id: 'arm64', title: 'Windows ARM64', subtitle: 'Cho máy tính Windows dùng chip ARM (như Surface / Snapdragon)',
       bullets: ['Xem hướng dẫn cài đặt trong phần ghi chú phiên bản.'],
     },
     packages: [
@@ -384,9 +384,9 @@ export const vi: Dictionary = {
       modes: 'Giao diện',
       gettingStarted: 'Hướng dẫn cài đặt',
       download: 'Tải về',
-      readme: 'Giới thiệu chung',
+      readme: 'Giới thiệu (GitHub)',
       compatibility: 'So sánh các chế độ',
-      architectureDoc: 'Tài liệu dự án',
+      architectureDoc: 'Thông tin kỹ thuật (GitHub)',
       changelog: 'Có gì mới',
       github: 'Trang GitHub',
       issues: 'Báo lỗi & Góp ý',
@@ -398,6 +398,6 @@ export const vi: Dictionary = {
     updateReady: 'Đã có bản cập nhật mới cho trang web',
     reloadBtn: 'Tải lại',
     dismissAria: 'Đóng thông báo cập nhật',
-    installWebApp: 'Cài trang web (PWA)',
+    installWebApp: 'Lưu trang web thành ứng dụng',
   },
 };
