@@ -84,6 +84,7 @@ impl PhoneWindow {
                         press.last_move_sent = Instant::now();
                         let pos = self.cursor_pos;
                         let ios_pt = self.window_to_ios_clamped(pos.0, pos.1);
+                        self.telemetry.record_pointer_input();
                         self.input_dispatcher.send(InputCommand::TouchMove(ios_pt));
                     }
                 }
@@ -132,6 +133,7 @@ impl PhoneWindow {
                                     self.input.supports_live_touch() && !ctrl_held;
 
                                 if live_touch_active {
+                                    self.telemetry.record_pointer_input();
                                     self.input_dispatcher.send(InputCommand::TouchDown(ios_pt));
                                 }
 
@@ -357,6 +359,7 @@ impl PhoneWindow {
                             return false;
                         } else if c.eq_ignore_ascii_case("v") {
                             if let Ok(text) = DesktopClipboard::get_text() {
+                                self.telemetry.record_typing_input();
                                 self.input_dispatcher
                                     .send(InputCommand::ClipboardPasteToPhone(text));
                             }
@@ -367,10 +370,12 @@ impl PhoneWindow {
 
                 match &event.logical_key {
                     Key::Named(NamedKey::Backspace) => {
+                        self.telemetry.record_typing_input();
                         self.input_dispatcher
                             .send(InputCommand::TypeText("\u{0008}".to_string()));
                     }
                     Key::Named(NamedKey::Enter) => {
+                        self.telemetry.record_typing_input();
                         self.input_dispatcher
                             .send(InputCommand::TypeText("\n".to_string()));
                     }
@@ -409,6 +414,7 @@ impl PhoneWindow {
                             if let Some(text) = &event.text {
                                 let s = text.to_string();
                                 if !s.is_empty() && !s.chars().all(|c| c.is_control()) {
+                                    self.telemetry.record_typing_input();
                                     self.input_dispatcher.send(InputCommand::TypeText(s));
                                 }
                             }

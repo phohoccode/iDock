@@ -14,6 +14,7 @@ pub(super) fn draw_ios_devices_tab(
     devices: &[MergedDevice],
     is_busy: bool,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
+    live_snap: Option<&idock_core::TelemetrySnapshot>,
     recovery_note: Option<&str>,
     connect_error: Option<&idock_core::LocalizedError>,
     can_retry_wifi: bool,
@@ -393,16 +394,25 @@ pub(super) fn draw_ios_devices_tab(
                     .color(pal.text_tertiary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let stats_text = if is_recovering {
-                    backend.clone()
+                let adaptive_badge = live_snap
+                    .map(|s| s.adaptive_status_vi.as_str())
+                    .filter(|s| !s.is_empty());
+                let (stats_text, stats_color) = if is_recovering {
+                    (backend.clone(), pal.amber)
+                } else if let Some(adp) = adaptive_badge {
+                    let is_warn = adp.contains("Mạng yếu") || adp.contains("khôi phục");
+                    (
+                        adp.to_string(),
+                        if is_warn {
+                            pal.amber
+                        } else {
+                            pal.text_secondary
+                        },
+                    )
                 } else {
-                    format!("{fps:.0} FPS · {dec_ms:.0} ms")
+                    (format!("{fps:.0} FPS · {dec_ms:.0} ms"), pal.text_secondary)
                 };
-                ui.label(
-                    RichText::new(stats_text)
-                        .size(11.5)
-                        .color(pal.text_secondary),
-                );
+                ui.label(RichText::new(stats_text).size(11.5).color(stats_color));
             });
         });
         ui.add_space(6.0);

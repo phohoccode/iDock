@@ -44,6 +44,9 @@ pub struct CoreDeviceMirrorSession {
     /// Shared recovery-gate signal: set `true` when video continuity broke and the WMF decoder
     /// is dropping inter-predicted P-frames while awaiting a clean IRAP/IDR keyframe.
     pub awaiting_keyframe: Arc<AtomicBool>,
+    /// Proactive freeze-recovery trigger: when set `true`, the RTP pump immediately emits a
+    /// `FIR` keyframe refresh request on its next 50ms tick.
+    pub force_fir: Arc<AtomicBool>,
     pub stop_tx: watch::Sender<bool>,
 }
 
@@ -482,6 +485,8 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
     let av_sync_stream = av_sync.clone();
     let awaiting_keyframe = Arc::new(AtomicBool::new(false));
     let awaiting_keyframe_stream = Arc::clone(&awaiting_keyframe);
+    let force_fir = Arc::new(AtomicBool::new(false));
+    let force_fir_stream = Arc::clone(&force_fir);
     let stream_telemetry = telemetry;
 
     spawn_rtp_av_pump(
@@ -497,6 +502,7 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
         hevc_queued_bytes_prod,
         av_sync_stream,
         awaiting_keyframe_stream,
+        force_fir_stream,
         stream_telemetry,
         stop_rx,
     );
@@ -510,6 +516,7 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
         audio_rx: Some(audio_rx),
         av_sync,
         awaiting_keyframe,
+        force_fir,
         stop_tx,
     })
 }

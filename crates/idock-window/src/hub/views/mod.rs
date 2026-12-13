@@ -187,6 +187,7 @@ pub(crate) fn draw_ios_control_hub(
                                     devices,
                                     busy_label.is_some(),
                                     phone_live,
+                                    live_snap,
                                     recovery_note,
                                     connect_error,
                                     can_retry_wifi,

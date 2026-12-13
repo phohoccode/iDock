@@ -495,6 +495,14 @@ impl ActiveAudioPipeline {
         }
     }
 
+    pub(super) fn set_adaptive_target_ms(&mut self, target_ms: f32) {
+        if let Ok(guard) = self.wasapi_slot.read() {
+            if let Some(ref out) = *guard {
+                out.set_adaptive_target_ms(target_ms);
+            }
+        }
+    }
+
     pub(super) fn apply_live_controls(
         &mut self,
         state: &AudioControlState,

@@ -1032,6 +1032,10 @@ impl WmfVideoDecoder {
         self.verified_gpu_surface && self.dxva_bound
     }
 
+    pub fn is_device_lost(&self) -> bool {
+        self.dxva.as_ref().is_some_and(|d| d.is_device_lost())
+    }
+
     pub fn adapter_name(&self) -> Option<&str> {
         self.dxva.as_ref().map(|d| d.adapter_name())
     }

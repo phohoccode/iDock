@@ -420,7 +420,9 @@ pub(super) fn draw_ios_settings_tab(
         });
         ui.add_space(4.0);
         let profile_desc = match config.streaming_profile {
-            idock_core::StreamingProfile::Auto => "Tự động cân bằng độ mượt và tốc độ phản hồi.",
+            idock_core::StreamingProfile::Auto => {
+                "Mặc định thông minh: tự thích nghi mạng, GPU, bộ đệm và nhận diện Game / Xem phim / Nhập chữ."
+            }
             idock_core::StreamingProfile::LowLatency => {
                 "Ưu tiên phản hồi nhanh nhất khi thao tác chuột và phím."
             }

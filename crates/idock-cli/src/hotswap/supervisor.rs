@@ -7,20 +7,22 @@ use crate::session_recovery::{
     classify_pump_error, select_matching_usb_device, PumpExit, RecoveryBudget, SessionFault,
 };
 use idock_core::{
-    AvSyncTracker, ConnectionType, InputBackend, LiveAudioController, SessionState,
-    StreamingProfile, TelemetryTracker, VideoFrame, VideoSource,
+    AdaptiveStreamingEngine, AdaptiveTickInput, AvSyncTracker, ConnectionType, FreezeAction,
+    FreezeSignals, InputBackend, LiveAudioController, RollingPressureSignals, SessionMode,
+    SessionState, StreamingProfile, TelemetryTracker, VideoFrame, VideoSource, WorkloadSignals,
 };
 use idock_ios::{
     inspect_usb_device, is_wifi_pairing_revoked_error, list_saved_wireless_meta,
     probe_cached_wireless_endpoint, start_coredevice_mirror_session_with_mode,
     start_wireless_coredevice_mirror_session, wake_ios_remote_pairing_over_usb,
-    CoreDeviceMirrorSession, CoreDeviceNegotiatorPreference, UsbmuxdClient,
+    CoreDeviceMirrorSession, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference,
+    UsbmuxdClient,
 };
 use idock_video::{
     is_any_audio_decoder_available, spawn_coredevice_audio_engine_for_transport,
-    CoreDeviceHevcVideoSource,
+    CoreDeviceAudioEngineHandle, CoreDeviceHevcVideoSource,
 };
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{oneshot, watch, Notify};
@@ -37,6 +39,12 @@ struct RunningPump {
     decoder_stop_tx: watch::Sender<bool>,
     ended_rx: oneshot::Receiver<PumpExit>,
     ended: bool,
+    audio_handle: Option<CoreDeviceAudioEngineHandle>,
+    awaiting_keyframe: Arc<AtomicBool>,
+    force_fir: Arc<AtomicBool>,
+    force_decoder_reset: Arc<AtomicBool>,
+    prefer_software_decode: Arc<AtomicBool>,
+    is_high_bitrate_mode: bool,
 }
 
 impl RunningPump {
@@ -53,6 +61,11 @@ impl RunningPump {
         generation: u64,
     ) -> Self {
         let session_stop_tx = session.stop_tx;
+        let awaiting_keyframe = Arc::clone(&session.awaiting_keyframe);
+        let force_fir = Arc::clone(&session.force_fir);
+        let force_decoder_reset = Arc::new(AtomicBool::new(false));
+        let prefer_software_decode = Arc::new(AtomicBool::new(false));
+        let is_high_bitrate_mode = matches!(session.negotiated_stream.effective_mode, 2 | 7 | 9);
         // Suppress RTP-ingress video clock updates on this session because PhoneWindow drives
         // `shared_av_sync` directly at the true GPU presentation boundary across hot-swaps.
         session.av_sync.set_present_video_clock_active(true);
@@ -65,6 +78,8 @@ impl RunningPump {
             CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry.clone())
                 .with_queued_bytes(session.hevc_queued_bytes)
                 .with_keyframe_wait_flag(session.awaiting_keyframe)
+                .with_decoder_reset_flag(Arc::clone(&force_decoder_reset))
+                .with_prefer_software_decode_flag(Arc::clone(&prefer_software_decode))
                 .with_seq_counter(seq_counter)
                 .with_session_epoch(generation),
         );
@@ -72,8 +87,8 @@ impl RunningPump {
 
         // Spawn generation-scoped Production CoreDevice Native Audio Engine (Phase 3)
         // when `audio_rx` has not already been consumed by an explicit CLI `--poc-audio` hook.
-        if let Some(audio_rx) = session.audio_rx {
-            let _audio_handle = spawn_coredevice_audio_engine_for_transport(
+        let audio_handle = session.audio_rx.map(|audio_rx| {
+            spawn_coredevice_audio_engine_for_transport(
                 audio_rx,
                 decoder_stop_rx.clone(),
                 audio_ctrl,
@@ -82,8 +97,8 @@ impl RunningPump {
                 streaming_profile,
                 is_wifi,
                 telemetry.clone(),
-            );
-        }
+            )
+        });
 
         tokio::spawn(async move {
             let exit = match source.run(frame_tx, decoder_stop_rx).await {
@@ -111,6 +126,12 @@ impl RunningPump {
             decoder_stop_tx,
             ended_rx,
             ended: false,
+            audio_handle,
+            awaiting_keyframe,
+            force_fir,
+            force_decoder_reset,
+            prefer_software_decode,
+            is_high_bitrate_mode,
         }
     }
 
@@ -250,6 +271,28 @@ pub fn spawn_hotswap_supervisor(
         // Consume the immediate initial tick
         poll_tick.tick().await;
 
+        let mut adaptive_tick = tokio::time::interval(Duration::from_secs(1));
+        adaptive_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        adaptive_tick.tick().await;
+
+        let initial_session_mode = if matches!(transport, ActiveTransport::Wifi { .. }) {
+            SessionMode::CoreDeviceWifi
+        } else {
+            SessionMode::CoreDeviceUsb
+        };
+        let mut adaptive_engine =
+            AdaptiveStreamingEngine::new(initial_session_mode, streaming_profile, generation);
+        let mut usb_mode_stepdown_active = false;
+        let mut prev_c_drops = 0u64;
+        let mut prev_d_drops = 0u64;
+        let mut prev_disc = 0u64;
+        let mut prev_aud_underruns = 0u64;
+        let mut prev_ptr_events = 0u64;
+        let mut prev_typing_events = 0u64;
+        let mut prev_aud_active = 0u64;
+        let mut prev_ingressed = 0u64;
+        let mut prev_decoded = 0u64;
+
         loop {
             if *window_shutdown.borrow() {
                 break;
@@ -290,6 +333,113 @@ pub fn spawn_hotswap_supervisor(
                                 );
                                 need_reconnect = true;
                             }
+                        }
+                    }
+                    _ = adaptive_tick.tick() => {
+                        let snap = telemetry.snapshot();
+                        let is_wifi_now = matches!(transport, ActiveTransport::Wifi { .. });
+                        let c_drops_delta = snap.compressed_drops.saturating_sub(prev_c_drops);
+                        let d_drops_delta = snap.decoded_drops.saturating_sub(prev_d_drops);
+                        let disc_delta = snap.discontinuities.saturating_sub(prev_disc);
+                        let underruns_delta = snap.audio_underruns.saturating_sub(prev_aud_underruns);
+                        let ptr_delta = snap.input_pointer_events.saturating_sub(prev_ptr_events);
+                        let typing_delta = snap.input_typing_events.saturating_sub(prev_typing_events);
+                        let aud_active_delta = snap.audio_active_packets.saturating_sub(prev_aud_active);
+                        let ingressed_delta = snap.frames_ingressed.saturating_sub(prev_ingressed);
+                        let decoded_delta = snap.frames_decoded.saturating_sub(prev_decoded);
+
+                        prev_c_drops = snap.compressed_drops;
+                        prev_d_drops = snap.decoded_drops;
+                        prev_disc = snap.discontinuities;
+                        prev_aud_underruns = snap.audio_underruns;
+                        prev_ptr_events = snap.input_pointer_events;
+                        prev_typing_events = snap.input_typing_events;
+                        prev_aud_active = snap.audio_active_packets;
+                        prev_ingressed = snap.frames_ingressed;
+                        prev_decoded = snap.frames_decoded;
+
+                        let secs_ptr = telemetry.secs_since_last_pointer();
+                        let secs_type = telemetry.secs_since_last_typing();
+                        let tick_input = AdaptiveTickInput {
+                            pressure: RollingPressureSignals {
+                                decode_p95_ms: snap.decode_p95_ms,
+                                queue_wait_p95_ms: snap.queue_wait_p95_ms,
+                                frame_age_p95_ms: snap.frame_age_p95_ms,
+                                compressed_drops_delta: c_drops_delta,
+                                decoded_drops_delta: d_drops_delta,
+                                fps: snap.fps,
+                            },
+                            workload: WorkloadSignals {
+                                pointer_events_delta: ptr_delta,
+                                typing_events_delta: typing_delta,
+                                audio_active_packets_delta: aud_active_delta,
+                                fps: snap.fps,
+                                bitrate_kbps: snap.bitrate_kbps,
+                                is_landscape: snap.is_landscape,
+                                secs_since_last_typing: secs_type,
+                                secs_since_last_pointer: secs_ptr,
+                            },
+                            freeze: FreezeSignals {
+                                awaiting_keyframe: active_pump.awaiting_keyframe.load(Ordering::Acquire),
+                                video_rtp_frames_delta: ingressed_delta,
+                                decoded_frames_delta: decoded_delta,
+                                audio_active_packets_delta: aud_active_delta,
+                                recent_input_active: secs_ptr < 2.0 || secs_type < 2.0,
+                                channel_silent_secs: telemetry.secs_since_video_channel_rx(),
+                                has_received_first_frame: snap.first_frame_ms.is_some(),
+                            },
+                            network_jitter_ms: snap.network_jitter_ms,
+                            packet_loss_pct: snap.packet_loss_pct,
+                            discontinuities_delta: disc_delta,
+                            audio_underruns_delta: underruns_delta,
+                            is_wifi: is_wifi_now,
+                            is_high_bitrate_mode: active_pump.is_high_bitrate_mode,
+                        };
+
+                        let targets = adaptive_engine.evaluate(tick_input, Duration::from_secs(1));
+                        if let Some(ref ah) = active_pump.audio_handle {
+                            ah.update_adaptive_buffer(
+                                targets.audio_target_buffer_ms,
+                                targets.audio_reorder_wait_ms,
+                            );
+                        }
+                        telemetry.set_adaptive_state(
+                            targets.workload.as_str(),
+                            targets.status_label_vi,
+                            targets.hud_summary,
+                            targets.audio_target_buffer_ms,
+                        );
+                        if targets.prefer_software_decode {
+                            active_pump
+                                .prefer_software_decode
+                                .store(true, Ordering::Release);
+                        }
+                        match targets.freeze_action {
+                            FreezeAction::None => {}
+                            FreezeAction::SendFirBurst => {
+                                warn!("Adaptive FreezeDetector L1: requesting immediate FIR keyframe burst");
+                                active_pump.force_fir.store(true, Ordering::Release);
+                                telemetry.record_freeze_recovery();
+                            }
+                            FreezeAction::FlushAndResetDecoder => {
+                                warn!("Adaptive FreezeDetector L2: resetting local HEVC decoder in-place");
+                                active_pump
+                                    .force_decoder_reset
+                                    .store(true, Ordering::Release);
+                                active_pump.force_fir.store(true, Ordering::Release);
+                            }
+                            FreezeAction::EscalateSessionRecovery => {
+                                warn!("Adaptive FreezeDetector L3: escalating to seamless CoreDevice session recovery");
+                                telemetry.record_freeze_recovery();
+                                need_reconnect = true;
+                            }
+                        }
+                        if targets.request_mode_stepdown && !is_wifi_now {
+                            warn!(
+                                "Adaptive Engine: sustained severe congestion on USB high-bitrate mode -> stepping down to Mode 5"
+                            );
+                            usb_mode_stepdown_active = true;
+                            need_reconnect = true;
                         }
                     }
                     _ = poll_tick.tick() => {
@@ -367,6 +517,7 @@ pub fn spawn_hotswap_supervisor(
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     let usb_mode =
                         CoreDeviceNegotiatorPreference::Auto.resolve(streaming_profile, false);
+                    usb_mode_stepdown_active = false;
                     match start_coredevice_mirror_session_with_mode(
                         &usbmuxd_addr,
                         &usb_udid,
@@ -379,6 +530,7 @@ pub fn spawn_hotswap_supervisor(
                         Ok(usb_session) => {
                             generation = generation.saturating_add(1);
                             recovery_budget.reset();
+                            adaptive_engine.reset_for_epoch(generation, SessionMode::CoreDeviceUsb);
                             swappable_input.swap(usb_session.input.clone());
                             telemetry.set_session_epoch(generation);
                             transport = ActiveTransport::Usb { udid: usb_udid };
@@ -456,8 +608,12 @@ pub fn spawn_hotswap_supervisor(
                     {
                         if let Ok(p) = inspect_usb_device(&usbmuxd_addr, &usb_udid, dev_id).await {
                             if p.coredevice_has_display_stream && p.coredevice_has_hid {
-                                let usb_mode = CoreDeviceNegotiatorPreference::Auto
-                                    .resolve(streaming_profile, false);
+                                let usb_mode = if usb_mode_stepdown_active {
+                                    CoreDeviceNegotiatorMode::Mode5Default
+                                } else {
+                                    CoreDeviceNegotiatorPreference::Auto
+                                        .resolve(streaming_profile, false)
+                                };
                                 if let Ok(usb_session) = start_coredevice_mirror_session_with_mode(
                                     &usbmuxd_addr,
                                     &usb_udid,
@@ -469,6 +625,8 @@ pub fn spawn_hotswap_supervisor(
                                 {
                                     generation = generation.saturating_add(1);
                                     usb_was_present = true;
+                                    adaptive_engine
+                                        .reset_for_epoch(generation, SessionMode::CoreDeviceUsb);
                                     swappable_input.swap(usb_session.input.clone());
                                     telemetry.set_session_epoch(generation);
                                     transport = ActiveTransport::Usb { udid: usb_udid };
@@ -512,6 +670,9 @@ pub fn spawn_hotswap_supervisor(
                             Ok(w) => {
                                 generation = generation.saturating_add(1);
                                 usb_was_present = false;
+                                usb_mode_stepdown_active = false;
+                                adaptive_engine
+                                    .reset_for_epoch(generation, SessionMode::CoreDeviceWifi);
                                 swappable_input.swap(w.session.input.clone());
                                 telemetry.set_session_epoch(generation);
                                 transport = ActiveTransport::Wifi { udid: w.udid };

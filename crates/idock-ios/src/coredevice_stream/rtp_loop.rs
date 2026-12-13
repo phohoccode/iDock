@@ -6,8 +6,9 @@ use idevice::services::core_device::display_stream::{
 use idevice::tcp::handle::{AdapterHandle, UdpSocketHandle};
 use idevice::ReadWrite;
 use idock_core::{
-    inspect_hevc_annex_b, AvSyncTracker, ClockAnchor, CompressedAccessUnit, CoreDeviceAudioPacket,
-    RtcpSrClockMapper, TelemetryTracker, TimestampProvenance,
+    classify_network_health, inspect_hevc_annex_b, AvSyncTracker, ClockAnchor,
+    CompressedAccessUnit, CoreDeviceAudioPacket, RtcpSrClockMapper, RtpNetworkStats,
+    TelemetryTracker, TimestampProvenance,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -61,6 +62,7 @@ pub(super) fn spawn_rtp_av_pump(
     hevc_queued_bytes_prod: Arc<AtomicUsize>,
     av_sync_stream: AvSyncTracker,
     awaiting_keyframe: Arc<AtomicBool>,
+    force_fir: Arc<AtomicBool>,
     stream_telemetry: TelemetryTracker,
     mut stop_rx: watch::Receiver<bool>,
 ) {
@@ -72,6 +74,9 @@ pub(super) fn spawn_rtp_av_pump(
         let mut depacketizer = HevcDepacketizer::new();
         let mut video_sr_mapper = RtcpSrClockMapper::new(24_000);
         let mut audio_sr_mapper = RtcpSrClockMapper::new(48_000);
+        let mut video_net_stats = RtpNetworkStats::new(24_000);
+        let mut audio_net_stats = RtpNetworkStats::new(48_000);
+        let mut prev_discontinuities_tick: u64 = 0;
         let mut peer_port: Option<u16> = initial_peer_port;
         let mut audio_peer_port: Option<u16> = None;
         let mut media_ssrc: u32 = 0;
@@ -122,16 +127,28 @@ pub(super) fn spawn_rtp_av_pump(
                             audio_peer_port = Some(dg.source_port);
                         }
                         if is_rtcp(&dg.data) {
+                            let rx_now = Instant::now();
                             let _ = audio_sr_mapper.update_from_rtcp(&dg.data);
                             if let (Some(sr), Some(ap)) = (SenderReport::parse_first(&dg.data), audio_peer_port) {
+                                audio_net_stats.on_sender_report(sr.ntp_middle, rx_now);
+                                let am = audio_net_stats.take_report_metrics(rx_now);
                                 let blocks = [ReportBlock {
                                     source_ssrc: sr.ssrc,
+                                    fraction_lost: am.fraction_lost,
+                                    cumulative_lost: (am.cumulative_lost.max(0) as u32) & 0x00FF_FFFF,
+                                    highest_seq: am.extended_highest_seq,
+                                    jitter: am.jitter_ticks,
                                     lsr: sr.ntp_middle,
-                                    ..Default::default()
+                                    dlsr: am.dlsr,
                                 }];
                                 let _ = audio_udp.send_to(ap, build_liveness(our_ssrc + 1, "idock", &blocks)).await;
                             }
                         } else if let Some(apkt) = RtpPacket::parse(&dg.data) {
+                            let rx_now = Instant::now();
+                            audio_net_stats.on_rtp_packet(apkt.sequence_number, apkt.timestamp, rx_now);
+                            if apkt.payload.len() > 8 {
+                                stream_telemetry.record_audio_active_packet();
+                            }
                             // P08 CoreDevice audio discovery probe: observe real RTP audio payload metadata
                             // (zero `snapshot()` Mutex lock/sort on hot 100pkt/s audio path!)
                             let ts_delta = last_audio_ts.map(|p| apkt.timestamp.wrapping_sub(p));
@@ -191,7 +208,9 @@ pub(super) fn spawn_rtp_av_pump(
                 }
                 res = video_udp.recv() => {
                     let Ok(dg) = res else { break };
-                    last_video_channel_rx_at = Instant::now();
+                    let rx_now = Instant::now();
+                    last_video_channel_rx_at = rx_now;
+                    stream_telemetry.record_video_channel_rx();
                     if peer_port.is_none() && dg.source_port != 0 {
                         peer_port = Some(dg.source_port);
                     }
@@ -201,18 +220,23 @@ pub(super) fn spawn_rtp_av_pump(
                         if let Some(sr) = SenderReport::parse_first(data) {
                             media_ssrc = sr.ssrc;
                             last_lsr = sr.ntp_middle;
+                            video_net_stats.on_sender_report(sr.ntp_middle, rx_now);
                             if let Some(pp) = peer_port {
+                                let vm = video_net_stats.take_report_metrics(rx_now);
                                 let blocks = [ReportBlock {
                                     source_ssrc: sr.ssrc,
-                                    highest_seq,
+                                    fraction_lost: vm.fraction_lost,
+                                    cumulative_lost: (vm.cumulative_lost.max(0) as u32) & 0x00FF_FFFF,
+                                    highest_seq: vm.extended_highest_seq.max(highest_seq),
+                                    jitter: vm.jitter_ticks,
                                     lsr: sr.ntp_middle,
-                                    ..Default::default()
+                                    dlsr: vm.dlsr,
                                 }];
                                 let reply = if !requested_initial_keyframe || !depacketizer.has_parameter_sets() {
                                     requested_initial_keyframe = true;
                                     let r = build_keyframe_request(our_ssrc, "idock", sr.ssrc, &blocks, fir_seq);
                                     fir_seq = fir_seq.wrapping_add(1);
-                                    last_fir_at = Instant::now();
+                                    last_fir_at = rx_now;
                                     r
                                 } else {
                                     build_liveness(our_ssrc, "idock", &blocks)
@@ -224,6 +248,7 @@ pub(super) fn spawn_rtp_av_pump(
                     }
 
                     if let Some(pkt) = RtpPacket::parse(data) {
+                        video_net_stats.on_rtp_packet(pkt.sequence_number, pkt.timestamp, rx_now);
                         if pkt.ssrc != 0 {
                             media_ssrc = pkt.ssrc;
                         }
@@ -400,18 +425,24 @@ pub(super) fn spawn_rtp_av_pump(
                             warn!("CoreDevice RCTL send failed (tunnel closed) -> exiting stream");
                             break;
                         }
-                        // Periodic FIR retry while HevcRecoveryGate is waiting for a clean IDR:
-                        // iOS Mode 5 uses infinite GOP (0 periodic IDRs while P-frames flow), so a
-                        // single lost UDP FIR or corrupted IDR would otherwise stall video forever.
-                        if awaiting_keyframe.load(Ordering::Acquire)
+                        let forced_fir = force_fir.swap(false, Ordering::AcqRel);
+                        // Periodic FIR retry while HevcRecoveryGate is waiting for a clean IDR,
+                        // or immediate FIR burst requested by proactive VFR freeze detector.
+                        if (forced_fir
+                            || (awaiting_keyframe.load(Ordering::Acquire)
+                                && last_fir_at.elapsed() >= RECOVERY_FIR_INTERVAL))
                             && media_ssrc != 0
-                            && last_fir_at.elapsed() >= RECOVERY_FIR_INTERVAL
                         {
+                            let now = Instant::now();
+                            let vm = video_net_stats.take_report_metrics(now);
                             let blocks = [ReportBlock {
                                 source_ssrc: media_ssrc,
-                                highest_seq,
+                                fraction_lost: vm.fraction_lost,
+                                cumulative_lost: (vm.cumulative_lost.max(0) as u32) & 0x00FF_FFFF,
+                                highest_seq: vm.extended_highest_seq.max(highest_seq),
+                                jitter: vm.jitter_ticks,
                                 lsr: last_lsr,
-                                ..Default::default()
+                                dlsr: vm.dlsr,
                             }];
                             let kf_req = build_keyframe_request(
                                 our_ssrc,
@@ -421,7 +452,7 @@ pub(super) fn spawn_rtp_av_pump(
                                 fir_seq,
                             );
                             fir_seq = fir_seq.wrapping_add(1);
-                            last_fir_at = Instant::now();
+                            last_fir_at = now;
                             let _ = video_udp.send_to(pp, kf_req).await;
                         }
                     }
@@ -445,13 +476,33 @@ pub(super) fn spawn_rtp_av_pump(
                         );
                         break;
                     }
+                    let now = Instant::now();
+                    let vm = video_net_stats.take_report_metrics(now);
+                    let combined_jitter_ms = vm.jitter_ms.max(audio_net_stats.jitter_ms());
+                    let combined_loss_pct = vm
+                        .packet_loss_pct
+                        .max(audio_net_stats.last_packet_loss_pct());
+                    let total_disc = stream_telemetry.snapshot().discontinuities;
+                    let disc_delta = total_disc.saturating_sub(prev_discontinuities_tick);
+                    prev_discontinuities_tick = total_disc;
+                    let net_health =
+                        classify_network_health(combined_jitter_ms, combined_loss_pct, disc_delta);
+                    stream_telemetry.set_network_metrics(
+                        combined_jitter_ms,
+                        combined_loss_pct,
+                        net_health.as_str(),
+                    );
+
                     if let Some(pp) = peer_port {
                         let blocks = if media_ssrc != 0 {
                             vec![ReportBlock {
                                 source_ssrc: media_ssrc,
-                                highest_seq,
+                                fraction_lost: vm.fraction_lost,
+                                cumulative_lost: (vm.cumulative_lost.max(0) as u32) & 0x00FF_FFFF,
+                                highest_seq: vm.extended_highest_seq.max(highest_seq),
+                                jitter: vm.jitter_ticks,
                                 lsr: last_lsr,
-                                ..Default::default()
+                                dlsr: vm.dlsr,
                             }]
                         } else {
                             vec![]

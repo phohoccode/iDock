@@ -139,6 +139,8 @@ pub struct CoreDeviceHevcVideoSource {
     hevc_rx: mpsc::Receiver<CompressedAccessUnit>,
     queued_bytes: Option<Arc<AtomicUsize>>,
     awaiting_keyframe: Option<Arc<AtomicBool>>,
+    force_decoder_reset: Option<Arc<AtomicBool>>,
+    prefer_software_decode: Option<Arc<AtomicBool>>,
     telemetry: TelemetryTracker,
     seq_counter: Arc<AtomicU64>,
     session_epoch: u64,
@@ -150,6 +152,8 @@ impl CoreDeviceHevcVideoSource {
             hevc_rx,
             queued_bytes: None,
             awaiting_keyframe: None,
+            force_decoder_reset: None,
+            prefer_software_decode: None,
             telemetry,
             seq_counter: Arc::new(AtomicU64::new(0)),
             session_epoch: 0,
@@ -166,6 +170,22 @@ impl CoreDeviceHevcVideoSource {
     /// P-frame ACKs while the decoder is waiting for a clean IDR keyframe.
     pub fn with_keyframe_wait_flag(mut self, awaiting_keyframe: Arc<AtomicBool>) -> Self {
         self.awaiting_keyframe = Some(awaiting_keyframe);
+        self
+    }
+
+    /// Shares Level-2 freeze-recovery trigger so the supervisor can flush & recreate the
+    /// local HEVC decoder in-place without closing the mirror window.
+    pub fn with_decoder_reset_flag(mut self, force_decoder_reset: Arc<AtomicBool>) -> Self {
+        self.force_decoder_reset = Some(force_decoder_reset);
+        self
+    }
+
+    /// Shares Adaptive Intelligence GPU->CPU fallback signal when DXVA decode stalls persistently.
+    pub fn with_prefer_software_decode_flag(
+        mut self,
+        prefer_software_decode: Arc<AtomicBool>,
+    ) -> Self {
+        self.prefer_software_decode = Some(prefer_software_decode);
         self
     }
 
@@ -196,6 +216,8 @@ impl VideoSource for CoreDeviceHevcVideoSource {
         let mut hevc_rx = self.hevc_rx;
         let queued_bytes = self.queued_bytes;
         let awaiting_keyframe_flag = self.awaiting_keyframe;
+        let force_decoder_reset_flag = self.force_decoder_reset;
+        let prefer_software_decode_flag = self.prefer_software_decode;
         let telemetry = self.telemetry;
         let seq_counter = self.seq_counter;
         let session_epoch = self.session_epoch;
@@ -227,6 +249,8 @@ impl VideoSource for CoreDeviceHevcVideoSource {
             let started = Instant::now();
             let mut got_first_frame = false;
             let mut recovery_gate = HevcRecoveryGate::default();
+            let mut dxva_active = init_info.dxva_manager_bound;
+            let mut consecutive_decode_errors: u32 = 0;
 
             if let Some(ref adapter) = init_info.adapter_name {
                 telemetry.set_gpu_adapter(adapter.clone());
@@ -285,6 +309,60 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                 if *shutdown.borrow() {
                     break;
                 }
+
+                // Level-2 proactive freeze recovery OR runtime GPU -> CPU decoder self-healing
+                let want_sw_fallback = dxva_active
+                    && (prefer_software_decode_flag
+                        .as_ref()
+                        .is_some_and(|f| f.load(Ordering::Acquire))
+                        || consecutive_decode_errors >= 5
+                        || decoder.is_device_lost());
+                let want_reset = force_decoder_reset_flag
+                    .as_ref()
+                    .is_some_and(|f| f.swap(false, Ordering::AcqRel));
+
+                if want_sw_fallback || want_reset {
+                    let next_dxva = if want_sw_fallback { false } else { dxva_active };
+                    warn!(
+                        "Adaptive HEVC decoder self-healing triggered (epoch={}, reset={}, dxva_fallback={})",
+                        session_epoch, want_reset, want_sw_fallback
+                    );
+                    match WmfVideoDecoder::new_codec_with_options(
+                        WmfCodec::Hevc,
+                        1179,
+                        2556,
+                        WmfDecoderOptions {
+                            enable_d3d11_dxva: next_dxva,
+                            enable_buffer_pool: true,
+                            preserve_gpu_stride: true,
+                        },
+                    ) {
+                        Ok((new_dec, new_info)) => {
+                            decoder = new_dec;
+                            dxva_active = new_info.dxva_manager_bound;
+                            consecutive_decode_errors = 0;
+                            recovery_gate.require_keyframe();
+                            if let Some(flag) = &awaiting_keyframe_flag {
+                                flag.store(true, Ordering::Release);
+                            }
+                            telemetry.set_pipeline_transfer_mode(new_info.transfer_mode.as_str());
+                            if want_sw_fallback {
+                                telemetry.record_decoder_fallback();
+                                telemetry.set_acceleration_mode("WMF Sync NV12 (Auto CPU Fallback)");
+                            } else {
+                                telemetry.record_freeze_recovery();
+                            }
+                        }
+                        Err(err) => {
+                            warn!("In-place HEVC decoder recreate failed (flushing existing): {err}");
+                            decoder.flush();
+                            recovery_gate.require_keyframe();
+                            if let Some(flag) = &awaiting_keyframe_flag {
+                                flag.store(true, Ordering::Release);
+                            }
+                        }
+                    }
+                }
                 telemetry.record_ingress();
                 if let Some(rtp_ts) = au.rtp_timestamp {
                     telemetry.record_source_timestamp(rtp_ts, COREDEVICE_VIDEO_RTP_CLOCK_HZ);
@@ -313,6 +391,7 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                 let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
                 match decoder.decode_annex_b_typed(&au.data, pts_100ns) {
                     Ok(Some(decoded)) => {
+                        consecutive_decode_errors = 0;
                         if !got_first_frame {
                             got_first_frame = true;
                             telemetry.set_state(SessionState::Streaming);
@@ -357,6 +436,7 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                     }
                     Ok(None) => {}
                     Err(e) => {
+                        consecutive_decode_errors = consecutive_decode_errors.saturating_add(1);
                         if au.is_keyframe {
                             recovery_gate.require_keyframe();
                             if let Some(flag) = &awaiting_keyframe_flag {

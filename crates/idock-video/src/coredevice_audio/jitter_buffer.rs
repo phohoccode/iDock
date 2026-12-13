@@ -68,6 +68,11 @@ impl AudioRtpJitterBuffer {
         !self.queue.is_empty()
     }
 
+    /// Dynamically adjusts the out-of-order RTP reorder wait window (10..50 ms).
+    pub(crate) fn set_max_reorder_wait(&mut self, wait: Duration) {
+        self.max_reorder_wait = wait.clamp(Duration::from_millis(8), Duration::from_millis(60));
+    }
+
     /// Inserts an arriving RTP packet and appends all ready ordered events to `out`.
     pub(crate) fn push(
         &mut self,

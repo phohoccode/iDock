@@ -262,6 +262,29 @@ impl AudioOutput {
         self.dsp.lock().map(|g| g.drift.target_ms()).unwrap_or(35.0)
     }
 
+    /// Dynamically updates the steady-state audio target buffer (ms) driven by the
+    /// Adaptive Intelligence Engine. Runs strictly off the real-time WASAPI callback thread
+    /// and glides smoothly via PI micro-resampling with zero audible glitches.
+    pub fn set_adaptive_target_ms(&self, target_ms: f32) {
+        if let Ok(mut dsp) = self.dsp.lock() {
+            let cap_ms = (self.max_occupancy_samples as f32 * 1000.0)
+                / (self.sample_rate_hz.max(1) as f32 * self.channels.max(1) as f32);
+            let clamped = target_ms.clamp(20.0, (cap_ms * 0.65).max(25.0));
+            if (clamped - dsp.base_target_ms).abs() < 1.0
+                && (clamped - dsp.current_target_ms).abs() < 1.0
+            {
+                return;
+            }
+            dsp.base_target_ms = clamped;
+            dsp.max_adaptive_target_ms = (clamped + 40.0).min(cap_ms * 0.72).max(clamped);
+            dsp.current_target_ms = clamped;
+            dsp.drift.set_target_ms(clamped);
+            let new_preroll =
+                ((self.sample_rate_hz as f32 * clamped) / 1000.0) as usize * self.channels as usize;
+            self.ring.set_preroll_samples(new_preroll);
+        }
+    }
+
     /// Current smooth PI drift-compensation rate adjustment in parts-per-million.
     pub fn drift_rate_ppm(&self) -> f32 {
         self.dsp

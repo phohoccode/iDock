@@ -120,7 +120,7 @@ impl Default for IdockConfig {
             default_phone_height: 820.0,
             default_always_on_top: false,
             ui_theme: UiThemeMode::Dark,
-            streaming_profile: StreamingProfile::Balanced,
+            streaming_profile: StreamingProfile::Auto,
         }
     }
 }
@@ -151,7 +151,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migrates_legacy_config_without_streaming_profile_to_balanced_default() {
+    fn migrates_legacy_config_without_streaming_profile_to_auto_default() {
         let legacy_json = r#"{
             "transport": "auto",
             "video_backend": "auto",
@@ -159,7 +159,7 @@ mod tests {
             "ui_theme": "dark"
         }"#;
         let cfg: IdockConfig = serde_json::from_str(legacy_json).expect("legacy config must parse");
-        assert_eq!(cfg.streaming_profile, StreamingProfile::Balanced);
+        assert_eq!(cfg.streaming_profile, StreamingProfile::Auto);
         assert_eq!(cfg.target_fps, 60);
         assert!(cfg.enable_audio);
         assert!((cfg.audio_volume - 0.90).abs() < 1e-6);

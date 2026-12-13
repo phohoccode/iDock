@@ -7,6 +7,7 @@ pub mod device;
 pub mod error;
 pub mod error_vi;
 pub mod input;
+pub mod network_stats;
 pub mod platform_paths;
 pub mod pool;
 pub mod session_epoch;
@@ -15,9 +16,11 @@ pub mod video;
 pub mod vietnamese;
 
 pub use adaptive::{
-    classify_instant_pressure, resolve_effective_profile, AdaptationScope, AdaptiveDecision,
-    EffectiveStreamingPlan, HostAdaptationAction, HostAdaptiveController, PressureClass,
-    RollingPressureSignals, StreamingProfile,
+    classify_instant_pressure, classify_instant_workload, resolve_effective_profile,
+    AdaptationScope, AdaptiveDecision, AdaptiveStreamingEngine, AdaptiveTargets, AdaptiveTickInput,
+    EffectiveStreamingPlan, FreezeAction, FreezeSignals, HostAdaptationAction,
+    HostAdaptiveController, PressureClass, RollingPressureSignals, StreamingProfile,
+    VfrFreezeDetector, WorkloadClassifier, WorkloadMode, WorkloadSignals,
 };
 pub use audio_control::{AudioControlState, LiveAudioController};
 pub use av_sync::{
@@ -34,6 +37,9 @@ pub use device::{ConnectionType, DeviceInfo, DeviceState};
 pub use error::{IdockError, Result};
 pub use error_vi::{localize_error, localize_error_str, ErrorAction, LocalizedError};
 pub use input::{HardwareButton, InputBackend, KeyAction, Point, ScreenSize};
+pub use network_stats::{
+    classify_network_health, NetworkHealthClass, RtcpReportMetrics, RtpNetworkStats,
+};
 pub use pool::{FrameBufferPool, PooledBytes};
 pub use session_epoch::{
     backend_streaming_caps, BackendStreamingCaps, SessionEpochGuard, SourceQualityControl,

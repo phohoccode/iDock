@@ -58,6 +58,10 @@ impl WmfVideoDecoder {
         false
     }
 
+    pub fn is_device_lost(&self) -> bool {
+        false
+    }
+
     pub fn adapter_name(&self) -> Option<&str> {
         None
     }
