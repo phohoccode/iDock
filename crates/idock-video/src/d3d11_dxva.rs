@@ -18,10 +18,10 @@ mod imp {
     use std::ffi::c_void;
     use std::sync::OnceLock;
     use tracing::{debug, info, warn};
-    use windows::core::{Interface, HRESULT, PCSTR, PCWSTR};
+    use windows::core::{Interface, GUID, HRESULT, PCSTR, PCWSTR};
     use windows::Win32::Graphics::Direct3D::{
-        D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_11_1,
+        D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL,
+        D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
     };
     use windows::Win32::Graphics::Direct3D11::{
         ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Resource, ID3D11Texture2D,
@@ -30,7 +30,9 @@ mod imp {
         D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
-    use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
+    use windows::Win32::Graphics::Dxgi::{
+        IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
+    };
     use windows::Win32::Media::MediaFoundation::IMFDXGIDeviceManager;
     use windows::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -49,7 +51,67 @@ mod imp {
         *mut *mut c_void,         // ppImmediateContext
     ) -> HRESULT;
 
+    type FnCreateDxgiFactory1 = unsafe extern "system" fn(*const GUID, *mut *mut c_void) -> HRESULT;
+
     static CACHED_D3D11_CREATE: OnceLock<Option<FnD3D11CreateDevice>> = OnceLock::new();
+    static CACHED_CREATE_DXGI_FACTORY1: OnceLock<Option<FnCreateDxgiFactory1>> = OnceLock::new();
+
+    fn load_create_dxgi_factory1() -> Option<FnCreateDxgiFactory1> {
+        *CACHED_CREATE_DXGI_FACTORY1.get_or_init(|| {
+            let wide: Vec<u16> = "dxgi.dll\0".encode_utf16().collect();
+            unsafe {
+                let module = LoadLibraryExW(
+                    PCWSTR::from_raw(wide.as_ptr()),
+                    None,
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
+                .ok()?;
+                let proc = GetProcAddress(
+                    module,
+                    PCSTR::from_raw(c"CreateDXGIFactory1".as_ptr().cast::<u8>()),
+                )?;
+                Some(std::mem::transmute_copy(&proc))
+            }
+        })
+    }
+
+    unsafe fn enumerate_scored_adapters() -> Vec<(i32, IDXGIAdapter1, String)> {
+        let Some(create_factory) = load_create_dxgi_factory1() else {
+            return Vec::new();
+        };
+        let mut raw_factory: *mut c_void = std::ptr::null_mut();
+        let iid = IDXGIFactory1::IID;
+        let hr = create_factory(&iid, &mut raw_factory);
+        if hr.is_err() || raw_factory.is_null() {
+            return Vec::new();
+        }
+        let factory = IDXGIFactory1::from_raw(raw_factory);
+        let pref = super::GpuAdapterPreference::from_env();
+        let mut ranked: Vec<(i32, IDXGIAdapter1, String)> = Vec::new();
+        let mut idx = 0u32;
+        while let Ok(adapter) = factory.EnumAdapters1(idx) {
+            idx += 1;
+            let Ok(desc) = adapter.GetDesc1() else {
+                continue;
+            };
+            let is_software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
+            let vram_mb = (desc.DedicatedVideoMemory as u64) / (1024 * 1024);
+            let nul = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
+            let name = String::from_utf16_lossy(&desc.Description[..nul])
+                .trim()
+                .to_string();
+            if let Some(score) = super::score_gpu_adapter(desc.VendorId, vram_mb, is_software, pref)
+            {
+                ranked.push((score, adapter, name));
+            }
+        }
+        ranked.sort_by_key(|a| std::cmp::Reverse(a.0));
+        ranked
+    }
 
     fn load_d3d11_create_device() -> Option<FnD3D11CreateDevice> {
         *CACHED_D3D11_CREATE.get_or_init(|| {
@@ -151,24 +213,62 @@ mod imp {
                 let mut dev_raw: *mut c_void = std::ptr::null_mut();
                 let mut ctx_raw: *mut c_void = std::ptr::null_mut();
                 let mut chosen_fl = D3D_FEATURE_LEVEL_11_0;
-                let hr = create_fn(
-                    std::ptr::null_mut(),
-                    D3D_DRIVER_TYPE_HARDWARE,
-                    std::ptr::null_mut(),
-                    flags,
-                    feature_levels.as_ptr(),
-                    feature_levels.len() as u32,
-                    D3D11_SDK_VERSION,
-                    &mut dev_raw,
-                    &mut chosen_fl,
-                    &mut ctx_raw,
-                );
-                if hr.is_err() || dev_raw.is_null() || ctx_raw.is_null() {
-                    debug!(
-                        "D3D11 hardware video device creation unavailable (hr=0x{:08X}); using CPU WMF path",
-                        hr.0 as u32
+                let mut created = false;
+
+                // Smart GPU adapter selection: skip Microsoft Basic Render Driver / software
+                // adapters and try hardware adapters in preference order (iGPU first on laptops
+                // for thermals/battery, falling back to dGPU if iGPU lacks HW video support).
+                let candidates = enumerate_scored_adapters();
+                for (score, adapter, cand_name) in &candidates {
+                    dev_raw = std::ptr::null_mut();
+                    ctx_raw = std::ptr::null_mut();
+                    let hr = create_fn(
+                        adapter.as_raw(),
+                        D3D_DRIVER_TYPE_UNKNOWN,
+                        std::ptr::null_mut(),
+                        flags,
+                        feature_levels.as_ptr(),
+                        feature_levels.len() as u32,
+                        D3D11_SDK_VERSION,
+                        &mut dev_raw,
+                        &mut chosen_fl,
+                        &mut ctx_raw,
                     );
-                    return None;
+                    if hr.is_ok() && !dev_raw.is_null() && !ctx_raw.is_null() {
+                        debug!(
+                            "Selected scored DXGI video adapter '{}' (score={}, FL=0x{:X})",
+                            cand_name, score, chosen_fl.0
+                        );
+                        created = true;
+                        break;
+                    }
+                    debug!(
+                        "DXGI adapter '{}' rejected for D3D11 video decode (hr=0x{:08X}); trying next",
+                        cand_name, hr.0 as u32
+                    );
+                }
+
+                // Fallback to default Windows hardware adapter if DXGI enumeration yielded none
+                if !created {
+                    let hr = create_fn(
+                        std::ptr::null_mut(),
+                        D3D_DRIVER_TYPE_HARDWARE,
+                        std::ptr::null_mut(),
+                        flags,
+                        feature_levels.as_ptr(),
+                        feature_levels.len() as u32,
+                        D3D11_SDK_VERSION,
+                        &mut dev_raw,
+                        &mut chosen_fl,
+                        &mut ctx_raw,
+                    );
+                    if hr.is_err() || dev_raw.is_null() || ctx_raw.is_null() {
+                        debug!(
+                            "D3D11 hardware video device creation unavailable (hr=0x{:08X}); using CPU WMF path",
+                            hr.0 as u32
+                        );
+                        return None;
+                    }
                 }
                 let device = ID3D11Device::from_raw(dev_raw);
                 let context = ID3D11DeviceContext::from_raw(ctx_raw);
@@ -431,3 +531,93 @@ mod imp {
 }
 
 pub use imp::D3d11DxvaContext;
+
+/// Optional GPU preference (`IDOCK_GPU_PREFERENCE=igpu|dgpu`), defaulting to laptop-friendly `AutoIgpuFirst`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuAdapterPreference {
+    /// Prefers low-power hardware iGPU (Intel / integrated AMD) on hybrid laptops, falling back
+    /// cleanly to discrete GPU when iGPU lacks hardware video decode.
+    AutoIgpuFirst,
+    /// Prefers discrete NVIDIA / AMD GPUs over integrated graphics.
+    DiscreteFirst,
+}
+
+impl GpuAdapterPreference {
+    pub fn from_env() -> Self {
+        match std::env::var("IDOCK_GPU_PREFERENCE")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "dgpu" | "discrete" | "high" => Self::DiscreteFirst,
+            _ => Self::AutoIgpuFirst,
+        }
+    }
+}
+
+/// Deterministic GPU hardware adapter scorer shared across Windows DXGI enumeration & unit tests.
+///
+/// Rejects software / WARP / Microsoft Basic Render Driver (`vendor_id == 0x1414` or `is_software`).
+pub fn score_gpu_adapter(
+    vendor_id: u32,
+    dedicated_vram_mb: u64,
+    is_software: bool,
+    pref: GpuAdapterPreference,
+) -> Option<i32> {
+    const VENDOR_MICROSOFT: u32 = 0x1414;
+    const VENDOR_INTEL: u32 = 0x8086;
+    const VENDOR_NVIDIA: u32 = 0x10DE;
+    const VENDOR_AMD: u32 = 0x1002;
+
+    if is_software || vendor_id == VENDOR_MICROSOFT {
+        return None;
+    }
+
+    let is_integrated = (vendor_id == VENDOR_INTEL && dedicated_vram_mb < 2048)
+        || (vendor_id == VENDOR_AMD && dedicated_vram_mb < 1536);
+    let is_discrete = vendor_id == VENDOR_NVIDIA
+        || (!is_integrated && matches!(vendor_id, VENDOR_AMD | VENDOR_INTEL));
+
+    let base = match (pref, is_integrated, is_discrete) {
+        (GpuAdapterPreference::AutoIgpuFirst, true, _) => 120,
+        (GpuAdapterPreference::AutoIgpuFirst, false, true) => 95,
+        (GpuAdapterPreference::DiscreteFirst, _, true) => 120,
+        (GpuAdapterPreference::DiscreteFirst, true, false) => 95,
+        _ => 70,
+    };
+
+    // Slight tie-breaker for modern adapters with dedicated video memory
+    let bonus = if dedicated_vram_mb >= 4096 {
+        8
+    } else if dedicated_vram_mb >= 1024 {
+        4
+    } else {
+        0
+    };
+    Some(base + bonus)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_scorer_rejects_software_driver_and_ranks_igpu_first_by_default() {
+        assert_eq!(
+            score_gpu_adapter(0x1414, 0, true, GpuAdapterPreference::AutoIgpuFirst),
+            None
+        );
+        let intel_igpu =
+            score_gpu_adapter(0x8086, 128, false, GpuAdapterPreference::AutoIgpuFirst).unwrap();
+        let nvidia_dgpu =
+            score_gpu_adapter(0x10DE, 8192, false, GpuAdapterPreference::AutoIgpuFirst).unwrap();
+        assert!(intel_igpu > nvidia_dgpu);
+
+        let intel_dgpu_pref =
+            score_gpu_adapter(0x8086, 128, false, GpuAdapterPreference::DiscreteFirst).unwrap();
+        let nvidia_dgpu_pref =
+            score_gpu_adapter(0x10DE, 8192, false, GpuAdapterPreference::DiscreteFirst).unwrap();
+        assert!(nvidia_dgpu_pref > intel_dgpu_pref);
+    }
+}

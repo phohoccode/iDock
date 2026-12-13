@@ -1,7 +1,7 @@
 use crate::video::{MediaId, RenderOutcome, TimestampProvenance};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -126,6 +126,32 @@ pub struct TelemetrySnapshot {
     pub av_sync_state: String,
     pub av_offset_ms: Option<f32>,
     pub av_drift_ppm: Option<f32>,
+    /// RFC 3550 inter-arrival jitter measured on active RTP video/audio stream (ms).
+    pub network_jitter_ms: f32,
+    /// RFC 3550 interval packet loss percentage (0.0..100.0).
+    pub packet_loss_pct: f32,
+    /// Classified network quality (`good`, `fair`, `weak`, `critical`).
+    pub network_health: String,
+    /// Active Adaptive Intelligence workload (`balanced`, `gaming`, `video`, `typing`).
+    pub adaptive_workload: String,
+    /// Plain everyday Vietnamese status badge for Control Hub.
+    pub adaptive_status_vi: String,
+    /// Compact one-line adaptive diagnostics summary for `Ctrl+Shift+F` HUD.
+    pub adaptive_hud_summary: String,
+    /// Active dynamic target audio buffer occupancy (ms).
+    pub adaptive_audio_target_ms: f32,
+    /// Proactive freeze recovery actions triggered in this session.
+    pub freeze_recoveries: u64,
+    /// Automatic GPU -> CPU decoder fallbacks performed in this session.
+    pub decoder_fallbacks: u32,
+    /// Total active (non-silence) audio RTP packets observed.
+    pub audio_active_packets: u64,
+    /// Monotonic count of mouse/touch pointer events.
+    pub input_pointer_events: u64,
+    /// Monotonic count of keyboard/IME/clipboard typing events.
+    pub input_typing_events: u64,
+    /// Whether the mirrored phone display is currently landscape.
+    pub is_landscape: bool,
     /// Process CPU utilization percentage (0..100 normalized across logical cores) when available.
     pub cpu_usage_pct: Option<f32>,
     /// GPU utilization percentage when directly instrumented (honest `None` otherwise).
@@ -212,6 +238,19 @@ impl Default for TelemetrySnapshot {
             av_sync_state: "independent_unverified".to_string(),
             av_offset_ms: None,
             av_drift_ppm: None,
+            network_jitter_ms: 0.0,
+            packet_loss_pct: 0.0,
+            network_health: "good".to_string(),
+            adaptive_workload: "balanced".to_string(),
+            adaptive_status_vi: "Tự động · Cân bằng".to_string(),
+            adaptive_hud_summary: String::new(),
+            adaptive_audio_target_ms: 32.0,
+            freeze_recoveries: 0,
+            decoder_fallbacks: 0,
+            audio_active_packets: 0,
+            input_pointer_events: 0,
+            input_typing_events: 0,
+            is_landscape: false,
             cpu_usage_pct: None,
             gpu_usage_pct: None,
             capture_to_display_confidence: MetricConfidence::Unavailable,
@@ -252,6 +291,14 @@ pub struct TelemetryTracker {
     inner: Arc<Mutex<InnerTelemetry>>,
     session_epoch_atomic: Arc<AtomicU64>,
     audio_rtp_packets_atomic: Arc<AtomicU64>,
+    audio_active_packets_atomic: Arc<AtomicU64>,
+    input_pointer_events_atomic: Arc<AtomicU64>,
+    input_typing_events_atomic: Arc<AtomicU64>,
+    is_landscape_atomic: Arc<AtomicBool>,
+    origin: Instant,
+    last_pointer_ms_atomic: Arc<AtomicU64>,
+    last_typing_ms_atomic: Arc<AtomicU64>,
+    last_video_channel_rx_ms_atomic: Arc<AtomicU64>,
 }
 
 impl Default for TelemetryTracker {
@@ -290,6 +337,14 @@ impl TelemetryTracker {
             })),
             session_epoch_atomic: Arc::new(AtomicU64::new(0)),
             audio_rtp_packets_atomic: Arc::new(AtomicU64::new(0)),
+            audio_active_packets_atomic: Arc::new(AtomicU64::new(0)),
+            input_pointer_events_atomic: Arc::new(AtomicU64::new(0)),
+            input_typing_events_atomic: Arc::new(AtomicU64::new(0)),
+            is_landscape_atomic: Arc::new(AtomicBool::new(false)),
+            origin: now,
+            last_pointer_ms_atomic: Arc::new(AtomicU64::new(0)),
+            last_typing_ms_atomic: Arc::new(AtomicU64::new(0)),
+            last_video_channel_rx_ms_atomic: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -303,6 +358,112 @@ impl TelemetryTracker {
     #[inline]
     pub fn audio_rtp_packets(&self) -> u64 {
         self.audio_rtp_packets_atomic.load(Ordering::Relaxed)
+    }
+
+    /// Lock-free hot-path recorder for active (non-silence) audio packets.
+    #[inline]
+    pub fn record_audio_active_packet(&self) {
+        self.audio_active_packets_atomic
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Lock-free hot-path recorder for mouse/touch pointer activity.
+    #[inline]
+    pub fn record_pointer_input(&self) {
+        self.input_pointer_events_atomic
+            .fetch_add(1, Ordering::Relaxed);
+        let ms = self.origin.elapsed().as_millis() as u64;
+        self.last_pointer_ms_atomic
+            .store(ms.max(1), Ordering::Relaxed);
+    }
+
+    /// Lock-free hot-path recorder for keyboard/IME/clipboard typing activity.
+    #[inline]
+    pub fn record_typing_input(&self) {
+        self.input_typing_events_atomic
+            .fetch_add(1, Ordering::Relaxed);
+        let ms = self.origin.elapsed().as_millis() as u64;
+        self.last_typing_ms_atomic
+            .store(ms.max(1), Ordering::Relaxed);
+    }
+
+    /// Lock-free hot-path recorder for ANY video UDP channel traffic (RTP or RTCP SR).
+    #[inline]
+    pub fn record_video_channel_rx(&self) {
+        let ms = self.origin.elapsed().as_millis() as u64;
+        self.last_video_channel_rx_ms_atomic
+            .store(ms.max(1), Ordering::Relaxed);
+    }
+
+    /// Lock-free hot-path setter for mirrored display landscape state.
+    #[inline]
+    pub fn set_landscape(&self, landscape: bool) {
+        self.is_landscape_atomic.store(landscape, Ordering::Relaxed);
+    }
+
+    /// Seconds elapsed since the last pointer/touch event (`999.0` if never observed).
+    pub fn secs_since_last_pointer(&self) -> f32 {
+        let last = self.last_pointer_ms_atomic.load(Ordering::Relaxed);
+        if last == 0 {
+            return 999.0;
+        }
+        let now = self.origin.elapsed().as_millis() as u64;
+        now.saturating_sub(last) as f32 / 1000.0
+    }
+
+    /// Seconds elapsed since the last keyboard/typing event (`999.0` if never observed).
+    pub fn secs_since_last_typing(&self) -> f32 {
+        let last = self.last_typing_ms_atomic.load(Ordering::Relaxed);
+        if last == 0 {
+            return 999.0;
+        }
+        let now = self.origin.elapsed().as_millis() as u64;
+        now.saturating_sub(last) as f32 / 1000.0
+    }
+
+    /// Seconds elapsed since the last video UDP channel packet (`0.0` if stream hasn't reported yet).
+    pub fn secs_since_video_channel_rx(&self) -> f32 {
+        let last = self.last_video_channel_rx_ms_atomic.load(Ordering::Relaxed);
+        if last == 0 {
+            return 0.0;
+        }
+        let now = self.origin.elapsed().as_millis() as u64;
+        now.saturating_sub(last) as f32 / 1000.0
+    }
+
+    pub fn set_network_metrics(&self, jitter_ms: f32, packet_loss_pct: f32, health: &str) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.network_jitter_ms = jitter_ms;
+            guard.snapshot.packet_loss_pct = packet_loss_pct;
+            guard.snapshot.network_health = health.to_string();
+        }
+    }
+
+    pub fn set_adaptive_state(
+        &self,
+        workload: &str,
+        status_vi: String,
+        hud_summary: String,
+        audio_target_ms: f32,
+    ) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.adaptive_workload = workload.to_string();
+            guard.snapshot.adaptive_status_vi = status_vi;
+            guard.snapshot.adaptive_hud_summary = hud_summary;
+            guard.snapshot.adaptive_audio_target_ms = audio_target_ms;
+        }
+    }
+
+    pub fn record_freeze_recovery(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.freeze_recoveries = guard.snapshot.freeze_recoveries.saturating_add(1);
+        }
+    }
+
+    pub fn record_decoder_fallback(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.decoder_fallbacks = guard.snapshot.decoder_fallbacks.saturating_add(1);
+        }
     }
 
     pub fn reset_session_clock(&self) {
@@ -747,6 +908,10 @@ impl TelemetryTracker {
                 snap.source_fps = 1000.0 / median_dt_ms;
             }
         }
+        snap.audio_active_packets = self.audio_active_packets_atomic.load(Ordering::Relaxed);
+        snap.input_pointer_events = self.input_pointer_events_atomic.load(Ordering::Relaxed);
+        snap.input_typing_events = self.input_typing_events_atomic.load(Ordering::Relaxed);
+        snap.is_landscape = self.is_landscape_atomic.load(Ordering::Relaxed);
         snap
     }
 }

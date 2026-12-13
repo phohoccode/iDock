@@ -14,7 +14,8 @@ use idock_core::{
     TelemetryTracker,
 };
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, warn};
@@ -92,6 +93,12 @@ pub fn spawn_coredevice_audio_engine_for_transport(
     let metrics = CoreDeviceAudioMetricsHandle::default();
     let metrics_task = metrics.clone();
     let policy = AudioBufferPolicy::from_profile_and_transport(profile, is_wifi);
+    let adaptive_target_ms_x10 = Arc::new(AtomicU32::new(
+        (policy.target_buffer_ms * 10.0).round() as u32
+    ));
+    let adaptive_target_task = Arc::clone(&adaptive_target_ms_x10);
+    let adaptive_reorder_wait_ms = Arc::new(AtomicU32::new(if is_wifi { 20 } else { 14 }));
+    let adaptive_reorder_task = Arc::clone(&adaptive_reorder_wait_ms);
 
     tokio::spawn(async move {
         let mut ctrl_rx = audio_ctrl.subscribe();
@@ -220,7 +227,11 @@ pub fn spawn_coredevice_audio_engine_for_transport(
             start_if_enabled(&ctrl_state, &mut missing_ffmpeg_warned, &metrics_task);
         while audio_rx.try_recv().is_ok() {}
 
-        let mut jitter_buf = AudioRtpJitterBuffer::default();
+        let mut jitter_buf = AudioRtpJitterBuffer::new(Duration::from_millis(
+            adaptive_reorder_task.load(Ordering::Acquire) as u64,
+        ));
+        let mut last_applied_target_x10 = adaptive_target_task.load(Ordering::Acquire);
+        let mut last_applied_reorder_ms = adaptive_reorder_task.load(Ordering::Acquire);
         let mut jitter_events: Vec<AudioJitterEvent> = Vec::with_capacity(8);
         let mut jitter_tick = tokio::time::interval(Duration::from_millis(10));
         jitter_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -300,6 +311,18 @@ pub fn spawn_coredevice_audio_engine_for_transport(
                     }
                 }
                 _ = health_tick.tick(), if ctrl_state.enabled && active.is_some() => {
+                    let desired_target_x10 = adaptive_target_task.load(Ordering::Acquire);
+                    if desired_target_x10 != last_applied_target_x10 {
+                        last_applied_target_x10 = desired_target_x10;
+                        if let Some(ref mut pipe) = active {
+                            pipe.set_adaptive_target_ms(desired_target_x10 as f32 / 10.0);
+                        }
+                    }
+                    let desired_reorder_ms = adaptive_reorder_task.load(Ordering::Acquire);
+                    if desired_reorder_ms != last_applied_reorder_ms {
+                        last_applied_reorder_ms = desired_reorder_ms;
+                        jitter_buf.set_max_reorder_wait(Duration::from_millis(desired_reorder_ms as u64));
+                    }
                     if let Some(ref mut pipe) = active {
                         pipe.check_and_recover_wasapi(&ctrl_state, policy, &telemetry, &metrics_task);
                     }
@@ -381,7 +404,11 @@ pub fn spawn_coredevice_audio_engine_for_transport(
         sync_counters(&metrics_task, restart_count);
     });
 
-    CoreDeviceAudioEngineHandle { metrics }
+    CoreDeviceAudioEngineHandle {
+        metrics,
+        adaptive_target_ms_x10,
+        adaptive_reorder_wait_ms,
+    }
 }
 
 // =============================================================================

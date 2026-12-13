@@ -439,6 +439,19 @@ impl PhoneWindow {
                     snap.av_sync_state, drift_s, ppm_s
                 ),
             ];
+            if !snap.adaptive_hud_summary.is_empty() {
+                self.hud_lines.push(snap.adaptive_hud_summary.clone());
+            } else {
+                self.hud_lines.push(format!(
+                    "ADP  {} | net {:.1}ms {:.1}% ({}) | abuf {:.0}ms | rec {}",
+                    snap.adaptive_workload,
+                    snap.network_jitter_ms,
+                    snap.packet_loss_pct,
+                    snap.network_health,
+                    snap.adaptive_audio_target_ms,
+                    snap.freeze_recoveries,
+                ));
+            }
             format!(
                 "{} [HUD] req:{} neg:{} src:{:.1} dec:{:.1} pres:{:.1} 1%low:{:.1} {} | ft95:{:.1}ms dec95:{:.1}ms | drop:{} dup:{} | cpu:{} | av:{}",
                 self.options.title,
@@ -521,6 +534,7 @@ impl PhoneWindow {
             let mut resized_for_orient = false;
             if frame_is_landscape != self.last_frame_landscape {
                 self.last_frame_landscape = frame_is_landscape;
+                self.telemetry.set_landscape(frame_is_landscape);
                 if frame_is_landscape && !self.orientation.is_landscape() {
                     self.set_orientation(PhoneOrientation::LandscapeLeft);
                     resized_for_orient = true;

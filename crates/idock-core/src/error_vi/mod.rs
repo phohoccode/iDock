@@ -31,12 +31,12 @@ impl ErrorAction {
     pub fn button_label_vi(self) -> Option<&'static str> {
         match self {
             Self::None => None,
-            Self::OpenAirPlay => Some("Dùng Chỉ xem (AirPlay)"),
-            Self::OpenDoctor => Some("Mở Chẩn đoán"),
+            Self::OpenAirPlay => Some("Mở AirPlay"),
+            Self::OpenDoctor => Some("Mở Kiểm tra"),
             Self::RevealDeveloperMode => Some("Hiện trên iPhone"),
-            Self::MountDdi => Some("Mount DDI"),
+            Self::MountDdi => Some("Kích hoạt kết nối"),
             Self::WifiPair => Some("Ghép Wi-Fi"),
-            Self::RescanDevices => Some("Quét lại thiết bị"),
+            Self::RescanDevices => Some("Quét lại"),
         }
     }
 }

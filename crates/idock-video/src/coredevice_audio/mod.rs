@@ -17,6 +17,7 @@ pub(crate) use mkv_mux::{build_mkv_cluster_header, build_mkv_header, build_mkv_s
 use ffmpeg_pipeline::ActiveAudioPipeline;
 use idock_core::{AudioControlState, CoreDeviceAudioPacket, StreamingProfile, TelemetryTracker};
 use libav_pipeline::DirectLibavcodecPipeline;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Audio buffer targets tuned by [`StreamingProfile`] and transport (USB vs Wi-Fi).
@@ -188,6 +189,13 @@ impl ActiveDecoderBackend {
         }
     }
 
+    pub(super) fn set_adaptive_target_ms(&mut self, target_ms: f32) {
+        match self {
+            Self::DirectLibavcodec(p) => p.set_adaptive_target_ms(target_ms),
+            Self::ExternalFfmpeg(p) => p.set_adaptive_target_ms(target_ms),
+        }
+    }
+
     pub(super) fn stop(self) {
         match self {
             Self::DirectLibavcodec(p) => p.stop(),
@@ -199,6 +207,21 @@ impl ActiveDecoderBackend {
 /// Handle for a running generation-scoped CoreDevice Native Audio engine task.
 pub struct CoreDeviceAudioEngineHandle {
     pub metrics: CoreDeviceAudioMetricsHandle,
+    /// Dynamic target WASAPI buffer occupancy encoded in tenths of a millisecond (`ms * 10`).
+    pub(super) adaptive_target_ms_x10: Arc<AtomicU32>,
+    /// Dynamic RTP audio reorder window in milliseconds (`8..=60`).
+    pub(super) adaptive_reorder_wait_ms: Arc<AtomicU32>,
+}
+
+impl CoreDeviceAudioEngineHandle {
+    /// Updates live adaptive audio jitter/output buffer sizing without interrupting playback.
+    pub fn update_adaptive_buffer(&self, target_buffer_ms: f32, reorder_wait_ms: u32) {
+        let clamped_target_x10 = (target_buffer_ms.clamp(20.0, 200.0) * 10.0).round() as u32;
+        self.adaptive_target_ms_x10
+            .store(clamped_target_x10, Ordering::Release);
+        self.adaptive_reorder_wait_ms
+            .store(reorder_wait_ms.clamp(8, 60), Ordering::Release);
+    }
 }
 
 #[cfg(test)]

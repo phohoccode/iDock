@@ -285,10 +285,27 @@ pub fn paint_floating_tab_bar<T: Copy + PartialEq>(
         let y0 = dock_rect.top() + pad_y;
         let btn_rect = Rect::from_min_size(Pos2::new(x0, y0), Vec2::new(item_w, item_h));
         let resp = ui.interact(btn_rect, ui.id().with(("ios_tab", i)), Sense::click());
+        if resp.hovered() && !active {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
 
         let p = ui.painter();
         if active {
-            p.rect_filled(btn_rect, CornerRadius::same(18), pal.tab_active_pill);
+            p.rect(
+                btn_rect,
+                CornerRadius::same(18),
+                pal.tab_active_pill,
+                Stroke::new(
+                    0.9_f32,
+                    Color32::from_rgba_unmultiplied(
+                        255,
+                        255,
+                        255,
+                        if pal.is_dark { 32 } else { 0 },
+                    ),
+                ),
+                StrokeKind::Inside,
+            );
         } else if resp.hovered() {
             p.rect_filled(
                 btn_rect,

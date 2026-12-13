@@ -175,6 +175,11 @@ impl DirectLibavcodecPipeline {
         }
     }
 
+    pub(super) fn set_adaptive_target_ms(&mut self, target_ms: f32) {
+        self.policy.target_buffer_ms = target_ms;
+        self.wasapi.set_adaptive_target_ms(target_ms);
+    }
+
     pub(super) fn apply_live_controls(&mut self, state: &AudioControlState) {
         if self.current_device_pref != state.device_name {
             info!(

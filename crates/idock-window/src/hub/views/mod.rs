@@ -4,8 +4,8 @@ mod settings;
 
 use crate::hub::model::{HubDoctorSummary, HubMirrorRequest, HubTab, MergedDevice, UiIntent};
 use crate::ios_ui::{
-    glass_card_full, ios_circle_icon_button, ios_control_tile, ios_pill_button,
-    paint_dynamic_island_centered, paint_floating_tab_bar, IosIcon, IosPalette,
+    glass_card_full, ios_button, ios_circle_icon_button, ios_control_tile,
+    paint_dynamic_island_centered, paint_floating_tab_bar, IosButtonStyle, IosIcon, IosPalette,
 };
 use devices::draw_ios_devices_tab;
 use doctor::draw_ios_doctor_tab;
@@ -32,7 +32,6 @@ pub(crate) fn draw_ios_control_hub(
     doctor: Option<&HubDoctorSummary>,
     doctor_running: bool,
     audio_devices: &[String],
-    ffmpeg_available: bool,
     config: &mut IdockConfig,
     intents: &mut Vec<UiIntent>,
 ) {
@@ -187,10 +186,10 @@ pub(crate) fn draw_ios_control_hub(
                                     devices,
                                     busy_label.is_some(),
                                     phone_live,
+                                    live_snap,
                                     recovery_note,
                                     connect_error,
                                     can_retry_wifi,
-                                    ffmpeg_available,
                                     config,
                                     intents,
                                 ),
@@ -200,17 +199,11 @@ pub(crate) fn draw_ios_control_hub(
                                     doctor,
                                     doctor_running,
                                     busy_label.is_some(),
-                                    live_snap,
                                     intents,
                                 ),
-                                HubTab::Settings => draw_ios_settings_tab(
-                                    ui,
-                                    pal,
-                                    audio_devices,
-                                    ffmpeg_available,
-                                    config,
-                                    intents,
-                                ),
+                                HubTab::Settings => {
+                                    draw_ios_settings_tab(ui, pal, audio_devices, config, intents)
+                                }
                             });
                     });
 
@@ -218,7 +211,7 @@ pub(crate) fn draw_ios_control_hub(
                     ui.add_space(6.0);
                     let items = [
                         (HubTab::Devices, IosIcon::Phone, "Thiết bị"),
-                        (HubTab::Doctor, IosIcon::ShieldCheck, "Chẩn đoán"),
+                        (HubTab::Doctor, IosIcon::ShieldCheck, "Kiểm tra"),
                         (HubTab::Settings, IosIcon::Sliders, "Cài đặt"),
                     ];
                     if paint_floating_tab_bar(ui, tab, &items, pal)
@@ -356,8 +349,16 @@ fn draw_ios_mini_bar(
                         .size(13.5),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ios_pill_button(ui, "Kết nối", pal.accent, Color32::WHITE, 88.0, 32.0)
-                        .clicked()
+                    if ios_button(
+                        ui,
+                        "Kết nối",
+                        None,
+                        IosButtonStyle::Primary,
+                        Some(92.0),
+                        32.0,
+                        pal,
+                    )
+                    .clicked()
                     {
                         intents.push(UiIntent::StartMirror(HubMirrorRequest::AutoBest));
                     }

@@ -45,7 +45,6 @@ pub fn run_control_hub_app(
     });
 
     let audio_devices = callbacks.list_audio_devices();
-    let ffmpeg_available = callbacks.ffmpeg_available();
 
     let mut app = ControlHubApp {
         config: initial_config,
@@ -68,7 +67,6 @@ pub fn run_control_hub_app(
         retry_wifi_notify: None,
         audio_ctrl: None,
         audio_devices,
-        ffmpeg_available,
         hub_tick_counter: 0,
     };
 
@@ -103,7 +101,6 @@ struct ControlHubApp {
     retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
     audio_ctrl: Option<idock_core::LiveAudioController>,
     audio_devices: Vec<String>,
-    ffmpeg_available: bool,
     hub_tick_counter: u64,
 }
 
@@ -114,10 +111,10 @@ impl ControlHubApp {
             LogicalSize::new(446.0, 146.0)
         } else {
             match self.tab {
-                HubTab::Devices if self.phone.is_some() => LogicalSize::new(456.0, 742.0),
-                HubTab::Devices => LogicalSize::new(456.0, 566.0),
-                HubTab::Doctor => LogicalSize::new(456.0, 640.0),
-                HubTab::Settings => LogicalSize::new(456.0, 680.0),
+                HubTab::Devices if self.phone.is_some() => LogicalSize::new(448.0, 548.0),
+                HubTab::Devices => LogicalSize::new(448.0, 460.0),
+                HubTab::Doctor => LogicalSize::new(448.0, 600.0),
+                HubTab::Settings => LogicalSize::new(448.0, 640.0),
             }
         };
         let _ = hub.window.request_inner_size(target);
@@ -168,14 +165,14 @@ impl ControlHubApp {
         if self.busy_label.is_some() {
             return;
         }
-        self.busy_label = Some("Đang mount Developer Disk Image...".to_string());
+        self.busy_label = Some("Đang kích hoạt kết nối iPhone...".to_string());
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let (ok, message) = match cb.mount_ddi(&cfg) {
                 Ok(msg) => (true, msg),
-                Err(e) => (false, format!("Mount DDI lỗi: {e}")),
+                Err(e) => (false, format!("Không thể kích hoạt kết nối: {e}")),
             };
             let _ = proxy.send_event(HubEvent::ActionFinished {
                 ok,
@@ -210,14 +207,14 @@ impl ControlHubApp {
         if self.busy_label.is_some() {
             return;
         }
-        self.busy_label = Some("Đang mở mục Developer Mode trên iPhone...".to_string());
+        self.busy_label = Some("Đang hiện Chế độ nhà phát triển...".to_string());
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let (ok, message) = match cb.reveal_developer_mode(&cfg) {
                 Ok(msg) => (true, msg),
-                Err(e) => (false, format!("Không mở được mục Developer Mode: {e}")),
+                Err(e) => (false, format!("Không hiện được Chế độ nhà phát triển: {e}")),
             };
             let _ = proxy.send_event(HubEvent::ActionFinished {
                 ok,
@@ -358,7 +355,6 @@ impl ControlHubApp {
                 }
                 UiIntent::RefreshAudioDevices => {
                     self.audio_devices = self.callbacks.list_audio_devices();
-                    self.ffmpeg_available = self.callbacks.ffmpeg_available();
                     self.show_toast(
                         false,
                         format!(
@@ -515,7 +511,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                     if is_airplay {
                                         "Đang chờ AirPlay — Chọn 'iDock Desktop' trên iPhone"
                                     } else {
-                                        "Đã kết nối iPhone Pro 60fps"
+                                        "Đã kết nối iPhone"
                                     },
                                 );
                                 self.sync_window_size();
@@ -657,7 +653,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     {
                         snap.last_error
                             .as_deref()
-                            .map(|e| idock_core::localize_error_str(e).cli_text())
+                            .map(|e| idock_core::localize_error_str(e).message_vi)
                     } else {
                         None
                     }
@@ -678,7 +674,6 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 let mini_mode = self.mini_mode;
                 let mut config = self.config.clone();
                 let audio_devices = self.audio_devices.clone();
-                let ffmpeg_available = self.ffmpeg_available;
 
                 hub.ensure_theme(config.ui_theme);
                 hub.render(|ctx| {
@@ -700,7 +695,6 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         doctor.as_ref(),
                         doctor_running,
                         &audio_devices,
-                        ffmpeg_available,
                         &mut config,
                         &mut intents,
                     );

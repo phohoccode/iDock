@@ -28,6 +28,10 @@ pub enum IosIcon {
     DeveloperMode,
     AirPlay,
     DiskImage,
+    VolumeOn,
+    VolumeOff,
+    ExternalLink,
+    RotateReset,
 }
 
 impl IosIcon {
@@ -56,6 +60,10 @@ impl IosIcon {
             Self::DeveloperMode => LucideIcon::CodeXml,
             Self::AirPlay => LucideIcon::Airplay,
             Self::DiskImage => LucideIcon::HardDrive,
+            Self::VolumeOn => LucideIcon::Volume2,
+            Self::VolumeOff => LucideIcon::VolumeX,
+            Self::ExternalLink => LucideIcon::ExternalLink,
+            Self::RotateReset => LucideIcon::RotateCcw,
         }
     }
 }
