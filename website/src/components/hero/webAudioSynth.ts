@@ -14,7 +14,7 @@ export const SIM_TRACKS: TrackSpec[] = [
   {
     id: 'midnight',
     title: 'Midnight City (Lo-Fi)',
-    artist: 'iDock Studio · AAC-ELD 48 kHz',
+    artist: 'iDock Studio · Âm thanh nổi',
     gradient: 'from-rose-500 via-pink-500 to-indigo-600',
     notesHz: [261.63, 329.63, 392.0, 493.88, 392.0, 329.63],
     stepMs: 420,
@@ -22,7 +22,7 @@ export const SIM_TRACKS: TrackSpec[] = [
   {
     id: 'saigon',
     title: 'Saigon Rain',
-    artist: 'Apple Music · Stereo WASAPI',
+    artist: 'Apple Music · Loa Windows',
     gradient: 'from-sky-500 via-indigo-500 to-violet-600',
     notesHz: [293.66, 349.23, 440.0, 523.25, 440.0, 349.23],
     stepMs: 480,

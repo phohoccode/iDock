@@ -102,7 +102,7 @@ export default function MobileShowcaseStage({
             <span>{connected ? `60 FPS · ${channelLabel}` : 'OFFLINE'}</span>
           </span>
           <span className="font-mono text-[10px] text-slate-400">
-            iPhone 16 Pro · v0.4.0
+            iPhone 16 Pro · v0.5.0
           </span>
         </div>
 

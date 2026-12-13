@@ -8,17 +8,17 @@ interface Props {
 }
 
 const { dict, repo } = Astro.props;
-const reportUrl = `${repo.repoUrl}/blob/main/docs/implementation/coredevice-native-audio/PHASE1_TO_5_VALIDATION_SUMMARY.md`;
+const reportUrl = `${repo.repoUrl}/blob/main/docs/audits/coredevice-high-bitrate-modes/03-production-parity-benchmark-report.md`;
 const architectureUrl = `${repo.repoUrl}/blob/main/docs/ARCHITECTURE.md`;
 
 const kpiMeta = [
   { target: '60', decimals: '0', prefix: '', suffix: '' },
   { target: '0', decimals: '0', prefix: '', suffix: '' },
-  { target: '155', decimals: '0', prefix: '~', suffix: '' },
-  { target: '6.2', decimals: '1', prefix: '', suffix: '' },
+  { target: '158', decimals: '0', prefix: '~', suffix: '' },
+  { target: '1', decimals: '0', prefix: '< ', suffix: '' },
 ];
 
-const barWidths = ['42%', '50%', '72%', '73%', '80%'];
+const barWidths = ['98%', '98%', '96%', '94%'];
 ---
 
 <section id="performance" class="scroll-mt-20 border-b py-16 sm:py-22" style="border-color: var(--divider);">
@@ -124,7 +124,7 @@ const barWidths = ['42%', '50%', '72%', '73%', '80%'];
             {dict.pipelineTitle}
           </h3>
           <span class="font-mono text-xs" style="color: var(--emerald);">
-            D3D11 / DXVA · Vulkan · WASAPI
+            USB · Wi-Fi · Windows 10 & 11
           </span>
         </div>
 
