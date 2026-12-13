@@ -2,6 +2,22 @@
 
 Tất cả các thay đổi quan trọng của **iDock** đều được ghi nhận tại đây.
 
+## [v0.5.0] - 2026-12-13
+
+### Tính năng mới
+- **USB High-Bitrate Mode 9 (20–40 Mbps, 1179×2556 gốc, `JBM=0`) & Mode 2**: Tự động đàm phán chế độ truyền siêu sắc nét qua cáp USB với cơ chế fallback an toàn về Mode 5 khi thiết bị từ chối, nâng băng thông hình ảnh lên gấp nhiều lần so với bản `v0.4.1`.
+- **Chuẩn hóa dải màu BT.709 `420v` (Limited) / `420f` (Full)**: Đồng bộ dải màu chính xác xuyên suốt WMF DXVA → GPU shader (`chassis.wgsl`) → chụp ảnh màn hình, giữ màu đen OLED sâu và không bị xám bệt khi chạy Mode 9.
+- **HUD đo hiệu năng trực tiếp (`Ctrl+Shift+F`) & Telemetry Phase 05**: Hiển thị trực tiếp FPS (`Requested / Negotiated / Actual Source / Decoded / Presented`), `1% Low`, Bitrate (Mbps), dải màu, Decode/Present latency, CPU, Audio underrun/overrun và A/V Sync ngay trên cửa sổ iPhone nổi cùng trang **Kiểm tra (Doctor)** mở rộng trong Hub.
+- **Quy trình benchmark Production Parity chuẩn hóa**: Bổ sung [benchmark-production-parity.ps1](scripts/benchmark-production-parity.ps1) (hỗ trợ cả `probe` headless lẫn `connect` GUI có gắn SHA-256 manifest) và [production-benchmark-sop.md](docs/perf/production-benchmark-sop.md) nhằm đảm bảo đo trên bản Release nhúng tĩnh `libavcodec-static`.
+
+### Cải thiện hiệu suất & Đồng bộ A/V
+- **DWM `Immediate` Present Mode**: Giảm độ trễ trình chiếu `Present Latency P95` xuống **`0.3–0.4 ms`** trên màn hình 100 Hz / 144 Hz+, tách riêng **Source-Adjusted vs Raw Frame Time / 1% Low** để phản ánh trung thực độ mượt khi iPhone VFR hạ nhịp ở màn hình tĩnh.
+- **OLS Clock Drift & Post-Decode Video Anchor**: Nâng cấp bộ ước lượng trôi đồng hồ bằng hồi quy OLS cửa sổ dài và cập nhật neo video sau bước giải mã WMF trên `probe-stream`, giúp drift hội tụ ổn định (`−54 ppm` USB / `+37 ppm` Wi-Fi).
+- **Đệm âm thanh `HighQuality` chống underrun/overrun**: Cân chỉnh đệm `HighQuality` (`110/280 ms` USB, `130/360 ms` Wi-Fi) theo bằng chứng cụm xả gói `50–100.4 ms` từ iOS `AVConference`, đạt **`0` underrun / `0` overrun** suốt soak test 5 phút trên cả USB Mode 9 lẫn Wi-Fi Mode 5 (trong khi vẫn giữ `LowLatency` 25/35 ms và `Balanced` 32/45 ms cho nhu cầu độ trễ tối thiểu).
+
+### Sửa lỗi
+- **Khắc phục lỗi treo video vô hạn trên Wi-Fi (Infinite-GOP livelock)**: Đồng bộ trạng thái `awaiting_keyframe` giữa `HevcRecoveryGate` và `rtp_loop.rs` để tạm dừng gửi `frame_ack` trên các P-frame bị vứt bỏ, tự động gửi lại yêu cầu khung khóa `FIR` mỗi `500 ms` cho tới khi giải mã được IDR sạch, đồng thời cho phép gói đảo thứ tự nhẹ trong cửa sổ `1..=16` đi qua `HevcDepacketizer`.
+
 ## [v0.4.1] - 2026-12-12
 
 ### Cải thiện hiệu suất
