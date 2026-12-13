@@ -6,6 +6,7 @@
     capturing Phase 05 Advanced FPS Telemetry JSON snapshots (`requested_fps`, `negotiated_fps`,
     `source_fps`, `received_fps`, `fps`, `decode_p50/p95/p99`, `cpu_usage_pct`, `audio_underruns`,
     `audio_overruns`, `av_offset_ms`, `av_drift_ppm`) and periodic progress rows.
+    Uses the default Cargo development profile. See docs/perf/production-benchmark-sop.md for production runs.
 .EXAMPLE
     .\scripts\benchmark-fps-soak.ps1 -DurationsMinutes 5,15,30 -Transports usb,wifi -RequestedFps 60,90
     .\scripts\benchmark-fps-soak.ps1 -DurationsSeconds 15 -Transports usb,wifi -RequestedFps 60,90
@@ -22,6 +23,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Write-Warning "Development benchmark only. cargo run uses the Debug profile by default. For production measurements, use scripts/benchmark-production-parity.ps1 with a verified Release executable."
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Push-Location $repoRoot
 

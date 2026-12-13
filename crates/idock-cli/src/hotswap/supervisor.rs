@@ -64,6 +64,7 @@ impl RunningPump {
         let source: Box<dyn VideoSource> = Box::new(
             CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry.clone())
                 .with_queued_bytes(session.hevc_queued_bytes)
+                .with_keyframe_wait_flag(session.awaiting_keyframe)
                 .with_seq_counter(seq_counter)
                 .with_session_epoch(generation),
         );

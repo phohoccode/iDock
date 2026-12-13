@@ -339,7 +339,7 @@ impl PhoneWindow {
         {
             self.last_perf_log = Instant::now();
             info!(
-                "PhoneWindow perf: req={} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1} raw={:.1}) | ft_act(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | ft_raw(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | pres_p95={:.1}ms | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} | drift={:?}ppm | mode={:?}",
+                "PhoneWindow perf: req={} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1} raw={:.1}) | ft_act(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | ft_raw(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | pres_p95={:.1}ms | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} occ={:.1}ms | av={}({:?}ms, {:?}ppm) | mode={:?}",
                 snap.requested_fps,
                 snap.negotiated_fps,
                 snap.source_fps,
@@ -364,6 +364,9 @@ impl PhoneWindow {
                 snap.cpu_usage_pct.map(|v| (v * 10.0).round() / 10.0),
                 snap.audio_underruns,
                 snap.audio_overruns,
+                snap.audio_buffer_ms,
+                snap.av_sync_state,
+                snap.av_offset_ms.map(|v| (v * 10.0).round() / 10.0),
                 snap.av_drift_ppm.map(|v| (v * 10.0).round() / 10.0),
                 self.gpu.present_mode(),
             );

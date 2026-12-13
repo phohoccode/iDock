@@ -5,7 +5,7 @@ use idock_core::{
     TelemetryTracker, TimestampProvenance, VideoFrame, VideoSource,
 };
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{mpsc, watch};
@@ -35,6 +35,14 @@ pub(crate) enum RecoveryDecision {
 }
 
 impl HevcRecoveryGate {
+    pub fn is_awaiting_keyframe(&self) -> bool {
+        self.awaiting_keyframe
+    }
+
+    pub fn require_keyframe(&mut self) {
+        self.awaiting_keyframe = true;
+    }
+
     pub fn on_access_unit(&mut self, au: &CompressedAccessUnit) -> RecoveryDecision {
         let mut flush_first = false;
         if au.discontinuity {
@@ -130,6 +138,7 @@ fn boost_decode_thread_priority() {}
 pub struct CoreDeviceHevcVideoSource {
     hevc_rx: mpsc::Receiver<CompressedAccessUnit>,
     queued_bytes: Option<Arc<AtomicUsize>>,
+    awaiting_keyframe: Option<Arc<AtomicBool>>,
     telemetry: TelemetryTracker,
     seq_counter: Arc<AtomicU64>,
     session_epoch: u64,
@@ -140,6 +149,7 @@ impl CoreDeviceHevcVideoSource {
         Self {
             hevc_rx,
             queued_bytes: None,
+            awaiting_keyframe: None,
             telemetry,
             seq_counter: Arc::new(AtomicU64::new(0)),
             session_epoch: 0,
@@ -149,6 +159,13 @@ impl CoreDeviceHevcVideoSource {
     /// Attaches the shared compressed-queue byte accounting counter (T03).
     pub fn with_queued_bytes(mut self, queued_bytes: Arc<AtomicUsize>) -> Self {
         self.queued_bytes = Some(queued_bytes);
+        self
+    }
+
+    /// Shares recovery-gate state back to the RTP pump so it retries `FIR` and pauses
+    /// P-frame ACKs while the decoder is waiting for a clean IDR keyframe.
+    pub fn with_keyframe_wait_flag(mut self, awaiting_keyframe: Arc<AtomicBool>) -> Self {
+        self.awaiting_keyframe = Some(awaiting_keyframe);
         self
     }
 
@@ -178,6 +195,7 @@ impl VideoSource for CoreDeviceHevcVideoSource {
     ) -> Result<()> {
         let mut hevc_rx = self.hevc_rx;
         let queued_bytes = self.queued_bytes;
+        let awaiting_keyframe_flag = self.awaiting_keyframe;
         let telemetry = self.telemetry;
         let seq_counter = self.seq_counter;
         let session_epoch = self.session_epoch;
@@ -272,7 +290,11 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                     telemetry.record_source_timestamp(rtp_ts, COREDEVICE_VIDEO_RTP_CLOCK_HZ);
                 }
 
-                match recovery_gate.on_access_unit(&au) {
+                let decision = recovery_gate.on_access_unit(&au);
+                if let Some(flag) = &awaiting_keyframe_flag {
+                    flag.store(recovery_gate.is_awaiting_keyframe(), Ordering::Release);
+                }
+                match decision {
                     RecoveryDecision::DropUntilKeyframe { flush_first } => {
                         if flush_first {
                             decoder.flush();
@@ -335,6 +357,12 @@ impl VideoSource for CoreDeviceHevcVideoSource {
                     }
                     Ok(None) => {}
                     Err(e) => {
+                        if au.is_keyframe {
+                            recovery_gate.require_keyframe();
+                            if let Some(flag) = &awaiting_keyframe_flag {
+                                flag.store(true, Ordering::Release);
+                            }
+                        }
                         debug!("HEVC WMF decode waiting for IDR/VPS/SPS/PPS: {e}");
                     }
                 }
@@ -420,5 +448,19 @@ mod tests {
         assert_eq!(dropped_bytes, 12);
         assert_eq!(q.len(), 2);
         assert!(q.front().unwrap().is_keyframe);
+    }
+
+    #[test]
+    fn recovery_gate_tracks_awaiting_keyframe_and_recovers_on_idr() {
+        let mut gate = HevcRecoveryGate::default();
+        assert!(!gate.is_awaiting_keyframe());
+        let _ = gate.on_access_unit(&mk_au(false, true));
+        assert!(gate.is_awaiting_keyframe());
+        let _ = gate.on_access_unit(&mk_au(false, false));
+        assert!(gate.is_awaiting_keyframe());
+        let _ = gate.on_access_unit(&mk_au(true, false));
+        assert!(!gate.is_awaiting_keyframe());
+        gate.require_keyframe();
+        assert!(gate.is_awaiting_keyframe());
     }
 }

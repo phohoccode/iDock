@@ -41,6 +41,9 @@ pub struct CoreDeviceMirrorSession {
     /// Provenance-gated A/V clock synchronization tracker shared between video RTP ingress
     /// and the audio playback boundary (only locks when both streams carry verified RTCP SRs).
     pub av_sync: AvSyncTracker,
+    /// Shared recovery-gate signal: set `true` when video continuity broke and the WMF decoder
+    /// is dropping inter-predicted P-frames while awaiting a clean IRAP/IDR keyframe.
+    pub awaiting_keyframe: Arc<AtomicBool>,
     pub stop_tx: watch::Sender<bool>,
 }
 
@@ -477,6 +480,8 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
     let hevc_queued_bytes_prod = Arc::clone(&hevc_queued_bytes);
     let av_sync = AvSyncTracker::new(telemetry.session_epoch().max(1));
     let av_sync_stream = av_sync.clone();
+    let awaiting_keyframe = Arc::new(AtomicBool::new(false));
+    let awaiting_keyframe_stream = Arc::clone(&awaiting_keyframe);
     let stream_telemetry = telemetry;
 
     spawn_rtp_av_pump(
@@ -491,6 +496,7 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
         audio_tx,
         hevc_queued_bytes_prod,
         av_sync_stream,
+        awaiting_keyframe_stream,
         stream_telemetry,
         stop_rx,
     );
@@ -503,6 +509,7 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
         hevc_queued_bytes,
         audio_rx: Some(audio_rx),
         av_sync,
+        awaiting_keyframe,
         stop_tx,
     })
 }

@@ -301,6 +301,7 @@ pub(crate) fn run_probe_stream(
     let source: Box<dyn VideoSource> = Box::new(
         CoreDeviceHevcVideoSource::new(session.hevc_rx, telemetry.clone())
             .with_queued_bytes(session.hevc_queued_bytes)
+            .with_keyframe_wait_flag(session.awaiting_keyframe)
             .with_session_epoch(1),
     );
 
@@ -310,6 +311,7 @@ pub(crate) fn run_probe_stream(
         }
     });
 
+    session.av_sync.set_present_video_clock_active(true);
     let decoded_frames = rt.block_on(async {
         let start = tokio::time::Instant::now();
         let deadline = start + Duration::from_secs(seconds);
@@ -336,6 +338,19 @@ pub(crate) fn run_probe_stream(
                         last_dims = (f.width, f.height);
                         last_stride = f.nv12_row_stride();
                         last_color_range = f.meta.color_range;
+                        if let Some(ntp_us) = f.meta.ntp_media_time_us {
+                            let dec = session.av_sync.update_video(idock_core::ClockAnchor {
+                                epoch: f.meta.id.epoch.max(1),
+                                provenance: f.meta.pts_provenance,
+                                media_time_us: ntp_us,
+                                host_time_us: session.av_sync.now_host_time_us(),
+                            });
+                            telemetry.set_av_sync_full(
+                                dec.state.as_str(),
+                                dec.offset_ms,
+                                Some(dec.drift_ppm),
+                            );
+                        }
                         // Sample NV12 luma plane sparsely (every 32nd pixel on every 15th frame)
                         // to empirically verify 420f (0..255) vs 420v (16..235) range.
                         if decoded_frames % 15 == 1 {
@@ -389,6 +404,7 @@ pub(crate) fn run_probe_stream(
                 Ok(Err(_)) => break,
             }
         }
+        session.av_sync.set_present_video_clock_active(false);
         let _ = stop_tx.send(true);
         let _ = session.stop_tx.send(true);
         tokio::time::sleep(Duration::from_millis(250)).await;
