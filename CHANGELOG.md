@@ -2,6 +2,22 @@
 
 Tất cả các thay đổi quan trọng của **iDock** đều được ghi nhận tại đây.
 
+## [v0.6.0] - 2026-12-14
+
+### Tính năng mới
+- **Adaptive Intelligence Streaming Engine**: Tự động theo dõi độ ổn định mạng (jitter, mất gói, tắc nghẽn) và phân loại ngữ cảnh sử dụng theo thời gian thực (chơi game, xem video, nhập văn bản) để tự cân chỉnh bộ đệm hình/tiếng, chọn bộ giải mã GPU tối ưu và chủ động khôi phục khi phát hiện đứng hình.
+- **Truyền Ảnh & Tệp hai chiều (Native File & Media Bridge — USB & Wi-Fi)**:
+  - Xuất ảnh & video gốc 100% không nén từ iPhone sang Windows (`Sao lưu ảnh mới` tự bỏ qua tệp đã có trên máy), hỗ trợ cả **cáp USB** lẫn **Wi-Fi** với bộ chuyển nhanh **`Tự động · USB · Wi-Fi`**.
+  - **Lưới ảnh 4 cột kiểu Apple Photos** (mặc định) và nút chuyển nhanh 1 bấm sang **Danh sách**, tự nhớ lựa chọn, hỗ trợ xem trước ảnh trực tiếp và mở bằng ứng dụng Windows.
+  - **Kéo thả tệp hai chiều kiểu AirDrop** vào toàn bộ cửa sổ Control Hub hoặc cửa sổ iPhone nổi, đi thẳng vào **`Thư mục iDock`** gọn nhẹ (tự tạo sẵn, xem trực tiếp ngay trong ứng dụng **Tệp** trên iPhone, kèm nút **`Đổi nơi chứa`** khi cần).
+
+### Cải thiện hiệu suất & Trải nghiệm
+- **Tối ưu Wi-Fi File Bridge & thư viện ảnh siêu lớn (10.000 – 50.000+ ảnh)**:
+  - Quét nhanh thư viện ảnh qua Wi-Fi (~2–3 giây thay vì chờ tải toàn bộ metadata), giữ phiên kết nối nóng trong RAM (TTL 60 giây) và truyền gói lớn **1 MiB** trên USB / **256 KiB** trên Wi-Fi mã hóa.
+  - Lưu đệm ảnh thu nhỏ kết hợp **GPU LRU (tối đa 180 ảnh)** và **ổ cứng (giới hạn 50 MB, tự dọn ảnh cũ nhất)** giúp mở lại tức thì; tự hủy lô thumbnail cũ khi cuộn xa, chờ dừng cuộn `100 ms` và dùng bộ đếm chọn `O(1)` cho thao tác `Chọn tất cả`.
+  - Giới hạn quét nhanh song song 4 luồng trên USB khi thư viện vượt 2.000 mục để mở dưới 1 giây.
+- **Làm mới Control Hub Liquid Glass**: Thống nhất kích thước cửa sổ `540 × 700` mượt 60 FPS, tối giản câu chữ tiếng Việt dễ hiểu cho người dùng phổ thông, sửa hiển thị menu chọn và nút bị mờ ở chế độ Sáng.
+
 ## [v0.5.0] - 2026-12-13
 
 ### Tính năng mới

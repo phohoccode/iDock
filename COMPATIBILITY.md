@@ -1,6 +1,6 @@
 # iDock · Chọn chế độ và kiểm tra yêu cầu hệ thống
 
-Bảng này mô tả phiên bản **iDock v0.5.0** trên [GitHub Releases](https://github.com/phohoccode/iDock/releases). Mỗi bản phát hành đều đính kèm `artifact-manifest.json` và `SHA256SUMS.txt` ghi lại mã nguồn, cấu hình build và mã kiểm tra của bộ cài, ZIP và file EXE chạy trực tiếp.
+Bảng này mô tả phiên bản **iDock v0.6.0** trên [GitHub Releases](https://github.com/phohoccode/iDock/releases). Mỗi bản phát hành đều đính kèm `artifact-manifest.json` và `SHA256SUMS.txt` ghi lại mã nguồn, cấu hình build và mã kiểm tra của bộ cài, ZIP và file EXE chạy trực tiếp.
 
 ## So sánh các chế độ
 
@@ -20,6 +20,7 @@ Bảng này mô tả phiên bản **iDock v0.5.0** trên [GitHub Releases](https
 
 ## Âm thanh, gõ tiếng Việt và bộ giải mã
 
-- **Âm thanh hệ thống & AirPlay**: Bản đóng gói chính thức của v0.5.0 nhúng bộ giải mã AAC-ELD `libavcodec` qua cờ `experimental-libavcodec-static`, giúp phát âm thanh qua Windows WASAPI ở cả **Điều khiển đầy đủ (CoreDevice)** lẫn **Chỉ xem (AirPlay)** ngay khi mở mà không cần cài thêm phần mềm. FFmpeg bên ngoài (`ffmpeg.exe` cạnh file thực thi hoặc trên `PATH`) dùng làm phương án dự phòng khi tự build từ mã nguồn không nhúng `libavcodec`.
+- **Âm thanh hệ thống & AirPlay**: Bản đóng gói chính thức của v0.6.0 nhúng bộ giải mã AAC-ELD `libavcodec` qua cờ `experimental-libavcodec-static`, giúp phát âm thanh qua Windows WASAPI ở cả **Điều khiển đầy đủ (CoreDevice)** lẫn **Chỉ xem (AirPlay)** ngay khi mở mà không cần cài thêm phần mềm. FFmpeg bên ngoài (`ffmpeg.exe` cạnh file thực thi hoặc trên `PATH`) dùng làm phương án dự phòng khi tự build từ mã nguồn không nhúng `libavcodec`.
+- **Truyền Ảnh & Tệp hai chiều (Native File & Media Bridge)**: Xuất ảnh/video gốc từ iPhone không nén (kèm Lưới ảnh 4 cột & Danh sách), xem trước trực tiếp, và kéo thả tệp hai chiều giữa Windows và **`Thư mục iDock`** trên iPhone qua cả cáp USB lẫn Wi-Fi mà không cần cài thêm app trung gian.
 - **Tự động giảm âm loa iPhone**: Khi phát âm thanh CoreDevice trên Windows, iDock tự hạ âm lượng loa vật lý của iPhone theo cơ chế pre-fader (không tắt luồng âm thanh trên PC) để tránh tiếng vọng; khi tắt âm thanh trên PC, âm lượng iPhone được khôi phục lại. Có thể bật/tắt trong tab **Cài đặt**.
 - **Gõ tiếng Việt & Clipboard CoreDevice**: Ở chế độ Điều khiển đầy đủ, iDock hỗ trợ gõ đủ 134 ký tự tiếng Việt có dấu qua HID (chế độ **VNI mặc định** hoặc **Telex**, chọn trong Cài đặt, tương thích tốt với bàn phím tiếng Việt trên iOS và UniKey/EVKey trên Windows) cùng đồng bộ Clipboard 2 chiều qua dịch vụ Pasteboard của CoreDevice.

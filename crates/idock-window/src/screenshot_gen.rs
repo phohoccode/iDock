@@ -628,8 +628,8 @@ fn capture_readme_screenshots() {
     render_hub_shot(
         &device,
         &queue,
-        448.0,
-        548.0,
+        540.0,
+        660.0,
         2.0,
         UiThemeMode::Dark,
         HubTab::Devices,
@@ -644,8 +644,8 @@ fn capture_readme_screenshots() {
     render_hub_shot(
         &device,
         &queue,
-        448.0,
-        620.0,
+        540.0,
+        680.0,
         2.0,
         UiThemeMode::Light,
         HubTab::Doctor,
@@ -656,12 +656,12 @@ fn capture_readme_screenshots() {
         &out_dir.join("control-hub-diagnostics.png"),
     );
 
-    // 3. Control Hub — Dark Liquid Glass (Settings with Unified iOS Segmented Controls)
+    // 3. Control Hub — Dark Liquid Glass (Settings with Adaptive Engine & Unified Controls)
     render_hub_shot(
         &device,
         &queue,
-        448.0,
-        1180.0,
+        540.0,
+        740.0,
         2.0,
         UiThemeMode::Dark,
         HubTab::Settings,
@@ -672,41 +672,102 @@ fn capture_readme_screenshots() {
         &out_dir.join("control-hub-settings.png"),
     );
 
-    // 3b. Control Hub — Native File & Media Bridge (Photos & Videos + App Files)
+    // 3b. Control Hub — Native File & Media Bridge (4-Column Apple Photos Grid over Wi-Fi)
+    let sample_media = vec![
+        (
+            "IMG_6291.HEIC",
+            3_420_160u64,
+            "14/12/2026 17:45",
+            idock_core::MediaKind::Photo,
+        ),
+        (
+            "IMG_6290.MOV",
+            52_953_088u64,
+            "14/12/2026 16:20",
+            idock_core::MediaKind::Video,
+        ),
+        (
+            "IMG_6288.HEIC",
+            2_890_400u64,
+            "14/12/2026 15:10",
+            idock_core::MediaKind::Photo,
+        ),
+        (
+            "IMG_6287.HEIC",
+            4_110_200u64,
+            "14/12/2026 13:05",
+            idock_core::MediaKind::Photo,
+        ),
+        (
+            "IMG_6286.JPG",
+            1_940_000u64,
+            "13/12/2026 19:30",
+            idock_core::MediaKind::Photo,
+        ),
+        (
+            "IMG_6285.MP4",
+            18_420_000u64,
+            "13/12/2026 18:12",
+            idock_core::MediaKind::Video,
+        ),
+        (
+            "IMG_6284.HEIC",
+            3_150_800u64,
+            "13/12/2026 14:40",
+            idock_core::MediaKind::Photo,
+        ),
+        (
+            "IMG_6283.HEIC",
+            2_640_120u64,
+            "13/12/2026 10:15",
+            idock_core::MediaKind::Photo,
+        ),
+        (
+            "IMG_6282.HEIC",
+            3_780_500u64,
+            "12/12/2026 21:08",
+            idock_core::MediaKind::Photo,
+        ),
+        (
+            "IMG_6281.MOV",
+            24_600_000u64,
+            "12/12/2026 17:50",
+            idock_core::MediaKind::Video,
+        ),
+        (
+            "IMG_6280.JPG",
+            2_120_300u64,
+            "12/12/2026 11:22",
+            idock_core::MediaKind::Photo,
+        ),
+        (
+            "IMG_6279.HEIC",
+            3_010_900u64,
+            "11/12/2026 09:44",
+            idock_core::MediaKind::Photo,
+        ),
+    ];
+
     let sample_overview = idock_core::FileBridgeOverview {
         storage: idock_core::DeviceStorageInfo {
             total_bytes: 256 * 1024 * 1024 * 1024,
             free_bytes: 94 * 1024 * 1024 * 1024,
-            transport: idock_core::FileBridgeTransport::Usb,
-            transport_detail_vi: "Cáp USB tốc độ cao".to_string(),
+            transport: idock_core::FileBridgeTransport::Wifi,
+            transport_detail_vi: "Wi-Fi mã hóa tốc độ cao".to_string(),
             device_name: "Phở".to_string(),
         },
-        media: vec![
-            idock_core::MediaItem {
-                remote_path: "/DCIM/104APPLE/IMG_4821.HEIC".into(),
-                name: "IMG_4821.HEIC".into(),
-                size_bytes: 3_420_160,
-                modified_unix: 1_765_700_000,
-                modified_label: "14/12/2026 13:45".into(),
-                kind: idock_core::MediaKind::Photo,
-            },
-            idock_core::MediaItem {
-                remote_path: "/DCIM/104APPLE/IMG_4820.MOV".into(),
-                name: "IMG_4820.MOV".into(),
-                size_bytes: 86_507_520,
-                modified_unix: 1_765_699_000,
-                modified_label: "14/12/2026 13:20".into(),
-                kind: idock_core::MediaKind::Video,
-            },
-            idock_core::MediaItem {
-                remote_path: "/DCIM/104APPLE/IMG_4819.HEIC".into(),
-                name: "IMG_4819.HEIC".into(),
-                size_bytes: 2_980_400,
-                modified_unix: 1_765_695_000,
-                modified_label: "14/12/2026 11:05".into(),
-                kind: idock_core::MediaKind::Photo,
-            },
-        ],
+        media: sample_media
+            .iter()
+            .enumerate()
+            .map(|(idx, (name, sz, lbl, kind))| idock_core::MediaItem {
+                remote_path: format!("/DCIM/104APPLE/{name}"),
+                name: (*name).to_string(),
+                size_bytes: *sz,
+                modified_unix: 1_765_700_000 - (idx as i64) * 3_600,
+                modified_label: (*lbl).to_string(),
+                kind: *kind,
+            })
+            .collect(),
         apps: vec![
             idock_core::ShareableApp {
                 bundle_id: "org.videolan.vlc-ios".into(),
@@ -721,6 +782,23 @@ fn capture_readme_screenshots() {
 
     let mut files_media_state = FileBridgeUiState::new();
     files_media_state.set_overview(sample_overview.clone());
+    files_media_state.select_media_path("/DCIM/104APPLE/IMG_6291.HEIC".to_string());
+    files_media_state.select_media_path("/DCIM/104APPLE/IMG_6288.HEIC".to_string());
+    files_media_state
+        .local_exported_files
+        .insert("IMG_6291.HEIC".to_string(), 3_420_160);
+    files_media_state
+        .local_exported_files
+        .insert("IMG_6287.HEIC".to_string(), 4_110_200);
+    files_media_state
+        .local_exported_files
+        .insert("IMG_6284.HEIC".to_string(), 3_150_800);
+    for (idx, (name, _, _, _)) in sample_media.iter().enumerate() {
+        let rgba = make_scenic_sample_thumb(idx, 180);
+        files_media_state
+            .thumb_pending_rgba
+            .insert(format!("/DCIM/104APPLE/{name}"), Some((180, 180, rgba)));
+    }
     render_hub_shot(
         &device,
         &queue,
@@ -736,26 +814,53 @@ fn capture_readme_screenshots() {
         &out_dir.join("control-hub-files-media.png"),
     );
 
+    // 3c. Control Hub — Dedicated Single-Folder `Thư mục iDock` (2-Way AirDrop Workflow)
     let mut files_apps_state = FileBridgeUiState::new();
     files_apps_state.set_overview(sample_overview);
     files_apps_state.sub_tab = FileBridgeSubTab::Apps;
     files_apps_state.selected_app_bundle = Some("org.videolan.vlc-ios".to_string());
+    files_apps_state.current_app_dir = "/Documents/iDock".to_string();
+    files_apps_state.last_summary = Some(idock_core::TransferSummary {
+        direction: idock_core::TransferDirection::Upload,
+        files_transferred: 1,
+        files_skipped: 0,
+        bytes_transferred: 4_820_992,
+        destination_label: "Tệp › Trên iPhone › VLC › iDock".to_string(),
+        destination_dir: None,
+        cancelled: false,
+    });
     files_apps_state.app_entries = vec![
         idock_core::RemoteFileEntry {
-            path: "/Documents/iDock".into(),
-            name: "iDock".into(),
+            path: "/Documents/iDock/CongViec".into(),
+            name: "CongViec".into(),
             is_dir: true,
             size_bytes: 0,
             modified_unix: 1_765_700_000,
-            modified_label: "14/12/2026 12:00".into(),
+            modified_label: "14/12/2026 14:00".into(),
         },
         idock_core::RemoteFileEntry {
-            path: "/Documents/BaoCao_Q4.pdf".into(),
-            name: "BaoCao_Q4.pdf".into(),
+            path: "/Documents/iDock/BaoCao_Q4_2026.pdf".into(),
+            name: "BaoCao_Q4_2026.pdf".into(),
             is_dir: false,
             size_bytes: 4_820_992,
             modified_unix: 1_765_698_000,
-            modified_label: "14/12/2026 10:30".into(),
+            modified_label: "14/12/2026 13:30".into(),
+        },
+        idock_core::RemoteFileEntry {
+            path: "/Documents/iDock/Slide_GioiThieu.pptx".into(),
+            name: "Slide_GioiThieu.pptx".into(),
+            is_dir: false,
+            size_bytes: 12_450_816,
+            modified_unix: 1_765_694_000,
+            modified_label: "14/12/2026 11:15".into(),
+        },
+        idock_core::RemoteFileEntry {
+            path: "/Documents/iDock/GhiChu_Hop.txt".into(),
+            name: "GhiChu_Hop.txt".into(),
+            is_dir: false,
+            size_bytes: 18_432,
+            modified_unix: 1_765_690_000,
+            modified_label: "13/12/2026 16:45".into(),
         },
     ];
     render_hub_shot(
@@ -773,7 +878,7 @@ fn capture_readme_screenshots() {
         &out_dir.join("control-hub-files-apps.png"),
     );
 
-    // 4. Floating Transparent iPhone Pro Chassis (NEW 3D Titanium side buttons + clean top-right!)
+    // 4. Floating Transparent iPhone Pro Chassis (preserve existing Retina asset if source missing)
     let src_screen = Path::new(
         r"C:\Users\Pho\.gemini\antigravity\brain\b9c4c438-25c7-436e-a2c2-edc8d668623e\scratch\iphone_src.png",
     );
@@ -785,4 +890,105 @@ fn capture_readme_screenshots() {
             &out_dir.join("iphone-pro-floating.png"),
         );
     }
+}
+
+/// Generates clean, privacy-safe procedural scenic landscape thumbnails for the README 4-column Grid.
+fn make_scenic_sample_thumb(seed: usize, dim: u32) -> Vec<u8> {
+    let palettes: [([f32; 3], [f32; 3], [f32; 3], [f32; 3]); 8] = [
+        (
+            [255.0, 126.0, 95.0],
+            [254.0, 180.0, 123.0],
+            [65.0, 56.0, 96.0],
+            [255.0, 232.0, 175.0],
+        ),
+        (
+            [18.0, 102.0, 184.0],
+            [86.0, 204.0, 242.0],
+            [16.0, 55.0, 92.0],
+            [235.0, 248.0, 255.0],
+        ),
+        (
+            [24.0, 32.0, 72.0],
+            [72.0, 198.0, 165.0],
+            [15.0, 22.0, 42.0],
+            [190.0, 255.0, 235.0],
+        ),
+        (
+            [238.0, 156.0, 167.0],
+            [255.0, 221.0, 225.0],
+            [116.0, 72.0, 102.0],
+            [255.0, 248.0, 240.0],
+        ),
+        (
+            [45.0, 90.0, 76.0],
+            [148.0, 200.0, 162.0],
+            [24.0, 54.0, 46.0],
+            [235.0, 245.0, 220.0],
+        ),
+        (
+            [98.0, 58.0, 162.0],
+            [249.0, 119.0, 148.0],
+            [32.0, 24.0, 58.0],
+            [255.0, 214.0, 165.0],
+        ),
+        (
+            [214.0, 145.0, 82.0],
+            [248.0, 212.0, 148.0],
+            [84.0, 56.0, 42.0],
+            [255.0, 242.0, 206.0],
+        ),
+        (
+            [34.0, 72.0, 118.0],
+            [132.0, 176.0, 218.0],
+            [22.0, 38.0, 62.0],
+            [250.0, 236.0, 210.0],
+        ),
+    ];
+    let (sky_top, sky_bot, hill_col, sun_col) = palettes[seed % palettes.len()];
+    let sun_x = 0.25 + ((seed * 37) % 50) as f32 / 100.0;
+    let sun_y = 0.26 + ((seed * 19) % 20) as f32 / 100.0;
+    let phase = (seed as f32) * 1.1;
+
+    let mut out = vec![0u8; (dim * dim * 4) as usize];
+    for y in 0..dim {
+        let ny = y as f32 / dim as f32;
+        for x in 0..dim {
+            let nx = x as f32 / dim as f32;
+            let mut r = sky_top[0] * (1.0 - ny) + sky_bot[0] * ny;
+            let mut g = sky_top[1] * (1.0 - ny) + sky_bot[1] * ny;
+            let mut b = sky_top[2] * (1.0 - ny) + sky_bot[2] * ny;
+
+            // Soft glowing sun / moon disc
+            let dx = nx - sun_x;
+            let dy = ny - sun_y;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let glow = (1.0 - (dist / 0.28).min(1.0)).powf(2.2) * 0.75;
+            r = r * (1.0 - glow) + sun_col[0] * glow;
+            g = g * (1.0 - glow) + sun_col[1] * glow;
+            b = b * (1.0 - glow) + sun_col[2] * glow;
+
+            // Distant layered mountain ridge
+            let ridge1 = 0.58 + 0.09 * (nx * 5.2 + phase).sin() + 0.04 * (nx * 11.0).cos();
+            let ridge2 = 0.72 + 0.07 * (nx * 6.8 + phase + 2.0).cos();
+            if ny > ridge1 {
+                let mix = 0.58;
+                r = r * (1.0 - mix) + hill_col[0] * mix;
+                g = g * (1.0 - mix) + hill_col[1] * mix;
+                b = b * (1.0 - mix) + hill_col[2] * mix;
+            }
+            if ny > ridge2 {
+                let shade = 0.72 + 0.28 * (1.0 - ny);
+                r = hill_col[0] * shade;
+                g = hill_col[1] * shade;
+                b = hill_col[2] * shade;
+            }
+
+            let idx = ((y * dim + x) * 4) as usize;
+            out[idx] = r.clamp(0.0, 255.0) as u8;
+            out[idx + 1] = g.clamp(0.0, 255.0) as u8;
+            out[idx + 2] = b.clamp(0.0, 255.0) as u8;
+            out[idx + 3] = 255;
+        }
+    }
+    out
 }
