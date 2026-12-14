@@ -71,6 +71,7 @@ html.motion-ready [data-reveal-react="blur"] {
 }
 
 html.motion-ready [data-reveal].is-revealed,
+html.motion-ready [data-reveal-group].is-revealed [data-reveal-react],
 html.motion-ready [data-reveal-react].is-revealed {
   opacity: 1;
   transform: none;

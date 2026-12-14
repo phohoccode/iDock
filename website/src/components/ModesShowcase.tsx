@@ -3,7 +3,6 @@ import { Monitor, Terminal } from 'lucide-react';
 import type { Dictionary } from '@/i18n/types';
 import type { ProductShowcaseData } from '@/lib/product-showcase';
 import { useRelease } from '@/lib/release-client';
-import { useSectionReveal } from '@/lib/useSectionReveal';
 import PowerShellShowcase from './PowerShellShowcase';
 import ProductShowcase from './ProductShowcase';
 
@@ -22,7 +21,6 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
   const [captureIndex, setCaptureIndex] = useState(0);
   const [commandIndex, setCommandIndex] = useState(0);
   const tabs = useRef<HTMLDivElement>(null);
-  const { ref: sectionRef, revealClass } = useSectionReveal<HTMLElement>();
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {
     let next: ModeTab;
@@ -47,14 +45,13 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
 
   return (
     <section
-      ref={sectionRef}
       id="modes"
       aria-label={dict.label}
       className="scroll-mt-20 border-b border-[var(--divider)] py-16 sm:py-22"
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-end">
-          <div data-reveal-react="mask" className={`max-w-2xl ${revealClass}`}>
+          <div data-reveal-react="mask" className="max-w-2xl">
             <div className="mb-3 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--accent-text)' }}>
               {dict.eyebrow}
             </div>
@@ -71,7 +68,7 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
             aria-label={dict.label}
             data-reveal-react="slide"
             style={{ '--reveal-delay': '75ms' } as CSSProperties}
-            className={`relative grid w-full max-w-[375px] grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-1 lg:w-[375px] ${revealClass}`}
+            className="relative grid w-full max-w-[375px] grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-1 lg:w-[375px]"
           >
             <span
               aria-hidden="true"
@@ -107,7 +104,7 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
         <div
           data-reveal-react="scale"
           style={{ '--reveal-delay': '130ms' } as CSSProperties}
-          className={`mt-10 border-t border-[var(--divider)] pt-10 ${revealClass}`}
+          className="mt-10 border-t border-[var(--divider)] pt-10"
         >
           <div id="app-mode-panel-gui" role="tabpanel" aria-labelledby="app-mode-gui" hidden={activeTab !== 'gui'}>
             {activeTab === 'gui' && (

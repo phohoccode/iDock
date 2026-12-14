@@ -12,7 +12,6 @@ import {
 import type { Dictionary } from '@/i18n/types';
 import { checksumCommand, noteGroups, repository } from '@/lib/release-data';
 import { useRelease } from '@/lib/release-client';
-import { useSectionReveal } from '@/lib/useSectionReveal';
 
 interface Props {
   dict: Dictionary['download'];
@@ -25,7 +24,6 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
   const [isWindows, setIsWindows] = useState<boolean | null>(null);
   const [copiedChecksum, setCopiedChecksum] = useState('');
   const [changelogOpen, setChangelogOpen] = useState(false);
-  const { ref: sectionRef, revealClass } = useSectionReveal<HTMLElement>();
 
   useEffect(() => {
     setIsWindows(/Windows/i.test(navigator.userAgent));
@@ -66,13 +64,12 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
 
   return (
     <section
-      ref={sectionRef}
       id="download"
       className="scroll-mt-20 border-b py-16 sm:py-22"
       style={{ borderColor: 'var(--divider)' }}
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        <div data-reveal-react="mask" className={`max-w-2xl ${revealClass}`}>
+        <div data-reveal-react="mask" className="max-w-2xl">
           <div
             className="mb-3 text-xs font-semibold uppercase tracking-[0.14em]"
             style={{ color: 'var(--accent-text)' }}
@@ -113,7 +110,7 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
               <div
                 key={pkg.id}
                 data-reveal-react="slide"
-                className={`flex flex-col justify-between rounded-2xl border p-6 transition-colors sm:p-7 ${revealClass}`}
+                className="flex flex-col justify-between rounded-2xl border p-6 transition-colors sm:p-7"
                 style={{
                   '--reveal-delay': `${80 + idx * 65}ms`,
                   borderColor: pkg.recommended ? 'var(--accent-border)' : 'var(--border)',
@@ -186,7 +183,7 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
         {/* Level 2 / 3 Progressive Disclosure: SHA-256 Verification + Changelog */}
         <details
           data-reveal-react="slide"
-          className={`group mt-12 border-t pt-8 ${revealClass}`}
+          className="group mt-12 border-t pt-8"
           style={{ '--reveal-delay': '220ms', borderColor: 'var(--divider)' } as CSSProperties}
         >
           <summary
