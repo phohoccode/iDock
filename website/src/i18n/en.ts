@@ -40,9 +40,9 @@ export const en: Dictionary = {
     tertiaryCta: 'View on GitHub',
     laptopCaption: 'iDock Control Panel and floating iPhone window running side by side on your Windows PC',
     stats: [
-      { value: 'Crisp & Smooth', label: 'Feels just like iPhone' },
-      { value: 'Built-In Audio', label: 'Plays right on PC speakers' },
-      { value: 'USB / Wi-Fi', label: 'Wired or wireless link' },
+      { value: '60 FPS', label: 'Crisp & smooth like iPhone' },
+      { value: 'PC Audio', label: 'Built-in sound on your PC' },
+      { value: 'USB / Wi-Fi', label: 'Mirror, control & transfer files' },
       { value: 'Free', label: 'Private, zero ads' },
     ],
   },

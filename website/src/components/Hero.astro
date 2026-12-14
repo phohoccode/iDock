@@ -90,13 +90,13 @@ const { dict, repo } = Astro.props;
       {dict.hero.stats.map((stat, idx) => (
         <div
           data-reveal="slide"
-          class={`px-4 text-center sm:text-left ${idx > 0 ? 'sm:border-l' : ''}`}
+          class={`min-w-0 px-4 text-center sm:text-left ${idx > 0 ? 'sm:border-l' : ''}`}
           style={`--reveal-delay: ${idx * 65}ms; ${idx > 0 ? 'border-color: var(--divider);' : ''}`}
         >
-          <div class="font-mono text-2xl font-semibold tracking-tight tabular-nums whitespace-nowrap sm:text-3xl" style="color: var(--text);">
+          <div class="font-mono text-xl font-semibold leading-tight tracking-tight tabular-nums break-words sm:text-2xl lg:text-[26px]" style="color: var(--text);">
             {stat.value}
           </div>
-          <div class="mt-1 text-xs" style="color: var(--text-muted);">
+          <div class="mt-1.5 text-xs" style="color: var(--text-muted);">
             {stat.label}
           </div>
         </div>

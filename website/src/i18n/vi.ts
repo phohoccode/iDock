@@ -40,9 +40,9 @@ export const vi: Dictionary = {
     tertiaryCta: 'Xem trên GitHub',
     laptopCaption: 'Cửa sổ điều khiển iDock và màn hình iPhone nổi chạy ngay trên máy tính Windows',
     stats: [
-      { value: 'Siêu nét', label: 'Mượt như trên iPhone' },
-      { value: 'Có tiếng sẵn', label: 'Nghe ngay qua loa PC' },
-      { value: 'USB / Wi-Fi', label: 'Cắm cáp hoặc không dây' },
+      { value: '60 FPS', label: 'Mượt & siêu nét như iPhone' },
+      { value: 'Âm thanh PC', label: 'Nghe ngay qua loa máy tính' },
+      { value: 'USB / Wi-Fi', label: 'Chiếu hình & truyền ảnh/tệp' },
       { value: 'Miễn phí', label: 'An toàn, không quảng cáo' },
     ],
   },
