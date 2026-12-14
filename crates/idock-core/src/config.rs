@@ -1,4 +1,5 @@
 use crate::adaptive::StreamingProfile;
+use crate::file_bridge::FileBridgeTransportMode;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -56,6 +57,7 @@ pub struct IdockConfig {
     pub file_bridge_export_dir: Option<String>,
     pub file_bridge_default_app: Option<String>,
     pub file_bridge_default_dir: Option<String>,
+    pub file_bridge_transport: FileBridgeTransportMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -127,6 +129,7 @@ impl Default for IdockConfig {
             file_bridge_export_dir: None,
             file_bridge_default_app: None,
             file_bridge_default_dir: None,
+            file_bridge_transport: FileBridgeTransportMode::Auto,
         }
     }
 }

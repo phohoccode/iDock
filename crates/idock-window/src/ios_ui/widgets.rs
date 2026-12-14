@@ -411,7 +411,13 @@ pub fn ios_segmented_control<T: Copy + PartialEq>(
         } else {
             pal.text_secondary
         };
-        let font_sz = if options.len() >= 4 { 12.2 } else { 12.6 };
+        let font_sz = if height <= 26.0 {
+            11.4
+        } else if options.len() >= 4 {
+            12.2
+        } else {
+            12.6
+        };
         p.text(
             seg_rect.center(),
             Align2::CENTER_CENTER,
@@ -595,9 +601,9 @@ pub fn ios_control_tile(
 }
 
 /// Compact iOS translucent badge pill (e.g., USB, Wi-Fi, OK, CHÚ Ý).
-pub fn ios_badge(ui: &mut Ui, icon: Option<IosIcon>, text: &str, color: Color32) {
+pub fn ios_badge(ui: &mut Ui, icon: Option<IosIcon>, text: &str, color: Color32) -> Response {
     let bg = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 30);
-    Frame::new()
+    let inner = Frame::new()
         .fill(bg)
         .stroke(Stroke::new(
             0.9_f32,
@@ -615,4 +621,5 @@ pub fn ios_badge(ui: &mut Ui, icon: Option<IosIcon>, text: &str, color: Color32)
                 ui.label(RichText::new(text).color(color).size(11.2).strong());
             });
         });
+    ui.interact(inner.response.rect, inner.response.id, Sense::hover())
 }

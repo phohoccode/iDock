@@ -237,6 +237,8 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     }
 
     // --- Native File & Media Bridge ---
+    fn invalidate_file_bridge_cache(&self) {}
+
     fn load_file_bridge_overview(
         &self,
         _config: &IdockConfig,
@@ -432,6 +434,7 @@ pub(crate) enum UiIntent {
     ResetConfig,
     // --- Native File & Media Bridge ---
     RefreshFileBridge,
+    SetFileBridgeTransport(idock_core::FileBridgeTransportMode),
     PickExportFolder,
     OpenExportFolder(PathBuf),
     ExportSelectedMedia {

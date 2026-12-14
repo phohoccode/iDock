@@ -678,6 +678,7 @@ fn capture_readme_screenshots() {
             total_bytes: 256 * 1024 * 1024 * 1024,
             free_bytes: 94 * 1024 * 1024 * 1024,
             transport: idock_core::FileBridgeTransport::Usb,
+            transport_detail_vi: "Cáp USB tốc độ cao".to_string(),
             device_name: "Phở".to_string(),
         },
         media: vec![
