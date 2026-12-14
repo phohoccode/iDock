@@ -52,7 +52,7 @@ export default function MobileShowcaseStage({
     },
     {
       id: 'input',
-      label: isVi ? 'Gõ VNI' : 'Type VNI',
+      label: isVi ? 'Gõ chữ' : 'Type text',
       active: activeApp === 'notes',
       icon: Keyboard,
     },

@@ -15,7 +15,7 @@ export type HeroPresetId = 'display' | 'input' | 'audio' | 'handoff';
 
 export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
   vi: {
-    deviceName: 'Phở',
+    deviceName: 'iPhone của tôi',
     deviceSubtitle: 'iPhone 16 Pro · Kết nối nhanh',
     disconnect: 'Ngắt',
     connect: 'Kết nối',
@@ -51,7 +51,7 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
     switchWifi: 'Qua Wi-Fi',
     tabs: {
       devices: 'Thiết bị',
-      doctor: 'Chẩn đoán',
+      doctor: 'Kiểm tra',
       settings: 'Cài đặt',
     },
     doctorTitle: 'KIỂM TRA KẾT NỐI TỰ ĐỘNG',
@@ -68,7 +68,7 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       inputSection: 'GÕ TIẾNG VIỆT & BÀN PHÍM',
       typingMode: 'Kiểu gõ bàn phím',
       themeSection: 'GIAO DIỆN',
-      darkMode: 'Tối OLED',
+      darkMode: 'Tối',
       lightMode: 'Sáng',
     },
     mobileSwitchHub: 'Bảng điều khiển',
@@ -101,13 +101,13 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       switcher: 'Mở trình đa nhiệm',
       locked: 'Đã khóa màn hình',
       unlocked: 'Đã mở khóa iPhone',
-      screenshot: 'Đã lưu ảnh PNG',
+      screenshot: 'Đã lưu ảnh chụp màn hình',
       pinOn: 'Đã ghim cửa sổ trên cùng',
       pinOff: 'Đã bỏ ghim cửa sổ',
       rotated: 'Đã xoay khung iPhone 90°',
       zoomed: 'Đã đổi tỉ lệ cửa sổ',
       disconnected: 'Đã ngắt kết nối',
-      connected: 'Đã nối lại luồng 60 FPS',
+      connected: 'Đã kết nối lại mượt mà',
       airplayOn: 'Đang chạy AirPlay (Chỉ xem)',
       airplayOff: 'Đã quay lại điều khiển đầy đủ',
       airplayBlocked: 'AirPlay chỉ xem — chuyển USB/Wi-Fi để chạm',
@@ -115,14 +115,14 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       hotswapUsb: 'Đã chuyển sang cáp USB siêu nét',
       fixed: 'Đã mở cổng tường lửa Windows',
       rescanned: 'Đã hoàn tất kiểm tra máy tính',
-      pasted: 'Đã dán từ Clipboard PC',
+      pasted: 'Đã dán nội dung từ máy tính',
       silentOn: 'Đã bật chế độ Im lặng',
       silentOff: 'Đã bật chuông iPhone',
-      switcherCleared: 'Đã xóa toàn bộ app chạy ngầm',
+      switcherCleared: 'Đã đóng các ứng dụng đang mở',
     },
   },
   en: {
-    deviceName: 'Phở',
+    deviceName: 'My iPhone',
     deviceSubtitle: 'iPhone 16 Pro · Instant Link',
     disconnect: 'Disconnect',
     connect: 'Connect',
@@ -175,7 +175,7 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       inputSection: 'VIETNAMESE & KEYBOARD',
       typingMode: 'Keyboard Input Mode',
       themeSection: 'APPEARANCE',
-      darkMode: 'Dark OLED',
+      darkMode: 'Dark',
       lightMode: 'Light',
     },
     mobileSwitchHub: 'Control Panel',
@@ -208,13 +208,13 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       switcher: 'Opened App Switcher',
       locked: 'Locked iPhone screen',
       unlocked: 'Unlocked iPhone',
-      screenshot: 'Saved PNG screenshot',
+      screenshot: 'Saved screenshot',
       pinOn: 'Pinned window on top',
       pinOff: 'Unpinned window',
       rotated: 'Rotated window 90°',
       zoomed: 'Updated window scale',
       disconnected: 'Session disconnected',
-      connected: 'Connected at 60 FPS',
+      connected: 'Reconnected smoothly',
       airplayOn: 'Switched to AirPlay',
       airplayOff: 'Returned to Full Control',
       airplayBlocked: 'AirPlay is view-only — use USB/Wi-Fi to tap',
@@ -222,10 +222,10 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       hotswapUsb: 'Switched to crisp USB cable',
       fixed: 'Added Windows Firewall rule',
       rescanned: 'Connection check completed',
-      pasted: 'Pasted from PC Clipboard',
+      pasted: 'Pasted from your PC',
       silentOn: 'Silent mode enabled',
       silentOff: 'Ringer enabled',
-      switcherCleared: 'Cleared all recent apps',
+      switcherCleared: 'Closed open apps',
     },
   },
 };
@@ -356,7 +356,7 @@ export function useHeroStage({
         setLandscape(false);
         setActiveApp('notes');
         setRecentApps((prev) => ['notes', ...prev.filter((item) => item !== 'notes')]);
-        flashToast(isVi ? 'Sẵn sàng gõ VNI & Dán chữ' : 'Typing & Paste Ready');
+        flashToast(isVi ? 'Sẵn sàng gõ tiếng Việt & dán chữ' : 'Typing & Paste Ready');
       } else if (preset === 'audio') {
         setPcAudioEnabled(true);
         setPcMuted(false);

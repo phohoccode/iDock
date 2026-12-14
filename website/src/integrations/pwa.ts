@@ -18,12 +18,12 @@ function buildManifest(locale: 'en' | 'vi', base: string) {
   return {
     id: startUrl,
     name: isVi
-      ? 'iDock — Điều khiển & Chiếu màn hình iPhone trên Windows'
-      : 'iDock — View & Control Your iPhone on Windows',
+      ? 'iDock — Dùng iPhone ngay trên máy tính Windows'
+      : 'iDock — Use Your iPhone Right on Windows',
     short_name: 'iDock',
     description: isVi
-      ? 'Xem màn hình iPhone 60fps, điều khiển bằng chuột và bàn phím, nghe âm thanh qua loa máy tính — chạy 100% cục bộ.'
-      : 'View your iPhone screen at 60fps, control with mouse & keyboard, and hear audio on PC speakers — 100% locally.',
+      ? 'Xem màn hình iPhone sắc nét, điều khiển chuột phím, nghe loa máy tính và truyền ảnh gốc, tệp hai chiều — miễn phí và riêng tư.'
+      : 'View your iPhone clearly, control with mouse & keyboard, listen on PC speakers, and transfer original photos & files both ways — free and private.',
     lang: locale,
     dir: 'ltr',
     start_url: startUrl,
