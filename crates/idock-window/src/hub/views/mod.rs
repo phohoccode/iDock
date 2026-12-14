@@ -1,15 +1,22 @@
 mod devices;
 mod doctor;
+mod files;
 mod settings;
 
-use crate::hub::model::{HubDoctorSummary, HubMirrorRequest, HubTab, MergedDevice, UiIntent};
+use crate::hub::model::{
+    FileBridgeUiState, HubDoctorSummary, HubMirrorRequest, HubTab, MergedDevice, UiIntent,
+};
 use crate::ios_ui::{
     glass_card_full, ios_button, ios_circle_icon_button, ios_control_tile,
-    paint_dynamic_island_centered, paint_floating_tab_bar, IosButtonStyle, IosIcon, IosPalette,
+    paint_dynamic_island_centered, paint_floating_tab_bar, paint_icon, IosButtonStyle, IosIcon,
+    IosPalette,
 };
 use devices::draw_ios_devices_tab;
 use doctor::draw_ios_doctor_tab;
-use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
+use egui::{
+    Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, StrokeKind, Vec2,
+};
+use files::{draw_ios_files_tab, format_active_drop_destination};
 use idock_core::{HardwareButton, IdockConfig};
 pub(crate) use settings::configure_vietnamese_fonts;
 use settings::draw_ios_settings_tab;
@@ -31,6 +38,7 @@ pub(crate) fn draw_ios_control_hub(
     can_retry_wifi: bool,
     doctor: Option<&HubDoctorSummary>,
     doctor_running: bool,
+    files_state: &mut FileBridgeUiState,
     audio_devices: &[String],
     config: &mut IdockConfig,
     intents: &mut Vec<UiIntent>,
@@ -153,13 +161,16 @@ pub(crate) fn draw_ios_control_hub(
                         ctx.input(|i| i.time),
                     );
 
-                    // Smooth window drag across the top header & Dynamic Island
+                    // Instant native window drag across the top header & Dynamic Island (zero threshold lag!)
                     let drag_zone = egui::Rect::from_min_max(
                         egui::Pos2::new(bar_rect.left() + 34.0, bar_rect.top() - 4.0),
                         egui::Pos2::new(bar_rect.right() - right_w - 6.0, bar_rect.bottom() + 4.0),
                     );
-                    let drag_resp = ui.interact(drag_zone, ui.id().with("hub_drag"), Sense::drag());
-                    if drag_resp.drag_started() {
+                    let drag_resp =
+                        ui.interact(drag_zone, ui.id().with("hub_drag"), Sense::click_and_drag());
+                    if drag_resp.is_pointer_button_down_on()
+                        && ctx.input(|i| i.pointer.primary_pressed())
+                    {
                         intents.push(UiIntent::DragWindow);
                     }
 
@@ -173,7 +184,7 @@ pub(crate) fn draw_ios_control_hub(
                     // 2. Scrollable Body (reserving enough clean room for Floating Tab Bar + Author Footer)
                     let tab_bar_reserve = 86.0;
                     let body_h = (ui.available_height() - tab_bar_reserve).max(120.0);
-                    ui.allocate_ui(Vec2::new(ui.available_width(), body_h), |ui| {
+                    let body_resp = ui.allocate_ui(Vec2::new(ui.available_width(), body_h), |ui| {
                         egui::ScrollArea::vertical()
                             .scroll_bar_visibility(
                                 egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
@@ -193,6 +204,9 @@ pub(crate) fn draw_ios_control_hub(
                                     config,
                                     intents,
                                 ),
+                                HubTab::Files => {
+                                    draw_ios_files_tab(ui, pal, files_state, config, intents)
+                                }
                                 HubTab::Doctor => draw_ios_doctor_tab(
                                     ui,
                                     pal,
@@ -207,19 +221,165 @@ pub(crate) fn draw_ios_control_hub(
                             });
                     });
 
+                    // Full-width & full-height AirDrop Glass Drop Overlay when dragging files over iDock
+                    // Painted mathematically dead-centered via Painter (zero off-center badge, zero deprecation warning!)
+                    if files_state.drag_hovering {
+                        let drop_dest = format_active_drop_destination(files_state, config);
+                        let raw_rect = body_resp.response.rect;
+                        let overlay_rect = egui::Rect::from_min_max(
+                            egui::Pos2::new(raw_rect.min.x, raw_rect.min.y - 3.0),
+                            egui::Pos2::new(raw_rect.max.x, raw_rect.max.y + 2.0),
+                        );
+                        egui::Area::new(egui::Id::new("idock_airdrop_overlay"))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(overlay_rect.min)
+                            .interactable(false)
+                            .show(ctx, |ui| {
+                                ui.set_min_size(overlay_rect.size());
+                                ui.set_max_size(overlay_rect.size());
+                                let p = ui.painter();
+                                let backdrop = if pal.is_dark {
+                                    Color32::from_rgba_unmultiplied(15, 17, 25, 246)
+                                } else {
+                                    Color32::from_rgba_unmultiplied(246, 249, 255, 248)
+                                };
+                                let tint = Color32::from_rgba_unmultiplied(
+                                    pal.accent.r(),
+                                    pal.accent.g(),
+                                    pal.accent.b(),
+                                    if pal.is_dark { 22 } else { 14 },
+                                );
+                                let r = CornerRadius::same(20);
+                                p.rect_filled(overlay_rect, r, backdrop);
+                                p.rect(
+                                    overlay_rect,
+                                    r,
+                                    tint,
+                                    Stroke::new(2.0_f32, pal.accent),
+                                    StrokeKind::Inside,
+                                );
+
+                                let cx = overlay_rect.center().x;
+                                let cy = overlay_rect.center().y - 10.0;
+
+                                // 1. Centered glowing Upload circle
+                                let icon_center = egui::Pos2::new(cx, cy - 52.0);
+                                p.circle_filled(
+                                    icon_center,
+                                    31.0,
+                                    Color32::from_rgba_unmultiplied(
+                                        pal.accent.r(),
+                                        pal.accent.g(),
+                                        pal.accent.b(),
+                                        if pal.is_dark { 52 } else { 30 },
+                                    ),
+                                );
+                                p.circle_stroke(
+                                    icon_center,
+                                    31.0,
+                                    Stroke::new(1.3_f32, pal.accent),
+                                );
+                                paint_icon(
+                                    p,
+                                    egui::Rect::from_center_size(icon_center, Vec2::splat(28.0)),
+                                    IosIcon::Upload,
+                                    pal.accent,
+                                );
+
+                                // 2. Centered bold title
+                                p.text(
+                                    egui::Pos2::new(cx, cy + 4.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    "Thả tệp để gửi sang iPhone",
+                                    egui::FontId::proportional(16.8),
+                                    pal.text_primary,
+                                );
+
+                                // 3. Mathematically dead-centered destination badge pill
+                                let badge_galley = p.layout_no_wrap(
+                                    drop_dest,
+                                    egui::FontId::proportional(12.2),
+                                    pal.accent,
+                                );
+                                let ic_sz = 13.5;
+                                let ic_gap = 6.0;
+                                let pad_x = 13.0;
+                                let pill_w = (ic_sz + ic_gap + badge_galley.size().x + pad_x * 2.0)
+                                    .min(overlay_rect.width() - 32.0);
+                                let pill_h = 28.0;
+                                let pill_center = egui::Pos2::new(cx, cy + 40.0);
+                                let pill_rect = egui::Rect::from_center_size(
+                                    pill_center,
+                                    Vec2::new(pill_w, pill_h),
+                                );
+                                p.rect(
+                                    pill_rect,
+                                    CornerRadius::same(14),
+                                    Color32::from_rgba_unmultiplied(
+                                        pal.accent.r(),
+                                        pal.accent.g(),
+                                        pal.accent.b(),
+                                        if pal.is_dark { 36 } else { 26 },
+                                    ),
+                                    Stroke::new(
+                                        1.0_f32,
+                                        Color32::from_rgba_unmultiplied(
+                                            pal.accent.r(),
+                                            pal.accent.g(),
+                                            pal.accent.b(),
+                                            115,
+                                        ),
+                                    ),
+                                    StrokeKind::Inside,
+                                );
+                                let content_w = ic_sz + ic_gap + badge_galley.size().x;
+                                let start_x = pill_center.x - content_w * 0.5;
+                                paint_icon(
+                                    p,
+                                    egui::Rect::from_center_size(
+                                        egui::Pos2::new(start_x + ic_sz * 0.5, pill_center.y),
+                                        Vec2::splat(ic_sz),
+                                    ),
+                                    IosIcon::Folder,
+                                    pal.accent,
+                                );
+                                p.galley(
+                                    egui::Pos2::new(
+                                        start_x + ic_sz + ic_gap,
+                                        pill_center.y - badge_galley.size().y * 0.5,
+                                    ),
+                                    badge_galley,
+                                    pal.accent,
+                                );
+
+                                // 4. Centered subtle hint
+                                p.text(
+                                    egui::Pos2::new(cx, cy + 72.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    "Hỗ trợ thả nhiều tệp hoặc cả thư mục cùng lúc",
+                                    egui::FontId::proportional(12.0),
+                                    pal.text_secondary,
+                                );
+                            });
+                    }
+
                     // 3. Bottom iOS Floating Liquid Glass Pill Tab Bar + Subtle Author Footer
                     ui.add_space(6.0);
                     let items = [
                         (HubTab::Devices, IosIcon::Phone, "Thiết bị"),
+                        (HubTab::Files, IosIcon::Folder, "Tệp tin"),
                         (HubTab::Doctor, IosIcon::ShieldCheck, "Kiểm tra"),
                         (HubTab::Settings, IosIcon::Sliders, "Cài đặt"),
                     ];
-                    if paint_floating_tab_bar(ui, tab, &items, pal)
-                        && *tab == HubTab::Doctor
-                        && doctor.is_none()
-                        && !doctor_running
-                    {
-                        intents.push(UiIntent::RunDoctor);
+                    if paint_floating_tab_bar(ui, tab, &items, pal) {
+                        if *tab == HubTab::Doctor && doctor.is_none() && !doctor_running {
+                            intents.push(UiIntent::RunDoctor);
+                        } else if *tab == HubTab::Files
+                            && files_state.overview.is_none()
+                            && !files_state.loading
+                        {
+                            intents.push(UiIntent::RefreshFileBridge);
+                        }
                     }
                     ui.add_space(4.0);
                     ui.vertical_centered(|ui| {

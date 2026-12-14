@@ -1,16 +1,20 @@
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
 use crate::session_plan::ensure_host_preflight;
 use idock_core::{
-    ConnectionType, IdockConfig, IdockError, InputBackend, LiveAudioController, Point, Result,
-    ScreenSize, SessionMode, TelemetryTracker,
+    ConnectionType, FileBridgeOverview, IdockConfig, IdockError, InputBackend, LiveAudioController,
+    MediaItem, Point, RemoteFileEntry, Result, ScreenSize, SessionMode, TelemetryTracker,
+    TransferProgress, TransferSummary,
 };
 use idock_diagnostics::{apply_fix, run_diagnostics_with_registry, CapabilityRegistry, FixAction};
 use idock_input::MockInputBackend;
 use idock_ios::{
-    discover_wireless_coredevices, inspect_usb_device, list_saved_wireless_meta, mount_ddi_auto,
+    create_app_folder, delete_app_entry, discover_wireless_coredevices, download_app_file,
+    download_media_to_temp, export_dcim_media, fetch_media_preview_bytes, inspect_usb_device,
+    list_app_documents, list_saved_wireless_meta, load_file_bridge_overview, mount_ddi_auto,
     pair_wireless_over_usb, reveal_developer_mode_ui, start_coredevice_mirror_session_with_mode,
-    start_wireless_coredevice_mirror_session, verify_wireless_pairing_over_usb,
-    CoreDeviceNegotiatorPreference, UsbmuxdClient, WirelessPairingStatus,
+    start_wireless_coredevice_mirror_session, upload_files_to_app,
+    verify_wireless_pairing_over_usb, CoreDeviceNegotiatorPreference, UsbmuxdClient,
+    WirelessPairingStatus,
 };
 use idock_video::{
     is_any_audio_decoder_available, list_audio_output_devices, AirPlayConfig, AirPlayReceiver,
@@ -264,6 +268,154 @@ impl HubBackendCallbacks for CliHubCallbacks {
 
     fn ffmpeg_available(&self) -> bool {
         is_any_audio_decoder_available()
+    }
+
+    fn load_file_bridge_overview(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+    ) -> Result<FileBridgeOverview> {
+        self.rt_handle
+            .block_on(load_file_bridge_overview(&config.usbmuxd_addr, udid))
+    }
+
+    fn list_app_documents(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+        bundle_id: &str,
+        rel_dir: &str,
+    ) -> Result<Vec<RemoteFileEntry>> {
+        self.rt_handle.block_on(list_app_documents(
+            &config.usbmuxd_addr,
+            udid,
+            bundle_id,
+            rel_dir,
+        ))
+    }
+
+    fn export_dcim_media(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+        items: Vec<MediaItem>,
+        dest_dir: std::path::PathBuf,
+        skip_existing: bool,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        on_progress: Arc<dyn Fn(TransferProgress) + Send + Sync>,
+    ) -> Result<TransferSummary> {
+        self.rt_handle.block_on(export_dcim_media(
+            &config.usbmuxd_addr,
+            udid,
+            &items,
+            &dest_dir,
+            skip_existing,
+            cancel,
+            move |p| on_progress(p),
+        ))
+    }
+
+    fn download_app_file(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+        bundle_id: String,
+        remote_path: String,
+        size_bytes: u64,
+        dest_dir: std::path::PathBuf,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        on_progress: Arc<dyn Fn(TransferProgress) + Send + Sync>,
+    ) -> Result<TransferSummary> {
+        self.rt_handle.block_on(download_app_file(
+            &config.usbmuxd_addr,
+            udid,
+            &bundle_id,
+            &remote_path,
+            size_bytes,
+            &dest_dir,
+            cancel,
+            move |p| on_progress(p),
+        ))
+    }
+
+    fn upload_files_to_app(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+        bundle_id: String,
+        app_display_name: String,
+        remote_dir: String,
+        local_paths: Vec<std::path::PathBuf>,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        on_progress: Arc<dyn Fn(TransferProgress) + Send + Sync>,
+    ) -> Result<TransferSummary> {
+        self.rt_handle.block_on(upload_files_to_app(
+            &config.usbmuxd_addr,
+            udid,
+            &bundle_id,
+            &app_display_name,
+            &remote_dir,
+            &local_paths,
+            cancel,
+            move |p| on_progress(p),
+        ))
+    }
+
+    fn create_app_folder(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+        bundle_id: &str,
+        parent_dir: &str,
+        folder_name: &str,
+    ) -> Result<String> {
+        self.rt_handle.block_on(create_app_folder(
+            &config.usbmuxd_addr,
+            udid,
+            bundle_id,
+            parent_dir,
+            folder_name,
+        ))
+    }
+
+    fn delete_app_entry(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+        bundle_id: &str,
+        remote_path: &str,
+        is_dir: bool,
+    ) -> Result<()> {
+        self.rt_handle.block_on(delete_app_entry(
+            &config.usbmuxd_addr,
+            udid,
+            bundle_id,
+            remote_path,
+            is_dir,
+        ))
+    }
+
+    fn fetch_media_preview_bytes(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+        remote_path: &str,
+    ) -> Result<Vec<u8>> {
+        self.rt_handle.block_on(fetch_media_preview_bytes(
+            &config.usbmuxd_addr,
+            udid,
+            remote_path,
+        ))
+    }
+
+    fn download_media_to_temp(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+        item: &MediaItem,
+    ) -> Result<std::path::PathBuf> {
+        self.rt_handle
+            .block_on(download_media_to_temp(&config.usbmuxd_addr, udid, item))
     }
 }
 

@@ -53,6 +53,9 @@ pub struct IdockConfig {
     pub default_always_on_top: bool,
     pub ui_theme: UiThemeMode,
     pub streaming_profile: StreamingProfile,
+    pub file_bridge_export_dir: Option<String>,
+    pub file_bridge_default_app: Option<String>,
+    pub file_bridge_default_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -121,6 +124,9 @@ impl Default for IdockConfig {
             default_always_on_top: false,
             ui_theme: UiThemeMode::Dark,
             streaming_profile: StreamingProfile::Auto,
+            file_bridge_export_dir: None,
+            file_bridge_default_app: None,
+            file_bridge_default_dir: None,
         }
     }
 }

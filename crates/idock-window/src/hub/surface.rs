@@ -25,7 +25,7 @@ impl HubGpuSurface {
     pub(super) fn create(event_loop: &ActiveEventLoop, theme: UiThemeMode) -> Result<Self> {
         let mut attrs = WindowAttributes::default()
             .with_title("iDock")
-            .with_inner_size(LogicalSize::new(448.0, 460.0))
+            .with_inner_size(LogicalSize::new(540.0, 700.0))
             .with_min_inner_size(LogicalSize::new(420.0, 142.0))
             .with_decorations(false)
             .with_transparent(true)
@@ -190,12 +190,17 @@ impl HubGpuSurface {
         self.window.request_redraw();
     }
 
-    pub(super) fn render<F>(&mut self, build_ui: F)
+    pub(super) fn render<F>(&mut self, build_ui: F) -> std::time::Duration
     where
         F: FnMut(&egui::Context),
     {
         let raw_input = self.egui_state.take_egui_input(self.window.as_ref());
         let full_output = self.egui_ctx.run(raw_input, build_ui);
+        let repaint_after = full_output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.repaint_delay)
+            .unwrap_or(std::time::Duration::MAX);
         self.egui_state
             .handle_platform_output(self.window.as_ref(), full_output.platform_output);
 
@@ -216,11 +221,11 @@ impl HubGpuSurface {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 self.surface.configure(&self.device, &self.config);
-                return;
+                return std::time::Duration::ZERO;
             }
             Err(e) => {
                 warn!("Hub surface error: {e}");
-                return;
+                return std::time::Duration::MAX;
             }
         };
 
@@ -271,5 +276,6 @@ impl HubGpuSurface {
         for id in &full_output.textures_delta.free {
             self.egui_renderer.free_texture(id);
         }
+        repaint_after
     }
 }

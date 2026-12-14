@@ -6,6 +6,7 @@ pub mod config;
 pub mod device;
 pub mod error;
 pub mod error_vi;
+pub mod file_bridge;
 pub mod input;
 pub mod network_stats;
 pub mod platform_paths;
@@ -36,6 +37,12 @@ pub use config::{IdockConfig, TransportPreference, VideoBackendPreference, Vietn
 pub use device::{ConnectionType, DeviceInfo, DeviceState};
 pub use error::{IdockError, Result};
 pub use error_vi::{localize_error, localize_error_str, ErrorAction, LocalizedError};
+pub use file_bridge::{
+    classify_media_kind, default_file_bridge_export_dir, format_bytes_human,
+    is_already_exported_locally, sanitize_remote_name, DeviceStorageInfo, FileBridgeOverview,
+    FileBridgeTransport, MediaFilter, MediaItem, MediaKind, RemoteFileEntry, ShareableApp,
+    TransferDirection, TransferProgress, TransferSummary,
+};
 pub use input::{HardwareButton, InputBackend, KeyAction, Point, ScreenSize};
 pub use network_stats::{
     classify_network_health, NetworkHealthClass, RtcpReportMetrics, RtpNetworkStats,

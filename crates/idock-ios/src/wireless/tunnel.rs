@@ -734,3 +734,314 @@ async fn connect_via_unicast_lockdown(
     ))
     .await
 }
+
+/// Open wireless RSD tunnel handle reusable by non-mirror services (e.g. Native File & Media Bridge).
+pub struct WirelessRsdTunnel {
+    pub udid: String,
+    pub device_name: String,
+    pub adapter: idevice::tcp::handle::AdapterHandle,
+    pub rsd: idevice::services::rsd::RsdHandshake,
+    _keepalive: Option<Box<dyn std::any::Any + Send>>,
+}
+
+/// Opens a lightweight encrypted Wi-Fi RSD tunnel to a paired iPhone using cached fast-path TCP
+/// first, then unicast mDNS (`:5353`), then multicast mDNS (`_remotepairing._tcp.local.`).
+pub async fn open_wireless_rsd_tunnel(
+    target_ip: Option<&str>,
+    target_udid: Option<&str>,
+) -> Result<WirelessRsdTunnel> {
+    let saved = load_saved_wireless_pairings().await;
+    if saved.is_empty() {
+        return Err(IdockError::DeviceNotFound(
+            "Chưa có ghép đôi Wi-Fi. Hãy cắm cáp USB 1 lần hoặc ghép Wi-Fi trước.".into(),
+        ));
+    }
+
+    let mut tried_fast: Option<(IpAddr, u16)> = None;
+    let mut last_err: Option<IdockError> = None;
+
+    // 1. Cached fast-path direct TCP
+    for (rp, meta) in &saved {
+        if let Some(u) = target_udid {
+            if meta.udid != u {
+                continue;
+            }
+        }
+        let Some(ref ip_s) = meta.last_known_ip else {
+            continue;
+        };
+        let Some(port) = meta.last_known_port else {
+            continue;
+        };
+        if let Some(ip_f) = target_ip {
+            if ip_s != ip_f {
+                continue;
+            }
+        }
+        let Ok(ip) = ip_s.parse::<IpAddr>() else {
+            continue;
+        };
+        tried_fast = Some((ip, port));
+        let mut rp_clone = rp.clone();
+        let mut meta_clone = meta.clone();
+        match connect_wireless_rsd_endpoint(
+            ip,
+            port,
+            &mut rp_clone,
+            &meta_clone,
+            Duration::from_millis(1800),
+        )
+        .await
+        {
+            Ok(tunnel) => {
+                meta_clone.last_known_ip = Some(ip.to_string());
+                meta_clone.last_known_port = Some(port);
+                persist_wireless_meta(&meta_clone);
+                return Ok(tunnel);
+            }
+            Err(e) => {
+                if is_wifi_pairing_revoked_error(&e.to_string()) {
+                    return Err(e);
+                }
+                last_err = Some(e);
+            }
+        }
+    }
+
+    // 2. Unicast mDNS query to cached/target IP
+    for (rp, meta) in &saved {
+        if let Some(u) = target_udid {
+            if meta.udid != u {
+                continue;
+            }
+        }
+        let ip_s = target_ip
+            .map(str::to_string)
+            .or_else(|| meta.last_known_ip.clone());
+        let Some(ip_s) = ip_s else { continue };
+        let Ok(ip) = ip_s.parse::<IpAddr>() else {
+            continue;
+        };
+        if let Some(port) = query_unicast_remotepairing_port(ip, Duration::from_millis(750)).await {
+            if tried_fast != Some((ip, port)) {
+                let mut rp_clone = rp.clone();
+                let mut meta_clone = meta.clone();
+                if let Ok(tunnel) = connect_wireless_rsd_endpoint(
+                    ip,
+                    port,
+                    &mut rp_clone,
+                    &meta_clone,
+                    Duration::from_millis(2200),
+                )
+                .await
+                {
+                    meta_clone.last_known_ip = Some(ip.to_string());
+                    meta_clone.last_known_port = Some(port);
+                    persist_wireless_meta(&meta_clone);
+                    return Ok(tunnel);
+                }
+            }
+        }
+    }
+
+    // 3. Multicast mDNS fallback
+    let discovered = discover_wireless_coredevices(Duration::from_millis(1800)).await;
+    for dev in discovered {
+        if let Some(ip_f) = target_ip {
+            if dev.ip.to_string() != ip_f {
+                continue;
+            }
+        }
+        if tried_fast == Some((dev.ip, dev.port)) {
+            continue;
+        }
+        for (rp, meta) in &saved {
+            if let Some(u) = target_udid {
+                if meta.udid != u {
+                    continue;
+                }
+            }
+            if let Some(ref matched) = dev.matched_meta {
+                if matched.udid != meta.udid {
+                    continue;
+                }
+            }
+            let mut rp_clone = rp.clone();
+            let mut meta_clone = meta.clone();
+            match connect_wireless_rsd_endpoint(
+                dev.ip,
+                dev.port,
+                &mut rp_clone,
+                &meta_clone,
+                Duration::from_secs(3),
+            )
+            .await
+            {
+                Ok(tunnel) => {
+                    meta_clone.last_known_ip = Some(dev.ip.to_string());
+                    meta_clone.last_known_port = Some(dev.port);
+                    persist_wireless_meta(&meta_clone);
+                    return Ok(tunnel);
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                }
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| {
+        IdockError::DeviceNotFound(
+            "Không kết nối được iPhone qua Wi-Fi. Hãy cắm cáp USB hoặc mở màn hình iPhone cùng mạng Wi-Fi.".into(),
+        )
+    }))
+}
+
+async fn connect_wireless_rsd_endpoint(
+    ip: IpAddr,
+    port: u16,
+    rp_file: &mut RpPairingFile,
+    meta: &WirelessPairingMeta,
+    tcp_timeout: Duration,
+) -> Result<WirelessRsdTunnel> {
+    let rp_addr = SocketAddr::new(ip, port);
+    let tcp = tokio::time::timeout(tcp_timeout, TcpStream::connect(rp_addr))
+        .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "file_bridge::wifi_tcp_timeout".into(),
+            message: format!("Timed out connecting to {rp_addr}"),
+        })?
+        .map_err(|e| IdockError::Protocol {
+            stage: "file_bridge::wifi_tcp".into(),
+            message: e.to_string(),
+        })?;
+    let _ = tcp.set_nodelay(true);
+
+    let mut client = RemotePairingClient::new(RpPairingSocket::new(tcp), &meta.host_name);
+    tokio::time::timeout(Duration::from_secs(4), client.attempt_pair_verify())
+        .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "file_bridge::pair_verify_timeout".into(),
+            message: "Wi-Fi pair-verify timed out".into(),
+        })?
+        .map_err(|e| IdockError::Protocol {
+            stage: "file_bridge::pair_verify".into(),
+            message: e.to_string(),
+        })?;
+    tokio::time::timeout(Duration::from_secs(4), client.validate_pairing(rp_file))
+        .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "file_bridge::validate_timeout".into(),
+            message: "Wi-Fi validate-pairing timed out".into(),
+        })?
+        .map_err(|e| {
+            if is_idevice_pairing_revoked_err(&e) {
+                let _ = forget_wireless_pairing(&meta.udid);
+                IdockError::Protocol {
+                    stage: "file_bridge::validate".into(),
+                    message: format!("{WIFI_PAIRING_REVOKED_MARKER} {e}"),
+                }
+            } else {
+                IdockError::Protocol {
+                    stage: "file_bridge::validate".into(),
+                    message: e.to_string(),
+                }
+            }
+        })?;
+
+    let tunnel_port = tokio::time::timeout(Duration::from_secs(4), client.create_tcp_listener())
+        .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "file_bridge::listener_timeout".into(),
+            message: "Timed out creating Wi-Fi tunnel listener".into(),
+        })?
+        .map_err(|e| IdockError::Protocol {
+            stage: "file_bridge::listener".into(),
+            message: e.to_string(),
+        })?;
+
+    let tunnel_addr = SocketAddr::new(ip, tunnel_port);
+    let tunnel_tcp = tokio::time::timeout(Duration::from_secs(4), TcpStream::connect(tunnel_addr))
+        .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "file_bridge::cdtunnel_tcp_timeout".into(),
+            message: "Timed out connecting CDTunnel TCP".into(),
+        })?
+        .map_err(|e| IdockError::Protocol {
+            stage: "file_bridge::cdtunnel_tcp".into(),
+            message: e.to_string(),
+        })?;
+    let _ = tunnel_tcp.set_nodelay(true);
+
+    let cd_tunnel = tokio::time::timeout(
+        Duration::from_secs(5),
+        connect_tls_psk_tunnel_native(tunnel_tcp, client.encryption_key()),
+    )
+    .await
+    .map_err(|_| IdockError::Protocol {
+        stage: "file_bridge::tls_psk_timeout".into(),
+        message: "Timed out during Wi-Fi TLS-PSK handshake".into(),
+    })?
+    .map_err(|e| IdockError::Protocol {
+        stage: "file_bridge::tls_psk".into(),
+        message: e.to_string(),
+    })?;
+
+    let our_ip: IpAddr =
+        cd_tunnel
+            .info
+            .client_address
+            .parse()
+            .map_err(|e| IdockError::Protocol {
+                stage: "file_bridge::client_ip".into(),
+                message: format!("{e}"),
+            })?;
+    let their_ip: IpAddr =
+        cd_tunnel
+            .info
+            .server_address
+            .parse()
+            .map_err(|e| IdockError::Protocol {
+                stage: "file_bridge::server_ip".into(),
+                message: format!("{e}"),
+            })?;
+    let mtu = cd_tunnel.info.mtu as usize;
+    let rsd_port = cd_tunnel.info.server_rsd_port;
+
+    let mut adapter =
+        idevice::tcp::adapter::Adapter::new(Box::new(cd_tunnel.into_inner()), our_ip, their_ip);
+    adapter.set_mss(mtu.saturating_sub(60));
+    let mut handle = adapter.to_async_handle();
+
+    let rsd_stream = tokio::time::timeout(Duration::from_secs(4), handle.connect(rsd_port))
+        .await
+        .map_err(|_| IdockError::Protocol {
+            stage: "file_bridge::rsd_connect_timeout".into(),
+            message: "Timed out connecting RSD over Wi-Fi".into(),
+        })?
+        .map_err(|e| IdockError::Protocol {
+            stage: "file_bridge::rsd_connect".into(),
+            message: e.to_string(),
+        })?;
+    let rsd = tokio::time::timeout(
+        Duration::from_secs(4),
+        idevice::services::rsd::RsdHandshake::new(rsd_stream),
+    )
+    .await
+    .map_err(|_| IdockError::Protocol {
+        stage: "file_bridge::rsd_handshake_timeout".into(),
+        message: "Timed out during Wi-Fi RSD handshake".into(),
+    })?
+    .map_err(|e| IdockError::Protocol {
+        stage: "file_bridge::rsd_handshake".into(),
+        message: e.to_string(),
+    })?;
+
+    Ok(WirelessRsdTunnel {
+        udid: meta.udid.clone(),
+        device_name: meta.device_name.clone(),
+        adapter: handle,
+        rsd,
+        _keepalive: Some(Box::new(client)),
+    })
+}

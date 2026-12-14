@@ -2266,7 +2266,9 @@ dependencies = [
  "tokio",
  "tracing",
  "wgpu",
+ "windows 0.58.0",
  "winit",
+ "zune-jpeg 0.4.21",
 ]
 
 [[package]]

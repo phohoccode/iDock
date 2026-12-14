@@ -1,7 +1,7 @@
 use crate::gpu::SHADER_WGSL;
 use crate::hub::{
-    configure_vietnamese_fonts, draw_ios_control_hub, HubDoctorSummary, HubTab, MergedDevice,
-    UiIntent,
+    configure_vietnamese_fonts, draw_ios_control_hub, FileBridgeSubTab, FileBridgeUiState,
+    HubDoctorSummary, HubTab, MergedDevice, UiIntent,
 };
 use crate::ios_ui::{apply_ios_visuals, IosPalette};
 use crate::layout::PhoneFrameLayout;
@@ -130,6 +130,7 @@ fn render_hub_shot(
     devices: &[MergedDevice],
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
     doctor: Option<&HubDoctorSummary>,
+    mut files_state: FileBridgeUiState,
     out_path: &Path,
 ) {
     let px_w = (logical_w * scale).round() as u32;
@@ -178,6 +179,7 @@ fn render_hub_shot(
                 false,
                 doctor,
                 false,
+                &mut files_state,
                 &["Speakers (Realtek(R) Audio)".to_string()],
                 &mut cfg,
                 &mut intents,
@@ -634,6 +636,7 @@ fn capture_readme_screenshots() {
         &demo_device,
         Some(&live_tuple),
         None,
+        FileBridgeUiState::new(),
         &out_dir.join("control-hub-devices.png"),
     );
 
@@ -649,6 +652,7 @@ fn capture_readme_screenshots() {
         &demo_device,
         Some(&live_tuple),
         Some(&doctor),
+        FileBridgeUiState::new(),
         &out_dir.join("control-hub-diagnostics.png"),
     );
 
@@ -664,7 +668,108 @@ fn capture_readme_screenshots() {
         &demo_device,
         Some(&live_tuple),
         None,
+        FileBridgeUiState::new(),
         &out_dir.join("control-hub-settings.png"),
+    );
+
+    // 3b. Control Hub — Native File & Media Bridge (Photos & Videos + App Files)
+    let sample_overview = idock_core::FileBridgeOverview {
+        storage: idock_core::DeviceStorageInfo {
+            total_bytes: 256 * 1024 * 1024 * 1024,
+            free_bytes: 94 * 1024 * 1024 * 1024,
+            transport: idock_core::FileBridgeTransport::Usb,
+            device_name: "Phở".to_string(),
+        },
+        media: vec![
+            idock_core::MediaItem {
+                remote_path: "/DCIM/104APPLE/IMG_4821.HEIC".into(),
+                name: "IMG_4821.HEIC".into(),
+                size_bytes: 3_420_160,
+                modified_unix: 1_765_700_000,
+                modified_label: "14/12/2026 13:45".into(),
+                kind: idock_core::MediaKind::Photo,
+            },
+            idock_core::MediaItem {
+                remote_path: "/DCIM/104APPLE/IMG_4820.MOV".into(),
+                name: "IMG_4820.MOV".into(),
+                size_bytes: 86_507_520,
+                modified_unix: 1_765_699_000,
+                modified_label: "14/12/2026 13:20".into(),
+                kind: idock_core::MediaKind::Video,
+            },
+            idock_core::MediaItem {
+                remote_path: "/DCIM/104APPLE/IMG_4819.HEIC".into(),
+                name: "IMG_4819.HEIC".into(),
+                size_bytes: 2_980_400,
+                modified_unix: 1_765_695_000,
+                modified_label: "14/12/2026 11:05".into(),
+                kind: idock_core::MediaKind::Photo,
+            },
+        ],
+        apps: vec![
+            idock_core::ShareableApp {
+                bundle_id: "org.videolan.vlc-ios".into(),
+                display_name: "VLC".into(),
+            },
+            idock_core::ShareableApp {
+                bundle_id: "com.readdle.ReaddleDocsIPad".into(),
+                display_name: "Documents".into(),
+            },
+        ],
+    };
+
+    let mut files_media_state = FileBridgeUiState::new();
+    files_media_state.set_overview(sample_overview.clone());
+    render_hub_shot(
+        &device,
+        &queue,
+        540.0,
+        700.0,
+        2.0,
+        UiThemeMode::Light,
+        HubTab::Files,
+        &demo_device,
+        Some(&live_tuple),
+        None,
+        files_media_state,
+        &out_dir.join("control-hub-files-media.png"),
+    );
+
+    let mut files_apps_state = FileBridgeUiState::new();
+    files_apps_state.set_overview(sample_overview);
+    files_apps_state.sub_tab = FileBridgeSubTab::Apps;
+    files_apps_state.selected_app_bundle = Some("org.videolan.vlc-ios".to_string());
+    files_apps_state.app_entries = vec![
+        idock_core::RemoteFileEntry {
+            path: "/Documents/iDock".into(),
+            name: "iDock".into(),
+            is_dir: true,
+            size_bytes: 0,
+            modified_unix: 1_765_700_000,
+            modified_label: "14/12/2026 12:00".into(),
+        },
+        idock_core::RemoteFileEntry {
+            path: "/Documents/BaoCao_Q4.pdf".into(),
+            name: "BaoCao_Q4.pdf".into(),
+            is_dir: false,
+            size_bytes: 4_820_992,
+            modified_unix: 1_765_698_000,
+            modified_label: "14/12/2026 10:30".into(),
+        },
+    ];
+    render_hub_shot(
+        &device,
+        &queue,
+        540.0,
+        700.0,
+        2.0,
+        UiThemeMode::Light,
+        HubTab::Files,
+        &demo_device,
+        Some(&live_tuple),
+        None,
+        files_apps_state,
+        &out_dir.join("control-hub-files-apps.png"),
     );
 
     // 4. Floating Transparent iPhone Pro Chassis (NEW 3D Titanium side buttons + clean top-right!)

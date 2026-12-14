@@ -79,14 +79,54 @@ pub fn apply_ios_visuals(ctx: &egui::Context, pal: IosPalette) {
     } else {
         egui::Visuals::light()
     };
-    visuals.window_fill = Color32::TRANSPARENT;
+    // Keep outer CentralPanel transparent for the 28px rounded DWM shell, while giving
+    // popups (`ComboBox` menus, tooltips) a crisp 100% opaque elevated iOS card surface!
     visuals.panel_fill = Color32::TRANSPARENT;
-    visuals.override_text_color = Some(pal.text_primary);
+    visuals.window_fill = pal.card_bg;
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, pal.card_border);
+    visuals.window_corner_radius = egui::CornerRadius::same(12);
+    visuals.extreme_bg_color = if pal.is_dark {
+        Color32::from_rgb(16, 18, 25)
+    } else {
+        Color32::from_rgb(245, 247, 251)
+    };
+    visuals.override_text_color = None;
+
+    let ctrl_radius = egui::CornerRadius::same(10);
+    let border_stroke = egui::Stroke::new(1.0_f32, pal.card_border);
+    let hover_stroke = egui::Stroke::new(1.0_f32, pal.shell_border);
+
     visuals.widgets.noninteractive.bg_fill = pal.card_bg;
+    visuals.widgets.noninteractive.weak_bg_fill = pal.card_bg;
+    visuals.widgets.noninteractive.bg_stroke = border_stroke;
+    visuals.widgets.noninteractive.fg_stroke.color = pal.text_primary;
+
     visuals.widgets.inactive.bg_fill = pal.tile_bg;
+    visuals.widgets.inactive.weak_bg_fill = pal.tile_bg;
+    visuals.widgets.inactive.bg_stroke = border_stroke;
+    visuals.widgets.inactive.fg_stroke.color = pal.text_primary;
+    visuals.widgets.inactive.corner_radius = ctrl_radius;
+
     visuals.widgets.hovered.bg_fill = pal.tile_hover;
+    visuals.widgets.hovered.weak_bg_fill = pal.tile_hover;
+    visuals.widgets.hovered.bg_stroke = hover_stroke;
+    visuals.widgets.hovered.fg_stroke.color = pal.text_primary;
+    visuals.widgets.hovered.corner_radius = ctrl_radius;
+
+    visuals.widgets.open.bg_fill = pal.tile_hover;
+    visuals.widgets.open.weak_bg_fill = pal.tile_hover;
+    visuals.widgets.open.bg_stroke = egui::Stroke::new(1.2_f32, pal.accent);
+    visuals.widgets.open.fg_stroke.color = pal.text_primary;
+    visuals.widgets.open.corner_radius = ctrl_radius;
+
     visuals.widgets.active.bg_fill = pal.accent;
+    visuals.widgets.active.weak_bg_fill = pal.accent;
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, pal.accent);
+    visuals.widgets.active.fg_stroke.color = Color32::WHITE;
+    visuals.widgets.active.corner_radius = ctrl_radius;
+
     visuals.selection.bg_fill = pal.accent;
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
     ctx.set_visuals(visuals);
 }
 
