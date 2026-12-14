@@ -40,7 +40,7 @@ pub use error_vi::{localize_error, localize_error_str, ErrorAction, LocalizedErr
 pub use file_bridge::{
     classify_media_kind, default_file_bridge_export_dir, format_bytes_human,
     is_already_exported_locally, sanitize_remote_name, DeviceStorageInfo, FileBridgeOverview,
-    FileBridgeTransport, FileBridgeTransportMode, MediaFilter, MediaItem, MediaKind,
+    FileBridgeTransport, FileBridgeTransportMode, MediaFilter, MediaItem, MediaKind, MediaViewMode,
     RemoteFileEntry, ShareableApp, TransferDirection, TransferProgress, TransferSummary,
 };
 pub use input::{HardwareButton, InputBackend, KeyAction, Point, ScreenSize};

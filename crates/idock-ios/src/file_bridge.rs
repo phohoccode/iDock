@@ -43,6 +43,11 @@ const MAX_PARALLEL_DCIM_WORKERS: usize = 4;
 /// Keeps Wi-Fi overview load under ~2–3 seconds even on libraries with 2,000+ photos while listing
 /// every single photo & video so older items remain previewable and downloadable.
 const WIFI_FAST_STAT_LIMIT: usize = 150;
+/// On USB / Direct Wi-Fi, libraries up to this count fetch full metadata for every file (~0.7s).
+/// Above this threshold (e.g. 10,000–50,000 photos), only the newest `USB_FAST_STAT_LIMIT` items
+/// are stat-ed upfront so the `Tệp tin` tab still opens in under ~1 second.
+const USB_FULL_STAT_THRESHOLD: usize = 2_000;
+const USB_FAST_STAT_LIMIT: usize = 1_000;
 
 enum BridgeLink {
     Usb {
@@ -393,42 +398,102 @@ async fn scan_dcim_media_parallel(
     let Ok(top_dirs) = afc.list_dir("/DCIM").await else {
         return Vec::new();
     };
-    let subdirs: Vec<String> = top_dirs
+    let mut subdirs: Vec<String> = top_dirs
         .into_iter()
         .filter(|d| d != "." && d != ".." && !d.starts_with('.'))
-        .map(|d| format!("/DCIM/{d}"))
         .collect();
+    // Newest Apple DCIM folders first (e.g. 115APPLE -> ... -> 100APPLE)
+    subdirs.sort_by(|a, b| b.cmp(a));
 
-    if subdirs.len() <= 1 {
-        let mut items = Vec::new();
-        for dir in subdirs {
-            scan_single_dcim_subdir(afc, &dir, &mut items).await;
+    // Phase 1: Fast directory listing across all `/DCIM/*` folders (~5–50 RPCs total, < 50ms on USB)
+    let mut raw_entries: Vec<(String, String, idock_core::MediaKind)> = Vec::new();
+    for dir_name in subdirs {
+        let subdir = format!("/DCIM/{dir_name}");
+        let Ok(mut entries) = afc.list_dir(&subdir).await else {
+            continue;
+        };
+        entries.sort_by(|a, b| b.cmp(a));
+        for name in entries {
+            if name == "." || name == ".." {
+                continue;
+            }
+            let Some(kind) = classify_media_kind(&name) else {
+                continue;
+            };
+            raw_entries.push((format!("{subdir}/{name}"), name, kind));
         }
-        sort_media_newest_first(&mut items);
-        return items;
     }
 
+    if raw_entries.is_empty() {
+        return Vec::new();
+    }
+
+    // Decide how many newest items to `get_file_info` upfront:
+    // - <= 2,000 items: full stat for every photo/video (~0.7s on USB)
+    // - > 2,000 items (e.g. 10k–50k): stat newest 1,000 items in parallel (~0.4s) + lazy tail!
+    let stat_limit = if raw_entries.len() <= USB_FULL_STAT_THRESHOLD {
+        raw_entries.len()
+    } else {
+        USB_FAST_STAT_LIMIT.min(raw_entries.len())
+    };
+    let lazy_tail = raw_entries.split_off(stat_limit);
+
+    // Phase 2: Fan out the upfront `get_file_info` batch across up to 4 parallel AFC workers
+    let chunk_len = stat_limit.div_ceil(MAX_PARALLEL_DCIM_WORKERS).max(1);
     let sem = Arc::new(Semaphore::new(MAX_PARALLEL_DCIM_WORKERS));
     let mut set = JoinSet::new();
-    for subdir in subdirs {
+    let mut iter = raw_entries.into_iter();
+    loop {
+        let chunk: Vec<_> = iter.by_ref().take(chunk_len).collect();
+        if chunk.is_empty() {
+            break;
+        }
         let permit_sem = Arc::clone(&sem);
         let prov = provider.clone();
         set.spawn(async move {
             let _permit = permit_sem.acquire_owned().await.ok()?;
             let mut worker_afc = prov.connect_afc().await.ok()?;
-            let mut local_items = Vec::new();
-            scan_single_dcim_subdir(&mut worker_afc, &subdir, &mut local_items).await;
-            Some(local_items)
+            let mut out = Vec::with_capacity(chunk.len());
+            for (full_path, name, kind) in chunk {
+                let Ok(info) = worker_afc.get_file_info(&full_path).await else {
+                    continue;
+                };
+                if info.st_ifmt != "S_IFREG" {
+                    continue;
+                }
+                let modified_unix = info.modified.and_utc().timestamp();
+                let modified_label = info.modified.format("%d/%m/%Y %H:%M").to_string();
+                out.push(MediaItem {
+                    remote_path: full_path,
+                    name,
+                    size_bytes: info.size as u64,
+                    modified_unix,
+                    modified_label,
+                    kind,
+                });
+            }
+            Some(out)
         });
     }
 
-    let mut all_items = Vec::new();
+    let mut all_items = Vec::with_capacity(stat_limit + lazy_tail.len());
     while let Some(joined) = set.join_next().await {
         if let Ok(Some(mut chunk)) = joined {
             all_items.append(&mut chunk);
         }
     }
     sort_media_newest_first(&mut all_items);
+
+    for (full_path, name, kind) in lazy_tail {
+        all_items.push(MediaItem {
+            remote_path: full_path,
+            name,
+            size_bytes: 0,
+            modified_unix: 0,
+            modified_label: String::new(),
+            kind,
+        });
+    }
     all_items
 }
 
@@ -515,37 +580,6 @@ async fn scan_dcim_media_fast_wifi(afc: &mut AfcClient) -> (Vec<MediaItem>, bool
         sort_media_newest_first(&mut items[..prefix_len]);
     }
     (items, !stat_broken)
-}
-
-async fn scan_single_dcim_subdir(afc: &mut AfcClient, subdir: &str, out: &mut Vec<MediaItem>) {
-    let Ok(entries) = afc.list_dir(subdir).await else {
-        return;
-    };
-    for name in entries {
-        if name == "." || name == ".." {
-            continue;
-        }
-        let Some(kind) = classify_media_kind(&name) else {
-            continue;
-        };
-        let full_path = format!("{subdir}/{name}");
-        let Ok(info) = afc.get_file_info(&full_path).await else {
-            continue;
-        };
-        if info.st_ifmt != "S_IFREG" {
-            continue;
-        }
-        let modified_unix = info.modified.and_utc().timestamp();
-        let modified_label = info.modified.format("%d/%m/%Y %H:%M").to_string();
-        out.push(MediaItem {
-            remote_path: full_path,
-            name,
-            size_bytes: info.size as u64,
-            modified_unix,
-            modified_label,
-            kind,
-        });
-    }
 }
 
 fn sort_media_newest_first(items: &mut [MediaItem]) {
@@ -666,13 +700,26 @@ async fn list_app_documents_on_link(
     dir_path: &str,
 ) -> Result<Vec<RemoteFileEntry>> {
     let mut afc = link.connect_house_arrest(bundle_id).await?;
-    let names = afc
-        .list_dir(dir_path)
-        .await
-        .map_err(|e| IdockError::Protocol {
-            stage: "file_bridge::list_dir".into(),
-            message: format!("Không đọc được thư mục {dir_path}: {e}"),
-        })?;
+    let names = match afc.list_dir(dir_path).await {
+        Ok(list) => list,
+        Err(_) if dir_path == "/Documents/iDock" => {
+            // Auto-create the dedicated `/Documents/iDock` folder on first open so the user
+            // always lands in a clean, ready-to-use `iDock` folder without manual setup.
+            let _ = afc.mk_dir(dir_path).await;
+            afc.list_dir(dir_path)
+                .await
+                .map_err(|e| IdockError::Protocol {
+                    stage: "file_bridge::list_dir".into(),
+                    message: format!("Không đọc được thư mục {dir_path}: {e}"),
+                })?
+        }
+        Err(e) => {
+            return Err(IdockError::Protocol {
+                stage: "file_bridge::list_dir".into(),
+                message: format!("Không đọc được thư mục {dir_path}: {e}"),
+            })
+        }
+    };
 
     let mut entries = Vec::new();
     for name in names {
@@ -1258,6 +1305,161 @@ async fn fetch_preview_on_afc(afc: &mut AfcClient, remote_path: &str) -> Result<
         "Chưa có ảnh xem trước sẵn trên iPhone cho tệp này — bấm \"Mở ngoài\" để xem trực tiếp bằng ứng dụng Windows."
             .into(),
     ))
+}
+
+/// Streams lightweight grid thumbnails (tiny pre-generated iOS JPEG thumbnails ~10–40 KB) for a
+/// batch of visible `/DCIM` paths over a single warm AFC session. Calls `on_thumb(remote_path, bytes)`
+/// progressively after each tile so grid tiles pop in smoothly one-by-one, and stops immediately
+/// if `cancel` is triggered (e.g. user scrolled away or started a file transfer).
+pub async fn fetch_media_thumbnails_batch<F>(
+    usbmuxd_addr: &str,
+    target_udid: Option<&str>,
+    mode: FileBridgeTransportMode,
+    remote_paths: &[String],
+    cancel: Arc<AtomicBool>,
+    mut on_thumb: F,
+) -> Result<()>
+where
+    F: FnMut(String, Option<Vec<u8>>),
+{
+    if remote_paths.is_empty() || cancel.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+
+    let mut sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, false).await?;
+    let mut afc = match sess.warm_afc.take() {
+        Some(existing) => existing,
+        None => sess.link.connect_afc().await?,
+    };
+    let mut afc_healthy = true;
+    let mut reconnected_once = false;
+
+    for path in remote_paths {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        match fetch_grid_thumb_on_afc(&mut afc, path).await {
+            Ok(bytes_opt) => {
+                on_thumb(path.clone(), bytes_opt);
+            }
+            Err(e) if !reconnected_once => {
+                warn!("Thumbnail batch AFC error ({e}); reconnecting warm session once...");
+                reconnected_once = true;
+                match acquire_warm_session(usbmuxd_addr, target_udid, mode, true).await {
+                    Ok(mut fresh_sess) => match fresh_sess.link.connect_afc().await {
+                        Ok(mut fresh_afc) => {
+                            sess = fresh_sess;
+                            match fetch_grid_thumb_on_afc(&mut fresh_afc, path).await {
+                                Ok(bytes_opt) => {
+                                    on_thumb(path.clone(), bytes_opt);
+                                    afc = fresh_afc;
+                                }
+                                Err(_) => {
+                                    afc = fresh_afc;
+                                    afc_healthy = false;
+                                    break;
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            afc_healthy = false;
+                            break;
+                        }
+                    },
+                    Err(_) => {
+                        afc_healthy = false;
+                        break;
+                    }
+                }
+            }
+            Err(_) => {
+                afc_healthy = false;
+                break;
+            }
+        }
+    }
+
+    if afc_healthy {
+        sess.warm_afc = Some(afc);
+        return_warm_session(sess).await;
+    }
+    Ok(())
+}
+
+fn is_afc_transport_error(err: &IdockError) -> bool {
+    let lower = err.to_string().to_ascii_lowercase();
+    lower.contains("socket")
+        || lower.contains("eof")
+        || lower.contains("timed out")
+        || lower.contains("broken pipe")
+        || lower.contains("connection reset")
+        || lower.contains("connection aborted")
+        || lower.contains("closed")
+}
+
+/// Ultra-fast grid thumbnail reader (~1–2 RPCs on iOS): tries Apple's tiny pre-generated square
+/// thumbnails (`5005.JPG` / `5003.JPG`, ~10–35 KB) directly before falling back to `list_dir`.
+/// Returns `Ok(None)` when the device genuinely has no thumbnail for the file (vs `Err` on I/O loss).
+async fn fetch_grid_thumb_on_afc(
+    afc: &mut AfcClient,
+    remote_path: &str,
+) -> Result<Option<Vec<u8>>> {
+    const MAX_GRID_THUMB_BYTES: usize = 512 * 1024;
+    const MAX_RAW_PHOTO_FALLBACK: usize = 3 * 1024 * 1024;
+    let thumb_dir = format!("/PhotoData/Thumbnails/V2{remote_path}");
+
+    // Fast path: direct open of Apple's standard small square/grid JPEG variants (1 RPC!)
+    for variant in ["5005.JPG", "5003.JPG", "5001.JPG", "5005.jpg", "5003.jpg"] {
+        let candidate = format!("{thumb_dir}/{variant}");
+        match read_afc_file_bounded(afc, &candidate, MAX_GRID_THUMB_BYTES).await {
+            Ok(bytes) if !bytes.is_empty() => return Ok(Some(bytes)),
+            Ok(_) => {}
+            Err(e) if is_afc_transport_error(&e) => return Err(e),
+            Err(_) => {}
+        }
+    }
+
+    // Fallback: list thumbnail folder and pick the first small JPEG/PNG without extra stat RPCs
+    match afc.list_dir(&thumb_dir).await {
+        Ok(entries) => {
+            for name in entries {
+                let lower = name.to_ascii_lowercase();
+                if !(lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".png"))
+                {
+                    continue;
+                }
+                let full = format!("{thumb_dir}/{name}");
+                match read_afc_file_bounded(afc, &full, MAX_GRID_THUMB_BYTES).await {
+                    Ok(bytes) if !bytes.is_empty() => return Ok(Some(bytes)),
+                    Ok(_) => {}
+                    Err(e) if is_afc_transport_error(&e) => return Err(e),
+                    Err(_) => {}
+                }
+            }
+        }
+        Err(e) => {
+            let wrapped = IdockError::Protocol {
+                stage: "file_bridge::thumb_list".into(),
+                message: e.to_string(),
+            };
+            if is_afc_transport_error(&wrapped) {
+                return Err(wrapped);
+            }
+        }
+    }
+
+    // Final fallback for standalone JPG/PNG photos without a `/PhotoData` thumbnail entry
+    let lower = remote_path.to_ascii_lowercase();
+    if lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".png") {
+        match read_afc_file_bounded(afc, remote_path, MAX_RAW_PHOTO_FALLBACK).await {
+            Ok(bytes) if !bytes.is_empty() => return Ok(Some(bytes)),
+            Ok(_) => {}
+            Err(e) if is_afc_transport_error(&e) => return Err(e),
+            Err(_) => {}
+        }
+    }
+
+    Ok(None)
 }
 
 /// Downloads a single `/DCIM` photo or video into `%TEMP%\idock-preview\` so the user can open it

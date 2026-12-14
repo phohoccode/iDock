@@ -9,12 +9,13 @@ use idock_diagnostics::{apply_fix, run_diagnostics_with_registry, CapabilityRegi
 use idock_input::MockInputBackend;
 use idock_ios::{
     create_app_folder, delete_app_entry, discover_wireless_coredevices, download_app_file,
-    download_media_to_temp, export_dcim_media, fetch_media_preview_bytes, inspect_usb_device,
-    invalidate_file_bridge_cache, list_app_documents, list_saved_wireless_meta,
-    load_file_bridge_overview, mount_ddi_auto, pair_wireless_over_usb, reveal_developer_mode_ui,
-    start_coredevice_mirror_session_with_mode, start_wireless_coredevice_mirror_session,
-    upload_files_to_app, verify_wireless_pairing_over_usb, CoreDeviceNegotiatorPreference,
-    UsbmuxdClient, WirelessPairingStatus,
+    download_media_to_temp, export_dcim_media, fetch_media_preview_bytes,
+    fetch_media_thumbnails_batch, inspect_usb_device, invalidate_file_bridge_cache,
+    list_app_documents, list_saved_wireless_meta, load_file_bridge_overview, mount_ddi_auto,
+    pair_wireless_over_usb, reveal_developer_mode_ui, start_coredevice_mirror_session_with_mode,
+    start_wireless_coredevice_mirror_session, upload_files_to_app,
+    verify_wireless_pairing_over_usb, CoreDeviceNegotiatorPreference, UsbmuxdClient,
+    WirelessPairingStatus,
 };
 use idock_video::{
     is_any_audio_decoder_available, list_audio_output_devices, AirPlayConfig, AirPlayReceiver,
@@ -419,6 +420,24 @@ impl HubBackendCallbacks for CliHubCallbacks {
             udid,
             config.file_bridge_transport,
             remote_path,
+        ))
+    }
+
+    fn fetch_media_thumbnails_batch(
+        &self,
+        config: &IdockConfig,
+        udid: Option<&str>,
+        remote_paths: Vec<String>,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        on_thumb: Arc<dyn Fn(String, Option<Vec<u8>>) + Send + Sync>,
+    ) -> Result<()> {
+        self.rt_handle.block_on(fetch_media_thumbnails_batch(
+            &config.usbmuxd_addr,
+            udid,
+            config.file_bridge_transport,
+            &remote_paths,
+            cancel,
+            move |path, bytes| on_thumb(path, bytes),
         ))
     }
 

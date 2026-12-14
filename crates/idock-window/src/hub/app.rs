@@ -8,6 +8,7 @@ use crate::hub::model::{
     MergedDevice, UiIntent,
 };
 use crate::hub::surface::HubGpuSurface;
+use crate::hub::thumb_cache::{decode_square_thumb_rgba, read_cached_thumb, write_cached_thumb};
 use crate::hub::views::draw_ios_control_hub;
 use crate::ios_ui::{is_transient_backend, IosPalette};
 use crate::{spawn_frame_wakeup, wake_proxy, PhoneWindow};
@@ -103,6 +104,7 @@ pub fn run_control_hub_app(
         audio_devices,
         files_state: FileBridgeUiState::new(),
         transfer_cancel: None,
+        thumb_cancel: None,
         pending_drops: Vec::new(),
         last_drop_at: None,
         last_drop_from_phone_window: false,
@@ -145,6 +147,7 @@ struct ControlHubApp {
     audio_devices: Vec<String>,
     files_state: FileBridgeUiState,
     transfer_cancel: Option<Arc<AtomicBool>>,
+    thumb_cancel: Option<Arc<AtomicBool>>,
     pending_drops: Vec<PathBuf>,
     last_drop_at: Option<Instant>,
     last_drop_from_phone_window: bool,
@@ -317,10 +320,121 @@ impl ControlHubApp {
             .unwrap_or_else(default_file_bridge_export_dir)
     }
 
+    fn cancel_thumb_worker(&mut self) {
+        if let Some(cancel) = self.thumb_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.files_state.clear_thumb_session_state();
+    }
+
+    fn maybe_spawn_thumb_batch(&mut self) {
+        // If the user scrolled completely past the currently downloading batch, cancel the stale
+        // off-screen batch immediately so newly visible tiles never wait behind off-screen ones!
+        if self.files_state.thumb_viewport_stale && self.files_state.thumb_worker_busy {
+            self.files_state.thumb_viewport_stale = false;
+            if let Some(cancel) = self.thumb_cancel.take() {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            self.files_state.thumb_in_flight.clear();
+            self.files_state.thumb_worker_busy = false;
+        }
+
+        if self.tab != HubTab::Files
+            || self.files_state.sub_tab != FileBridgeSubTab::Media
+            || self.config.file_bridge_media_view != idock_core::MediaViewMode::Grid
+            || self.files_state.loading
+            || self.files_state.transfer_progress.is_some()
+            || self.files_state.thumb_worker_busy
+            || self.files_state.thumb_wanted.is_empty()
+        {
+            return;
+        }
+
+        // 100ms scroll-settle debounce: avoids firing iPhone network requests for rows the user
+        // flicked past in 30ms when scrubbing through 10,000+ photos.
+        if let Some(last_scroll) = self.files_state.thumb_last_scroll_at {
+            if last_scroll.elapsed() < Duration::from_millis(100) {
+                return;
+            }
+        }
+
+        let batch: Vec<String> = self
+            .files_state
+            .thumb_wanted
+            .drain(..)
+            .filter(|p| {
+                !self.files_state.thumb_textures.contains_key(p)
+                    && !self.files_state.thumb_in_flight.contains(p)
+            })
+            .take(16)
+            .collect();
+        if batch.is_empty() {
+            return;
+        }
+        for p in &batch {
+            self.files_state.thumb_in_flight.insert(p.clone());
+        }
+        self.files_state.thumb_worker_busy = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.thumb_cancel = Some(Arc::clone(&cancel));
+
+        let cb = Arc::clone(&self.callbacks);
+        let cfg = self.config.clone();
+        let udid = self.primary_udid();
+        let cache_dev_key = udid.clone().unwrap_or_else(|| "default".to_string());
+        let proxy = self.proxy.clone();
+
+        std::thread::spawn(move || {
+            // 1. Instant 0ms hits from the bounded 50 MB local disk cache (zero iPhone RPCs!)
+            let mut misses = Vec::new();
+            for path in batch {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                if let Some(cached_bytes) = read_cached_thumb(&cache_dev_key, &path) {
+                    let rgba = decode_square_thumb_rgba(&cached_bytes, 200);
+                    let _ = proxy.send_event(HubEvent::MediaThumbReady {
+                        remote_path: path,
+                        rgba,
+                    });
+                } else {
+                    misses.push(path);
+                }
+            }
+
+            // 2. Fetch remaining visible misses in a single warm AFC batch, streaming tile-by-tile
+            if !misses.is_empty() && !cancel.load(Ordering::Relaxed) {
+                let emit_proxy = proxy.clone();
+                let emit_key = cache_dev_key.clone();
+                let on_thumb: Arc<dyn Fn(String, Option<Vec<u8>>) + Send + Sync> =
+                    Arc::new(move |remote_path, bytes_opt| {
+                        let rgba = bytes_opt.and_then(|bytes| {
+                            write_cached_thumb(&emit_key, &remote_path, &bytes);
+                            decode_square_thumb_rgba(&bytes, 200)
+                        });
+                        let _ =
+                            emit_proxy.send_event(HubEvent::MediaThumbReady { remote_path, rgba });
+                    });
+                let _ = cb.fetch_media_thumbnails_batch(
+                    &cfg,
+                    udid.as_deref(),
+                    misses,
+                    Arc::clone(&cancel),
+                    on_thumb,
+                );
+            }
+
+            if !cancel.load(Ordering::Relaxed) {
+                let _ = proxy.send_event(HubEvent::MediaThumbBatchFinished);
+            }
+        });
+    }
+
     fn trigger_file_overview(&mut self) {
         if self.files_state.loading {
             return;
         }
+        self.cancel_thumb_worker();
         self.files_state.loading = true;
         self.files_state.error = None;
         self.files_state.app_dir_cache.clear();
@@ -373,6 +487,7 @@ impl ControlHubApp {
         if self.files_state.transfer_progress.is_some() || items.is_empty() {
             return;
         }
+        self.cancel_thumb_worker();
         let cancel = Arc::new(AtomicBool::new(false));
         self.transfer_cancel = Some(Arc::clone(&cancel));
         self.files_state.last_summary = None;
@@ -421,6 +536,7 @@ impl ControlHubApp {
         if self.files_state.transfer_progress.is_some() {
             return;
         }
+        self.cancel_thumb_worker();
         let Some(bundle_id) = self.files_state.selected_app_bundle.clone() else {
             return;
         };
@@ -476,6 +592,7 @@ impl ControlHubApp {
         if self.files_state.transfer_progress.is_some() || local_paths.is_empty() {
             return;
         }
+        self.cancel_thumb_worker();
         let cancel = Arc::new(AtomicBool::new(false));
         self.transfer_cancel = Some(Arc::clone(&cancel));
         self.files_state.last_summary = None;
@@ -498,13 +615,13 @@ impl ControlHubApp {
         });
         self.show_toast(false, format!("Đang gửi {total} tệp sang iPhone..."));
 
-        // Determine target app & folder (or resolve automatically in worker if overview not loaded yet)
+        // Determine target app & folder (defaults cleanly to `/Documents/iDock` so files stay tidy)
         let saved_default_dir = self
             .config
             .file_bridge_default_dir
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "/Documents".to_string());
+            .unwrap_or_else(|| "/Documents/iDock".to_string());
         let explicit_target = if use_active_app_dir {
             self.files_state.selected_app_bundle.clone().map(|b| {
                 let name = self
@@ -600,17 +717,17 @@ impl ControlHubApp {
         let paths = std::mem::take(&mut self.pending_drops);
         self.last_drop_at = None;
         self.files_state.drag_hovering = false;
-        // If actively viewing a subfolder inside `Ứng dụng`, drop into that open subfolder;
-        // otherwise (at root `/Documents`, on other tabs, or on the floating iPhone window),
-        // route directly into the saved default drop folder (e.g. `3uTools › iDock`).
+        // If actively viewing `Thư mục iDock`, drop directly into the currently open folder;
+        // otherwise (on `Ảnh & Video`, other tabs, or the floating iPhone window), route directly
+        // into the saved default folder (`iDock`).
         let use_active_dir = !self.last_drop_from_phone_window
             && self.tab == HubTab::Files
-            && self.files_state.sub_tab == FileBridgeSubTab::Apps
-            && self.files_state.current_app_dir != "/Documents";
+            && self.files_state.sub_tab == FileBridgeSubTab::Apps;
         self.trigger_upload_files(paths, use_active_dir);
     }
 
     fn trigger_preview_media(&mut self, item: MediaItem) {
+        self.cancel_thumb_worker();
         let remote_path = item.remote_path.clone();
         self.files_state.preview = Some(MediaPreviewState {
             item,
@@ -640,6 +757,7 @@ impl ControlHubApp {
     }
 
     fn trigger_open_media_external(&mut self, item: MediaItem) {
+        self.cancel_thumb_worker();
         if let Some(ref mut prev) = self.files_state.preview {
             prev.opening_external = true;
         }
@@ -782,12 +900,20 @@ impl ControlHubApp {
                 }
                 UiIntent::RefreshFileBridge => self.trigger_file_overview(),
                 UiIntent::SetFileBridgeTransport(mode) => {
+                    self.cancel_thumb_worker();
                     self.config.file_bridge_transport = mode;
                     let _ = self.config.save();
                     self.files_state.app_dir_cache.clear();
                     self.files_state.preview = None;
                     self.show_toast(false, format!("Chế độ kết nối tệp: {}", mode.label_vi()));
                     self.trigger_file_overview();
+                }
+                UiIntent::SetMediaViewMode(view_mode) => {
+                    if view_mode != idock_core::MediaViewMode::Grid {
+                        self.cancel_thumb_worker();
+                    }
+                    self.config.file_bridge_media_view = view_mode;
+                    let _ = self.config.save();
                 }
                 UiIntent::PickExportFolder => {
                     let proxy = self.proxy.clone();
@@ -805,7 +931,22 @@ impl ControlHubApp {
                     skip_existing,
                 } => self.trigger_export_media(items, skip_existing),
                 UiIntent::SelectShareableApp(bundle_id) => {
-                    self.trigger_list_app_dir(bundle_id, "/Documents".to_string());
+                    let target_dir = if self.config.file_bridge_default_app.as_deref()
+                        == Some(bundle_id.as_str())
+                    {
+                        self.config
+                            .file_bridge_default_dir
+                            .clone()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| "/Documents/iDock".to_string())
+                    } else {
+                        "/Documents/iDock".to_string()
+                    };
+                    self.config.file_bridge_default_app = Some(bundle_id.clone());
+                    self.config.file_bridge_default_dir = Some(target_dir.clone());
+                    let _ = self.config.save();
+                    self.files_state.show_host_app_picker = false;
+                    self.trigger_list_app_dir(bundle_id, target_dir);
                 }
                 UiIntent::SetDefaultDropTarget { bundle_id, dir } => {
                     self.config.file_bridge_default_app = Some(bundle_id);
@@ -1265,6 +1406,23 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     hub.window.request_redraw();
                 }
             }
+            HubEvent::MediaThumbReady { remote_path, rgba } => {
+                self.files_state.thumb_in_flight.remove(&remote_path);
+                self.files_state
+                    .thumb_pending_rgba
+                    .insert(remote_path, rgba);
+                if let Some(hub) = &self.hub {
+                    hub.window.request_redraw();
+                }
+            }
+            HubEvent::MediaThumbBatchFinished => {
+                self.files_state.thumb_worker_busy = false;
+                self.files_state.thumb_in_flight.clear();
+                self.thumb_cancel = None;
+                if let Some(hub) = &self.hub {
+                    hub.window.request_redraw();
+                }
+            }
             HubEvent::MediaTempReady(res) => {
                 if let Some(ref mut prev) = self.files_state.preview {
                     prev.opening_external = false;
@@ -1494,6 +1652,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 if !intents.is_empty() {
                     self.apply_intents(event_loop, intents);
                 }
+                self.maybe_spawn_thumb_batch();
                 return;
             }
             other => {

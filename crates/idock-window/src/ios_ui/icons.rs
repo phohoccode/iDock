@@ -43,6 +43,7 @@ pub enum IosIcon {
     Trash,
     Star,
     ArrowLeft,
+    Check,
 }
 
 impl IosIcon {
@@ -86,6 +87,7 @@ impl IosIcon {
             Self::Trash => LucideIcon::Trash2,
             Self::Star => LucideIcon::Star,
             Self::ArrowLeft => LucideIcon::ArrowLeft,
+            Self::Check => LucideIcon::Check,
         }
     }
 }

@@ -85,6 +85,26 @@ impl MediaKind {
     }
 }
 
+/// Display layout mode for the `Ảnh & Video` sub-view in `Tệp tin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaViewMode {
+    /// 4-column Apple Photos-style square thumbnail grid (lazy-loaded per visible viewport).
+    #[default]
+    Grid,
+    /// Compact text list with full filename, date, and file size.
+    List,
+}
+
+impl MediaViewMode {
+    pub const fn label_vi(self) -> &'static str {
+        match self {
+            Self::Grid => "Lưới",
+            Self::List => "Danh sách",
+        }
+    }
+}
+
 /// Filter pill for the Photos & Videos view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
