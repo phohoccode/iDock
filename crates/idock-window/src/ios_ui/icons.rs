@@ -32,6 +32,17 @@ pub enum IosIcon {
     VolumeOff,
     ExternalLink,
     RotateReset,
+    Folder,
+    FolderOpen,
+    FolderPlus,
+    FileText,
+    Image,
+    Film,
+    Download,
+    Upload,
+    Trash,
+    Star,
+    ArrowLeft,
 }
 
 impl IosIcon {
@@ -64,6 +75,17 @@ impl IosIcon {
             Self::VolumeOff => LucideIcon::VolumeX,
             Self::ExternalLink => LucideIcon::ExternalLink,
             Self::RotateReset => LucideIcon::RotateCcw,
+            Self::Folder => LucideIcon::Folder,
+            Self::FolderOpen => LucideIcon::FolderOpen,
+            Self::FolderPlus => LucideIcon::FolderPlus,
+            Self::FileText => LucideIcon::FileText,
+            Self::Image => LucideIcon::Image,
+            Self::Film => LucideIcon::Film,
+            Self::Download => LucideIcon::Download,
+            Self::Upload => LucideIcon::Upload,
+            Self::Trash => LucideIcon::Trash2,
+            Self::Star => LucideIcon::Star,
+            Self::ArrowLeft => LucideIcon::ArrowLeft,
         }
     }
 }

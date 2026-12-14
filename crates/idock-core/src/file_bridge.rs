@@ -1,0 +1,276 @@
+//! Shared types and pure formatting/classification helpers for the Native File & Media Bridge.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Transport used by the File & Media Bridge session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileBridgeTransport {
+    Usb,
+    Wifi,
+}
+
+impl FileBridgeTransport {
+    pub const fn label_vi(self) -> &'static str {
+        match self {
+            Self::Usb => "USB",
+            Self::Wifi => "Wi-Fi",
+        }
+    }
+}
+
+/// iPhone filesystem capacity snapshot reported by AFC (`GetDevInfo`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceStorageInfo {
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub transport: FileBridgeTransport,
+    pub device_name: String,
+}
+
+impl DeviceStorageInfo {
+    pub fn used_bytes(&self) -> u64 {
+        self.total_bytes.saturating_sub(self.free_bytes)
+    }
+
+    pub fn used_ratio(&self) -> f32 {
+        if self.total_bytes == 0 {
+            0.0
+        } else {
+            (self.used_bytes() as f64 / self.total_bytes as f64).clamp(0.0, 1.0) as f32
+        }
+    }
+}
+
+/// Media item kind discovered inside iPhone `/DCIM`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Photo,
+    Video,
+}
+
+impl MediaKind {
+    pub const fn label_vi(self) -> &'static str {
+        match self {
+            Self::Photo => "Ảnh",
+            Self::Video => "Video",
+        }
+    }
+}
+
+/// Filter pill for the Photos & Videos view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaFilter {
+    #[default]
+    All,
+    Photos,
+    Videos,
+}
+
+/// A single photo or video discovered in iPhone `/DCIM` (flattened across `100APPLE`, etc.).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaItem {
+    pub remote_path: String,
+    pub name: String,
+    pub size_bytes: u64,
+    pub modified_unix: i64,
+    pub modified_label: String,
+    pub kind: MediaKind,
+}
+
+/// An installed iOS app that exposes `UIFileSharingEnabled` (Finder / Files sharing).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareableApp {
+    pub bundle_id: String,
+    pub display_name: String,
+}
+
+/// Entry inside an app's `/Documents` container (`House Arrest`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteFileEntry {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub modified_unix: i64,
+    pub modified_label: String,
+}
+
+/// Snapshot loaded when refreshing the File Bridge tab (storage + media + shareable apps).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileBridgeOverview {
+    pub storage: DeviceStorageInfo,
+    pub media: Vec<MediaItem>,
+    pub apps: Vec<ShareableApp>,
+}
+
+/// Direction of an active or completed file transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferDirection {
+    Download,
+    Upload,
+}
+
+/// Live progress update emitted during chunked upload/download.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferProgress {
+    pub direction: TransferDirection,
+    pub current_file: String,
+    pub files_done: usize,
+    pub files_total: usize,
+    pub files_skipped: usize,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub speed_mbps: f32,
+}
+
+impl TransferProgress {
+    pub fn fraction(&self) -> f32 {
+        if self.bytes_total > 0 {
+            (self.bytes_done as f64 / self.bytes_total as f64).clamp(0.0, 1.0) as f32
+        } else if self.files_total > 0 {
+            (self.files_done as f64 / self.files_total as f64).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Final outcome reported when a transfer batch finishes or is cancelled.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferSummary {
+    pub direction: TransferDirection,
+    pub files_transferred: usize,
+    pub files_skipped: usize,
+    pub bytes_transferred: u64,
+    pub destination_label: String,
+    pub destination_dir: Option<PathBuf>,
+    pub cancelled: bool,
+}
+
+/// Classifies an iPhone `/DCIM` filename into `Photo` or `Video`.
+/// Returns `None` for sidecar metadata files (`.AAE`, `.plist`, `.thm`, hidden dotfiles).
+pub fn classify_media_kind(filename: &str) -> Option<MediaKind> {
+    if filename.starts_with('.') {
+        return None;
+    }
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "heic" | "heif" | "jpg" | "jpeg" | "png" | "dng" | "webp" | "gif" | "tif" | "tiff" => {
+            Some(MediaKind::Photo)
+        }
+        "mov" | "mp4" | "m4v" | "3gp" => Some(MediaKind::Video),
+        _ => None,
+    }
+}
+
+/// Formats a byte count into a human-friendly size string (`B`, `KB`, `MB`, `GB`).
+pub fn format_bytes_human(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.1} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Returns the default Windows destination folder for exported iPhone photos & files (`Pictures\iDock`).
+pub fn default_file_bridge_export_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let trimmed = profile.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed).join("Pictures").join("iDock");
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("Pictures").join("iDock");
+        }
+    }
+    PathBuf::from("iDock-Files")
+}
+
+/// Sanitizes a single remote filename or new folder name so path traversal (`..`, `/`, `\`) is impossible.
+pub fn sanitize_remote_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return None;
+    }
+    let clean: String = trimmed
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '_',
+            other => other,
+        })
+        .collect();
+    let clean = clean.trim().trim_matches('.');
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean.to_string())
+    }
+}
+
+/// Checks whether a local file already matches an exported remote file by exact byte length
+/// (used for fast, zero-retransfer incremental photo backups).
+pub fn is_already_exported_locally(dest_path: &Path, expected_size: u64) -> bool {
+    std::fs::metadata(dest_path)
+        .map(|m| m.is_file() && m.len() == expected_size)
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_iphone_dcim_photos_videos_and_ignores_sidecars() {
+        assert_eq!(classify_media_kind("IMG_4821.HEIC"), Some(MediaKind::Photo));
+        assert_eq!(classify_media_kind("IMG_4821.jpg"), Some(MediaKind::Photo));
+        assert_eq!(classify_media_kind("IMG_4821.DNG"), Some(MediaKind::Photo));
+        assert_eq!(classify_media_kind("IMG_4822.MOV"), Some(MediaKind::Video));
+        assert_eq!(classify_media_kind("clip.mp4"), Some(MediaKind::Video));
+        assert_eq!(classify_media_kind("IMG_4821.AAE"), None);
+        assert_eq!(classify_media_kind(".DS_Store"), None);
+    }
+
+    #[test]
+    fn formats_byte_sizes_readably() {
+        assert_eq!(format_bytes_human(512), "512 B");
+        assert_eq!(format_bytes_human(2048), "2 KB");
+        assert_eq!(format_bytes_human(5 * 1024 * 1024), "5.0 MB");
+        assert_eq!(format_bytes_human(128 * 1024 * 1024 * 1024), "128.0 GB");
+    }
+
+    #[test]
+    fn sanitizes_folder_names_against_path_traversal() {
+        assert_eq!(sanitize_remote_name(".."), None);
+        assert_eq!(sanitize_remote_name("  "), None);
+        assert_eq!(
+            sanitize_remote_name("Tài liệu 2026"),
+            Some("Tài liệu 2026".to_string())
+        );
+        assert_eq!(
+            sanitize_remote_name("../secret/a:b"),
+            Some("_secret_a_b".to_string())
+        );
+    }
+}

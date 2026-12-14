@@ -8,7 +8,9 @@ pub use store::{
     forget_wireless_pairing, list_saved_wireless_meta, load_saved_wireless_pairings,
     wireless_store_dir,
 };
-pub use tunnel::start_wireless_coredevice_mirror_session;
+pub use tunnel::{
+    open_wireless_rsd_tunnel, start_wireless_coredevice_mirror_session, WirelessRsdTunnel,
+};
 pub(crate) use usb_pairing::ensure_ios_wifi_lockdown_enabled;
 pub use usb_pairing::{
     pair_wireless_over_usb, verify_wireless_pairing_over_usb, wake_ios_remote_pairing_over_usb,

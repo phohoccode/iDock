@@ -2,6 +2,7 @@ pub mod audio_mask_probe;
 pub mod coredevice_stream;
 pub mod ddi;
 pub mod discovery;
+pub mod file_bridge;
 pub mod forwarder;
 pub mod inspect;
 pub mod usbmuxd;
@@ -21,6 +22,11 @@ pub use coredevice_stream::{
 };
 pub use ddi::{mount_ddi_auto, DdiMountOutcome};
 pub use discovery::{discover_all_devices, discover_wifi_devices};
+pub use file_bridge::{
+    create_app_folder, delete_app_entry, download_app_file, download_media_to_temp,
+    export_dcim_media, fetch_media_preview_bytes, list_app_documents, load_file_bridge_overview,
+    upload_files_to_app,
+};
 pub use forwarder::UsbPortForwarder;
 pub use inspect::{
     inspect_usb_device, make_usbmuxd_provider, reveal_developer_mode_ui, LiveDeviceProfile,

@@ -251,7 +251,7 @@ pub fn paint_floating_tab_bar<T: Copy + PartialEq>(
     pal: IosPalette,
 ) -> bool {
     let mut changed = false;
-    let item_w = 104.0;
+    let item_w = if items.len() >= 4 { 92.0 } else { 104.0 };
     let item_h = 36.0;
     let gap = 4.0;
     let pad_x = 6.0;

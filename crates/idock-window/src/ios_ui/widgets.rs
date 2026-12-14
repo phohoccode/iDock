@@ -166,7 +166,9 @@ pub fn ios_button(
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
 
-    let (mut fill, stroke_col, fg, has_shadow) = match style {
+    // Note: `egui::Ui::add_enabled_ui(false, ...)` already multiplies opacity cleanly,
+    // so do NOT manually double-dim alpha here (otherwise Light Mode disabled buttons become blank white!).
+    let (fill, stroke_col, fg, has_shadow) = match style {
         IosButtonStyle::Primary => {
             let base = if pressed {
                 darken(pal.accent, 18)
@@ -243,10 +245,6 @@ pub fn ios_button(
         }
     };
 
-    if !enabled {
-        fill = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), 110);
-    }
-
     let r = (height * 0.5).round() as u8;
     let p = ui.painter();
 
@@ -275,8 +273,10 @@ pub fn ios_button(
     let y_shift = if pressed { 0.6 } else { 0.0 };
     let final_fg = if enabled {
         fg
+    } else if matches!(style, IosButtonStyle::Primary) {
+        Color32::WHITE
     } else {
-        Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 120)
+        pal.text_secondary
     };
     let galley = p.layout_no_wrap(text.to_string(), FontId::proportional(font_size), final_fg);
     let total_w = galley.size().x
