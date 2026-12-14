@@ -702,7 +702,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
           })}
         </div>
         <div className="mt-1 flex items-center justify-center gap-1 text-[8.5px]" style={{ color: pal.textTer }}>
-          <span>iDock v0.5.0</span>
+          <span>iDock</span>
           <span>·</span>
           <span>phohoccode</span>
         </div>

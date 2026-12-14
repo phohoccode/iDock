@@ -9,12 +9,12 @@ export const en: Dictionary = {
   meta: {
     title: 'iDock — View & Control Your iPhone on Windows',
     description:
-      'Free Windows app to mirror your iPhone screen in sharp detail, control apps with mouse and keyboard, and listen on PC speakers — over USB or Wi-Fi, completely private.',
-    ogTitle: 'iDock — View & Control Your iPhone on Windows',
+      'Free Windows app to mirror your iPhone screen in sharp detail, control apps with mouse and keyboard, listen on PC speakers, and transfer original photos & files both ways — over USB or Wi-Fi, completely private.',
+    ogTitle: 'iDock — View, Control & Transfer iPhone Files on Windows',
     ogDescription:
-      'View your iPhone screen in crisp clarity, click and type with mouse and keyboard, and hear sound on PC speakers. Free, lightweight, and 100% private.',
+      'Mirror your iPhone in crisp clarity, click and type with mouse & keyboard, hear PC sound, and transfer original photos & files both ways. Free, lightweight, and 100% private.',
     keywords:
-      'iDock, control iPhone on Windows, mirror iPhone screen to PC, iPhone mouse keyboard Windows, iPhone audio on PC, AirPlay Windows, USB Wi-Fi iPhone mirror',
+      'iDock, control iPhone on Windows, mirror iPhone screen to PC, transfer iPhone photos to Windows, drag drop iPhone files, iPhone audio on PC, AirPlay Windows, USB Wi-Fi',
   },
   nav: {
     features: 'Features',
@@ -35,7 +35,7 @@ export const en: Dictionary = {
     titleLine1: 'Control your iPhone',
     titleLine2: 'right on Windows.',
     subtitle:
-      'Enjoy a super-sharp iPhone screen, click and type with your PC keyboard, and hear sound right on your speakers — smooth over USB or Wi-Fi.',
+      'Enjoy a super-sharp iPhone screen, click and type with your PC keyboard, hear sound on your speakers, and transfer photos & files both ways — smooth over USB or Wi-Fi.',
     primaryCta: 'Download for Windows',
     tertiaryCta: 'View on GitHub',
     laptopCaption: 'iDock Control Panel and floating iPhone window running side by side on your Windows PC',
@@ -79,10 +79,10 @@ export const en: Dictionary = {
       {
         preset: 'handoff',
         num: '04',
-        eyebrow: 'USB & Wi-Fi',
-        title: 'Sharp over USB or clean over Wi-Fi',
+        eyebrow: 'USB, Wi-Fi & Files',
+        title: 'Original photo grid & two-way file transfer',
         body: compatibility.highlights.handoff,
-        benefitTag: 'Switch USB ↔ Wi-Fi',
+        benefitTag: '4-Column Grid · iDock Folder · USB/Wi-Fi',
       },
     ],
   },
@@ -90,7 +90,7 @@ export const en: Dictionary = {
     eyebrow: 'Smooth & Lightweight',
     title: 'Fast to open, easy on your Windows PC.',
     subtitle:
-      'iDock v0.5.0 is tuned for sharper wired clarity, freeze-free Wi-Fi, and barely noticeable PC usage.',
+      'iDock adapts automatically to your network and what you are doing for crisp clarity, freeze-free Wi-Fi, and barely noticeable PC usage.',
     kpis: [
       {
         value: '60',
@@ -129,12 +129,12 @@ export const en: Dictionary = {
         description: 'Audio works right out of the box — nothing extra to install and no invasive system changes.',
       },
       {
-        badge: 'Built to Stay Steady',
-        title: 'Reliable for long USB and Wi-Fi sessions',
-        description: 'Switch headphones anytime or mirror over Wi-Fi for longer sessions without freezing or losing sound.',
+        badge: 'Adapts Live',
+        title: 'Tunes itself to your network and activity',
+        description: 'Balances responsiveness for gaming, video, or typing and recovers automatically if Wi-Fi dips.',
       },
     ],
-    detailsToggle: 'Learn more: how it works & v0.5.0 real-device test results',
+    detailsToggle: 'Learn more: how it works & real-device test results',
     detailsSubtitle: 'Plain-language summary from tests on an iPhone 14 Pro and a standard Windows 11 laptop.',
     pipelineTitle: 'How iDock brings your iPhone screen and sound to Windows',
     pipelineSteps: [
@@ -159,7 +159,7 @@ export const en: Dictionary = {
         detail: 'Plays sound in sync on your PC speakers or headphones and resumes automatically if you switch devices.',
       },
     ],
-    tableTitle: 'Real-Device Test Results (v0.5.0)',
+    tableTitle: 'Real-Device Test Results (iPhone 14 Pro)',
     tableSubtitle:
       'Tested continuously on an iPhone 14 Pro connected to an everyday Windows 11 laptop.',
     tableHeaders: ['Test Scenario', 'Smoothness & Clarity', 'Freezes / Drops', 'PC Usage', 'Audio'],
@@ -302,6 +302,7 @@ export const en: Dictionary = {
       { keys: 'Ctrl + Shift + S', action: 'Save screenshot' },
       { keys: 'Ctrl + Shift + H', action: 'Home button' },
       { keys: 'Ctrl + Shift + F', action: 'Show live speed' },
+      { keys: 'Drag & Drop files', action: 'Send to iDock folder' },
     ],
   },
   download: {
@@ -372,7 +373,7 @@ export const en: Dictionary = {
   },
   footer: {
     tagline:
-      'View, hear, and control your iPhone on Windows — free, simple, and private.',
+      'View, hear, control, and transfer iPhone photos & files right on Windows — free, simple, and private.',
     privacyNote:
       'Everything stays strictly between your iPhone and PC — nothing goes to the cloud.',
     productCol: 'Product',

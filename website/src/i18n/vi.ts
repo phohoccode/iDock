@@ -9,12 +9,12 @@ export const vi: Dictionary = {
   meta: {
     title: 'iDock — Điều khiển & Chiếu màn hình iPhone trên Windows',
     description:
-      'Ứng dụng Windows miễn phí giúp xem màn hình iPhone siêu nét, điều khiển bằng chuột và bàn phím, nghe âm thanh qua loa máy tính — qua USB hoặc Wi-Fi, chạy hoàn toàn trên máy bạn.',
-    ogTitle: 'iDock — Điều khiển & Chiếu màn hình iPhone trên Windows',
+      'Ứng dụng Windows miễn phí giúp xem màn hình iPhone siêu nét, điều khiển bằng chuột và bàn phím, nghe âm thanh qua loa máy tính và truyền ảnh/tệp hai chiều — qua USB hoặc Wi-Fi, chạy hoàn toàn trên máy bạn.',
+    ogTitle: 'iDock — Điều khiển, Chiếu màn hình & Truyền tệp iPhone trên Windows',
     ogDescription:
-      'Xem màn hình iPhone rõ nét, điều khiển bằng chuột và bàn phím, nghe âm thanh ngay trên loa PC. Miễn phí, nhẹ máy, riêng tư hoàn toàn.',
+      'Xem màn hình iPhone rõ nét, điều khiển chuột phím, nghe loa PC và truyền ảnh gốc/tệp tin hai chiều. Miễn phí, nhẹ máy, riêng tư hoàn toàn.',
     keywords:
-      'iDock, điều khiển iPhone trên Windows, chiếu màn hình iPhone lên máy tính, chuột bàn phím iPhone, âm thanh iPhone ra PC, AirPlay Windows, USB Wi-Fi',
+      'iDock, điều khiển iPhone trên Windows, chiếu màn hình iPhone lên máy tính, truyền ảnh iPhone sang Windows, kéo thả tệp iPhone, âm thanh iPhone ra PC, AirPlay Windows, USB Wi-Fi',
   },
   nav: {
     features: 'Tính năng',
@@ -35,7 +35,7 @@ export const vi: Dictionary = {
     titleLine1: 'Điều khiển iPhone',
     titleLine2: 'ngay trên máy tính Windows.',
     subtitle:
-      'Xem màn hình iPhone siêu nét, điều khiển bằng chuột, gõ tiếng Việt và nghe âm thanh trực tiếp qua loa máy tính — cắm cáp hay dùng Wi-Fi đều mượt mà.',
+      'Xem màn hình iPhone siêu nét, điều khiển bằng chuột, gõ tiếng Việt, nghe loa máy tính và truyền ảnh/tệp hai chiều — cắm cáp hay dùng Wi-Fi đều mượt mà.',
     primaryCta: 'Tải cho Windows',
     tertiaryCta: 'Xem trên GitHub',
     laptopCaption: 'Cửa sổ điều khiển iDock và màn hình iPhone nổi chạy ngay trên máy tính Windows',
@@ -79,10 +79,10 @@ export const vi: Dictionary = {
       {
         preset: 'handoff',
         num: '04',
-        eyebrow: 'USB & Wi-Fi',
-        title: 'Cắm cáp siêu nét hoặc dùng Wi-Fi gọn gàng',
+        eyebrow: 'USB, Wi-Fi & Tệp tin',
+        title: 'Truyền ảnh gốc & kéo thả tệp hai chiều',
         body: compatibility.highlights.handoff,
-        benefitTag: 'Chuyển nhanh USB ↔ Wi-Fi',
+        benefitTag: 'Lưới ảnh 4 cột · Thư mục iDock · USB/Wi-Fi',
       },
     ],
   },
@@ -90,7 +90,7 @@ export const vi: Dictionary = {
     eyebrow: 'Mượt mà & Nhẹ máy',
     title: 'Mở là chạy, nhẹ cho mọi máy tính Windows.',
     subtitle:
-      'iDock v0.5.0 được tinh chỉnh để hình ảnh rõ nét, không đứng hình trên Wi-Fi và gần như không làm nặng máy tính của bạn.',
+      'iDock tự thích nghi theo độ ổn định mạng và nhu cầu sử dụng để hình ảnh luôn rõ nét, không đứng hình trên Wi-Fi và gần như không làm nặng máy tính của bạn.',
     kpis: [
       {
         value: '60',
@@ -129,12 +129,12 @@ export const vi: Dictionary = {
         description: 'Âm thanh đã tích hợp sẵn bên trong — tải về là nghe được ngay, không can thiệp sâu hệ thống.',
       },
       {
-        badge: 'Dùng lâu vẫn ổn định',
-        title: 'Bền bỉ cả qua cáp USB lẫn Wi-Fi',
-        description: 'Đổi tai nghe hay dùng Wi-Fi liên tục vẫn giữ hình ảnh mượt mà, không bị đứng hình hay mất tiếng.',
+        badge: 'Tự thích nghi',
+        title: 'Tự điều chỉnh theo mạng và nội dung đang xem',
+        description: 'Tự cân bằng độ mượt khi chơi game, xem phim hay gõ chữ, và chủ động phục hồi nếu mạng Wi-Fi yếu.',
       },
     ],
-    detailsToggle: 'Xem thêm: cách hoạt động & kết quả thử nghiệm thực tế v0.5.0',
+    detailsToggle: 'Xem thêm: cách hoạt động & kết quả thử nghiệm thực tế',
     detailsSubtitle: 'Tóm tắt dễ hiểu từ quá trình thử nghiệm trực tiếp trên iPhone 14 Pro và laptop Windows 11.',
     pipelineTitle: 'Cách iDock đưa hình ảnh và âm thanh từ iPhone lên Windows',
     pipelineSteps: [
@@ -159,7 +159,7 @@ export const vi: Dictionary = {
         detail: 'Phát tiếng ra loa hoặc tai nghe Windows khớp với hình, tự có tiếng lại khi bạn rút hoặc đổi tai nghe.',
       },
     ],
-    tableTitle: 'Kết quả thử nghiệm thực tế trên bản v0.5.0',
+    tableTitle: 'Kết quả thử nghiệm thực tế trên iPhone 14 Pro',
     tableSubtitle:
       'Thử nghiệm liên tục trên iPhone 14 Pro kết nối tới laptop Windows 11 phổ thông.',
     tableHeaders: ['Tình huống thử nghiệm', 'Độ mượt & Hình ảnh', 'Đứng / Giật hình', 'Mức dùng máy', 'Âm thanh'],
@@ -302,6 +302,7 @@ export const vi: Dictionary = {
       { keys: 'Ctrl + Shift + S', action: 'Chụp ảnh màn hình' },
       { keys: 'Ctrl + Shift + H', action: 'Về màn hình chính (Home)' },
       { keys: 'Ctrl + Shift + F', action: 'Xem tốc độ chạy' },
+      { keys: 'Kéo thả tệp', action: 'Gửi vào Thư mục iDock' },
     ],
   },
   download: {
@@ -372,7 +373,7 @@ export const vi: Dictionary = {
   },
   footer: {
     tagline:
-      'Xem, nghe và điều khiển iPhone ngay trên Windows — miễn phí, đơn giản và riêng tư.',
+      'Xem, nghe, điều khiển và truyền ảnh/tệp iPhone ngay trên Windows — miễn phí, đơn giản và riêng tư.',
     privacyNote:
       'Mọi hình ảnh và âm thanh chỉ truyền trực tiếp giữa iPhone và máy tính của bạn.',
     productCol: 'Sản phẩm',

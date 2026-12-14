@@ -108,7 +108,7 @@ export default function MobileShowcaseStage({
             </span>
           </span>
           <span className="font-mono text-[10px] text-slate-400">
-            iPhone 16 Pro · v0.5.0
+            iPhone 16 Pro · iDock
           </span>
         </div>
 

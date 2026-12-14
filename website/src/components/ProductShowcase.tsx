@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { LayoutGrid, Maximize2, MonitorSmartphone, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
+import { Folder, Images, LayoutGrid, Maximize2, MonitorSmartphone, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { showcasePreviewWidth, type ProductShowcaseData } from '@/lib/product-showcase';
 
 type Feature = ProductShowcaseData['features'][number];
 
 const icons = {
   grid: LayoutGrid,
+  photos: Images,
+  folder: Folder,
   shield: ShieldCheck,
   sliders: SlidersHorizontal,
   monitor: MonitorSmartphone,

@@ -129,11 +129,11 @@ export function MessagesApp({
     isVi
       ? [
           { id: 1, from: 'them', text: 'Bạn đang nhắn tin trên iPhone từ laptop đó hả?' },
-          { id: 2, from: 'me', text: 'Đúng rồi! Dùng iDock v0.5.0 gõ tiếng Việt thẳng từ máy tính luôn.' },
+          { id: 2, from: 'me', text: 'Đúng rồi! Dùng iDock gõ tiếng Việt thẳng từ máy tính luôn.' },
         ]
       : [
           { id: 1, from: 'them', text: 'Are you texting from your Windows laptop?' },
-          { id: 2, from: 'me', text: 'Yep! Typing straight into iPhone with iDock v0.5.0.' },
+          { id: 2, from: 'me', text: 'Yep! Typing straight into iPhone with iDock.' },
         ]
   );
   const [draft, setDraft] = useState('');
@@ -239,7 +239,7 @@ export function CalendarApp({ locale, landscape }: { locale: 'en' | 'vi'; landsc
     <div className="flex h-full w-full flex-col bg-[#0b0c10] pt-8 pb-5 px-3 text-white">
       <div className="flex shrink-0 items-baseline justify-between border-b border-white/10 pb-1.5">
         <span className="text-xs font-bold text-rose-500">{isVi ? 'Tháng 12, 2026' : 'December 2026'}</span>
-        <span className="text-[9px] text-zinc-400">v0.5.0</span>
+        <span className="text-[9px] text-zinc-400">iDock</span>
       </div>
 
       <div className={`min-h-0 flex-1 ${landscape ? 'grid grid-cols-2 gap-3 pt-1.5' : 'flex flex-col pt-2'}`}>
@@ -270,7 +270,7 @@ export function CalendarApp({ locale, landscape }: { locale: 'en' | 'vi'; landsc
 
         <div className="mt-auto space-y-1.5 pt-2">
           <div className="rounded-xl border-l-2 border-emerald-400 bg-white/6 px-2.5 py-1.5">
-            <div className="text-[9px] font-semibold text-emerald-300">iDock v0.5.0</div>
+            <div className="text-[9px] font-semibold text-emerald-300">iDock</div>
             <div className="text-[8px] text-zinc-400">{isVi ? 'Âm thanh sẵn · Gõ tiếng Việt' : 'Built-in Audio · Easy Typing'}</div>
           </div>
           {!landscape && (

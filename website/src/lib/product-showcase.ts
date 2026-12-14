@@ -3,9 +3,11 @@ import type { Locale } from '@/i18n/types';
 export const showcasePreviewWidth = 360;
 
 export const showcaseAssets = {
-  dashboard: { image: 'control-hub-devices', icon: 'grid', width: 912, height: 1710, previewWidth: 720, theme: 'dark' },
-  diagnostics: { image: 'control-hub-diagnostics', icon: 'shield', width: 912, height: 1280, previewWidth: 720, theme: 'light' },
-  settings: { image: 'control-hub-settings', icon: 'sliders', width: 912, height: 2270, previewWidth: 720, theme: 'dark' },
+  dashboard: { image: 'control-hub-devices', icon: 'grid', width: 1080, height: 1320, previewWidth: 720, theme: 'dark' },
+  filesMedia: { image: 'control-hub-files-media', icon: 'photos', width: 1080, height: 1400, previewWidth: 720, theme: 'light' },
+  filesFolder: { image: 'control-hub-files-apps', icon: 'folder', width: 1080, height: 1400, previewWidth: 720, theme: 'light' },
+  diagnostics: { image: 'control-hub-diagnostics', icon: 'shield', width: 1080, height: 1360, previewWidth: 720, theme: 'light' },
+  settings: { image: 'control-hub-settings', icon: 'sliders', width: 1080, height: 1480, previewWidth: 720, theme: 'dark' },
   floating: { image: 'iphone-pro-floating', icon: 'monitor', width: 559, height: 1120, previewWidth: 559, theme: 'system' },
 } as const;
 
@@ -49,15 +51,27 @@ const copy: Record<Locale, ShowcaseCopy> = {
     features: {
       dashboard: {
         title: 'Điều khiển nhanh một chạm',
-        description: 'Xem pin, chuyển USB/Wi-Fi, mở AirPlay, Home, khóa máy và chụp ảnh.',
-        alt: 'Tab Thiết bị của iDock hiển thị mức pin, trạng thái kết nối Wi-Fi và các nút thao tác nhanh.',
+        description: 'Xem pin, chuyển USB/Wi-Fi, chỉnh âm lượng loa máy tính, Home, khóa máy và chụp ảnh.',
+        alt: 'Tab Thiết bị của iDock hiển thị mức pin, trạng thái kết nối Wi-Fi, điều khiển âm thanh và các nút thao tác nhanh.',
         caption: 'Tab Thiết bị',
+      },
+      filesMedia: {
+        title: 'Lưới ảnh 4 cột & xuất ảnh gốc qua USB / Wi-Fi',
+        description: 'Xem ảnh thu nhỏ, xem trước nhanh, chọn nhiều ảnh hoặc sao lưu ảnh mới gốc 100% không nén.',
+        alt: 'Tab Tệp tin của iDock hiển thị lưới ảnh 4 cột qua Wi-Fi với bộ chọn Tự động, USB, Wi-Fi và nút Sao lưu ảnh mới.',
+        caption: 'Tab Tệp tin · Lưới ảnh',
+      },
+      filesFolder: {
+        title: 'Thư mục iDock — Kéo thả tệp hai chiều',
+        description: 'Kéo thả tệp từ Windows vào thẳng thư mục iDock trên iPhone để mở xem ngay trong ứng dụng Tệp.',
+        alt: 'Tab Tệp tin của iDock hiển thị Thư mục iDock với các tệp đã gửi hai chiều giữa Windows và iPhone.',
+        caption: 'Tab Tệp tin · Thư mục iDock',
       },
       diagnostics: {
         title: 'Kiểm tra & tự sửa lỗi kết nối',
         description: 'Tự phát hiện nếu thiếu ứng dụng Apple Devices hoặc bị tường lửa chặn, kèm nút sửa nhanh.',
-        alt: 'Tab Chẩn đoán của iDock hiển thị các bước kiểm tra và gợi ý xử lý cảnh báo tường lửa.',
-        caption: 'Tab Chẩn đoán',
+        alt: 'Tab Kiểm tra của iDock hiển thị các bước kiểm tra bằng tiếng Việt dễ hiểu và nút Sửa ngay cho tường lửa.',
+        caption: 'Tab Kiểm tra',
       },
       settings: {
         title: 'Chọn loa, giao diện Sáng/Tối và chuột',
@@ -88,14 +102,26 @@ const copy: Record<Locale, ShowcaseCopy> = {
     features: {
       dashboard: {
         title: 'Quick one-click controls',
-        description: 'Check battery, swap USB/Wi-Fi, toggle AirPlay, Home, Lock, or Capture.',
-        alt: 'iDock Devices tab showing battery percentage, Wi-Fi status, and quick action tiles.',
+        description: 'Check battery, swap USB/Wi-Fi, adjust PC audio volume, Home, Lock, or Capture.',
+        alt: 'iDock Devices tab showing battery percentage, Wi-Fi status, PC audio controls, and quick action tiles.',
         caption: 'Devices tab',
+      },
+      filesMedia: {
+        title: '4-column Photo Grid over USB & Wi-Fi',
+        description: 'Browse thumbnails, preview photos, multi-select, or back up new original photos and videos uncompressed.',
+        alt: 'iDock Files tab showing the 4-column photo grid over Wi-Fi with Auto, USB, Wi-Fi switcher and Backup new photos button.',
+        caption: 'Files tab · Photo Grid',
+      },
+      filesFolder: {
+        title: 'Dedicated iDock folder — Drag & drop files',
+        description: 'Drag files from Windows straight into your iDock folder and open them right inside the iPhone Files app.',
+        alt: 'iDock Files tab showing the dedicated iDock folder with two-way files synced between Windows and iPhone.',
+        caption: 'Files tab · iDock folder',
       },
       diagnostics: {
         title: 'Built-in check & quick fixes',
         description: 'Spots missing Apple Devices or firewall blocks with a one-click fix button.',
-        alt: 'iDock Diagnostics tab showing connection checks and a suggested firewall fix.',
+        alt: 'iDock Diagnostics tab showing plain-language connection checks and a one-click firewall fix button.',
         caption: 'Diagnostics tab',
       },
       settings: {

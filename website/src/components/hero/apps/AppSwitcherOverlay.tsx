@@ -242,7 +242,7 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
       return (
         <div className="flex h-full flex-col justify-between bg-[#0b1220] p-2.5 text-left">
           <div className="rounded-lg bg-gradient-to-br from-sky-500/30 to-indigo-600/30 p-2 border border-sky-400/25">
-            <div className="text-[8px] font-bold text-sky-200">iDock v0.5.0</div>
+            <div className="text-[8px] font-bold text-sky-200">iDock</div>
             <div className="mt-0.5 text-[6.5px] text-slate-300">{isVi ? 'Mượt mà · USB & Wi-Fi' : 'Smooth · USB & Wi-Fi'}</div>
           </div>
           <div className="space-y-1">
@@ -288,7 +288,7 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
               11
             </span>
             <div className="text-[7px] text-slate-200 leading-tight">
-              <div className="font-semibold">iDock v0.5.0</div>
+              <div className="font-semibold">iDock</div>
               <div className="text-slate-400">{isVi ? 'Bản mới nhất' : 'Latest Release'}</div>
             </div>
           </div>

@@ -19,7 +19,7 @@ export function SafariApp({ locale, landscape }: { locale: 'en' | 'vi'; landscap
           <Globe className="h-3.5 w-3.5 text-sky-400" />
           <span className="text-[10.5px] font-semibold">
             {site === 'idock'
-              ? 'iDock v0.5.0'
+              ? 'iDock'
               : site === 'github'
               ? 'phohoccode/iDock'
               : isVi
