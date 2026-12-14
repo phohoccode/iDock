@@ -329,6 +329,7 @@ impl ControlHubApp {
         let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
+            cb.invalidate_file_bridge_cache();
             let res = cb
                 .load_file_bridge_overview(&cfg, udid.as_deref())
                 .map_err(|e| e.to_string());
@@ -780,6 +781,14 @@ impl ControlHubApp {
                     self.show_toast(false, "Đã đặt lại mặc định");
                 }
                 UiIntent::RefreshFileBridge => self.trigger_file_overview(),
+                UiIntent::SetFileBridgeTransport(mode) => {
+                    self.config.file_bridge_transport = mode;
+                    let _ = self.config.save();
+                    self.files_state.app_dir_cache.clear();
+                    self.files_state.preview = None;
+                    self.show_toast(false, format!("Chế độ kết nối tệp: {}", mode.label_vi()));
+                    self.trigger_file_overview();
+                }
                 UiIntent::PickExportFolder => {
                     let proxy = self.proxy.clone();
                     std::thread::spawn(move || {

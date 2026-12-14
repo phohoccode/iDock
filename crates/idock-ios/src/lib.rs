@@ -24,8 +24,8 @@ pub use ddi::{mount_ddi_auto, DdiMountOutcome};
 pub use discovery::{discover_all_devices, discover_wifi_devices};
 pub use file_bridge::{
     create_app_folder, delete_app_entry, download_app_file, download_media_to_temp,
-    export_dcim_media, fetch_media_preview_bytes, list_app_documents, load_file_bridge_overview,
-    upload_files_to_app,
+    export_dcim_media, fetch_media_preview_bytes, invalidate_file_bridge_cache, list_app_documents,
+    load_file_bridge_overview, upload_files_to_app,
 };
 pub use forwarder::UsbPortForwarder;
 pub use inspect::{

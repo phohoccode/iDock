@@ -10,11 +10,11 @@ use idock_input::MockInputBackend;
 use idock_ios::{
     create_app_folder, delete_app_entry, discover_wireless_coredevices, download_app_file,
     download_media_to_temp, export_dcim_media, fetch_media_preview_bytes, inspect_usb_device,
-    list_app_documents, list_saved_wireless_meta, load_file_bridge_overview, mount_ddi_auto,
-    pair_wireless_over_usb, reveal_developer_mode_ui, start_coredevice_mirror_session_with_mode,
-    start_wireless_coredevice_mirror_session, upload_files_to_app,
-    verify_wireless_pairing_over_usb, CoreDeviceNegotiatorPreference, UsbmuxdClient,
-    WirelessPairingStatus,
+    invalidate_file_bridge_cache, list_app_documents, list_saved_wireless_meta,
+    load_file_bridge_overview, mount_ddi_auto, pair_wireless_over_usb, reveal_developer_mode_ui,
+    start_coredevice_mirror_session_with_mode, start_wireless_coredevice_mirror_session,
+    upload_files_to_app, verify_wireless_pairing_over_usb, CoreDeviceNegotiatorPreference,
+    UsbmuxdClient, WirelessPairingStatus,
 };
 use idock_video::{
     is_any_audio_decoder_available, list_audio_output_devices, AirPlayConfig, AirPlayReceiver,
@@ -270,13 +270,20 @@ impl HubBackendCallbacks for CliHubCallbacks {
         is_any_audio_decoder_available()
     }
 
+    fn invalidate_file_bridge_cache(&self) {
+        self.rt_handle.block_on(invalidate_file_bridge_cache());
+    }
+
     fn load_file_bridge_overview(
         &self,
         config: &IdockConfig,
         udid: Option<&str>,
     ) -> Result<FileBridgeOverview> {
-        self.rt_handle
-            .block_on(load_file_bridge_overview(&config.usbmuxd_addr, udid))
+        self.rt_handle.block_on(load_file_bridge_overview(
+            &config.usbmuxd_addr,
+            udid,
+            config.file_bridge_transport,
+        ))
     }
 
     fn list_app_documents(
@@ -289,6 +296,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
         self.rt_handle.block_on(list_app_documents(
             &config.usbmuxd_addr,
             udid,
+            config.file_bridge_transport,
             bundle_id,
             rel_dir,
         ))
@@ -307,6 +315,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
         self.rt_handle.block_on(export_dcim_media(
             &config.usbmuxd_addr,
             udid,
+            config.file_bridge_transport,
             &items,
             &dest_dir,
             skip_existing,
@@ -329,6 +338,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
         self.rt_handle.block_on(download_app_file(
             &config.usbmuxd_addr,
             udid,
+            config.file_bridge_transport,
             &bundle_id,
             &remote_path,
             size_bytes,
@@ -352,6 +362,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
         self.rt_handle.block_on(upload_files_to_app(
             &config.usbmuxd_addr,
             udid,
+            config.file_bridge_transport,
             &bundle_id,
             &app_display_name,
             &remote_dir,
@@ -372,6 +383,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
         self.rt_handle.block_on(create_app_folder(
             &config.usbmuxd_addr,
             udid,
+            config.file_bridge_transport,
             bundle_id,
             parent_dir,
             folder_name,
@@ -389,6 +401,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
         self.rt_handle.block_on(delete_app_entry(
             &config.usbmuxd_addr,
             udid,
+            config.file_bridge_transport,
             bundle_id,
             remote_path,
             is_dir,
@@ -404,6 +417,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
         self.rt_handle.block_on(fetch_media_preview_bytes(
             &config.usbmuxd_addr,
             udid,
+            config.file_bridge_transport,
             remote_path,
         ))
     }
@@ -414,8 +428,12 @@ impl HubBackendCallbacks for CliHubCallbacks {
         udid: Option<&str>,
         item: &MediaItem,
     ) -> Result<std::path::PathBuf> {
-        self.rt_handle
-            .block_on(download_media_to_temp(&config.usbmuxd_addr, udid, item))
+        self.rt_handle.block_on(download_media_to_temp(
+            &config.usbmuxd_addr,
+            udid,
+            config.file_bridge_transport,
+            item,
+        ))
     }
 }
 

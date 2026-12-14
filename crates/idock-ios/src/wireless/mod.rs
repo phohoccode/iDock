@@ -9,7 +9,9 @@ pub use store::{
     wireless_store_dir,
 };
 pub use tunnel::{
-    open_wireless_rsd_tunnel, start_wireless_coredevice_mirror_session, WirelessRsdTunnel,
+    open_direct_wifi_lockdown_link, open_wireless_rsd_tunnel,
+    start_wireless_coredevice_mirror_session, DirectWifiLockdownLink, DirectWifiTcpProvider,
+    WirelessRsdTunnel,
 };
 pub(crate) use usb_pairing::ensure_ios_wifi_lockdown_enabled;
 pub use usb_pairing::{

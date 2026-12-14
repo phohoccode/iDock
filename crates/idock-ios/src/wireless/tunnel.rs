@@ -482,12 +482,12 @@ async fn connect_single_wireless_candidate(
     .await
 }
 
-#[derive(Debug)]
-struct DirectWifiTcpProvider {
-    addr: IpAddr,
-    pairing_file: PairingFile,
-    label: String,
-    connect_timeout: Duration,
+#[derive(Debug, Clone)]
+pub struct DirectWifiTcpProvider {
+    pub(crate) addr: IpAddr,
+    pub(crate) pairing_file: PairingFile,
+    pub(crate) label: String,
+    pub(crate) connect_timeout: Duration,
 }
 
 impl IdeviceProvider for DirectWifiTcpProvider {
@@ -1044,4 +1044,161 @@ async fn connect_wireless_rsd_endpoint(
         rsd,
         _keepalive: Some(Box::new(client)),
     })
+}
+
+/// Verified direct native-OS TCP Wi-Fi link (`ip:62078` via Apple `lockdownd` PairRecord).
+/// Bypasses userspace `CdTunnel` completely so Wi-Fi AFC / House Arrest reaches full LAN speed.
+#[derive(Debug, Clone)]
+pub struct DirectWifiLockdownLink {
+    pub udid: String,
+    pub device_name: String,
+    pub ip: IpAddr,
+    pub provider: DirectWifiTcpProvider,
+}
+
+/// In-memory session cache of UDIDs where iOS rejected `com.apple.afc` over direct Wi-Fi TCP 62078
+/// (standard on iOS 17+/26+ where wireless AFC is served via CoreDevice RSD `com.apple.afc.shim.remote`).
+/// Prevents wasting 400ms+ re-probing port 62078 on subsequent File Bridge requests.
+fn direct_wifi_afc_blocked_udids() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static BLOCKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    BLOCKED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+/// Probes and opens a direct native-OS TCP Wi-Fi `lockdownd` + `AFC` provider (`ip:62078`) for a
+/// paired iPhone. Verifies an actual `afc.get_device_info()` read so devices that accept lockdown
+/// but close Wi-Fi AFC (iOS 17+/26+) immediately fall back to Wi-Fi CoreDevice RSD cleanly.
+pub async fn open_direct_wifi_lockdown_link(
+    usbmuxd_addr: &str,
+    target_udid: Option<&str>,
+) -> Result<DirectWifiLockdownLink> {
+    let saved = load_saved_wireless_pairings().await;
+    if saved.is_empty() {
+        return Err(IdockError::DeviceNotFound(
+            "Chưa có ghép đôi Wi-Fi. Hãy cắm cáp USB 1 lần và ghép Wi-Fi trước.".into(),
+        ));
+    }
+
+    let mux = UsbmuxdClient::new(usbmuxd_addr);
+    let mut candidates: Vec<(IpAddr, WirelessPairingMeta)> = Vec::new();
+    for (_, meta) in &saved {
+        if let Some(u) = target_udid {
+            if meta.udid != u {
+                continue;
+            }
+        }
+        if direct_wifi_afc_blocked_udids()
+            .lock()
+            .map(|set| set.contains(&meta.udid))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if let Some(ref ip_s) = meta.last_known_ip {
+            if let Ok(ip) = ip_s.parse::<IpAddr>() {
+                candidates.push((ip, meta.clone()));
+            }
+        }
+    }
+
+    // If no unblocked cached IP exists, check if all matching devices are known RSD-only
+    if candidates.is_empty() {
+        let any_unblocked = saved.iter().any(|(_, meta)| {
+            target_udid.map(|u| u == meta.udid).unwrap_or(true)
+                && !direct_wifi_afc_blocked_udids()
+                    .lock()
+                    .map(|set| set.contains(&meta.udid))
+                    .unwrap_or(false)
+        });
+        if !any_unblocked {
+            return Err(IdockError::DeviceNotFound(
+                "Thiết bị dùng Wi-Fi CoreDevice RSD (bỏ qua cổng 62078).".into(),
+            ));
+        }
+        let discovered = discover_wireless_coredevices(Duration::from_millis(1200)).await;
+        for dev in discovered {
+            if let Some(ref meta) = dev.matched_meta {
+                if target_udid.map(|u| u == meta.udid).unwrap_or(true) {
+                    candidates.push((dev.ip, meta.clone()));
+                }
+            }
+        }
+    }
+
+    let mut last_err = None;
+    for (ip, mut meta) in candidates {
+        let pair_bytes = match mux.read_pair_record_bytes(&meta.udid).await {
+            Ok(b) => b,
+            Err(e) => {
+                last_err = Some(e);
+                continue;
+            }
+        };
+        let pairing_file = match PairingFile::from_bytes(&pair_bytes) {
+            Ok(pf) => pf,
+            Err(e) => {
+                last_err = Some(IdockError::Protocol {
+                    stage: "file_bridge::parse_pair".into(),
+                    message: e.to_string(),
+                });
+                continue;
+            }
+        };
+
+        let provider = DirectWifiTcpProvider {
+            addr: ip,
+            pairing_file: pairing_file.clone(),
+            label: meta.host_name.clone(),
+            connect_timeout: Duration::from_millis(1500),
+        };
+
+        // End-to-end probe: verify BOTH `lockdownd` AND an actual `com.apple.afc` read succeed!
+        let probe_ok = tokio::time::timeout(Duration::from_millis(2400), async {
+            let mut afc = idevice::services::afc::AfcClient::connect(&provider).await?;
+            let _ = afc.get_device_info().await?;
+            Ok::<(), IdeviceError>(())
+        })
+        .await;
+
+        match probe_ok {
+            Ok(Ok(())) => {
+                meta.last_known_ip = Some(ip.to_string());
+                persist_wireless_meta(&meta);
+                info!(
+                    "Direct Wi-Fi TCP 62078 AFC File Bridge verified for {} ({ip}) — zero CdTunnel overhead!",
+                    meta.device_name
+                );
+                return Ok(DirectWifiLockdownLink {
+                    udid: meta.udid,
+                    device_name: meta.device_name,
+                    ip,
+                    provider,
+                });
+            }
+            Ok(Err(e)) => {
+                warn!(
+                    "Direct Wi-Fi TCP {ip}:62078 AFC rejected ({e}); caching RSD-first for {} and falling back to Wi-Fi RSD",
+                    meta.device_name
+                );
+                if let Ok(mut set) = direct_wifi_afc_blocked_udids().lock() {
+                    set.insert(meta.udid.clone());
+                }
+                last_err = Some(IdockError::Protocol {
+                    stage: "file_bridge::direct_wifi_probe".into(),
+                    message: e.to_string(),
+                });
+            }
+            Err(_) => {
+                warn!("Direct Wi-Fi TCP {ip}:62078 AFC probe timed out; falling back to Wi-Fi RSD");
+                last_err = Some(IdockError::Protocol {
+                    stage: "file_bridge::direct_wifi_timeout".into(),
+                    message: format!("Timed out probing {ip}:62078"),
+                });
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| {
+        IdockError::DeviceNotFound("Không mở được kết nối Wi-Fi TCP trực tiếp.".into())
+    }))
 }

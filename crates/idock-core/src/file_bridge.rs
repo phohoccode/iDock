@@ -3,6 +3,29 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// User-selectable transport mode for the Native File & Media Bridge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileBridgeTransportMode {
+    /// Prefer USB when plugged in; automatically switch to Direct Wi-Fi TCP / Wi-Fi RSD when unplugged.
+    #[default]
+    Auto,
+    /// Require USB cable (`usbmuxd`).
+    Usb,
+    /// Force Wi-Fi (Direct TCP 62078 fast-path -> encrypted RSD fallback) even when a USB cable is connected.
+    Wifi,
+}
+
+impl FileBridgeTransportMode {
+    pub const fn label_vi(self) -> &'static str {
+        match self {
+            Self::Auto => "Tự động",
+            Self::Usb => "USB",
+            Self::Wifi => "Wi-Fi",
+        }
+    }
+}
+
 /// Transport used by the File & Media Bridge session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +49,8 @@ pub struct DeviceStorageInfo {
     pub total_bytes: u64,
     pub free_bytes: u64,
     pub transport: FileBridgeTransport,
+    #[serde(default)]
+    pub transport_detail_vi: String,
     pub device_name: String,
 }
 
@@ -229,11 +254,19 @@ pub fn sanitize_remote_name(raw: &str) -> Option<String> {
     }
 }
 
-/// Checks whether a local file already matches an exported remote file by exact byte length
-/// (used for fast, zero-retransfer incremental photo backups).
+/// Checks whether a local file already matches an exported remote file.
+/// When `expected_size > 0`, verifies exact byte length; when `expected_size == 0`
+/// (lazy-metadata Wi-Fi scan items), treats any existing non-empty file with the same name as exported.
 pub fn is_already_exported_locally(dest_path: &Path, expected_size: u64) -> bool {
     std::fs::metadata(dest_path)
-        .map(|m| m.is_file() && m.len() == expected_size)
+        .map(|m| {
+            m.is_file()
+                && if expected_size > 0 {
+                    m.len() == expected_size
+                } else {
+                    m.len() > 0
+                }
+        })
         .unwrap_or(false)
 }
 

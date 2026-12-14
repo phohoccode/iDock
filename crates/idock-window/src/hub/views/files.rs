@@ -8,8 +8,8 @@ use egui::{
     StrokeKind, Vec2,
 };
 use idock_core::{
-    default_file_bridge_export_dir, format_bytes_human, FileBridgeTransport, IdockConfig,
-    MediaFilter, MediaItem, MediaKind, TransferDirection,
+    default_file_bridge_export_dir, format_bytes_human, FileBridgeTransport,
+    FileBridgeTransportMode, IdockConfig, MediaFilter, MediaItem, MediaKind, TransferDirection,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -42,7 +42,10 @@ pub(super) fn draw_ios_files_tab(
                 FileBridgeTransport::Usb => (IosIcon::Usb, pal.accent),
                 FileBridgeTransport::Wifi => (IosIcon::Wifi, pal.green),
             };
-            ios_badge(ui, Some(icon), ov.storage.transport.label_vi(), col);
+            let badge = ios_badge(ui, Some(icon), ov.storage.transport.label_vi(), col);
+            if !ov.storage.transport_detail_vi.is_empty() {
+                badge.on_hover_text(&ov.storage.transport_detail_vi);
+            }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if state.loading {
@@ -64,6 +67,26 @@ pub(super) fn draw_ios_files_tab(
                     }
                 });
             }
+            ui.add_space(6.0);
+            ui.add_enabled_ui(!transferring && !state.loading, |ui| {
+                let mut mode = config.file_bridge_transport;
+                ui.allocate_ui(Vec2::new(186.0, 26.0), |ui| {
+                    if ios_segmented_control(
+                        ui,
+                        "seg_files_transport",
+                        &mut mode,
+                        &[
+                            (FileBridgeTransportMode::Auto, "Tự động"),
+                            (FileBridgeTransportMode::Usb, "USB"),
+                            (FileBridgeTransportMode::Wifi, "Wi-Fi"),
+                        ],
+                        26.0,
+                        pal,
+                    ) {
+                        intents.push(UiIntent::SetFileBridgeTransport(mode));
+                    }
+                });
+            });
         });
     });
     ui.add_space(6.0);
@@ -544,8 +567,17 @@ fn draw_media_subview(
                             continue;
                         };
                         let mut checked = state.selected_media.contains(&item.remote_path);
-                        let already_local =
-                            state.local_exported_files.get(&item.name) == Some(&item.size_bytes);
+                        let already_local = state
+                            .local_exported_files
+                            .get(&item.name)
+                            .map(|&sz| {
+                                if item.size_bytes > 0 {
+                                    sz == item.size_bytes
+                                } else {
+                                    sz > 0
+                                }
+                            })
+                            .unwrap_or(false);
                         let is_previewing =
                             active_preview_path.as_deref() == Some(item.remote_path.as_str());
 
@@ -589,18 +621,26 @@ fn draw_media_subview(
                                 ios_badge(ui, None, "Đã lưu", pal.green);
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format_bytes_human(item.size_bytes))
-                                        .size(11.4)
-                                        .strong()
-                                        .color(pal.text_secondary),
-                                );
-                                ui.add_space(6.0);
-                                ui.label(
-                                    RichText::new(&item.modified_label)
-                                        .size(11.1)
-                                        .color(pal.text_tertiary),
-                                );
+                                if item.size_bytes > 0 {
+                                    ui.label(
+                                        RichText::new(format_bytes_human(item.size_bytes))
+                                            .size(11.4)
+                                            .strong()
+                                            .color(pal.text_secondary),
+                                    );
+                                } else {
+                                    ui.label(
+                                        RichText::new("—").size(11.4).color(pal.text_tertiary),
+                                    );
+                                }
+                                if !item.modified_label.is_empty() {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(&item.modified_label)
+                                            .size(11.1)
+                                            .color(pal.text_tertiary),
+                                    );
+                                }
                             });
                         });
                     }
@@ -649,15 +689,20 @@ fn draw_media_preview_card(
                     .strong()
                     .color(pal.text_primary),
             );
-            ui.label(
-                RichText::new(format!(
+            let meta_line = if item.size_bytes > 0 && !item.modified_label.is_empty() {
+                format!(
                     "{} · {}",
                     format_bytes_human(item.size_bytes),
                     item.modified_label
-                ))
-                .size(11.2)
-                .color(pal.text_tertiary),
-            );
+                )
+            } else if item.size_bytes > 0 {
+                format_bytes_human(item.size_bytes)
+            } else {
+                String::new()
+            };
+            if !meta_line.is_empty() {
+                ui.label(RichText::new(meta_line).size(11.2).color(pal.text_tertiary));
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ios_button(ui, "Đóng", None, IosButtonStyle::Subtle, None, 22.0, pal).clicked()
                 {
