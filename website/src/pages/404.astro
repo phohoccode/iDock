@@ -22,8 +22,8 @@ const viHome = getLocalePath('vi');
   }}
   repo={repo}
 >
-  <Navbar dict={dict} repo={repo} />
-  <main class="flex min-h-[65vh] items-center justify-center px-4 py-24">
+  <Navbar dict={dict} repo={repo} anchorBase={enHome} />
+  <main id="main-content" class="flex min-h-[65vh] items-center justify-center px-4 py-24">
     <div class="mx-auto max-w-lg text-center">
       <div class="font-mono text-xs font-semibold uppercase tracking-[0.16em]" style="color: var(--accent-text);">
         404 · Not Found
@@ -56,5 +56,5 @@ const viHome = getLocalePath('vi');
       </div>
     </div>
   </main>
-  <Footer dict={dict.footer} repo={repo} pwaInstallLabel={dict.pwa.installWebApp} />
+  <Footer dict={dict.footer} repo={repo} pwaInstallLabel={dict.pwa.installWebApp} anchorBase={enHome} />
 </BaseLayout>

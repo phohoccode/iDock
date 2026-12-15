@@ -219,6 +219,42 @@ test('uses in-isolate memory cache on workers.dev when caches.default is a no-op
   assert.equal(apiCalls, 2);
 });
 
+test('parses v0.6.0-style bilingual notes with Performance & UX headings, inline backticks, and nested sub-bullets without dangling colons', async () => {
+  const data = release('v0.6.0');
+  data.body = [
+    '## English',
+    '### New Features',
+    '- **Adaptive Streaming**: Smooth tuning.',
+    '- **Native File & Media Bridge (USB & Wi-Fi)**:',
+    '  - Export original photos from `/DCIM` with `Auto · USB · Wi-Fi` switcher.',
+    '  - Drop files into `iDock` folder.',
+    '### Performance & UX Improvements',
+    '- **Control Hub Polish**: Unified `540 × 700` layout.',
+    '## Tiếng Việt',
+    '### Tính năng mới',
+    '- **Truyền Ảnh & Tệp hai chiều**:',
+    '  - Xuất ảnh gốc và kéo thả vào `Thư mục iDock`.',
+    '### Cải thiện hiệu suất & Trải nghiệm',
+    '- **Làm mới Control Hub**: Giao diện `540 × 700` mượt mà.',
+  ].join('\n');
+  const result = await getLatest(async () => Response.json(data));
+  assert.equal(result.kind, 'release');
+  assert.deepEqual(result.release.notes.en.features, [
+    'Adaptive Streaming: Smooth tuning.',
+    'Native File & Media Bridge (USB & Wi-Fi): Export original photos from /DCIM with Auto · USB · Wi-Fi switcher.',
+    'Native File & Media Bridge (USB & Wi-Fi): Drop files into iDock folder.',
+  ]);
+  assert.deepEqual(result.release.notes.en.performance, [
+    'Control Hub Polish: Unified 540 × 700 layout.',
+  ]);
+  assert.deepEqual(result.release.notes.vi.features, [
+    'Truyền Ảnh & Tệp hai chiều: Xuất ảnh gốc và kéo thả vào Thư mục iDock.',
+  ]);
+  assert.deepEqual(result.release.notes.vi.performance, [
+    'Làm mới Control Hub: Giao diện 540 × 700 mượt mà.',
+  ]);
+});
+
 function harness() {
   let stored;
   let clock = Date.now();

@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Monitor, Terminal } from 'lucide-react';
 import type { Dictionary } from '@/i18n/types';
 import type { ProductShowcaseData } from '@/lib/product-showcase';
@@ -21,6 +21,27 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
   const [captureIndex, setCaptureIndex] = useState(0);
   const [commandIndex, setCommandIndex] = useState(0);
   const tabs = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const win = window as Window & { __idockPendingGalleryIndex?: number };
+    const applyIndex = (idx: unknown) => {
+      if (typeof idx === 'number' && idx >= 0 && idx < product.features.length) {
+        setActiveTab('gui');
+        setCaptureIndex(idx);
+      }
+    };
+    if (typeof win.__idockPendingGalleryIndex === 'number') {
+      applyIndex(win.__idockPendingGalleryIndex);
+      delete win.__idockPendingGalleryIndex;
+    }
+    const onSelect = (event: Event) => {
+      const idx = (event as CustomEvent<{ index?: number }>).detail?.index;
+      applyIndex(idx);
+      delete win.__idockPendingGalleryIndex;
+    };
+    window.addEventListener('idock:gallery-select', onSelect);
+    return () => window.removeEventListener('idock:gallery-select', onSelect);
+  }, [product.features.length]);
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {
     let next: ModeTab;

@@ -1,3 +1,4 @@
+import { RotateCcw } from 'lucide-react';
 import DesktopLaptopStage from './DesktopLaptopStage';
 import MobileShowcaseStage from './MobileShowcaseStage';
 import { useHeroStage } from './useHeroStage';
@@ -5,12 +6,16 @@ import { useHeroStage } from './useHeroStage';
 interface HeroLaptopStageProps {
   locale: 'en' | 'vi';
   caption: string;
+  simNotice: string;
+  simResetBtn: string;
   screenshotsBase?: string;
 }
 
 export default function HeroLaptopStage({
   locale,
   caption,
+  simNotice,
+  simResetBtn,
   screenshotsBase = '/screenshots/',
 }: HeroLaptopStageProps) {
   const {
@@ -23,6 +28,8 @@ export default function HeroLaptopStage({
     mobilePane,
     setMobilePane,
     applyPreset,
+    resetDemo,
+    hasInteracted,
     controlHubProps,
     phoneWindowProps,
   } = useHeroStage({ locale, screenshotsBase });
@@ -39,10 +46,7 @@ export default function HeroLaptopStage({
         aria-hidden="true"
       />
 
-      <figure
-        id="hero-product-stage"
-        className="stage-tilt mx-auto max-w-[980px] scroll-mt-24"
-      >
+      <figure className="mx-auto max-w-[980px]">
         <MobileShowcaseStage
           locale={locale}
           copy={copy}
@@ -66,8 +70,21 @@ export default function HeroLaptopStage({
           phoneWindowProps={phoneWindowProps}
         />
 
-        <figcaption className="mt-3 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-          {caption}
+        <figcaption className="mt-3 flex flex-col items-center justify-center gap-2 text-center text-xs sm:flex-row sm:flex-wrap sm:gap-x-4">
+          <span style={{ color: 'var(--text-secondary)' }}>{caption}</span>
+          <span className="hidden opacity-30 sm:inline" aria-hidden="true">·</span>
+          <span style={{ color: 'var(--text-muted)' }}>{simNotice}</span>
+          {hasInteracted && (
+            <button
+              type="button"
+              onClick={resetDemo}
+              className="btn-press inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--bg-subtle)]"
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              <span>{simResetBtn}</span>
+            </button>
+          )}
         </figcaption>
       </figure>
     </div>

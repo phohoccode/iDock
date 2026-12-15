@@ -66,13 +66,26 @@ export const fallbackRelease: Release | null = {
     "en": {
       "features": [
         "Adaptive Intelligence Streaming Engine: Continuously monitors network health (jitter, packet loss, congestion) and live workload context (gaming, video playback, typing) to dynamically tune video/audio buffers, pick the optimal GPU hardware decoder, and recover proactively from video stalls.",
-        "Native File & Media Bridge (USB & Wi-Fi):"
+        "Native File & Media Bridge (USB & Wi-Fi): Export full-resolution, uncompressed original photos & videos from iPhone /DCIM to Windows (with incremental \"Backup new photos\" that skips already-exported files) over both USB and Wi-Fi, with a compact Auto · USB · Wi-Fi transport switcher.",
+        "Native File & Media Bridge (USB & Wi-Fi): Apple Photos-style 4-column Media Grid (default) with 1-click Grid / List toggle, inline fast JPEG/PNG preview, and external Windows Photos / Media Player open.",
+        "Native File & Media Bridge (USB & Wi-Fi): Full-window AirDrop-style drag-and-drop onto either Control Hub or the floating iPhone window, routing files directly into a clean auto-created iDock folder viewable right inside Apple's Files app on iPhone (with a subtle \"Change location\" picker when needed)."
+      ],
+      "performance": [
+        "Wi-Fi File Bridge Turbo & Large Library Scaling (10,000–50,000+ photos): Fast Wi-Fi library scan (~2–3s for 1,900+ items), 60-second warm session pooling for near-instant previews/browsing, and 1 MiB / 256 KiB transfer chunks.",
+        "Control Hub Liquid Glass Polish: Unified 540 × 700 frame with adaptive 60 FPS repaint pacing, plain jargon-free Vietnamese/English UI copy, and crisp Light Mode popups & disabled button contrast."
       ]
     },
     "vi": {
       "features": [
         "Adaptive Intelligence Streaming Engine: Tự động theo dõi độ ổn định mạng (jitter, mất gói, nghẽn mạng) và ngữ cảnh sử dụng thực tế (chơi game, xem phim, nhập văn bản) để tự cân chỉnh bộ đệm hình/tiếng, chọn bộ giải mã GPU phù hợp và chủ động phục hồi khi phát hiện video bị đứng.",
-        "Truyền Ảnh & Tệp hai chiều (Native File & Media Bridge — USB & Wi-Fi):"
+        "Truyền Ảnh & Tệp hai chiều (Native File & Media Bridge — USB & Wi-Fi): Xuất ảnh và video gốc 100% không nén từ iPhone về Windows (Sao lưu ảnh mới tự bỏ qua tệp đã có), hoạt động qua cả cáp USB lẫn Wi-Fi kèm thanh chuyển nhanh Tự động · USB · Wi-Fi.",
+        "Truyền Ảnh & Tệp hai chiều (Native File & Media Bridge — USB & Wi-Fi): Lưới ảnh 4 cột kiểu Apple Photos (mặc định) kèm nút chuyển nhanh 1 bấm Lưới · Danh sách, hỗ trợ xem trước ảnh trực tiếp và mở bằng ứng dụng Windows.",
+        "Truyền Ảnh & Tệp hai chiều (Native File & Media Bridge — USB & Wi-Fi): Kéo thả tệp hai chiều kiểu AirDrop vào toàn cửa sổ Control Hub hoặc cửa sổ iPhone nổi, gửi thẳng vào Thư mục iDock tự tạo sẵn (mở xem trực tiếp ngay trong ứng dụng Tệp trên iPhone, ẩn menu ứng dụng vào nút nhỏ Đổi nơi chứa)."
+      ],
+      "performance": [
+        "Wi-Fi File Bridge Turbo & tối ưu thư viện siêu lớn (10.000 – 50.000+ ảnh): Quét nhanh thư viện qua Wi-Fi (~2–3 giây cho gần 2.000 ảnh), giữ phiên nóng 60 giây giúp xem trước & duyệt thư mục tức thì, tăng kích thước gói truyền lên 1 MiB (USB) / 256 KiB (Wi-Fi).",
+        "Wi-Fi File Bridge Turbo & tối ưu thư viện siêu lớn (10.000 – 50.000+ ảnh): Bộ nhớ đệm ảnh thu nhỏ kết hợp GPU LRU (tối đa 180 ảnh) + ổ cứng giới hạn 50 MB (tự dọn ảnh cũ nhất), tự hủy lô ảnh đã cuộn qua, chờ dừng cuộn 100 ms, bộ đếm chọn O(1) và quét nhanh song song USB cho thư viện trên 2.000 mục.",
+        "Làm mới Control Hub Liquid Glass: Thống nhất cửa sổ 540 × 700 mượt 60 FPS, câu chữ tiếng Việt ngắn gọn dễ hiểu cho người dùng phổ thông và sửa hoàn thiện chế độ Sáng (Light Mode)."
       ]
     }
   }

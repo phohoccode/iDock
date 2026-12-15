@@ -1,0 +1,86 @@
+---
+import type { Dictionary } from '@/i18n/types';
+import type { RepoMetadata } from '@/lib/repo-meta';
+
+interface Props {
+  dict: Dictionary['faq'];
+  repo: RepoMetadata;
+}
+
+const { dict, repo } = Astro.props;
+---
+
+<section
+  id="faq"
+  class="scroll-mt-20 border-b py-16 sm:py-22"
+  style="border-color: var(--divider);"
+>
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <div class="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
+      <!-- Left Editorial Header -->
+      <div class="lg:col-span-4" data-reveal="mask">
+        <div
+          class="mb-3 text-xs font-semibold uppercase tracking-[0.14em]"
+          style="color: var(--accent-text);"
+        >
+          {dict.eyebrow}
+        </div>
+        <h2
+          class="text-3xl font-semibold tracking-tight sm:text-4xl sm:leading-[1.12]"
+          style="color: var(--text);"
+        >
+          {dict.title}
+        </h2>
+        <p class="mt-4 text-sm leading-relaxed sm:text-base" style="color: var(--text-secondary);">
+          {dict.subtitle}
+        </p>
+        <a
+          href={`${repo.repoUrl}/blob/main/COMPATIBILITY.md`}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="link-underline mt-6 inline-flex items-center gap-1.5 text-xs font-semibold"
+          style="color: var(--accent-text);"
+        >
+          <span>{dict.docsLinkText}</span>
+          <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+
+      <!-- Right Cardless Hairline Accordion (Native Keyboard-Accessible <details>) -->
+      <div class="divide-y border-t border-b lg:col-span-8" style="border-color: var(--divider);">
+        {dict.items.map((item, idx) => (
+          <details
+            class="group py-5"
+            open={idx === 0}
+          >
+            <summary
+              class="flex cursor-pointer list-none items-start justify-between gap-4 rounded-lg text-left text-sm font-semibold leading-snug select-none transition-colors hover:text-[var(--accent-text)] sm:text-[15px] [&::-webkit-details-marker]:hidden"
+              style="color: var(--text);"
+            >
+              <span>{item.q}</span>
+              <svg
+                class="mt-0.5 h-4 w-4 shrink-0 transition-transform duration-200 group-open:rotate-180"
+                style="color: var(--text-muted);"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.1"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </summary>
+            <p
+              class="mt-3 pr-6 text-xs leading-relaxed sm:text-sm sm:leading-relaxed"
+              style="color: var(--text-secondary);"
+            >
+              {item.a}
+            </p>
+          </details>
+        ))}
+      </div>
+    </div>
+  </div>
+</section>

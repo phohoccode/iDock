@@ -3,9 +3,11 @@ import BaseLayout from '@/layouts/BaseLayout.astro';
 import Navbar from '@/components/Navbar.astro';
 import Hero from '@/components/Hero.astro';
 import CoreFeatures from '@/components/CoreFeatures.astro';
-import Performance from '@/components/Performance.astro';
 import ModesShowcase from '@/components/ModesShowcase';
+import UseCases from '@/components/UseCases.astro';
+import Performance from '@/components/Performance.astro';
 import GettingStarted from '@/components/GettingStarted';
+import FaqSection from '@/components/FaqSection.astro';
 import DownloadCenter from '@/components/DownloadCenter';
 import Footer from '@/components/Footer.astro';
 import { getDictionary, type Locale } from '@/i18n';
@@ -26,7 +28,7 @@ const basePath = getBasePath();
 const releaseEndpoint = import.meta.env.PUBLIC_RELEASE_API_URL ||
   (import.meta.env.DEV || basePath === '/' ? basePath + 'api/release/' : '');
 const compatibility = getCompatibility(locale);
-const staticFallback = basePath !== '/' && fallbackRelease
+const staticFallback = fallbackRelease
   ? JSON.stringify({ status: 'cached', release: fallbackRelease }).replace(/</g, '\\u003c')
   : '';
 ---
@@ -38,10 +40,9 @@ const staticFallback = basePath !== '/' && fallbackRelease
     initializeRelease();
   </script>
   <Navbar dict={dict} repo={repo} />
-  <main>
+  <main id="main-content">
     <Hero dict={dict} repo={repo} />
     <CoreFeatures dict={dict.features} />
-    <Performance dict={dict.performance} repo={repo} />
     <div data-reveal-group>
       <ModesShowcase
         client:visible
@@ -51,9 +52,12 @@ const staticFallback = basePath !== '/' && fallbackRelease
         sourceBuildUrl={`${repo.repoUrl}#build-từ-mã-nguồn`}
       />
     </div>
+    <UseCases dict={dict.useCases} />
+    <Performance dict={dict.performance} repo={repo} />
     <div data-reveal-group>
       <GettingStarted client:visible dict={dict.gettingStarted} compatibility={compatibility} />
     </div>
+    <FaqSection dict={dict.faq} repo={repo} />
     <div data-reveal-group>
       <DownloadCenter
         client:visible

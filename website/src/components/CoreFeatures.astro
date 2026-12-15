@@ -32,12 +32,13 @@ const { dict } = Astro.props;
       <p
         data-reveal="slide"
         class="max-w-md text-sm leading-relaxed sm:text-base"
-        style="--reveal-delay: 65ms; color: var(--text-secondary);"
+        style="--reveal-delay: 50ms; color: var(--text-secondary);"
       >
         {dict.subtitle}
       </p>
     </div>
 
+    <!-- 6 Open Editorial Capability Columns (Hairline Grid, Zero Decorative Boxes) -->
     <div
       class="mt-12 grid grid-cols-1 border-t border-b md:grid-cols-2"
       style="border-color: var(--divider);"
@@ -45,7 +46,7 @@ const { dict } = Astro.props;
       {dict.items.map((item, idx) => (
         <div
           data-reveal="slide"
-          style={`--reveal-delay: ${idx * 60}ms; border-color: var(--divider);`}
+          style={`--reveal-delay: ${(idx % 2) * 55}ms; border-color: var(--divider);`}
           class={`flex flex-col justify-between py-8 md:px-8 ${
             idx >= 2 ? 'border-t' : ''
           } ${idx === 1 ? 'border-t md:border-t-0' : ''} ${
@@ -72,24 +73,111 @@ const { dict } = Astro.props;
             <p class="mt-3 text-sm leading-relaxed sm:text-[15px]" style={{ color: 'var(--text-secondary)' }}>
               {item.body}
             </p>
+
+            <p class="mt-2.5 text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              {item.scopeNote}
+            </p>
           </div>
 
-          <div class="mt-5 flex flex-wrap items-center justify-between gap-3 pt-3 border-t" style="border-color: var(--divider);">
+          <div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-3" style="border-color: var(--divider);">
             <span class="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
               {item.benefitTag}
             </span>
-            <button
-              type="button"
-              data-hero-preset={item.preset}
-              class="link-underline inline-flex cursor-pointer items-center gap-1 text-xs font-semibold transition-colors hover:brightness-110"
-              style={{ color: 'var(--accent-text)' }}
-            >
-              <span>{dict.tryBtn}</span>
-              <span aria-hidden="true">↑</span>
-            </button>
+            {item.preset ? (
+              <button
+                type="button"
+                data-hero-preset={item.preset}
+                class="link-underline inline-flex cursor-pointer items-center gap-1 text-xs font-semibold transition-colors hover:brightness-110"
+                style={{ color: 'var(--accent-text)' }}
+              >
+                <span>{dict.tryBtn}</span>
+                <span aria-hidden="true">↑</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-gallery-index={item.galleryIndex ?? 0}
+                class="link-underline inline-flex cursor-pointer items-center gap-1 text-xs font-semibold transition-colors hover:brightness-110"
+                style={{ color: 'var(--accent-text)' }}
+              >
+                <span>{dict.viewScreenBtn}</span>
+                <span aria-hidden="true">↓</span>
+              </button>
+            )}
           </div>
         </div>
       ))}
+    </div>
+
+    <!-- Section 08: Inline USB vs Wi-Fi vs AirPlay Connectivity Guide (Cardless 3-Column Hairline Strip) -->
+    <div id="connectivity" class="mt-14 scroll-mt-20">
+      <div class="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+        <div class="max-w-2xl" data-reveal="mask">
+          <div class="mb-2 text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--accent-text)' }}>
+            {dict.connectivity.eyebrow}
+          </div>
+          <h3 class="text-2xl font-semibold tracking-tight sm:text-3xl" style={{ color: 'var(--text)' }}>
+            {dict.connectivity.title}
+          </h3>
+          <p class="mt-2.5 text-sm leading-relaxed sm:text-base" style={{ color: 'var(--text-secondary)' }}>
+            {dict.connectivity.subtitle}
+          </p>
+        </div>
+        <a
+          href="#getting-started"
+          class="link-underline inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold"
+          style={{ color: 'var(--accent-text)' }}
+        >
+          <span>{dict.connectivity.compareLinkText}</span>
+          <span aria-hidden="true">→</span>
+        </a>
+      </div>
+
+      <div
+        class="mt-8 grid grid-cols-1 gap-8 border-t pt-8 lg:grid-cols-3 lg:gap-0"
+        style="border-color: var(--divider);"
+      >
+        {dict.connectivity.methods.map((method, idx) => (
+          <div
+            data-reveal="slide"
+            style={`--reveal-delay: ${idx * 55}ms; border-color: var(--divider);`}
+            class={`flex flex-col justify-between ${
+              idx > 0 ? 'border-t pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8' : ''
+            } ${idx < 2 ? 'lg:pr-8' : ''}`}
+          >
+            <div>
+              <div
+                class="text-[11px] font-semibold uppercase tracking-[0.12em]"
+                style={{
+                  color:
+                    method.id === 'usb'
+                      ? 'var(--accent-text)'
+                      : method.id === 'wifi'
+                      ? 'var(--emerald)'
+                      : 'var(--text-muted)',
+                }}
+              >
+                {method.badge}
+              </div>
+              <h4 class="mt-2 text-lg font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
+                {method.title}
+              </h4>
+              <p class="mt-2 text-xs leading-relaxed sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+                {method.bestFor}
+              </p>
+              <p class="mt-3 text-xs leading-relaxed" style={{ color: 'var(--text)' }}>
+                {method.capabilities}
+              </p>
+            </div>
+            <p
+              class="mt-4 border-t pt-3 text-xs leading-relaxed"
+              style="border-color: var(--divider); color: var(--text-muted);"
+            >
+              {method.requirement}
+            </p>
+          </div>
+        ))}
+      </div>
     </div>
   </div>
 </section>
@@ -105,6 +193,23 @@ const { dict } = Astro.props;
         }
         if (preset) {
           window.dispatchEvent(new CustomEvent('idock:hero-preset', { detail: { preset: preset } }));
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-gallery-index]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var raw = btn.getAttribute('data-gallery-index');
+        var idx = parseInt(raw || '0', 10);
+        var modes = document.getElementById('modes');
+        if (modes) {
+          var group = modes.closest('[data-reveal-group]');
+          if (group) group.classList.add('is-revealed');
+          modes.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        if (!isNaN(idx)) {
+          window.__idockPendingGalleryIndex = idx;
+          window.dispatchEvent(new CustomEvent('idock:gallery-select', { detail: { index: idx } }));
         }
       });
     });

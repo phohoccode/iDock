@@ -20,9 +20,10 @@ export interface Dictionary {
   };
   nav: {
     features: string;
-    performance: string;
     modes: string;
+    useCases: string;
     gettingStarted: string;
+    faq: string;
     download: string;
     downloadCta: string;
     githubAria: string;
@@ -38,8 +39,11 @@ export interface Dictionary {
     titleLine2: string;
     subtitle: string;
     primaryCta: string;
+    secondaryCta: string;
     tertiaryCta: string;
     laptopCaption: string;
+    simNotice: string;
+    simResetBtn: string;
     stats: Array<{ value: string; label: string }>;
   };
   features: {
@@ -47,13 +51,43 @@ export interface Dictionary {
     title: string;
     subtitle: string;
     tryBtn: string;
+    viewScreenBtn: string;
     items: Array<{
-      preset: 'display' | 'input' | 'audio' | 'handoff';
+      preset?: 'display' | 'input' | 'audio' | 'handoff';
+      galleryIndex?: number;
       num: string;
       eyebrow: string;
       title: string;
       body: string;
       benefitTag: string;
+      scopeNote: string;
+    }>;
+    connectivity: {
+      eyebrow: string;
+      title: string;
+      subtitle: string;
+      compareLinkText: string;
+      methods: Array<{
+        id: 'usb' | 'wifi' | 'airplay';
+        badge: string;
+        title: string;
+        bestFor: string;
+        capabilities: string;
+        requirement: string;
+      }>;
+    };
+  };
+  useCases: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    items: Array<{
+      num: string;
+      category: string;
+      title: string;
+      problem: string;
+      solution: string;
+      note?: string;
     }>;
   };
   performance: {
@@ -62,10 +96,13 @@ export interface Dictionary {
     subtitle: string;
     kpis: Array<{
       value: string;
+      counterTarget?: string;
+      counterPrefix?: string;
       unit: string;
       label: string;
       detail: string;
     }>;
+    trustEyebrow: string;
     pillars: Array<{
       badge: string;
       title: string;
@@ -90,6 +127,7 @@ export interface Dictionary {
       audioSync: string;
     }>;
     methodologyNote: string;
+    limitationsNote: string;
     methodologyLinkText: string;
     architectureLinkText: string;
   };
@@ -126,21 +164,34 @@ export interface Dictionary {
     title: string;
     subtitle: string;
     requirementsTitle: string;
+    compatibilityNote: string;
     shortcutsTitle: string;
     shortcuts: Array<{ keys: string; action: string }>;
+  };
+  faq: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    docsLinkText: string;
+    items: Array<{ q: string; a: string }>;
   };
   download: {
     eyebrow: string;
     title: string;
     subtitle: string;
+    versionMetaLabel: string;
+    osArchLabel: string;
     detectedOsWindows: string;
     detectedOsOther: string;
+    mobileShareBtn: string;
+    mobileCopiedBtn: string;
     recommendedTag: string;
     downloadBtn: string;
     allReleasesBtn: string;
     advancedToggle: string;
     checksumTitle: string;
     checksumSub: string;
+    smartScreenNote: string;
     copyChecksumBtn: string;
     copiedBtn: string;
     changelogTitle: string;
@@ -160,6 +211,13 @@ export interface Dictionary {
     arm64Package: DownloadPackage;
   };
   footer: {
+    finalCta: {
+      eyebrow: string;
+      title: string;
+      subtitle: string;
+      primaryBtn: string;
+      secondaryBtn: string;
+    };
     tagline: string;
     privacyNote: string;
     productCol: string;
@@ -169,7 +227,9 @@ export interface Dictionary {
       features: string;
       performance: string;
       modes: string;
+      useCases: string;
       gettingStarted: string;
+      faq: string;
       download: string;
       readme: string;
       compatibility: string;

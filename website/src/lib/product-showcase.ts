@@ -96,7 +96,7 @@ const copy: Record<Locale, ShowcaseCopy> = {
     openOriginal: 'Open original',
     closeImage: 'Close image',
     imageUnavailable: 'Could not load the preview image.',
-    captureNote: 'Actual iDock Windows app capture',
+    captureNote: 'Actual iDock Windows app capture (Vietnamese UI shown)',
     light: 'Light theme',
     dark: 'Dark theme',
     features: {

@@ -43,8 +43,8 @@ const { dict, repo } = Astro.props;
 
       <!-- Uniform Primary Action Row (h-12 = 48px) -->
       <div
-        class="hero-enter mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-4"
-        style="--hero-delay: 160ms;"
+        class="hero-enter mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row sm:flex-wrap sm:gap-3.5"
+        style="--hero-delay: 150ms;"
       >
         <a
           href="#download"
@@ -60,10 +60,19 @@ const { dict, repo } = Astro.props;
         </a>
 
         <a
+          href="#hero-product-stage"
+          class="btn-press inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border px-6 text-sm font-semibold transition-colors hover:bg-[var(--bg-subtle)] sm:w-auto"
+          style="border-color: var(--border-strong); color: var(--text);"
+        >
+          <span>{dict.hero.secondaryCta}</span>
+          <span aria-hidden="true">↓</span>
+        </a>
+
+        <a
           href={repo.repoUrl}
           target="_blank"
           rel="noopener noreferrer"
-          class="link-underline inline-flex h-12 items-center justify-center gap-2 px-3 text-sm font-medium transition-colors hover:text-[var(--text)]"
+          class="link-underline inline-flex h-12 items-center justify-center gap-1.5 px-3 text-sm font-medium transition-colors hover:text-[var(--text)]"
           style="color: var(--text-secondary);"
         >
           <span>{dict.hero.tertiaryCta}</span>
@@ -72,12 +81,18 @@ const { dict, repo } = Astro.props;
       </div>
     </div>
 
-    <!-- Open Hero Product Stage: Code-drawn Interactive Windows Laptop running Control Hub + Floating iPhone Pro -->
-    <div class="hero-enter" style="--hero-delay: 220ms;">
+    <!-- Open Hero Product Stage: Parallax host stays outside React island to guarantee clean hydration -->
+    <div
+      id="hero-product-stage"
+      class="hero-enter stage-tilt scroll-mt-24"
+      style="--hero-delay: 200ms;"
+    >
       <HeroLaptopStage
         client:load
         locale={dict.locale}
         caption={dict.hero.laptopCaption}
+        simNotice={dict.hero.simNotice}
+        simResetBtn={dict.hero.simResetBtn}
         screenshotsBase={withBase('screenshots/')}
       />
     </div>

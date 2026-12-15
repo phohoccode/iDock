@@ -127,24 +127,24 @@ const copy: Record<Locale, Copy> = {
     },
     requirements: [
       {
-        badge: 'Máy tính',
-        title: 'Windows 10 & 11',
-        detail: 'Hoạt động gọn nhẹ trên hầu hết laptop và máy bàn Windows phổ thông.',
+        badge: 'Máy tính · Đã kiểm thử',
+        title: 'Windows 10 & 11 (64-bit)',
+        detail: 'Cần card đồ họa hỗ trợ DirectX 12 hoặc Vulkan (hầu hết laptop/PC đời mới). Bản Windows N cần Media Feature Pack; một số máy cần HEVC Video Extensions.',
       },
       {
-        badge: 'Điều khiển & Tệp tin',
-        title: 'Apple Devices & iOS 17+',
-        detail: 'Cài ứng dụng Apple Devices miễn phí từ Microsoft Store và cấp quyền kết nối trên iPhone.',
+        badge: 'iPhone · Khuyên dùng',
+        title: 'iOS 17 trở lên',
+        detail: 'Hỗ trợ đầy đủ chiếu màn hình, điều khiển chuột phím, âm thanh PC và chuyển ảnh/tệp. iOS 15–16 dùng Chế độ tương thích (chưa hỗ trợ âm thanh PC).',
       },
       {
-        badge: 'Xem nhanh trong 10 giây',
-        title: 'AirPlay qua Wi-Fi',
-        detail: 'Chỉ cần iPhone và máy tính dùng chung mạng Wi-Fi — không cần cắm cáp hay cài thêm gì.',
+        badge: 'Kết nối & Quyền',
+        title: 'Apple Devices & Chế độ nhà phát triển',
+        detail: 'Cài Apple Devices miễn phí từ Microsoft Store cho cáp USB. Chỉ cần bật Chế độ nhà phát triển khi điều khiển chuột phím — AirPlay và truyền tệp USB không cần bật.',
       },
       {
         badge: 'Âm thanh có sẵn',
-        title: 'Mở lên là nghe được ngay',
-        detail: 'Âm thanh đã tích hợp sẵn bên trong iDock, không phải cài thêm phần mềm phụ.',
+        title: 'Nhúng sẵn trong bản phát hành',
+        detail: 'Các bản tải về chính thức trên GitHub đã tích hợp sẵn bộ giải mã âm thanh iPhone, mở lên là nghe được qua loa Windows mà không cần cài thêm tiện ích ngoài.',
       },
     ],
     guides: {
@@ -277,24 +277,24 @@ const copy: Record<Locale, Copy> = {
     },
     requirements: [
       {
-        badge: 'PC',
-        title: 'Windows 10 & 11',
-        detail: 'Runs lightly on almost any everyday 64-bit Windows laptop or desktop.',
+        badge: 'PC · Tested',
+        title: 'Windows 10 & 11 (64-bit x64)',
+        detail: 'Requires DirectX 12 or Vulkan graphics (standard on modern PCs). Windows N needs Media Feature Pack; some systems need HEVC Video Extensions.',
       },
       {
-        badge: 'Control & Files',
-        title: 'Apple Devices & iOS 17+',
-        detail: 'Install Apple’s free Apple Devices app from Microsoft Store and allow PC control on iPhone.',
+        badge: 'iPhone · Recommended',
+        title: 'iOS 17 or later',
+        detail: 'Supports full control, PC audio, and photo/file transfer. iOS 15–16 uses Compatibility Mode via a companion app (without PC audio).',
       },
       {
-        badge: 'View in 10 seconds',
-        title: 'AirPlay over Wi-Fi',
-        detail: 'Just put your iPhone and PC on the same Wi-Fi — no cable or phone setup needed.',
+        badge: 'Driver & Permissions',
+        title: 'Apple Devices & Developer Mode',
+        detail: 'Install Apple’s free Apple Devices app from Microsoft Store for USB. Developer Mode is required only for mouse/keyboard control — AirPlay and USB file transfer work without it.',
       },
       {
         badge: 'Audio Built In',
-        title: 'Sound works right away',
-        detail: 'PC audio is built right inside iDock — nothing extra to download or configure.',
+        title: 'Bundled in official releases',
+        detail: 'Official GitHub packages include the built-in iPhone audio decoder so PC speaker playback works immediately without extra downloads.',
       },
     ],
     guides: {

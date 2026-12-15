@@ -121,6 +121,9 @@ const softwareLdJson = {
     </script>
   </head>
   <body class="min-h-screen antialiased">
+    <a href="#main-content" class="skip-link">
+      {dict.locale === 'vi' ? 'Bỏ qua đến nội dung chính' : 'Skip to main content'}
+    </a>
     <div id="scroll-progress-bar" aria-hidden="true"></div>
     <slot />
 
@@ -185,10 +188,16 @@ const softwareLdJson = {
           });
         });
 
-        // 2. Mobile Menu Toggle
+        // 2. Mobile Menu Toggle (with Escape, outside-click & focus return)
         var menuBtn = document.getElementById('mobile-menu-toggle');
         var mobileMenu = document.getElementById('mobile-menu');
         if (menuBtn && mobileMenu) {
+          function closeMobileMenu(restoreFocus) {
+            if (mobileMenu.classList.contains('hidden')) return;
+            mobileMenu.classList.add('hidden');
+            menuBtn.setAttribute('aria-expanded', 'false');
+            if (restoreFocus) menuBtn.focus();
+          }
           menuBtn.addEventListener('click', function () {
             var expanded = menuBtn.getAttribute('aria-expanded') === 'true';
             menuBtn.setAttribute('aria-expanded', String(!expanded));
@@ -196,9 +205,20 @@ const softwareLdJson = {
           });
           mobileMenu.querySelectorAll('a').forEach(function (link) {
             link.addEventListener('click', function () {
-              mobileMenu.classList.add('hidden');
-              menuBtn.setAttribute('aria-expanded', 'false');
+              closeMobileMenu(false);
             });
+          });
+          document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+              closeMobileMenu(true);
+            }
+          });
+          document.addEventListener('click', function (event) {
+            if (mobileMenu.classList.contains('hidden')) return;
+            var header = menuBtn.closest('header');
+            if (header && event.target instanceof Node && !header.contains(event.target)) {
+              closeMobileMenu(false);
+            }
           });
         }
 
@@ -248,20 +268,20 @@ const softwareLdJson = {
                 revealObserver.unobserve(entry.target);
               });
             },
-            { threshold: 0, rootMargin: '80px 0px 80px 0px' }
+            { threshold: 0, rootMargin: '180px 0px 180px 0px' }
           );
           revealNodes.forEach(function (el) {
             revealObserver.observe(el);
           });
         }
 
-        function revealHashTarget() {
-          if (!window.location.hash || window.location.hash.length < 2) return;
+        function revealTargetById(rawId) {
+          if (!rawId) return;
           var targetId = '';
           try {
-            targetId = decodeURIComponent(window.location.hash.slice(1));
+            targetId = decodeURIComponent(rawId);
           } catch (e) {
-            targetId = window.location.hash.slice(1);
+            targetId = rawId;
           }
           var target = targetId ? document.getElementById(targetId) : null;
           if (!target) return;
@@ -270,10 +290,19 @@ const softwareLdJson = {
             revealElement(group);
             if (revealObserver) revealObserver.unobserve(group);
           }
+          if (target.hasAttribute('data-reveal') || target.hasAttribute('data-reveal-group')) {
+            revealElement(target);
+            if (revealObserver) revealObserver.unobserve(target);
+          }
           target.querySelectorAll('[data-reveal], [data-reveal-group], [data-svg-draw], [data-counter-target]').forEach(function (node) {
             revealElement(node);
             if (revealObserver) revealObserver.unobserve(node);
           });
+        }
+
+        function revealHashTarget() {
+          if (!window.location.hash || window.location.hash.length < 2) return;
+          revealTargetById(window.location.hash.slice(1));
         }
 
         function checkVisibleReveals() {
@@ -282,12 +311,21 @@ const softwareLdJson = {
           revealNodes.forEach(function (el) {
             if (el.classList.contains('is-revealed')) return;
             var rect = el.getBoundingClientRect();
-            if (rect.top < vh * 1.05) {
+            if (rect.top < vh * 1.15) {
               revealElement(el);
               if (revealObserver) revealObserver.unobserve(el);
             }
           });
         }
+
+        document.addEventListener('click', function (event) {
+          var anchor = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null;
+          if (!anchor) return;
+          var href = anchor.getAttribute('href') || '';
+          if (href.length > 1) {
+            revealTargetById(href.slice(1));
+          }
+        });
 
         checkVisibleReveals();
         requestAnimationFrame(checkVisibleReveals);
@@ -296,7 +334,7 @@ const softwareLdJson = {
           requestAnimationFrame(checkVisibleReveals);
         });
         window.addEventListener('load', checkVisibleReveals);
-        window.setTimeout(checkVisibleReveals, 600);
+        window.setTimeout(checkVisibleReveals, 450);
 
         // 4. Active Section Nav Indicator
         var navLinks = Array.prototype.slice.call(document.querySelectorAll('nav a[href^="#"]'));
@@ -309,11 +347,13 @@ const softwareLdJson = {
                 navLinks.forEach(function (link) {
                   var match = link.getAttribute('href') === id;
                   link.setAttribute('data-active', match ? 'true' : 'false');
+                  if (match) link.setAttribute('aria-current', 'location');
+                  else link.removeAttribute('aria-current');
                   link.style.color = match ? 'var(--text)' : 'var(--text-secondary)';
                 });
               });
             },
-            { rootMargin: '-32% 0px -56% 0px', threshold: 0 }
+            { rootMargin: '-28% 0px -56% 0px', threshold: 0 }
           );
           navLinks.forEach(function (link) {
             var targetId = (link.getAttribute('href') || '').slice(1);

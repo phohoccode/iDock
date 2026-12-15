@@ -57,7 +57,7 @@ export default function GettingStarted({ dict, compatibility }: Props) {
           <h3
             data-reveal-react="slide"
             className="mb-8 text-xs font-semibold uppercase tracking-[0.14em]"
-            style={{ '--reveal-delay': '90ms', color: 'var(--text-muted)' } as CSSProperties}
+            style={{ '--reveal-delay': '40ms', color: 'var(--text-muted)' } as CSSProperties}
           >
             {dict.requirementsTitle}
           </h3>
@@ -68,7 +68,7 @@ export default function GettingStarted({ dict, compatibility }: Props) {
                 data-reveal-react="slide"
                 className={idx > 0 ? 'lg:border-l lg:pl-6' : ''}
                 style={{
-                  '--reveal-delay': `${110 + idx * 60}ms`,
+                  '--reveal-delay': `${50 + idx * 35}ms`,
                   ...(idx > 0 ? { borderColor: 'var(--divider)' } : {}),
                 } as CSSProperties}
               >
@@ -84,6 +84,9 @@ export default function GettingStarted({ dict, compatibility }: Props) {
               </div>
             ))}
           </div>
+          <p className="mt-6 max-w-4xl text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            {dict.compatibilityNote}
+          </p>
         </div>
 
         {/* Open Two-Column Setup Guides (ZERO path cards!) */}

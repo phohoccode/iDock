@@ -51,6 +51,7 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
   }, []);
 
   useEffect(() => {
+    desiredIndex.current = captureIndex;
     const image = requestedImage.current;
     if (!image || captureIndex === frames.visible) return;
 

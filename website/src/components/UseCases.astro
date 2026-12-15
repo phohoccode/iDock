@@ -1,0 +1,76 @@
+---
+import type { Dictionary } from '@/i18n/types';
+
+interface Props {
+  dict: Dictionary['useCases'];
+}
+
+const { dict } = Astro.props;
+---
+
+<section
+  id="use-cases"
+  class="scroll-mt-20 border-b py-16 sm:py-22"
+  style="border-color: var(--divider);"
+>
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <div class="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+      <div class="max-w-2xl" data-reveal="mask">
+        <div
+          class="mb-3 text-xs font-semibold uppercase tracking-[0.14em]"
+          style="color: var(--accent-text);"
+        >
+          {dict.eyebrow}
+        </div>
+        <h2
+          class="text-3xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.08]"
+          style="color: var(--text);"
+        >
+          {dict.title}
+        </h2>
+      </div>
+      <p
+        data-reveal="slide"
+        class="max-w-md text-sm leading-relaxed sm:text-base"
+        style="--reveal-delay: 50ms; color: var(--text-secondary);"
+      >
+        {dict.subtitle}
+      </p>
+    </div>
+
+    <!-- Open Editorial Use-Case Rows (Zero Decorative Cards, Hairline Dividers) -->
+    <div class="mt-12 divide-y border-t border-b" style="border-color: var(--divider);">
+      {dict.items.map((item, idx) => (
+        <article
+          data-reveal="slide"
+          style={`--reveal-delay: ${Math.min(idx * 45, 135)}ms; border-color: var(--divider);`}
+          class="grid grid-cols-1 gap-4 py-7 lg:grid-cols-12 lg:gap-8"
+        >
+          <div class="lg:col-span-4">
+            <div class="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.12em]">
+              <span class="font-mono" style="color: var(--accent-text);">{item.num}</span>
+              <span style="color: var(--text-muted);">{item.category}</span>
+            </div>
+            <h3 class="mt-2 text-lg font-semibold tracking-tight sm:text-xl" style="color: var(--text);">
+              {item.title}
+            </h3>
+          </div>
+
+          <div class="space-y-2.5 lg:col-span-8">
+            <p class="text-sm leading-relaxed" style="color: var(--text-muted);">
+              {item.problem}
+            </p>
+            <p class="text-sm leading-relaxed sm:text-[15px]" style="color: var(--text-secondary);">
+              {item.solution}
+            </p>
+            {item.note && (
+              <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                {item.note}
+              </p>
+            )}
+          </div>
+        </article>
+      ))}
+    </div>
+  </div>
+</section>

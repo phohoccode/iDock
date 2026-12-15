@@ -11,20 +11,13 @@ const { dict, repo } = Astro.props;
 const reportUrl = `${repo.repoUrl}/blob/main/docs/audits/coredevice-high-bitrate-modes/03-production-parity-benchmark-report.md`;
 const architectureUrl = `${repo.repoUrl}/blob/main/docs/ARCHITECTURE.md`;
 
-const kpiMeta = [
-  { target: '60', decimals: '0', prefix: '', suffix: '' },
-  { target: '0', decimals: '0', prefix: '', suffix: '' },
-  { target: '158', decimals: '0', prefix: '~', suffix: '' },
-  { target: '1', decimals: '0', prefix: '< ', suffix: '' },
-];
-
-const barWidths = ['98%', '98%', '96%', '94%'];
+const barWidths = ['96%', '96%', '98%', '90%'];
 ---
 
 <section id="performance" class="scroll-mt-20 border-b py-16 sm:py-22" style="border-color: var(--divider);">
   <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
     <!-- Level 1 Editorial Header -->
-    <div class="max-w-2xl" data-reveal="mask">
+    <div class="max-w-3xl" data-reveal="mask">
       <div class="mb-3 text-xs font-semibold uppercase tracking-[0.14em]" style="color: var(--accent-text);">
         {dict.eyebrow}
       </div>
@@ -36,67 +29,78 @@ const barWidths = ['98%', '98%', '96%', '94%'];
       </p>
     </div>
 
-    <!-- Level 1 User-Friendly Oversized KPIs (ZERO nested cards, accurate meaning) -->
+    <!-- Verified Benchmark KPIs (Condition-Scoped, Open Hairline Columns) -->
     <div
       class="mt-12 grid grid-cols-1 gap-y-8 border-y py-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-y-0"
       style="border-color: var(--divider);"
     >
-      {dict.kpis.map((kpi, idx) => {
-        const c = kpiMeta[idx];
-        return (
-          <div
-            class={`lg:px-5 ${idx === 0 ? 'lg:pl-0' : 'lg:border-l'} ${idx === 3 ? 'lg:pr-0' : ''}`}
-            data-reveal="blur"
-            style={`--reveal-delay: ${idx * 65}ms; ${idx > 0 ? 'border-color: var(--divider);' : ''}`}
-          >
-            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      {dict.kpis.map((kpi, idx) => (
+        <div
+          class={`lg:px-5 ${idx === 0 ? 'lg:pl-0' : 'lg:border-l'} ${idx === 3 ? 'lg:pr-0' : ''}`}
+          data-reveal="slide"
+          style={`--reveal-delay: ${idx * 45}ms; ${idx > 0 ? 'border-color: var(--divider);' : ''}`}
+        >
+          <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            {kpi.counterTarget ? (
               <span
                 class="whitespace-nowrap font-mono text-3xl font-semibold tracking-tight tabular-nums xl:text-[42px]"
                 style="color: var(--text);"
-                data-counter-target={c.target}
-                data-counter-decimals={c.decimals}
-                data-counter-prefix={c.prefix}
-                data-counter-suffix={c.suffix}
+                data-counter-target={kpi.counterTarget}
+                data-counter-decimals="0"
+                data-counter-prefix={kpi.counterPrefix || ''}
+                data-counter-suffix=""
               >
                 {kpi.value}
               </span>
-              <span class="whitespace-nowrap font-mono text-xs font-semibold uppercase" style="color: var(--accent-text);">
-                {kpi.unit}
+            ) : (
+              <span
+                class="whitespace-nowrap font-mono text-3xl font-semibold tracking-tight tabular-nums xl:text-[42px]"
+                style="color: var(--text);"
+              >
+                {kpi.value}
               </span>
-            </div>
-            <div class="mt-3 text-sm font-semibold" style="color: var(--text);">
-              {kpi.label}
-            </div>
-            <p class="mt-1 text-xs leading-relaxed" style="color: var(--text-muted);">
-              {kpi.detail}
-            </p>
+            )}
+            <span class="whitespace-nowrap font-mono text-xs font-semibold uppercase" style="color: var(--accent-text);">
+              {kpi.unit}
+            </span>
           </div>
-        );
-      })}
-    </div>
-
-    <!-- Native Windows Engineering Pillars (Merged from Architecture, zero redundant boxes) -->
-    <div class="mt-10 grid grid-cols-1 gap-8 border-b pb-10 md:grid-cols-3 md:gap-12" style="border-color: var(--divider);">
-      {dict.pillars.map((pillar, idx) => (
-        <div data-reveal="slide" style={`--reveal-delay: ${idx * 65}ms;`}>
-          <div class="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.12em]">
-            <span class="font-mono" style="color: var(--accent-text);">0{idx + 1}</span>
-            <span style="color: var(--text-muted);">{pillar.badge}</span>
+          <div class="mt-3 text-sm font-semibold" style="color: var(--text);">
+            {kpi.label}
           </div>
-          <h3 class="mt-2.5 text-lg font-semibold tracking-tight" style="color: var(--text);">
-            {pillar.title}
-          </h3>
-          <p class="mt-2 text-sm leading-relaxed" style="color: var(--text-secondary);">
-            {pillar.description}
+          <p class="mt-1 text-xs leading-relaxed" style="color: var(--text-muted);">
+            {kpi.detail}
           </p>
         </div>
       ))}
     </div>
 
-    <!-- Level 2 / 3 Progressive Disclosure: Full Lab Benchmarks & Technical Pipeline -->
+    <!-- Section 12 & 14: Privacy, Security & Open Source Trust Strip (Cardless 3-Column Editorial) -->
+    <div class="mt-10 border-b pb-10" style="border-color: var(--divider);">
+      <div class="mb-6 text-xs font-semibold uppercase tracking-[0.14em]" style="color: var(--text-muted);">
+        {dict.trustEyebrow}
+      </div>
+      <div class="grid grid-cols-1 gap-8 md:grid-cols-3 md:gap-12">
+        {dict.pillars.map((pillar, idx) => (
+          <div data-reveal="slide" style={`--reveal-delay: ${idx * 50}ms;`}>
+            <div class="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.12em]">
+              <span class="font-mono" style="color: var(--accent-text);">0{idx + 1}</span>
+              <span style="color: var(--emerald);">{pillar.badge}</span>
+            </div>
+            <h3 class="mt-2.5 text-lg font-semibold tracking-tight" style="color: var(--text);">
+              {pillar.title}
+            </h3>
+            <p class="mt-2 text-sm leading-relaxed" style="color: var(--text-secondary);">
+              {pillar.description}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <!-- Level 2 / 3 Progressive Disclosure: Verified Hardware Benchmarks & Pipeline -->
     <details class="group mt-10">
       <summary
-        class="inline-flex cursor-pointer list-none items-center gap-2 text-sm font-semibold select-none hover:opacity-80"
+        class="inline-flex cursor-pointer list-none items-center gap-2 rounded-lg text-sm font-semibold select-none hover:opacity-80"
         style="color: var(--accent-text);"
       >
         <span>{dict.detailsToggle}</span>
@@ -113,7 +117,7 @@ const barWidths = ['98%', '98%', '96%', '94%'];
           <polyline points="6 9 12 15 18 9"></polyline>
         </svg>
       </summary>
-      <p class="mt-1.5 text-xs" style="color: var(--text-muted);">
+      <p class="mt-1.5 text-xs leading-relaxed" style="color: var(--text-muted);">
         {dict.detailsSubtitle}
       </p>
 
@@ -124,7 +128,7 @@ const barWidths = ['98%', '98%', '96%', '94%'];
             {dict.pipelineTitle}
           </h3>
           <span class="font-mono text-xs" style="color: var(--emerald);">
-            USB · Wi-Fi · Windows 10 & 11
+            USB · Wi-Fi · Windows 10 & 11 (x64)
           </span>
         </div>
 
@@ -152,7 +156,7 @@ const barWidths = ['98%', '98%', '96%', '94%'];
         </div>
       </div>
 
-      <!-- Benchmark Matrix Table -->
+      <!-- Verified Benchmark Matrix Table -->
       <div class="mt-12 border-t pt-10" style="border-color: var(--divider);">
         <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
           <div>
@@ -163,7 +167,7 @@ const barWidths = ['98%', '98%', '96%', '94%'];
               {dict.tableSubtitle}
             </p>
           </div>
-          <div class="flex flex-wrap items-center gap-5 shrink-0">
+          <div class="flex shrink-0 flex-wrap items-center gap-5">
             <a
               href={reportUrl}
               target="_blank"
@@ -218,6 +222,9 @@ const barWidths = ['98%', '98%', '96%', '94%'];
 
         <p class="mt-5 max-w-4xl text-xs leading-relaxed" style="color: var(--text-muted);">
           {dict.methodologyNote}
+        </p>
+        <p class="mt-2 max-w-4xl text-xs leading-relaxed" style="color: var(--text-muted);">
+          {dict.limitationsNote}
         </p>
       </div>
     </details>

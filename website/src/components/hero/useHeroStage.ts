@@ -727,6 +727,40 @@ export function useHeroStage({
     },
   };
 
+  const resetDemo = useCallback(() => {
+    musicAudioEngine.stop();
+    setChannel('wifi');
+    setConnected(true);
+    setHubTab('devices');
+    setHubDark(true);
+    setMobilePane('phone');
+    setPinned(true);
+    setLandscape(false);
+    setZoomLevel(1);
+    setLocked(false);
+    setAppSwitcher(false);
+    setActiveApp('home');
+    setRecentApps(['notes', 'music', 'messages', 'safari']);
+    setSilent(false);
+    setPcAudioEnabled(true);
+    setPcMuted(false);
+    setPcVolume(90);
+    setAutoMutePhone(true);
+    setTypingMode('vni');
+    setSpeakerName(speakers[0]);
+    setNoteText(copy.notesInitial);
+    setMusicPlaying(true);
+    setTrackIndex(0);
+    setFlash(false);
+    setHubToast(null);
+    setPhoneHudToast(null);
+    setVolumeHudVisible(false);
+    setPhoneRingerLevel(70);
+    setDoctorRunning(false);
+    setChecks(initialChecks(locale));
+    setHasInteracted(false);
+  }, [copy.notesInitial, locale, speakers]);
+
   return {
     copy,
     channel,
@@ -737,6 +771,8 @@ export function useHeroStage({
     mobilePane,
     setMobilePane,
     applyPreset,
+    resetDemo,
+    hasInteracted,
     controlHubProps,
     phoneWindowProps,
   };
