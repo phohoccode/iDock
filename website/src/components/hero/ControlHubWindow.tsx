@@ -1,8 +1,7 @@
 import {
   Airplay,
   Camera,
-  CodeXml,
-  HardDrive,
+  Folder,
   Home,
   Layers,
   Lock,
@@ -16,12 +15,27 @@ import {
   SlidersHorizontal,
   Smartphone,
   Usb,
+  Volume2,
+  VolumeX,
   Wifi,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { DoctorCheckItem, HeroSimCopy, HubTab, TransportChannel } from './types';
+import { useRelease } from '@/lib/release-client';
+import ControlHubFilesTab, { type HubPalette } from './ControlHubFilesTab';
+import type {
+  DoctorCheckItem,
+  FileTransportPref,
+  FilesSubTab,
+  HeroSimCopy,
+  HubTab,
+  MediaFilter,
+  MediaViewMode,
+  SimFolderItem,
+  SimMediaItem,
+  TransportChannel,
+} from './types';
 
 interface ControlHubWindowProps {
   copy: HeroSimCopy;
@@ -37,12 +51,22 @@ interface ControlHubWindowProps {
   pcMuted: boolean;
   pcVolume: number;
   autoMutePhone: boolean;
+  clipboardSync: boolean;
+  windowHeightPx: number;
   typingMode: 'vni' | 'telex';
   speakerName: string;
   speakers: string[];
   toast: { text: string; isError?: boolean } | null;
   doctorRunning: boolean;
   checks: DoctorCheckItem[];
+  fileTransport: FileTransportPref;
+  filesSubTab: FilesSubTab;
+  mediaFilter: MediaFilter;
+  mediaViewMode: MediaViewMode;
+  mediaItems: SimMediaItem[];
+  selectedMediaIds: string[];
+  folderItems: SimFolderItem[];
+  filesBanner: string | null;
   onSetHubTab: (tab: HubTab) => void;
   onToggleConnect: () => void;
   onHome: () => void;
@@ -57,6 +81,8 @@ interface ControlHubWindowProps {
   onToggleMute: () => void;
   onVolumeChange: (val: number) => void;
   onToggleAutoMutePhone: () => void;
+  onToggleClipboardSync: () => void;
+  onWindowHeightChange: (px: number) => void;
   onSpeakerChange: (name: string) => void;
   onTypingModeChange: (mode: 'vni' | 'telex') => void;
   onThemeChange: (dark: boolean) => void;
@@ -64,12 +90,26 @@ interface ControlHubWindowProps {
   onSwitchTransport: () => void;
   onRescanDoctor: () => void;
   onFixDoctor: (id: string) => void;
+  onSetFileTransport: (pref: FileTransportPref) => void;
+  onSetFilesSubTab: (tab: FilesSubTab) => void;
+  onSetMediaFilter: (filter: MediaFilter) => void;
+  onSetMediaViewMode: (mode: MediaViewMode) => void;
+  onToggleMediaSelect: (id: string) => void;
+  onToggleSelectAllMedia: () => void;
+  onDownloadSelectedMedia: () => void;
+  onBackupNewMedia: () => void;
+  onCreateFolder: () => void;
+  onSendSampleFile: () => void;
+  onDownloadFolderItem: (item: SimFolderItem) => void;
+  onDeleteFolderItem: (id: string) => void;
+  onDismissBanner: () => void;
+  onRefreshFiles: () => void;
 }
 
 export default function ControlHubWindow(props: ControlHubWindowProps) {
+  const { release } = useRelease();
   const {
     copy,
-    locale,
     channel,
     connected,
     hubTab,
@@ -81,6 +121,8 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
     pcMuted,
     pcVolume,
     autoMutePhone,
+    clipboardSync,
+    windowHeightPx,
     typingMode,
     speakerName,
     speakers,
@@ -89,41 +131,39 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
     checks,
   } = props;
 
-  const isVi = locale === 'vi';
-
-  const pal = hubDark
+  const pal: HubPalette = hubDark
     ? {
-        shell: '#0d0e14',
-        shellBorder: '#2c303e',
-        card: '#181a23',
-        cardBorder: '#2a2e3c',
-        hairline: '#262a36',
-        tile: '#242836',
-        tileHover: '#32384a',
-        text: '#f8f9fc',
-        textSec: '#9aa2b2',
-        textTer: '#70788a',
+        shell: '#0c0e14',
+        shellBorder: '#272c3a',
+        card: '#151822',
+        cardBorder: '#262b39',
+        hairline: '#232836',
+        tile: '#212634',
+        tileHover: '#2d3345',
+        text: '#f5f7fb',
+        textSec: '#9aa3b4',
+        textTer: '#6e7789',
         accent: '#0a84ff',
         green: '#30d158',
         amber: '#ff9f0a',
         red: '#ff453a',
-        dock: '#181b25',
-        dockPill: '#2a3042',
+        dock: '#141721',
+        dockPill: '#252b3b',
       }
     : {
-        shell: '#f2f3f7',
-        shellBorder: '#d2d6e0',
+        shell: '#f2f4f8',
+        shellBorder: '#d5dae4',
         card: '#ffffff',
-        cardBorder: '#e4e7ee',
-        hairline: '#e8ebf1',
-        tile: '#eceff6',
-        tileHover: '#e0e5f0',
-        text: '#12141a',
-        textSec: '#626a7a',
-        textTer: '#8a91a0',
+        cardBorder: '#e3e7f0',
+        hairline: '#e8ecf4',
+        tile: '#edf0f6',
+        tileHover: '#e1e6f0',
+        text: '#11141b',
+        textSec: '#5b6475',
+        textTer: '#828b9c',
         accent: '#007aff',
         green: '#189a3a',
-        amber: '#c47000',
+        amber: '#c27803',
         red: '#dc2e26',
         dock: '#ffffff',
         dockPill: '#e6f2ff',
@@ -133,7 +173,9 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
     ? toast.text
     : !connected
     ? 'iDock'
-    : `iDock · ${channel === 'airplay' ? 'AirPlay' : channel === 'wifi' ? 'Wi-Fi' : 'USB'}`;
+    : channel === 'airplay'
+    ? 'iDock · AirPlay'
+    : `iDock · ${channel === 'wifi' ? 'Wi-Fi' : 'USB'} · 60 FPS`;
 
   const islandDot = toast
     ? toast.isError
@@ -157,10 +199,11 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
   ];
 
   const effectiveVol = pcAudioEnabled && !pcMuted ? pcVolume : 0;
+  const warnCount = checks.filter((c) => c.status === 'warn').length;
 
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden rounded-[20px] select-none transition-colors duration-200"
+      className="flex h-full w-full flex-col overflow-hidden rounded-[22px] select-none transition-colors duration-200"
       style={{
         backgroundColor: pal.shell,
         border: `1px solid ${pal.shellBorder}`,
@@ -180,9 +223,9 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
           <RefreshCw className={`h-3 w-3 ${doctorRunning ? 'animate-spin' : ''}`} />
         </button>
 
-        {/* Centered Dynamic Island */}
+        {/* Centered Dynamic Island (v0.6.0 exact styling) */}
         <div
-          className="flex h-6 max-w-[175px] items-center gap-1.5 rounded-full bg-[#090a0e] px-2.5 text-[10px] font-medium text-white transition-all"
+          className="flex h-6 max-w-[190px] items-center gap-1.5 rounded-full bg-[#07090e] px-2.5 text-[10px] font-medium text-white transition-all"
           style={{ border: `1px solid ${connected || toast ? `${islandDot}99` : 'rgba(255,255,255,0.16)'}` }}
         >
           <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: islandDot }} />
@@ -223,13 +266,12 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
       >
         {hubTab === 'devices' && (
           <>
-            {/* Hero iPhone Card */}
+            {/* Hero iPhone Card (v0.6.0 exact styling) */}
             <div
               className="flex items-center justify-between gap-2 rounded-[14px] p-2.5"
               style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
             >
               <div className="flex min-w-0 items-center gap-2.5">
-                {/* Mini Titanium iPhone SVG Thumbnail */}
                 <div className="flex h-9 w-5 shrink-0 flex-col items-center justify-between rounded-[5px] border border-slate-400/70 bg-gradient-to-b from-sky-400 to-blue-600 p-0.5 shadow-inner">
                   <span className="h-[2px] w-2 rounded-full bg-black/90" />
                   <span className="h-[1.5px] w-2.5 rounded-full bg-white/80" />
@@ -247,23 +289,17 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                       <span
                         className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold"
                         style={{
-                          backgroundColor: channel === 'airplay' ? `${pal.accent}22` : `${pal.green}22`,
+                          backgroundColor: channel === 'airplay' ? `${pal.accent}24` : `${pal.green}24`,
                           color: channel === 'airplay' ? pal.accent : pal.green,
-                          border: `1px solid ${channel === 'airplay' ? pal.accent : pal.green}66`,
+                          border: `1px solid ${channel === 'airplay' ? `${pal.accent}55` : `${pal.green}55`}`,
                         }}
                       >
-                        {channel === 'usb' ? (
-                          <Usb className="h-2.5 w-2.5" />
-                        ) : channel === 'airplay' ? (
-                          <Airplay className="h-2.5 w-2.5" />
-                        ) : (
-                          <Wifi className="h-2.5 w-2.5" />
-                        )}
-                        {channel === 'usb' ? 'USB' : channel === 'airplay' ? 'AirPlay' : 'Wi-Fi'}
+                        {channel === 'usb' ? <Usb className="h-2.5 w-2.5" /> : <Wifi className="h-2.5 w-2.5" />}
+                        {channel === 'airplay' ? 'AirPlay' : channel === 'usb' ? 'USB' : 'Wi-Fi'}
                       </span>
                     )}
                   </div>
-                  <div className="truncate text-[10px]" style={{ color: pal.textSec }}>
+                  <div className="mt-0.5 truncate text-[10px]" style={{ color: pal.textSec }}>
                     {copy.deviceSubtitle}
                   </div>
                 </div>
@@ -272,64 +308,75 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
               <button
                 type="button"
                 onClick={props.onToggleConnect}
-                className="shrink-0 cursor-pointer rounded-full px-3 py-1 text-[10.5px] font-semibold text-white transition-transform active:scale-95"
-                style={{ backgroundColor: connected ? pal.red : pal.accent }}
+                className="shrink-0 cursor-pointer rounded-full px-3 py-1 text-[10.5px] font-semibold transition-all active:scale-95"
+                style={
+                  connected
+                    ? {
+                        backgroundColor: hubDark ? 'rgba(255, 69, 58, 0.24)' : 'rgba(220, 46, 38, 0.14)',
+                        color: hubDark ? '#ff8b84' : pal.red,
+                        border: `1px solid ${hubDark ? 'rgba(255, 69, 58, 0.45)' : 'rgba(220, 46, 38, 0.35)'}`,
+                      }
+                    : {
+                        backgroundColor: pal.accent,
+                        color: '#ffffff',
+                        border: `1px solid ${pal.accent}`,
+                      }
+                }
               >
                 {connected ? copy.disconnect : copy.connect}
               </button>
             </div>
 
-            {/* Control Center 4x2 Grid */}
+            {/* ĐIỀU KHIỂN NHANH 4x2 Tile Grid (v0.6.0 exact label & tiles) */}
             <div>
-              <div className="mb-1.5 flex items-center justify-between px-0.5 text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
-                <span>{copy.sectionControlCenter}</span>
-                <span className="font-mono tabular-nums" style={{ color: pal.textSec }}>
-                  {connected ? (isVi ? 'Mượt mà' : 'Smooth') : (isVi ? 'Đang chờ' : 'Standby')}
-                </span>
+              <div className="mb-1.5 px-0.5 text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
+                {copy.sectionControlCenter}
               </div>
               <div className="grid grid-cols-4 gap-1.5">
-                {tiles.map((t) => {
-                  const Icon = t.icon;
+                {tiles.map((tile) => {
+                  const Icon = tile.icon;
                   return (
                     <button
-                      key={t.id}
+                      key={tile.id}
                       type="button"
-                      onClick={t.onClick}
-                      className="flex h-[52px] cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] border px-1 transition-all active:scale-95"
+                      onClick={tile.onClick}
+                      className="flex h-[48px] cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] border text-[9px] font-medium transition-all hover:brightness-110 active:scale-95"
                       style={{
-                        backgroundColor: t.active ? pal.accent : pal.tile,
-                        borderColor: t.active ? 'rgba(255,255,255,0.28)' : pal.cardBorder,
-                        color: t.active ? '#ffffff' : pal.text,
+                        backgroundColor: tile.active ? pal.accent : pal.tile,
+                        borderColor: tile.active ? '#60a5fa' : pal.cardBorder,
+                        color: tile.active ? '#ffffff' : pal.text,
                       }}
                     >
                       <Icon className="h-3.5 w-3.5" />
-                      <span
-                        className="w-full truncate text-center text-[9.5px] font-medium"
-                        style={{ color: t.active ? '#ffffff' : pal.textSec }}
-                      >
-                        {t.label}
-                      </span>
+                      <span className="truncate max-w-full px-1">{tile.label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Inline Audio Controls Card */}
+            {/* Âm thanh iPhone Card (v0.6.0 exact layout with speaker icon) */}
             <div
               className="rounded-[14px] p-2.5"
               style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium">{copy.audioLabel}</span>
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                  {effectiveVol > 0 ? (
+                    <Volume2 className="h-3.5 w-3.5" style={{ color: pal.accent }} />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5" style={{ color: pal.textTer }} />
+                  )}
+                  <span>{copy.audioLabel}</span>
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={props.onToggleMute}
-                    className="cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors"
+                    className="cursor-pointer rounded-full px-2 py-0.5 text-[9.5px] font-medium transition-colors"
                     style={{
-                      backgroundColor: pcMuted ? `${pal.red}33` : pal.tile,
-                      color: pcMuted ? pal.red : pal.textSec,
+                      backgroundColor: pcMuted ? `${pal.amber}24` : pal.tile,
+                      color: pcMuted ? pal.amber : pal.textSec,
                     }}
                   >
                     {pcMuted ? copy.muted : copy.mute}
@@ -350,137 +397,96 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                   </button>
                 </div>
               </div>
-              <div className="mt-2 flex items-center gap-2">
+
+              <div className="mt-2.5 flex items-center gap-2">
                 <input
                   type="range"
                   min={0}
                   max={100}
                   value={effectiveVol}
-                  aria-label={copy.audioLabel}
                   onChange={(e) => props.onVolumeChange(Number(e.target.value))}
-                  className="h-1.5 flex-1 cursor-pointer accent-[#0a84ff]"
+                  aria-label={copy.audioLabel}
+                  className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full"
+                  style={{
+                    background: `linear-gradient(90deg, ${pal.accent} ${effectiveVol}%, ${pal.tileHover} ${effectiveVol}%)`,
+                    accentColor: pal.accent,
+                  }}
                 />
-                <span className="w-8 text-right font-mono text-[10.5px] font-semibold tabular-nums" style={{ color: pal.accent }}>
+                <span className="w-7 text-right font-mono text-[10px] font-semibold tabular-nums" style={{ color: pal.accent }}>
                   {effectiveVol}%
                 </span>
               </div>
             </div>
 
-            {/* Quick Setup Card */}
-            <div>
-              <div className="mb-1.5 px-0.5 text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
-                {copy.quickSetup}
-              </div>
-              <div
-                className="space-y-2 rounded-[14px] p-2.5"
-                style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
+            {/* Compact Transport Bar (Switch USB/Wi-Fi & AirPlay cleanly without clutter) */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={props.onSwitchTransport}
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border py-1.5 text-[9.5px] font-semibold transition-colors hover:brightness-110 active:scale-95"
+                style={{
+                  backgroundColor: pal.card,
+                  borderColor: pal.cardBorder,
+                  color: pal.text,
+                }}
               >
-                {/* Dev Mode */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] bg-indigo-500 text-white">
-                      <CodeXml className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-[11px] font-medium">{copy.devModeTitle}</div>
-                      <div className="truncate text-[9.5px]" style={{ color: pal.textSec }}>
-                        {copy.devModeSub}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className="shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-semibold"
-                    style={{ backgroundColor: `${pal.green}28`, color: pal.green }}
-                  >
-                    {copy.devModeBadge}
-                  </span>
-                </div>
-
-                <div className="h-px" style={{ backgroundColor: pal.hairline }} />
-
-                {/* AirPlay View-Only */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] bg-sky-500 text-white">
-                      <Airplay className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-[11px] font-medium">{copy.airplayTitle}</div>
-                      <div className="truncate text-[9.5px]" style={{ color: pal.textSec }}>
-                        {copy.airplaySub}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={props.onToggleAirPlay}
-                    className="shrink-0 cursor-pointer rounded-full px-2.5 py-1 text-[9.5px] font-semibold transition-colors"
-                    style={{
-                      backgroundColor: channel === 'airplay' ? pal.accent : pal.tile,
-                      color: channel === 'airplay' ? '#ffffff' : pal.text,
-                    }}
-                  >
-                    {channel === 'airplay' ? copy.airplayActive : copy.airplayOpen}
-                  </button>
-                </div>
-
-                <div className="h-px" style={{ backgroundColor: pal.hairline }} />
-
-                {/* DDI */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] bg-amber-500 text-white">
-                      <HardDrive className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-[11px] font-medium">{copy.ddiTitle}</div>
-                      <div className="truncate text-[9.5px]" style={{ color: pal.textSec }}>
-                        {copy.ddiSub}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className="shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-semibold"
-                    style={{ backgroundColor: `${pal.green}28`, color: pal.green }}
-                  >
-                    {copy.ddiBadge}
-                  </span>
-                </div>
-
-                <div className="h-px" style={{ backgroundColor: pal.hairline }} />
-
-                {/* Wireless Wi-Fi / USB Hot-Swap */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-white"
-                      style={{ backgroundColor: pal.green }}
-                    >
-                      {channel === 'usb' ? <Usb className="h-3.5 w-3.5" /> : <Wifi className="h-3.5 w-3.5" />}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-[11px] font-medium">{copy.wirelessTitle}</div>
-                      <div className="truncate text-[9.5px]" style={{ color: pal.textSec }}>
-                        {channel === 'usb' ? copy.wirelessSubUsb : copy.wirelessSubWifi}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={props.onSwitchTransport}
-                    className="shrink-0 cursor-pointer rounded-full px-2 py-1 text-[9.5px] font-semibold text-white transition-transform active:scale-95"
-                    style={{ backgroundColor: pal.green }}
-                  >
-                    {channel === 'usb' ? copy.switchWifi : copy.switchUsb}
-                  </button>
-                </div>
-              </div>
+                {channel === 'usb' ? (
+                  <Wifi className="h-3 w-3" style={{ color: pal.green }} />
+                ) : (
+                  <Usb className="h-3 w-3" style={{ color: pal.accent }} />
+                )}
+                <span>{channel === 'usb' ? copy.switchWifi : copy.switchUsb}</span>
+              </button>
+              <button
+                type="button"
+                onClick={props.onToggleAirPlay}
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border py-1.5 text-[9.5px] font-semibold transition-colors hover:brightness-110 active:scale-95"
+                style={{
+                  backgroundColor: channel === 'airplay' ? `${pal.accent}22` : pal.card,
+                  borderColor: channel === 'airplay' ? pal.accent : pal.cardBorder,
+                  color: channel === 'airplay' ? pal.accent : pal.text,
+                }}
+              >
+                <Airplay className="h-3 w-3" style={{ color: pal.accent }} />
+                <span>{channel === 'airplay' ? copy.airplayActive : copy.airplayOpen}</span>
+              </button>
             </div>
           </>
         )}
 
+        {hubTab === 'files' && (
+          <ControlHubFilesTab
+            copy={copy}
+            pal={pal}
+            hubDark={hubDark}
+            channel={channel}
+            fileTransport={props.fileTransport}
+            filesSubTab={props.filesSubTab}
+            mediaFilter={props.mediaFilter}
+            mediaViewMode={props.mediaViewMode}
+            mediaItems={props.mediaItems}
+            selectedMediaIds={props.selectedMediaIds}
+            folderItems={props.folderItems}
+            filesBanner={props.filesBanner}
+            onSetFileTransport={props.onSetFileTransport}
+            onSetFilesSubTab={props.onSetFilesSubTab}
+            onSetMediaFilter={props.onSetMediaFilter}
+            onSetMediaViewMode={props.onSetMediaViewMode}
+            onToggleMediaSelect={props.onToggleMediaSelect}
+            onToggleSelectAllMedia={props.onToggleSelectAllMedia}
+            onDownloadSelectedMedia={props.onDownloadSelectedMedia}
+            onBackupNewMedia={props.onBackupNewMedia}
+            onCreateFolder={props.onCreateFolder}
+            onSendSampleFile={props.onSendSampleFile}
+            onDownloadFolderItem={props.onDownloadFolderItem}
+            onDeleteFolderItem={props.onDeleteFolderItem}
+            onDismissBanner={props.onDismissBanner}
+            onRefreshFiles={props.onRefreshFiles}
+          />
+        )}
+
         {hubTab === 'doctor' && (
-          <>
+          <div className="space-y-2">
             <div className="flex items-center justify-between px-0.5">
               <span className="text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
                 {copy.doctorTitle}
@@ -489,12 +495,35 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                 type="button"
                 onClick={props.onRescanDoctor}
                 disabled={doctorRunning}
-                className="cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-semibold text-white disabled:opacity-60"
-                style={{ backgroundColor: pal.accent }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-[9.5px] font-semibold disabled:opacity-60"
+                style={{ backgroundColor: pal.card, borderColor: pal.cardBorder, color: pal.text }}
               >
-                {copy.rescan}
+                <RefreshCw className={`h-2.5 w-2.5 ${doctorRunning ? 'animate-spin' : ''}`} />
+                <span>{copy.rescan}</span>
               </button>
             </div>
+
+            {/* v0.6.0 Top Summary Card */}
+            <div
+              className="flex items-center gap-2 rounded-[12px] px-2.5 py-2"
+              style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
+            >
+              <span
+                className="shrink-0 rounded-full px-2 py-0.5 text-[8.5px] font-semibold"
+                style={{
+                  backgroundColor: warnCount > 0 ? `${pal.amber}22` : `${pal.green}22`,
+                  color: warnCount > 0 ? pal.amber : pal.green,
+                  border: `1px solid ${warnCount > 0 ? `${pal.amber}55` : `${pal.green}55`}`,
+                }}
+              >
+                {warnCount > 0 ? `${copy.badgeWarn} (${warnCount})` : copy.badgeOk}
+              </span>
+              <span className="text-[9.5px] leading-snug" style={{ color: pal.textSec }}>
+                {warnCount > 0 ? copy.doctorSummaryWarn : copy.doctorSummaryOk}
+              </span>
+            </div>
+
+            {/* Grouped Diagnostics List */}
             <div
               className="space-y-2 rounded-[14px] p-2.5"
               style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
@@ -504,10 +533,11 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span
-                        className="shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold"
+                        className="shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-semibold"
                         style={{
-                          backgroundColor: c.status === 'pass' ? `${pal.green}24` : `${pal.amber}24`,
+                          backgroundColor: c.status === 'pass' ? `${pal.green}22` : `${pal.amber}22`,
                           color: c.status === 'pass' ? pal.green : pal.amber,
+                          border: `1px solid ${c.status === 'pass' ? `${pal.green}44` : `${pal.amber}44`}`,
                         }}
                       >
                         {c.status === 'pass' ? copy.badgeOk : copy.badgeWarn}
@@ -518,25 +548,31 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                       <button
                         type="button"
                         onClick={() => props.onFixDoctor(c.id)}
-                        className="shrink-0 cursor-pointer rounded-full px-2 py-0.5 text-[9.5px] font-semibold text-white"
+                        className="shrink-0 cursor-pointer rounded-full px-2.5 py-0.5 text-[9px] font-semibold text-white"
                         style={{ backgroundColor: pal.accent }}
                       >
                         {copy.fixNow}
                       </button>
                     )}
                   </div>
-                  <p className="mt-0.5 text-[9.5px] leading-snug" style={{ color: pal.textSec }}>
+                  <p className="mt-1 text-[9.5px] leading-snug" style={{ color: pal.textSec }}>
                     {c.summary}
                   </p>
+                  {c.hint && c.status === 'warn' && (
+                    <p className="mt-0.5 text-[8.5px] leading-snug" style={{ color: pal.textTer }}>
+                      {c.hint}
+                    </p>
+                  )}
                   {idx + 1 < checks.length && <div className="mt-2 h-px" style={{ backgroundColor: pal.hairline }} />}
                 </div>
               ))}
             </div>
-          </>
+          </div>
         )}
 
         {hubTab === 'settings' && (
-          <>
+          <div className="space-y-2">
+            {/* ÂM THANH Section (v0.6.0 exact card) */}
             <div className="px-0.5 text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
               {copy.settings.audioSection}
             </div>
@@ -545,7 +581,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
               style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium">{copy.settings.pcAudio}</span>
+                <span className="text-[10.5px] font-medium">{copy.settings.pcAudio}</span>
                 <button
                   type="button"
                   onClick={props.onTogglePcAudio}
@@ -561,7 +597,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
               <div className="h-px" style={{ backgroundColor: pal.hairline }} />
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium">{copy.settings.autoMute}</span>
+                  <span className="text-[10.5px] font-medium">{copy.settings.autoMute}</span>
                   <button
                     type="button"
                     onClick={props.onToggleAutoMutePhone}
@@ -574,111 +610,206 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                     />
                   </button>
                 </div>
-                <p className="mt-1 text-[9.5px] leading-snug" style={{ color: pal.textTer }}>
+                <p className="mt-1 text-[9px] leading-snug" style={{ color: pal.textTer }}>
                   {copy.settings.autoMuteHint}
                 </p>
               </div>
               <div className="h-px" style={{ backgroundColor: pal.hairline }} />
               <div>
-                <div className="mb-1 text-[10.5px] font-medium">{copy.settings.speakerLabel}</div>
-                <div className="flex flex-wrap gap-1">
-                  {speakers.map((s) => {
-                    const active = s === speakerName;
-                    return (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => props.onSpeakerChange(s)}
-                        className="cursor-pointer rounded-lg px-2 py-1 text-[9.5px] font-medium transition-colors"
-                        style={{
-                          backgroundColor: active ? pal.accent : pal.tile,
-                          color: active ? '#ffffff' : pal.textSec,
-                        }}
-                      >
-                        {s}
-                      </button>
-                    );
-                  })}
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="font-medium">{copy.settings.volumeLabel}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-semibold tabular-nums" style={{ color: pal.accent }}>
+                      {effectiveVol}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={props.onToggleMute}
+                      className="cursor-pointer rounded-full px-2 py-0.5 text-[9px] font-medium"
+                      style={{ backgroundColor: pal.tile, color: pal.textSec }}
+                    >
+                      {pcMuted ? copy.muted : copy.mute}
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={effectiveVol}
+                  onChange={(e) => props.onVolumeChange(Number(e.target.value))}
+                  aria-label={copy.settings.volumeLabel}
+                  className="mt-1.5 h-1.5 w-full cursor-pointer appearance-none rounded-full"
+                  style={{
+                    background: `linear-gradient(90deg, ${pal.accent} ${effectiveVol}%, ${pal.tileHover} ${effectiveVol}%)`,
+                    accentColor: pal.accent,
+                  }}
+                />
+              </div>
+              <div className="h-px" style={{ backgroundColor: pal.hairline }} />
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[10px]">
+                  <span className="font-medium">{copy.settings.speakerLabel}</span>
+                  <span className="text-[8.5px]" style={{ color: pal.textTer }}>{copy.settings.refreshLabel}</span>
+                </div>
+                <select
+                  value={speakerName}
+                  onChange={(e) => props.onSpeakerChange(e.target.value)}
+                  aria-label={copy.settings.speakerLabel}
+                  className="w-full cursor-pointer rounded-lg border px-2 py-1 text-[10px] font-medium outline-none"
+                  style={{
+                    backgroundColor: pal.tile,
+                    borderColor: pal.cardBorder,
+                    color: pal.text,
+                  }}
+                >
+                  {speakers.map((s) => (
+                    <option key={s} value={s} style={{ backgroundColor: pal.card, color: pal.text }}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* GIAO DIỆN & CỬA SỔ Section (v0.6.0 exact card) */}
+            <div className="px-0.5 text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
+              {copy.settings.windowSection}
+            </div>
+            <div
+              className="space-y-2 rounded-[14px] p-2.5"
+              style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
+            >
+              <div>
+                <div className="mb-1 text-[10px] font-medium">{copy.settings.themeLabel}</div>
+                <div
+                  className="grid grid-cols-2 rounded-lg p-0.5"
+                  style={{ backgroundColor: pal.tile, border: `1px solid ${pal.cardBorder}` }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => props.onThemeChange(true)}
+                    className="cursor-pointer rounded-md py-1 text-[9.5px] font-semibold transition-colors"
+                    style={{
+                      backgroundColor: hubDark ? pal.dockPill : 'transparent',
+                      color: hubDark ? pal.text : pal.textSec,
+                    }}
+                  >
+                    {copy.settings.darkMode}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => props.onThemeChange(false)}
+                    className="cursor-pointer rounded-md py-1 text-[9.5px] font-semibold transition-colors"
+                    style={{
+                      backgroundColor: !hubDark ? '#ffffff' : 'transparent',
+                      color: !hubDark ? pal.text : pal.textSec,
+                    }}
+                  >
+                    {copy.settings.lightMode}
+                  </button>
+                </div>
+              </div>
+
+              <div className="h-px" style={{ backgroundColor: pal.hairline }} />
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-medium">{copy.settings.pinTop}</span>
+                <button
+                  type="button"
+                  onClick={props.onTogglePin}
+                  className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
+                  style={{ backgroundColor: pinned ? pal.green : pal.tileHover }}
+                >
+                  <span
+                    className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all"
+                    style={{ left: pinned ? '18px' : '2px' }}
+                  />
+                </button>
+              </div>
+
+              <div className="h-px" style={{ backgroundColor: pal.hairline }} />
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-medium">{copy.settings.clipboardSync}</span>
+                <button
+                  type="button"
+                  onClick={props.onToggleClipboardSync}
+                  className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
+                  style={{ backgroundColor: clipboardSync ? pal.green : pal.tileHover }}
+                >
+                  <span
+                    className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all"
+                    style={{ left: clipboardSync ? '18px' : '2px' }}
+                  />
+                </button>
+              </div>
+
+              <div className="h-px" style={{ backgroundColor: pal.hairline }} />
+
+              <div>
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-medium">{copy.settings.windowSize}</span>
+                  <span className="font-mono font-semibold tabular-nums" style={{ color: pal.accent }}>
+                    {windowHeightPx} px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={640}
+                  max={1020}
+                  step={20}
+                  value={windowHeightPx}
+                  onChange={(e) => props.onWindowHeightChange(Number(e.target.value))}
+                  aria-label={copy.settings.windowSize}
+                  className="mt-1.5 h-1.5 w-full cursor-pointer appearance-none rounded-full"
+                  style={{
+                    background: `linear-gradient(90deg, ${pal.accent} ${((windowHeightPx - 640) / 380) * 100}%, ${pal.tileHover} ${((windowHeightPx - 640) / 380) * 100}%)`,
+                    accentColor: pal.accent,
+                  }}
+                />
+              </div>
+
+              <div className="h-px" style={{ backgroundColor: pal.hairline }} />
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-medium">{copy.settings.typingMode}</span>
+                <div className="flex rounded-lg p-0.5" style={{ backgroundColor: pal.tile }}>
+                  {(['vni', 'telex'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => props.onTypingModeChange(m)}
+                      className="cursor-pointer rounded-md px-2 py-0.5 text-[9px] font-semibold uppercase"
+                      style={{
+                        backgroundColor: typingMode === m ? pal.accent : 'transparent',
+                        color: typingMode === m ? '#ffffff' : pal.textSec,
+                      }}
+                    >
+                      {m}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
-
-            <div className="px-0.5 text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
-              {copy.settings.inputSection}
-            </div>
-            <div
-              className="flex items-center justify-between gap-2 rounded-[14px] p-2.5"
-              style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
-            >
-              <span className="text-[11px] font-medium">{copy.settings.typingMode}</span>
-              <div className="flex rounded-lg p-0.5" style={{ backgroundColor: pal.tile }}>
-                {(['vni', 'telex'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => props.onTypingModeChange(m)}
-                    className="cursor-pointer rounded-md px-2 py-0.5 text-[9.5px] font-semibold uppercase"
-                    style={{
-                      backgroundColor: typingMode === m ? pal.accent : 'transparent',
-                      color: typingMode === m ? '#ffffff' : pal.textSec,
-                    }}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="px-0.5 text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
-              {copy.settings.themeSection}
-            </div>
-            <div
-              className="flex items-center justify-between gap-2 rounded-[14px] p-2.5"
-              style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
-            >
-              <span className="text-[11px] font-medium">{isVi ? 'Chủ đề giao diện' : 'Appearance'}</span>
-              <div className="flex rounded-lg p-0.5" style={{ backgroundColor: pal.tile }}>
-                <button
-                  type="button"
-                  onClick={() => props.onThemeChange(true)}
-                  className="cursor-pointer rounded-md px-2 py-0.5 text-[9.5px] font-semibold"
-                  style={{
-                    backgroundColor: hubDark ? pal.accent : 'transparent',
-                    color: hubDark ? '#ffffff' : pal.textSec,
-                  }}
-                >
-                  {copy.settings.darkMode}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => props.onThemeChange(false)}
-                  className="cursor-pointer rounded-md px-2 py-0.5 text-[9.5px] font-semibold"
-                  style={{
-                    backgroundColor: !hubDark ? pal.accent : 'transparent',
-                    color: !hubDark ? '#ffffff' : pal.textSec,
-                  }}
-                >
-                  {copy.settings.lightMode}
-                </button>
-              </div>
-            </div>
-          </>
+          </div>
         )}
       </div>
 
-      {/* Bottom Floating Pill Dock */}
+      {/* Bottom Floating 4-Tab Pill Dock (v0.6.0 exact design) */}
       <div className="shrink-0 px-3 pt-1 pb-2">
         <div
-          className="mx-auto flex items-center justify-between gap-1 rounded-full p-1"
+          className="mx-auto flex items-center justify-between gap-0.5 rounded-full p-1"
           style={{
             backgroundColor: pal.dock,
             border: `1px solid ${pal.cardBorder}`,
-            boxShadow: '0 2px 10px rgba(0,0,0,0.28)',
+            boxShadow: '0 2px 10px rgba(0,0,0,0.22)',
           }}
         >
           {(
             [
               ['devices', Smartphone, copy.tabs.devices],
+              ['files', Folder, copy.tabs.files],
               ['doctor', ShieldCheck, copy.tabs.doctor],
               ['settings', SlidersHorizontal, copy.tabs.settings],
             ] as const
@@ -689,22 +820,23 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                 key={id}
                 type="button"
                 onClick={() => props.onSetHubTab(id)}
-                className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-full py-1 text-[10px] font-semibold transition-colors"
+                className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-full py-1 text-[9.5px] font-semibold transition-colors"
                 style={{
                   backgroundColor: active ? pal.dockPill : 'transparent',
+                  border: active && hubDark ? `1px solid ${pal.cardBorder}` : '1px solid transparent',
                   color: active ? (hubDark ? '#ffffff' : pal.accent) : pal.textSec,
                 }}
               >
-                <Icon className="h-3 w-3" style={{ color: active ? pal.accent : pal.textSec }} />
-                <span>{label}</span>
+                <Icon className="h-3 w-3 shrink-0" style={{ color: active ? pal.accent : pal.textSec }} />
+                <span className="truncate">{label}</span>
               </button>
             );
           })}
         </div>
-        <div className="mt-1 flex items-center justify-center gap-1 text-[8.5px]" style={{ color: pal.textTer }}>
-          <span>iDock</span>
+        <div className="mt-1 flex items-center justify-center gap-1 font-mono text-[8.5px]" style={{ color: pal.textTer }}>
+          <span>iDock{release?.tag ? ` ${release.tag}` : ''}</span>
           <span>·</span>
-          <span>phohoccode</span>
+          <span>by phohoccode</span>
         </div>
       </div>
     </div>

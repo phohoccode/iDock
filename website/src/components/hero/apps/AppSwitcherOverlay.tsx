@@ -3,6 +3,7 @@ import {
   Calendar,
   Camera,
   Compass,
+  Folder,
   Image,
   MessageCircle,
   Music,
@@ -40,6 +41,7 @@ const APP_STYLES: Record<
   messages: { gradient: 'from-emerald-400 to-green-600 text-white', icon: MessageCircle },
   safari: { gradient: 'from-sky-400 to-blue-600 text-white', icon: Compass },
   photos: { gradient: 'from-cyan-400 via-indigo-400 to-violet-500 text-white', icon: Image },
+  files: { gradient: 'from-sky-400 via-blue-500 to-blue-600 text-white', icon: Folder },
   calendar: { gradient: 'from-slate-100 to-slate-300 text-rose-600', icon: Calendar },
   settings: { gradient: 'from-slate-500 to-zinc-700 text-white', icon: Settings },
   camera: { gradient: 'from-zinc-600 to-zinc-800 text-white', icon: Camera },
@@ -272,6 +274,22 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
                 loading="lazy"
               />
             ))}
+          </div>
+        </div>
+      );
+    }
+
+    if (appId === 'files') {
+      return (
+        <div className="flex h-full flex-col gap-1.5 bg-[#0d1018] p-2.5 text-left">
+          <div className="flex items-center justify-between border-b border-white/10 pb-1">
+            <span className="text-[8px] font-bold text-sky-400">{copy.phoneApps.files}</span>
+            <span className="font-mono text-[6.5px] text-emerald-400">iDock</span>
+          </div>
+          <div className="space-y-1 text-[7px] text-slate-200">
+            <div className="truncate">📁 CongViec</div>
+            <div className="truncate">📄 BaoCao_Q4_2026.pdf</div>
+            <div className="truncate">📄 Slide_GioiThieu.pptx</div>
           </div>
         </div>
       );

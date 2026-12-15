@@ -73,6 +73,18 @@ const barWidths = ['96%', '96%', '98%', '90%'];
         </div>
       ))}
     </div>
+    <div class="mt-4 flex flex-col justify-between gap-2 text-xs leading-relaxed sm:flex-row sm:items-center" style="color: var(--text-muted);">
+      <p>{dict.conditionFootnote}</p>
+      <a
+        href={reportUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="link-underline shrink-0 self-start font-semibold sm:self-auto"
+        style="color: var(--accent-text);"
+      >
+        {dict.methodologyLinkText} →
+      </a>
+    </div>
 
     <!-- Section 12 & 14: Privacy, Security & Open Source Trust Strip (Cardless 3-Column Editorial) -->
     <div class="mt-10 border-b pb-10" style="border-color: var(--divider);">
@@ -217,7 +229,7 @@ const barWidths = ['96%', '96%', '98%', '90%'];
                 ))}
               </tr>
             </thead>
-            <tbody class="divide-y" style="border-color: var(--divider);">
+            <tbody class="divide-y divide-[var(--divider)]">
               {dict.tableRows.map((row, rIdx) => (
                 <tr class="transition-colors hover:bg-[var(--bg-subtle)]" style="border-color: var(--divider);">
                   <td class="py-4 pr-4 font-medium" style="color: var(--text);">{row.scenario}</td>

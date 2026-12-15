@@ -47,7 +47,7 @@ const { dict, repo } = Astro.props;
       </div>
 
       <!-- Right Cardless Hairline Accordion (All Collapsed by Default for Clean Scanning) -->
-      <div class="divide-y border-t border-b lg:col-span-8" style="border-color: var(--divider);">
+      <div class="divide-y divide-[var(--divider)] border-t border-b border-[var(--divider)] lg:col-span-8">
         {dict.items.map((item) => (
           <details class="group py-4">
             <summary

@@ -39,7 +39,7 @@ const { dict } = Astro.props;
     </div>
 
     <!-- Scannable Visual-Led Use-Case Rows (1 Outcome Sentence Each) -->
-    <div class="mt-10 divide-y border-t border-b" style="border-color: var(--divider);">
+    <div class="mt-10 divide-y divide-[var(--divider)] border-t border-b border-[var(--divider)]">
       {dict.items.map((item, idx) => (
         <article
           data-reveal="slide"

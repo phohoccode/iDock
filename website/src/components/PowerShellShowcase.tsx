@@ -165,7 +165,7 @@ export default function PowerShellShowcase({ dict, initialCommandIndex, onComman
           {dict.sourceBuildLink}
         </a>
 
-        <div className="mt-8 divide-y border-t" style={{ borderColor: 'var(--divider)' }}>
+        <div className="mt-8 divide-y divide-[var(--divider)] border-t border-[var(--divider)]">
           {dict.commands.map((entry, index) => {
             const selected = index === playback.commandIndex;
             return (

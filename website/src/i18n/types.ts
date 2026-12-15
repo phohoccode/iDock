@@ -53,7 +53,7 @@ export interface Dictionary {
     viewScreenBtn: string;
     items: Array<{
       icon: 'mirror' | 'control' | 'audio' | 'photos' | 'files' | 'connect';
-      preset?: 'display' | 'input' | 'audio' | 'handoff';
+      preset?: 'display' | 'input' | 'audio' | 'photos' | 'files' | 'handoff';
       galleryIndex?: number;
       num: string;
       title: string;
@@ -98,6 +98,7 @@ export interface Dictionary {
       label: string;
       detail: string;
     }>;
+    conditionFootnote: string;
     trustEyebrow: string;
     pillars: Array<{
       icon: 'local' | 'open' | 'verified';
@@ -176,15 +177,11 @@ export interface Dictionary {
     eyebrow: string;
     title: string;
     subtitle: string;
-    versionMetaLabel: string;
-    osArchLabel: string;
-    detectedOsWindows: string;
     detectedOsOther: string;
     mobileShareBtn: string;
     mobileCopiedBtn: string;
     recommendedTag: string;
     downloadBtn: string;
-    otherFormatsToggle: string;
     allReleasesBtn: string;
     advancedToggle: string;
     checksumTitle: string;

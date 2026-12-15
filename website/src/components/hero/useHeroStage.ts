@@ -4,22 +4,28 @@ import type FloatingPhoneWindow from './FloatingPhoneWindow';
 import type {
   ActivePhoneApp,
   DoctorCheckItem,
+  FileTransportPref,
+  FilesSubTab,
   HeroSimCopy,
   HubTab,
+  MediaFilter,
+  MediaViewMode,
   PhoneApp,
+  SimFolderItem,
+  SimMediaItem,
   TransportChannel,
 } from './types';
 import { musicAudioEngine, SIM_TRACKS } from './webAudioSynth';
 
-export type HeroPresetId = 'display' | 'input' | 'audio' | 'handoff';
+export type HeroPresetId = 'display' | 'input' | 'audio' | 'photos' | 'files' | 'handoff';
 
 export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
   vi: {
     deviceName: 'iPhone của tôi',
-    deviceSubtitle: 'iPhone 16 Pro · Kết nối nhanh',
+    deviceSubtitle: 'iPhone 16 Pro · iOS 18',
     disconnect: 'Ngắt',
     connect: 'Kết nối',
-    sectionControlCenter: 'TRUNG TÂM ĐIỀU KHIỂN',
+    sectionControlCenter: 'ĐIỀU KHIỂN NHANH',
     tiles: {
       home: 'Home',
       switcher: 'Đa nhiệm',
@@ -39,37 +45,76 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
     devModeBadge: 'Đã bật',
     airplayTitle: 'Chỉ xem màn hình (AirPlay)',
     airplaySub: 'Chiếu hình + âm thanh không cần cấu hình',
-    airplayOpen: 'Mở AirPlay',
-    airplayActive: 'Đang bật',
+    airplayOpen: 'Chỉ xem AirPlay',
+    airplayActive: 'Đang AirPlay',
     ddiTitle: 'Kết nối iPhone nâng cao',
     ddiSub: 'Đã sẵn sàng điều khiển mượt 60 hình/giây',
     ddiBadge: 'Sẵn sàng',
     wirelessTitle: 'Chuyển nhanh USB ↔ Wi-Fi',
     wirelessSubWifi: 'Đang kết nối & điều khiển qua Wi-Fi',
     wirelessSubUsb: 'Đang kết nối trực tiếp qua cáp USB',
-    switchUsb: 'Qua USB',
-    switchWifi: 'Qua Wi-Fi',
+    switchUsb: 'Chuyển qua USB',
+    switchWifi: 'Chuyển qua Wi-Fi',
     tabs: {
       devices: 'Thiết bị',
+      files: 'Tệp tin',
       doctor: 'Kiểm tra',
       settings: 'Cài đặt',
     },
-    doctorTitle: 'KIỂM TRA KẾT NỐI TỰ ĐỘNG',
+    files: {
+      header: 'TỆP TIN & ẢNH',
+      auto: 'Tự động',
+      refresh: 'Làm mới',
+      storageSummary: '162.0 GB / 256.0 GB · Trống 94.0 GB',
+      saveTo: 'Lưu về',
+      open: 'Mở',
+      change: 'Đổi',
+      mediaTab: 'Ảnh & Video',
+      folderTab: 'Thư mục iDock',
+      filterAll: 'Tất cả',
+      filterPhoto: 'Ảnh',
+      filterVideo: 'Video',
+      selectAll: 'Chọn tất cả',
+      clearSel: 'Bỏ chọn',
+      viewGrid: 'Lưới',
+      viewList: 'Danh sách',
+      downloadSel: 'Tải chọn',
+      backupNew: 'Sao lưu mới',
+      folderTitle: 'Thư mục iDock trên iPhone',
+      folderPath: 'Mở trên iPhone: Tệp › Trên iPhone › iDock',
+      changeHost: 'Đổi nơi chứa',
+      newFolder: 'Thư mục mới',
+      sendFile: 'Gửi tệp',
+      defaultBadge: 'Mặc định',
+      downloadItem: 'Tải',
+      deleteItem: 'Xóa',
+      doneBadge: 'Hoàn tất',
+      dismiss: 'Đóng',
+    },
+    doctorTitle: 'KIỂM TRA HỆ THỐNG',
+    doctorSummaryWarn: 'Hệ thống cơ bản sẵn sàng, có vài điểm nhỏ nên kiểm tra.',
+    doctorSummaryOk: 'Tất cả tầng kết nối đã sẵn sàng — mượt mà qua USB & Wi-Fi.',
     rescan: 'Quét lại',
     fixNow: 'Sửa ngay',
-    badgeOk: 'OK',
-    badgeWarn: 'CHÚ Ý',
+    badgeOk: 'Tốt',
+    badgeWarn: 'Lưu ý',
     settings: {
       audioSection: 'ÂM THANH',
-      pcAudio: 'Phát âm thanh iPhone ra loa PC',
-      autoMute: 'Tự động tắt loa iPhone khi kết nối',
-      autoMuteHint: 'Giảm loa trên iPhone để tránh bị vọng tiếng, trong khi loa máy tính vẫn nghe rõ.',
-      speakerLabel: 'Loa phát trên Windows',
-      inputSection: 'GÕ TIẾNG VIỆT & BÀN PHÍM',
-      typingMode: 'Kiểu gõ bàn phím',
-      themeSection: 'GIAO DIỆN',
+      pcAudio: 'Phát âm thanh iPhone ra loa máy tính',
+      autoMute: 'Tự tắt loa iPhone khi kết nối',
+      autoMuteHint: 'Tránh vọng tiếng khi nghe âm thanh qua loa máy tính.',
+      volumeLabel: 'Âm lượng',
+      speakerLabel: 'Loa đầu ra',
+      refreshLabel: 'Làm mới',
+      windowSection: 'GIAO DIỆN & CỬA SỔ',
+      themeLabel: 'Giao diện',
       darkMode: 'Tối',
       lightMode: 'Sáng',
+      pinTop: 'Ghim iPhone luôn nổi trên cùng',
+      clipboardSync: 'Sao chép & dán hai chiều (Ctrl+C / V)',
+      windowSize: 'Kích thước cửa sổ mặc định',
+      inputSection: 'BÀN PHÍM',
+      typingMode: 'Kiểu gõ tiếng Việt',
     },
     mobileSwitchHub: 'Bảng điều khiển',
     mobileSwitchPhone: 'Màn hình iPhone',
@@ -78,12 +123,14 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
     phoneAirplayBanner: 'AirPlay Chỉ xem · Hỗ trợ hình + âm thanh trên PC',
     phoneLockedTitle: 'Đã khóa màn hình iPhone',
     phoneLockedSub: 'Chạm để mở khóa',
+    phoneLockDate: 'Thứ Ba, 15 tháng 12',
     phoneApps: {
       notes: 'Ghi chú',
       music: 'Nhạc',
       messages: 'Tin nhắn',
       safari: 'Safari',
       photos: 'Ảnh',
+      files: 'Tệp',
       settings: 'Cài đặt',
       calendar: 'Lịch',
       camera: 'Camera',
@@ -113,20 +160,27 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       airplayBlocked: 'AirPlay chỉ xem — chuyển USB/Wi-Fi để chạm',
       hotswapWifi: 'Đã chuyển sang Wi-Fi mượt mà',
       hotswapUsb: 'Đã chuyển sang cáp USB siêu nét',
-      fixed: 'Đã mở cổng tường lửa Windows',
-      rescanned: 'Đã hoàn tất kiểm tra máy tính',
+      fixed: 'Đã mở quyền tường lửa Windows',
+      rescanned: 'Đã quét xong hệ thống',
       pasted: 'Đã dán nội dung từ máy tính',
       silentOn: 'Đã bật chế độ Im lặng',
       silentOff: 'Đã bật chuông iPhone',
       switcherCleared: 'Đã đóng các ứng dụng đang mở',
+      hudOn: 'Đã bật HUD thông số (60 FPS)',
+      hudOff: 'Đã ẩn HUD thông số',
+      backedUp: 'Đã sao lưu ảnh gốc 100%',
+      fileSent: 'Đã gửi tệp sang Thư mục iDock',
+      folderCreated: 'Đã tạo thư mục con mới',
+      fileDownloaded: 'Đã lưu tệp về Windows',
+      fileDeleted: 'Đã xóa khỏi Thư mục iDock',
     },
   },
   en: {
     deviceName: 'My iPhone',
-    deviceSubtitle: 'iPhone 16 Pro · Instant Link',
+    deviceSubtitle: 'iPhone 16 Pro · iOS 18',
     disconnect: 'Disconnect',
     connect: 'Connect',
-    sectionControlCenter: 'CONTROL CENTER',
+    sectionControlCenter: 'QUICK CONTROLS',
     tiles: {
       home: 'Home',
       switcher: 'Switcher',
@@ -137,7 +191,7 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       zoomIn: 'Larger',
       rotate: 'Rotate 90°',
     },
-    audioLabel: 'iPhone Audio on PC',
+    audioLabel: 'iPhone Audio',
     mute: 'Mute',
     muted: 'Muted',
     quickSetup: 'QUICK SETUP',
@@ -146,51 +200,92 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
     devModeBadge: 'Active',
     airplayTitle: 'View-Only Screen (AirPlay)',
     airplaySub: 'Video + audio without phone setup',
-    airplayOpen: 'Open AirPlay',
-    airplayActive: 'Active',
+    airplayOpen: 'AirPlay View',
+    airplayActive: 'AirPlay On',
     ddiTitle: 'iPhone Direct Link',
     ddiSub: 'Ready for smooth 60fps control',
     ddiBadge: 'Ready',
     wirelessTitle: 'Switch USB ↔ Wi-Fi',
     wirelessSubWifi: 'Connected & controlling over Wi-Fi',
     wirelessSubUsb: 'Streaming live over USB cable',
-    switchUsb: 'Use USB',
-    switchWifi: 'Use Wi-Fi',
+    switchUsb: 'Switch to USB',
+    switchWifi: 'Switch to Wi-Fi',
     tabs: {
       devices: 'Devices',
-      doctor: 'Diagnostics',
+      files: 'Files',
+      doctor: 'Checks',
       settings: 'Settings',
     },
-    doctorTitle: 'AUTOMATIC CONNECTION CHECK',
+    files: {
+      header: 'FILES & PHOTOS',
+      auto: 'Auto',
+      refresh: 'Refresh',
+      storageSummary: '162.0 GB / 256.0 GB · 94.0 GB free',
+      saveTo: 'Save to',
+      open: 'Open',
+      change: 'Change',
+      mediaTab: 'Photos & Videos',
+      folderTab: 'iDock Folder',
+      filterAll: 'All',
+      filterPhoto: 'Photos',
+      filterVideo: 'Videos',
+      selectAll: 'Select all',
+      clearSel: 'Clear',
+      viewGrid: 'Grid',
+      viewList: 'List',
+      downloadSel: 'Save',
+      backupNew: 'Backup new',
+      folderTitle: 'iDock folder on iPhone',
+      folderPath: 'Open on iPhone: Files › On My iPhone › iDock',
+      changeHost: 'Change location',
+      newFolder: 'New folder',
+      sendFile: 'Send file',
+      defaultBadge: 'Default',
+      downloadItem: 'Save',
+      deleteItem: 'Delete',
+      doneBadge: 'Done',
+      dismiss: 'Close',
+    },
+    doctorTitle: 'SYSTEM DIAGNOSTICS',
+    doctorSummaryWarn: 'System is mostly ready, with 1 minor item worth checking.',
+    doctorSummaryOk: 'All checks passed — ready for smooth USB & Wi-Fi sessions.',
     rescan: 'Rescan',
     fixNow: 'Fix Now',
-    badgeOk: 'OK',
-    badgeWarn: 'WARN',
+    badgeOk: 'Good',
+    badgeWarn: 'Check',
     settings: {
       audioSection: 'AUDIO',
       pcAudio: 'Play iPhone audio on PC speakers',
-      autoMute: 'Auto-silence iPhone speaker on connect',
-      autoMuteHint: 'Lowers your iPhone speaker to prevent echo while keeping PC sound clear.',
-      speakerLabel: 'Windows Output Speaker',
-      inputSection: 'VIETNAMESE & KEYBOARD',
-      typingMode: 'Keyboard Input Mode',
-      themeSection: 'APPEARANCE',
+      autoMute: 'Auto-mute iPhone speaker on connect',
+      autoMuteHint: 'Prevents echo while listening on your Windows speakers.',
+      volumeLabel: 'Volume',
+      speakerLabel: 'Output Speaker',
+      refreshLabel: 'Refresh',
+      windowSection: 'APPEARANCE & WINDOW',
+      themeLabel: 'Theme',
       darkMode: 'Dark',
       lightMode: 'Light',
+      pinTop: 'Keep iPhone window always on top',
+      clipboardSync: 'Two-way copy & paste (Ctrl+C / V)',
+      windowSize: 'Default window height',
+      inputSection: 'KEYBOARD',
+      typingMode: 'Vietnamese typing mode',
     },
-    mobileSwitchHub: 'Control Panel',
+    mobileSwitchHub: 'Control Hub',
     mobileSwitchPhone: 'iPhone Screen',
     phoneDisconnectedTitle: 'iPhone Disconnected',
-    phoneDisconnectedSub: 'Click Connect in the Control Panel to start.',
+    phoneDisconnectedSub: 'Click Connect in Control Hub to start.',
     phoneAirplayBanner: 'AirPlay View-Only · PC video + audio active',
     phoneLockedTitle: 'iPhone Locked',
     phoneLockedSub: 'Tap to unlock',
+    phoneLockDate: 'Tuesday, Dec 15',
     phoneApps: {
       notes: 'Notes',
       music: 'Music',
       messages: 'Messages',
       safari: 'Safari',
       photos: 'Photos',
+      files: 'Files',
       settings: 'Settings',
       calendar: 'Calendar',
       camera: 'Camera',
@@ -221,11 +316,18 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       hotswapWifi: 'Switched to smooth Wi-Fi',
       hotswapUsb: 'Switched to crisp USB cable',
       fixed: 'Added Windows Firewall rule',
-      rescanned: 'Connection check completed',
+      rescanned: 'System check completed',
       pasted: 'Pasted from your PC',
       silentOn: 'Silent mode enabled',
       silentOff: 'Ringer enabled',
       switcherCleared: 'Closed open apps',
+      hudOn: 'Live HUD enabled (60 FPS)',
+      hudOff: 'Live HUD hidden',
+      backedUp: 'Backed up original photos',
+      fileSent: 'Sent file to iDock folder',
+      folderCreated: 'Created new subfolder',
+      fileDownloaded: 'Saved file to Windows',
+      fileDeleted: 'Removed from iDock folder',
     },
   },
 };
@@ -235,43 +337,66 @@ function initialChecks(locale: 'en' | 'vi'): DoctorCheckItem[] {
   return [
     {
       id: 'amds',
-      title: isVi ? '1. Kết nối Apple Devices' : '1. Apple Devices Service',
-      summary: isVi ? 'Dịch vụ kết nối iPhone qua USB đang chạy bình thường.' : 'Apple USB connection service is running normally.',
-      status: 'pass',
-    },
-    {
-      id: 'pair',
-      title: isVi ? '2. Ghép đôi & Tin cậy (USB / Wi-Fi)' : '2. Device Trust & Wireless Pairing',
-      summary: isVi ? 'iPhone đã tin cậy máy tính và sẵn sàng kết nối không dây.' : 'iPhone trusts this PC and is ready for wireless control.',
+      title: isVi ? 'Dịch vụ kết nối Apple' : 'Apple Devices Service',
+      summary: isVi ? 'Ứng dụng hỗ trợ kết nối iPhone của Apple đang chạy bình thường.' : 'Apple USB connection service is running normally.',
       status: 'pass',
     },
     {
       id: 'devmode',
-      title: isVi ? '3. Chế độ nhà phát triển trên iPhone' : '3. iPhone Developer Mode',
-      summary: isVi ? 'Đã bật trên iPhone, sẵn sàng điều khiển chuột và bàn phím.' : 'Enabled on iPhone, ready for mouse and keyboard control.',
+      title: isVi ? 'Chế độ nhà phát triển' : 'Developer Mode',
+      summary: isVi ? 'Đã bật — sẵn sàng điều khiển chuột và bàn phím từ máy tính.' : 'Enabled — ready for mouse and keyboard control.',
       status: 'pass',
     },
     {
-      id: 'ddi',
-      title: isVi ? '4. Kết nối điều khiển trực tiếp' : '4. Direct iPhone Control Link',
-      summary: isVi ? 'Đã thiết lập kết nối an toàn trực tiếp giữa iPhone và PC.' : 'Direct local link between iPhone and PC is ready.',
+      id: 'control',
+      title: isVi ? 'Quyền điều khiển iPhone' : 'iPhone Control Permission',
+      summary: isVi ? 'iPhone đã sẵn sàng truyền hình ảnh và nhận thao tác trực tiếp.' : 'iPhone is ready for live display and direct input.',
       status: 'pass',
     },
     {
       id: 'firewall',
-      title: isVi ? '5. Tường lửa Windows & Tìm Wi-Fi' : '5. Windows Firewall & Wi-Fi Discovery',
-      summary: isVi ? 'Nên cho phép tìm thiết bị trong mạng nội bộ để nối Wi-Fi nhanh hơn.' : 'Allow local network discovery for faster Wi-Fi connection.',
+      title: isVi ? 'Tường lửa & tìm iPhone' : 'Firewall & Discovery',
+      summary: isVi ? 'Tường lửa Windows có thể đang chặn kết nối Wi-Fi hoặc AirPlay.' : 'Windows Firewall may block wireless Wi-Fi or AirPlay discovery.',
+      hint: isVi ? 'Bấm Sửa ngay để tự động mở quyền cho iDock.' : 'Click Fix Now to allow iDock in Windows Firewall.',
       status: 'warn',
       fixable: true,
     },
     {
       id: 'gpu',
-      title: isVi ? '6. Xử lý hình ảnh & Âm thanh PC' : '6. Windows Graphics & Audio',
-      summary: isVi ? 'Máy tính sẵn sàng hiển thị mượt 60 hình/giây và phát âm thanh.' : 'PC is ready for smooth 60fps display and built-in audio.',
+      title: isVi ? 'Card đồ họa hiển thị' : 'Graphics Hardware Decode',
+      summary: isVi ? 'Card đồ họa hỗ trợ tăng tốc hiển thị mượt mà.' : 'GPU hardware video acceleration is ready.',
       status: 'pass',
     },
   ];
 }
+
+function initialMediaItems(): SimMediaItem[] {
+  return [
+    { id: 'm1', name: 'IMG_4821.HEIC', kind: 'photo', size: '3.3 MB', backedUp: true, gradient: 'linear-gradient(155deg, #fb923c 0%, #f97316 45%, #7c2d12 100%)' },
+    { id: 'm2', name: 'VID_4820.MOV', kind: 'video', size: '50.5 MB', backedUp: false, gradient: 'linear-gradient(155deg, #38bdf8 0%, #0284c7 48%, #0c4a6e 100%)' },
+    { id: 'm3', name: 'IMG_4819.HEIC', kind: 'photo', size: '2.8 MB', backedUp: false, gradient: 'linear-gradient(155deg, #2dd4bf 0%, #0f766e 50%, #134e4a 100%)' },
+    { id: 'm4', name: 'IMG_4818.JPG', kind: 'photo', size: '3.9 MB', backedUp: true, gradient: 'linear-gradient(155deg, #f9a8d4 0%, #db2777 52%, #500724 100%)' },
+    { id: 'm5', name: 'IMG_4817.HEIC', kind: 'photo', size: '1.9 MB', backedUp: false, gradient: 'linear-gradient(155deg, #86efac 0%, #15803d 55%, #052e16 100%)' },
+    { id: 'm6', name: 'VID_4816.MP4', kind: 'video', size: '17.6 MB', backedUp: false, gradient: 'linear-gradient(155deg, #c084fc 0%, #7e22ce 50%, #3b0764 100%)' },
+    { id: 'm7', name: 'IMG_4815.HEIC', kind: 'photo', size: '3.0 MB', backedUp: true, gradient: 'linear-gradient(155deg, #fcd34d 0%, #d97706 52%, #451a03 100%)' },
+    { id: 'm8', name: 'IMG_4814.JPG', kind: 'photo', size: '2.5 MB', backedUp: false, gradient: 'linear-gradient(155deg, #93c5fd 0%, #2563eb 52%, #172554 100%)' },
+  ];
+}
+
+function initialFolderItems(): SimFolderItem[] {
+  return [
+    { id: 'f1', name: 'CongViec', kind: 'folder', isDefault: true },
+    { id: 'f2', name: 'BaoCao_Q4_2026.pdf', kind: 'file', size: '4.6 MB' },
+    { id: 'f3', name: 'Slide_GioiThieu.pptx', kind: 'file', size: '11.9 MB' },
+    { id: 'f4', name: 'GhiChu_Hop.txt', kind: 'file', size: '18 KB' },
+  ];
+}
+
+const SAMPLE_SEND_FILES = [
+  { name: 'HopDong_2026.pdf', size: '2.4 MB' },
+  { name: 'Anh_DuLich_Goc.zip', size: '14.2 MB' },
+  { name: 'TaiLieu_ThuyetTrinh.pptx', size: '6.8 MB' },
+];
 
 export function useHeroStage({
   locale,
@@ -298,15 +423,30 @@ export function useHeroStage({
   const [locked, setLocked] = useState(false);
   const [appSwitcher, setAppSwitcher] = useState(false);
   const [activeApp, setActiveApp] = useState<PhoneApp>('home');
-  const [recentApps, setRecentApps] = useState<ActivePhoneApp[]>(['notes', 'music', 'messages', 'safari']);
+  const [recentApps, setRecentApps] = useState<ActivePhoneApp[]>(['files', 'notes', 'music', 'messages']);
+  const [hudVisible, setHudVisible] = useState(false);
 
   const [silent, setSilent] = useState(false);
   const [pcAudioEnabled, setPcAudioEnabled] = useState(true);
   const [pcMuted, setPcMuted] = useState(false);
   const [pcVolume, setPcVolume] = useState(90);
   const [autoMutePhone, setAutoMutePhone] = useState(true);
+  const [clipboardSync, setClipboardSync] = useState(true);
+  const [windowHeightPx, setWindowHeightPx] = useState(820);
   const [typingMode, setTypingMode] = useState<'vni' | 'telex'>('vni');
   const [speakerName, setSpeakerName] = useState(speakers[0]);
+
+  // v0.6.0 Files Tab State
+  const [fileTransport, setFileTransport] = useState<FileTransportPref>('auto');
+  const [filesSubTab, setFilesSubTab] = useState<FilesSubTab>('media');
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
+  const [mediaViewMode, setMediaViewMode] = useState<MediaViewMode>('grid');
+  const [mediaItems, setMediaItems] = useState<SimMediaItem[]>(() => initialMediaItems());
+  const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>(['m1', 'm3']);
+  const [folderItems, setFolderItems] = useState<SimFolderItem[]>(() => initialFolderItems());
+  const [filesBanner, setFilesBanner] = useState<string | null>(null);
+  const sendCounterRef = useRef(0);
+  const folderCounterRef = useRef(1);
 
   const [noteText, setNoteText] = useState(copy.notesInitial);
   const [musicPlaying, setMusicPlaying] = useState(true);
@@ -329,13 +469,13 @@ export function useHeroStage({
   const flashToast = useCallback((text: string, isError = false) => {
     setHubToast({ text, isError });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setHubToast(null), 1900);
+    toastTimerRef.current = window.setTimeout(() => setHubToast(null), 2000);
   }, []);
 
   const flashPhoneToast = useCallback((text: string) => {
     setPhoneHudToast(text);
     if (phoneToastTimerRef.current) window.clearTimeout(phoneToastTimerRef.current);
-    phoneToastTimerRef.current = window.setTimeout(() => setPhoneHudToast(null), 1600);
+    phoneToastTimerRef.current = window.setTimeout(() => setPhoneHudToast(null), 1700);
   }, []);
 
   const applyPreset = useCallback(
@@ -344,20 +484,22 @@ export function useHeroStage({
       setConnected(true);
       setLocked(false);
       setAppSwitcher(false);
-      setHubTab('devices');
 
       if (preset === 'display') {
+        setHubTab('devices');
         setChannel('wifi');
         setActiveApp('home');
         setLandscape((v) => !v);
         flashToast(copy.toasts.rotated);
       } else if (preset === 'input') {
+        setHubTab('devices');
         setChannel('usb');
         setLandscape(false);
         setActiveApp('notes');
         setRecentApps((prev) => ['notes', ...prev.filter((item) => item !== 'notes')]);
         flashToast(isVi ? 'Sẵn sàng gõ tiếng Việt & dán chữ' : 'Typing & Paste Ready');
       } else if (preset === 'audio') {
+        setHubTab('devices');
         setPcAudioEnabled(true);
         setPcMuted(false);
         setMusicPlaying(true);
@@ -365,7 +507,23 @@ export function useHeroStage({
         setRecentApps((prev) => ['music', ...prev.filter((item) => item !== 'music')]);
         setLandscape(true);
         flashToast(isVi ? `Âm thanh PC: ${pcVolume}%` : `PC Audio: ${pcVolume}%`);
+      } else if (preset === 'photos') {
+        setLandscape(false);
+        setHubTab('files');
+        setFilesSubTab('media');
+        setMediaViewMode('grid');
+        setMobilePane('hub');
+        flashToast(isVi ? 'Lưới ảnh 4 cột · Xuất ảnh gốc' : '4-Column Photo Grid');
+      } else if (preset === 'files') {
+        setLandscape(false);
+        setHubTab('files');
+        setFilesSubTab('folder');
+        setActiveApp('files');
+        setRecentApps((prev) => ['files', ...prev.filter((item) => item !== 'files')]);
+        setMobilePane('hub');
+        flashToast(isVi ? 'Thư mục iDock đồng bộ hai chiều' : 'Two-way iDock Folder');
       } else if (preset === 'handoff') {
+        setHubTab('devices');
         setLandscape(false);
         setActiveApp('home');
         setChannel((prev) => {
@@ -381,7 +539,14 @@ export function useHeroStage({
   useEffect(() => {
     const onPreset = (ev: Event) => {
       const preset = (ev as CustomEvent<{ preset?: string }>).detail?.preset;
-      if (preset === 'display' || preset === 'input' || preset === 'audio' || preset === 'handoff') {
+      if (
+        preset === 'display' ||
+        preset === 'input' ||
+        preset === 'audio' ||
+        preset === 'photos' ||
+        preset === 'files' ||
+        preset === 'handoff'
+      ) {
         applyPreset(preset);
       }
     };
@@ -490,6 +655,15 @@ export function useHeroStage({
     flashToast(copy.toasts.rotated);
   };
 
+  const handleToggleHud = () => {
+    setHasInteracted(true);
+    setHudVisible((prev) => {
+      const next = !prev;
+      flashToast(next ? copy.toasts.hudOn : copy.toasts.hudOff);
+      return next;
+    });
+  };
+
   const handleSideButton = (btn: 'silent' | 'volUp' | 'volDown' | 'power') => {
     setHasInteracted(true);
     if (!ensureControllable()) return;
@@ -552,13 +726,112 @@ export function useHeroStage({
               ...c,
               status: 'pass',
               summary: isVi
-                ? 'Đã cho phép iDock tìm iPhone qua Wi-Fi trên Tường lửa Windows.'
-                : 'Allowed iDock through Windows Firewall for Wi-Fi.',
+                ? 'Đã mở quyền tường lửa Windows cho Wi-Fi & AirPlay.'
+                : 'Allowed iDock through Windows Firewall for Wi-Fi & AirPlay.',
             }
           : c
       )
     );
     flashToast(copy.toasts.fixed);
+  };
+
+  // v0.6.0 Files Tab Handlers
+  const handleToggleMediaSelect = (id: string) => {
+    setHasInteracted(true);
+    setSelectedMediaIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const handleToggleSelectAllMedia = () => {
+    setHasInteracted(true);
+    const visibleIds = mediaItems
+      .filter((item) => mediaFilter === 'all' || item.kind === mediaFilter)
+      .map((item) => item.id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedMediaIds.includes(id));
+    setSelectedMediaIds(allSelected ? [] : visibleIds);
+  };
+
+  const handleDownloadSelectedMedia = () => {
+    setHasInteracted(true);
+    if (selectedMediaIds.length === 0) return;
+    const count = selectedMediaIds.length;
+    setMediaItems((prev) =>
+      prev.map((item) => (selectedMediaIds.includes(item.id) ? { ...item, backedUp: true } : item))
+    );
+    setSelectedMediaIds([]);
+    setFilesBanner(
+      isVi ? `Đã xuất ${count} mục gốc → ...\\Pictures\\iDock` : `Exported ${count} original items → ...\\Pictures\\iDock`
+    );
+    flashToast(copy.toasts.backedUp);
+  };
+
+  const handleBackupNewMedia = () => {
+    setHasInteracted(true);
+    const unbackedCount = mediaItems.filter((item) => !item.backedUp).length;
+    setMediaItems((prev) => prev.map((item) => ({ ...item, backedUp: true })));
+    setSelectedMediaIds([]);
+    setFilesBanner(
+      unbackedCount > 0
+        ? isVi
+          ? `Đã sao lưu ${unbackedCount} ảnh & video mới về Windows`
+          : `Backed up ${unbackedCount} new original items to Windows`
+        : isVi
+        ? 'Tất cả ảnh & video đã được sao lưu gốc'
+        : 'All photos & videos are already backed up'
+    );
+    flashToast(copy.toasts.backedUp);
+  };
+
+  const handleSendSampleFile = () => {
+    setHasInteracted(true);
+    const sample = SAMPLE_SEND_FILES[sendCounterRef.current % SAMPLE_SEND_FILES.length];
+    sendCounterRef.current += 1;
+    const newItem: SimFolderItem = {
+      id: `sent-${Date.now()}-${sendCounterRef.current}`,
+      name: sample.name,
+      kind: 'file',
+      size: sample.size,
+    };
+    setFolderItems((prev) => [newItem, ...prev]);
+    setFilesBanner(
+      isVi
+        ? `Đã gửi ${sample.name} → iDock`
+        : `Sent ${sample.name} → iDock`
+    );
+    flashToast(copy.toasts.fileSent);
+    if (connected && channel !== 'airplay') {
+      setLocked(false);
+      setAppSwitcher(false);
+      setActiveApp('files');
+      flashPhoneToast(isVi ? `Nhận tệp: ${sample.name}` : `Received: ${sample.name}`);
+    }
+  };
+
+  const handleCreateFolder = () => {
+    setHasInteracted(true);
+    const num = folderCounterRef.current++;
+    const name = isVi ? `DuAn_${num}` : `Project_${num}`;
+    setFolderItems((prev) => [{ id: `dir-${Date.now()}-${num}`, name, kind: 'folder' }, ...prev]);
+    setFilesBanner(isVi ? `Đã tạo thư mục ${name} trong iDock` : `Created folder ${name} in iDock`);
+    flashToast(copy.toasts.folderCreated);
+  };
+
+  const handleDownloadFolderItem = (item: SimFolderItem) => {
+    setHasInteracted(true);
+    setFilesBanner(
+      isVi ? `Đã lưu ${item.name} về máy tính Windows` : `Saved ${item.name} to Windows`
+    );
+    flashToast(copy.toasts.fileDownloaded);
+  };
+
+  const handleDeleteFolderItem = (id: string) => {
+    setHasInteracted(true);
+    setFolderItems((prev) => prev.filter((item) => item.id !== id));
+    flashToast(copy.toasts.fileDeleted);
+  };
+
+  const handleRefreshFiles = () => {
+    setHasInteracted(true);
+    flashToast(isVi ? 'Đã làm mới danh sách tệp' : 'Refreshed files list');
   };
 
   const controlHubProps: ComponentProps<typeof ControlHubWindow> = {
@@ -575,12 +848,22 @@ export function useHeroStage({
     pcMuted,
     pcVolume,
     autoMutePhone,
+    clipboardSync,
+    windowHeightPx,
     typingMode,
     speakerName,
     speakers,
     toast: hubToast,
     doctorRunning,
     checks,
+    fileTransport,
+    filesSubTab,
+    mediaFilter,
+    mediaViewMode,
+    mediaItems,
+    selectedMediaIds,
+    folderItems,
+    filesBanner,
     onSetHubTab: (t) => {
       setHasInteracted(true);
       setHubTab(t);
@@ -612,6 +895,14 @@ export function useHeroStage({
       setHasInteracted(true);
       setAutoMutePhone((v) => !v);
     },
+    onToggleClipboardSync: () => {
+      setHasInteracted(true);
+      setClipboardSync((v) => !v);
+    },
+    onWindowHeightChange: (px) => {
+      setHasInteracted(true);
+      setWindowHeightPx(px);
+    },
     onSpeakerChange: (s) => {
       setHasInteracted(true);
       setSpeakerName(s);
@@ -630,6 +921,32 @@ export function useHeroStage({
     onSwitchTransport: handleSwitchTransport,
     onRescanDoctor: handleRescanDoctor,
     onFixDoctor: handleFixDoctor,
+    onSetFileTransport: (pref) => {
+      setHasInteracted(true);
+      setFileTransport(pref);
+    },
+    onSetFilesSubTab: (tab) => {
+      setHasInteracted(true);
+      setFilesSubTab(tab);
+    },
+    onSetMediaFilter: (filter) => {
+      setHasInteracted(true);
+      setMediaFilter(filter);
+    },
+    onSetMediaViewMode: (mode) => {
+      setHasInteracted(true);
+      setMediaViewMode(mode);
+    },
+    onToggleMediaSelect: handleToggleMediaSelect,
+    onToggleSelectAllMedia: handleToggleSelectAllMedia,
+    onDownloadSelectedMedia: handleDownloadSelectedMedia,
+    onBackupNewMedia: handleBackupNewMedia,
+    onCreateFolder: handleCreateFolder,
+    onSendSampleFile: handleSendSampleFile,
+    onDownloadFolderItem: handleDownloadFolderItem,
+    onDeleteFolderItem: handleDeleteFolderItem,
+    onDismissBanner: () => setFilesBanner(null),
+    onRefreshFiles: handleRefreshFiles,
   };
 
   const phoneWindowProps: ComponentProps<typeof FloatingPhoneWindow> = {
@@ -659,6 +976,9 @@ export function useHeroStage({
     volumeHudVisible,
     phoneRingerLevel,
     hasInteracted,
+    hudVisible,
+    folderItems,
+    onToggleHud: handleToggleHud,
     onUserInteract: () => setHasInteracted(true),
     onOpenApp: (app) => {
       setHasInteracted(true);
@@ -740,14 +1060,25 @@ export function useHeroStage({
     setLocked(false);
     setAppSwitcher(false);
     setActiveApp('home');
-    setRecentApps(['notes', 'music', 'messages', 'safari']);
+    setRecentApps(['files', 'notes', 'music', 'messages']);
+    setHudVisible(false);
     setSilent(false);
     setPcAudioEnabled(true);
     setPcMuted(false);
     setPcVolume(90);
     setAutoMutePhone(true);
+    setClipboardSync(true);
+    setWindowHeightPx(820);
     setTypingMode('vni');
     setSpeakerName(speakers[0]);
+    setFileTransport('auto');
+    setFilesSubTab('media');
+    setMediaFilter('all');
+    setMediaViewMode('grid');
+    setMediaItems(initialMediaItems());
+    setSelectedMediaIds(['m1', 'm3']);
+    setFolderItems(initialFolderItems());
+    setFilesBanner(null);
     setNoteText(copy.notesInitial);
     setMusicPlaying(true);
     setTrackIndex(0);

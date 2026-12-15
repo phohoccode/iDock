@@ -1,5 +1,5 @@
 import React, { type ComponentProps } from 'react';
-import { Keyboard, Music, RotateCw, Smartphone, SlidersHorizontal, Wifi } from 'lucide-react';
+import { Folder, Keyboard, Music, RotateCw, Smartphone, SlidersHorizontal } from 'lucide-react';
 import ControlHubWindow from './ControlHubWindow';
 import FloatingPhoneWindow from './FloatingPhoneWindow';
 import type { HeroSimCopy, PhoneApp, TransportChannel } from './types';
@@ -63,16 +63,20 @@ export default function MobileShowcaseStage({
       icon: Music,
     },
     {
-      id: 'handoff',
-      label: channel === 'usb' ? 'USB → Wi-Fi' : 'Wi-Fi → USB',
-      active: channel === 'usb',
-      icon: Wifi,
+      id: 'photos',
+      label: isVi ? 'Ảnh & Tệp' : 'Photos & Files',
+      active: mobilePane === 'hub' && controlHubProps.hubTab === 'files',
+      icon: Folder,
     },
   ];
 
   const triggerQuickPreset = (id: HeroPresetId) => {
     onApplyPreset(id);
-    onSetMobilePane('phone');
+    if (id === 'photos' || id === 'files') {
+      onSetMobilePane('hub');
+    } else {
+      onSetMobilePane('phone');
+    }
   };
 
   return (

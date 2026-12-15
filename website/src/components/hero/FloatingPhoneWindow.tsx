@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
 import {
+  Activity,
   BellOff,
-  Calendar,
   Camera,
   Compass,
+  Folder,
   Image,
   Lock,
   MessageCircle,
@@ -16,8 +17,9 @@ import {
 import { CalendarApp, MessagesApp, NotesApp } from './apps/ProductivityApps';
 import { CameraApp, MusicApp, PhotosApp } from './apps/MediaWebApps';
 import { IosSettingsApp, SafariApp } from './apps/SystemApps';
+import FilesApp from './apps/FilesApp';
 import AppSwitcherOverlay from './apps/AppSwitcherOverlay';
-import type { ActivePhoneApp, HeroSimCopy, PhoneApp, TransportChannel } from './types';
+import type { ActivePhoneApp, HeroSimCopy, PhoneApp, SimFolderItem, TransportChannel } from './types';
 
 interface FloatingPhoneWindowProps {
   copy: HeroSimCopy;
@@ -46,6 +48,9 @@ interface FloatingPhoneWindowProps {
   volumeHudVisible: boolean;
   phoneRingerLevel: number;
   hasInteracted: boolean;
+  hudVisible: boolean;
+  folderItems: SimFolderItem[];
+  onToggleHud: () => void;
   onUserInteract: () => void;
   onOpenApp: (app: PhoneApp) => void;
   onCloseRecentApp: (app: ActivePhoneApp) => void;
@@ -98,6 +103,8 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
     volumeHudVisible,
     phoneRingerLevel,
     hasInteracted,
+    hudVisible,
+    folderItems,
   } = props;
 
   const isVi = locale === 'vi';
@@ -141,7 +148,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
     { id: 'messages', name: copy.phoneApps.messages, gradient: 'from-emerald-400 to-green-600', icon: MessageCircle },
     { id: 'safari', name: copy.phoneApps.safari, gradient: 'from-sky-400 to-blue-600', icon: Compass },
     { id: 'photos', name: copy.phoneApps.photos, gradient: 'from-cyan-400 via-indigo-400 to-violet-500', icon: Image },
-    { id: 'calendar', name: copy.phoneApps.calendar, gradient: 'from-slate-100 to-slate-300 text-rose-600', icon: Calendar },
+    { id: 'files', name: copy.phoneApps.files, gradient: 'from-sky-400 via-blue-500 to-blue-600', icon: Folder },
     { id: 'settings', name: copy.phoneApps.settings, gradient: 'from-slate-500 to-zinc-700', icon: Settings },
     { id: 'camera', name: copy.phoneApps.camera, gradient: 'from-zinc-600 to-zinc-800', icon: Camera },
   ];
@@ -213,6 +220,26 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
             : undefined,
         }}
       >
+        {/* Top-Left Live HUD Toggle Pill (Ctrl+Shift+F simulation) */}
+        {connected && (
+          <button
+            type="button"
+            onClick={props.onToggleHud}
+            title={isVi ? 'Bật/tắt bảng thông số HUD (Ctrl+Shift+F)' : 'Toggle live HUD overlay (Ctrl+Shift+F)'}
+            aria-pressed={hudVisible}
+            className={`absolute -top-2 -left-1.5 z-40 inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border px-1.5 font-mono text-[8px] font-semibold shadow-md transition-all ${
+              hudVisible
+                ? 'border-emerald-400/70 bg-emerald-500/90 text-slate-950 opacity-100'
+                : hovered
+                ? 'border-white/25 bg-slate-900/90 text-slate-200 opacity-100'
+                : 'border-white/15 bg-slate-900/75 text-slate-300 opacity-80'
+            }`}
+          >
+            <Activity className="h-2.5 w-2.5" />
+            <span>HUD</span>
+          </button>
+        )}
+
         {/* Top-Right Close Pill on Hover */}
         <button
           type="button"
@@ -347,6 +374,23 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
             </div>
           )}
 
+          {/* v0.6.0 Live Performance HUD Overlay (Ctrl+Shift+F) */}
+          {hudVisible && connected && (
+            <div
+              className="pointer-events-none absolute top-8 right-2 left-2 z-40 rounded-lg border border-emerald-400/35 bg-black/80 px-2 py-1 font-mono text-[7.5px] leading-snug text-slate-100 backdrop-blur-md"
+              aria-hidden="true"
+            >
+              <div className="flex items-center justify-between font-semibold text-emerald-400">
+                <span>{channel === 'airplay' ? 'AirPlay' : channel === 'usb' ? 'USB · 60 FPS' : 'Wi-Fi · 60 FPS'}</span>
+                <span>0 drops</span>
+              </div>
+              <div className="mt-0.5 flex items-center justify-between text-slate-300">
+                <span>Dec: 8.9 ms</span>
+                <span>Audio: {soundActive ? '48 kHz' : 'Muted'}</span>
+              </div>
+            </div>
+          )}
+
           {/* HUD Toast below Dynamic Island */}
           {hudToast && (
             <div className="pointer-events-none absolute top-9 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/15 bg-black/85 px-2.5 py-0.5 text-[9px] font-medium text-white backdrop-blur-md">
@@ -391,7 +435,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
             >
               <div>
                 <Lock className="mx-auto mb-1 h-4 w-4 text-white/80" />
-                <div className="text-[10px] text-sky-200/90">Thứ Sáu, 11 tháng 12</div>
+                <div className="text-[10px] text-sky-200/90">{copy.phoneLockDate}</div>
                 <div className={`font-semibold tracking-tight tabular-nums ${landscape ? 'text-2xl' : 'text-4xl'}`}>13:04</div>
               </div>
               <div className="space-y-1.5">
@@ -555,6 +599,14 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
                 {activeApp === 'safari' && <SafariApp locale={locale} landscape={landscape} />}
                 {activeApp === 'photos' && (
                   <PhotosApp locale={locale} landscape={landscape} screenshotsBase={screenshotsBase} />
+                )}
+                {activeApp === 'files' && (
+                  <FilesApp
+                    locale={locale}
+                    folderItems={folderItems}
+                    onGoHome={props.onGoHome}
+                    onTapItem={props.onTapIconFeedback}
+                  />
                 )}
                 {activeApp === 'calendar' && <CalendarApp locale={locale} landscape={landscape} />}
                 {activeApp === 'settings' && (
