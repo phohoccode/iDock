@@ -450,12 +450,19 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
     let pasteboard = Arc::new(Mutex::new(pasteboard));
     let (touch_tx, touch_rx) = mpsc::unbounded_channel::<LiveTouchCmd>();
     let (stop_tx, stop_rx) = watch::channel(false);
+    let is_wifi_tunnel = keepalive.is_some();
+    let reconnector = Arc::new(super::HidChannelReconnector::new(
+        handle.clone(),
+        handshake,
+        is_wifi_tunnel,
+        stop_tx.clone(),
+    ));
 
     spawn_live_touch_worker(
         Arc::clone(&uhid),
         Arc::clone(&indigo),
+        Arc::clone(&reconnector),
         telemetry.clone(),
-        stop_tx.clone(),
         stop_rx.clone(),
         screen_size,
         touch_rx,
@@ -465,6 +472,7 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
         screen_size,
         uhid,
         indigo,
+        reconnector,
         pasteboard,
         pasteboard_available,
         vietnamese_mode: AtomicU8::new(VietnameseInputMode::default().to_u8()),

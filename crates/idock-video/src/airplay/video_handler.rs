@@ -1,20 +1,23 @@
 #[cfg(test)]
 use super::airplay_aac_eld_asc;
 #[cfg(test)]
-use super::bitstream::derive_mirror_aes_key_iv;
-use super::bitstream::{avcc_to_annex_b, parse_avcc_sps_pps, parse_hvcc_vps_sps_pps};
+use super::bitstream::{avcc_to_annex_b, derive_mirror_aes_key_iv};
+use super::bitstream::{avcc_to_annex_b_into, parse_avcc_sps_pps, parse_hvcc_vps_sps_pps};
 use crate::wmf::{WmfCodec, WmfDecoderOptions, WmfVideoDecoder};
+use bytes::Bytes;
 use idock_core::{PixelFormat, SessionState, TelemetryTracker, VideoFrame};
 use shairplay::{PacketKind, VideoHandler, VideoPacket, VideoSession};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
 enum DecodeMsg {
-    AvcC(Vec<u8>),
-    HvcC(Vec<u8>),
-    Payload { raw: Vec<u8>, timestamp: u64 },
+    AvcC(Bytes),
+    HvcC(Bytes),
+    Payload { raw: Bytes, timestamp: u64 },
 }
 
 pub(super) struct IdockAirPlayVideoHandler {
@@ -28,35 +31,39 @@ impl VideoHandler for IdockAirPlayVideoHandler {
         let (tx, rx) = mpsc::sync_channel::<DecodeMsg>(24);
         let frame_tx = self.frame_tx.clone();
         let telemetry = self.telemetry.clone();
+        let overflow_flag = Arc::new(AtomicBool::new(false));
+        let overflow_decode = Arc::clone(&overflow_flag);
 
         std::thread::Builder::new()
             .name("idock-airplay-wmf".into())
             .spawn(move || {
-                run_airplay_decoder_loop(rx, frame_tx, telemetry);
+                run_airplay_decoder_loop(rx, frame_tx, telemetry, overflow_decode);
             })
             .ok();
 
-        Box::new(IdockAirPlayVideoSession { tx })
+        Box::new(IdockAirPlayVideoSession { tx, overflow_flag })
     }
 }
 
 struct IdockAirPlayVideoSession {
     tx: SyncSender<DecodeMsg>,
+    overflow_flag: Arc<AtomicBool>,
 }
 
 impl VideoSession for IdockAirPlayVideoSession {
     fn on_video(&mut self, packet: VideoPacket) {
         let msg = match packet.kind {
-            PacketKind::AvcC => DecodeMsg::AvcC(packet.payload.to_vec()),
-            PacketKind::HvcC => DecodeMsg::HvcC(packet.payload.to_vec()),
+            PacketKind::AvcC => DecodeMsg::AvcC(packet.payload),
+            PacketKind::HvcC => DecodeMsg::HvcC(packet.payload),
             PacketKind::Payload => DecodeMsg::Payload {
-                raw: packet.payload.to_vec(),
+                raw: packet.payload,
                 timestamp: packet.timestamp,
             },
             _ => return,
         };
         if let Err(mpsc::TrySendError::Full(_)) = self.tx.try_send(msg) {
-            debug!("AirPlay decode queue full; dropping frame to preserve low latency");
+            self.overflow_flag.store(true, Ordering::Release);
+            debug!("AirPlay decode queue full; dropping frame and gating until next IDR");
         }
     }
 
@@ -74,9 +81,14 @@ fn run_airplay_decoder_loop(
     rx: mpsc::Receiver<DecodeMsg>,
     frame_tx: Option<watch::Sender<Option<VideoFrame>>>,
     telemetry: Option<TelemetryTracker>,
+    overflow_flag: Arc<AtomicBool>,
 ) {
+    crate::coredevice::boost_decode_thread_priority();
     let mut decoder: Option<ActiveDecoder> = None;
     let mut param_sets: Vec<u8> = Vec::new();
+    let mut annex_b_buf: Vec<u8> = Vec::with_capacity(128 * 1024);
+    let mut idr_buf: Vec<u8> = Vec::with_capacity(128 * 1024);
+    let mut awaiting_idr = false;
     let mut seq = 0u64;
     let started = Instant::now();
     let mut logged_first = false;
@@ -176,17 +188,17 @@ fn run_airplay_decoder_loop(
                     continue;
                 };
 
-                let annex_b = avcc_to_annex_b(&raw);
-                if annex_b.is_empty() {
+                avcc_to_annex_b_into(&raw, &mut annex_b_buf);
+                if annex_b_buf.is_empty() {
                     continue;
                 }
 
                 // Prepend SPS/PPS before IDR keyframes so WMF always locks cleanly
                 let is_idr = match active {
                     ActiveDecoder::H264(_) => {
-                        annex_b.get(4).map(|b| (b & 0x1F) == 5).unwrap_or(false)
+                        annex_b_buf.get(4).map(|b| (b & 0x1F) == 5).unwrap_or(false)
                     }
-                    ActiveDecoder::Hevc(_) => annex_b
+                    ActiveDecoder::Hevc(_) => annex_b_buf
                         .get(4)
                         .map(|b| {
                             let t = (b >> 1) & 0x3F;
@@ -195,13 +207,30 @@ fn run_airplay_decoder_loop(
                         .unwrap_or(false),
                 };
 
-                let input_buf = if is_idr && !param_sets.is_empty() {
-                    let mut buf = Vec::with_capacity(param_sets.len() + annex_b.len());
-                    buf.extend_from_slice(&param_sets);
-                    buf.extend_from_slice(&annex_b);
-                    buf
+                if overflow_flag.swap(false, Ordering::AcqRel) {
+                    awaiting_idr = true;
+                    match active {
+                        ActiveDecoder::H264(d) | ActiveDecoder::Hevc(d) => d.flush(),
+                    }
+                }
+                if awaiting_idr {
+                    if !is_idr {
+                        if let Some(tel) = &telemetry {
+                            tel.record_compressed_drop();
+                        }
+                        continue;
+                    }
+                    awaiting_idr = false;
+                }
+
+                let input_buf: &[u8] = if is_idr && !param_sets.is_empty() {
+                    idr_buf.clear();
+                    idr_buf.reserve(param_sets.len() + annex_b_buf.len());
+                    idr_buf.extend_from_slice(&param_sets);
+                    idr_buf.extend_from_slice(&annex_b_buf);
+                    &idr_buf
                 } else {
-                    annex_b
+                    &annex_b_buf
                 };
 
                 // Monotonic host 100ns PTS for WMF (never assume fixed 60fps 166_667 ticks).
@@ -246,8 +275,8 @@ fn run_airplay_decoder_loop(
                 }
                 let t0 = Instant::now();
                 let decoded = match active {
-                    ActiveDecoder::H264(d) => d.decode_annex_b(&input_buf, pts_100ns),
-                    ActiveDecoder::Hevc(d) => d.decode_annex_b(&input_buf, pts_100ns),
+                    ActiveDecoder::H264(d) => d.decode_annex_b(input_buf, pts_100ns),
+                    ActiveDecoder::Hevc(d) => d.decode_annex_b(input_buf, pts_100ns),
                 };
 
                 match decoded {

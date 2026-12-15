@@ -220,7 +220,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // Fast-path early exit (~85% of window pixels lie strictly inside the OLED screen):
     // skips 4 side-button SDFs, drop shadow, titanium rim, antenna lines, and speaker slit.
-    if (d_screen < -aa && u.hover_close <= 0.01) {
+    // Even when hovering the close badge (`hover_close > 0.01`), only the tiny top-right
+    // corner bounding box needs the full shader pass!
+    let in_close_badge_box = u.hover_close > 0.01
+        && p.x > (u.screen_rect.z * chassis_aspect - 0.14)
+        && p.y < (u.screen_rect.y + 0.14);
+    if (d_screen < -aa && !in_close_badge_box) {
         let video_col_raw = sample_video_srgb(tex_uv);
         let video_lin = select(video_col_raw, to_output_rgb(video_col_raw), u.is_nv12 > 0.5);
         return vec4<f32>(video_lin, 1.0);

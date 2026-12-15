@@ -754,21 +754,23 @@ impl AdaptiveStreamingEngine {
         let base_audio_ms: f32 = match self.profile {
             StreamingProfile::LowLatency => {
                 if input.is_wifi {
-                    32.0
+                    60.0
                 } else {
                     22.0
                 }
             }
             StreamingProfile::HighQuality => {
+                // Match empirically validated AudioBufferPolicy burst-safe floors
+                // (absorbs iOS AVConference 50-100.4 ms USB coalescing & Wi-Fi CdTunnel bursts).
                 if input.is_wifi {
-                    110.0
+                    140.0
                 } else {
-                    85.0
+                    110.0
                 }
             }
             StreamingProfile::Balanced => {
                 if input.is_wifi {
-                    45.0
+                    85.0
                 } else {
                     32.0
                 }
@@ -776,28 +778,28 @@ impl AdaptiveStreamingEngine {
             StreamingProfile::Auto => match workload {
                 WorkloadMode::Gaming => {
                     if input.is_wifi {
-                        30.0
+                        65.0
                     } else {
                         22.0
                     }
                 }
                 WorkloadMode::Typing => {
                     if input.is_wifi {
-                        38.0
+                        75.0
                     } else {
                         28.0
                     }
                 }
                 WorkloadMode::Video => {
                     if input.is_wifi {
-                        75.0
+                        105.0
                     } else {
                         55.0
                     }
                 }
                 WorkloadMode::Balanced => {
                     if input.is_wifi {
-                        45.0
+                        85.0
                     } else {
                         32.0
                     }
@@ -813,7 +815,7 @@ impl AdaptiveStreamingEngine {
         };
         let audio_target_buffer_ms =
             (base_audio_ms + network_audio_add_ms + self.underrun_cushion_bonus_ms)
-                .clamp(20.0, if input.is_wifi { 145.0 } else { 120.0 });
+                .clamp(20.0, if input.is_wifi { 220.0 } else { 160.0 });
 
         let audio_reorder_wait_ms: u32 = match (input.is_wifi, network, workload) {
             (_, NetworkHealthClass::Critical, _) => 45,
@@ -1131,5 +1133,45 @@ mod tests {
         assert!(engine.evaluate(congested_usb, dt).request_mode_stepdown);
         // Cooldown prevents immediate re-trigger
         assert!(!engine.evaluate(congested_usb, dt).request_mode_stepdown);
+    }
+
+    #[test]
+    fn high_quality_preserves_burst_safe_audio_cushion() {
+        let dt = Duration::from_secs(1);
+        let mut usb_engine = AdaptiveStreamingEngine::new(
+            SessionMode::CoreDeviceUsb,
+            StreamingProfile::HighQuality,
+            1,
+        );
+        let usb_targets = usb_engine.evaluate(
+            AdaptiveTickInput {
+                is_wifi: false,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert!(
+            usb_targets.audio_target_buffer_ms >= 110.0,
+            "USB HighQuality cushion must stay >= 110ms (got {})",
+            usb_targets.audio_target_buffer_ms
+        );
+
+        let mut wifi_engine = AdaptiveStreamingEngine::new(
+            SessionMode::CoreDeviceWifi,
+            StreamingProfile::HighQuality,
+            1,
+        );
+        let wifi_targets = wifi_engine.evaluate(
+            AdaptiveTickInput {
+                is_wifi: true,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert!(
+            wifi_targets.audio_target_buffer_ms >= 130.0,
+            "Wi-Fi HighQuality cushion must stay >= 130ms (got {})",
+            wifi_targets.audio_target_buffer_ms
+        );
     }
 }

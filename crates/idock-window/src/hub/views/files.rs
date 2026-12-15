@@ -1460,17 +1460,18 @@ fn draw_apps_subview(
                 return;
             }
 
-            let entries = state.app_entries.clone();
+            let total = state.app_entries.len();
+            let mut next_confirm_delete = state.confirm_delete_path.clone();
             let list_h = (ui.available_height() - 10.0).clamp(220.0, 390.0);
             egui::ScrollArea::vertical()
                 .id_salt("app_files_scroll")
                 .max_height(list_h)
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let total = entries.len();
-                    for (idx, entry) in entries.iter().enumerate() {
+                .show_rows(ui, 31.0, total, |ui, row_range| {
+                    for idx in row_range {
+                        let entry = &state.app_entries[idx];
                         let confirming_del =
-                            state.confirm_delete_path.as_deref() == Some(entry.path.as_str());
+                            next_confirm_delete.as_deref() == Some(entry.path.as_str());
                         let is_this_folder_default = entry.is_dir
                             && default_bundle == current_bundle
                             && default_dir == entry.path;
@@ -1492,7 +1493,7 @@ fn draw_apps_subview(
                                     )
                                     .on_hover_cursor(CursorIcon::PointingHand);
                                 if name_resp.clicked() {
-                                    state.confirm_delete_path = None;
+                                    next_confirm_delete = None;
                                     intents.push(UiIntent::NavigateAppDir(entry.path.clone()));
                                 }
                                 if is_this_folder_default {
@@ -1520,7 +1521,7 @@ fn draw_apps_subview(
                                     )
                                     .clicked()
                                     {
-                                        state.confirm_delete_path = None;
+                                        next_confirm_delete = None;
                                     }
                                     ui.add_space(4.0);
                                     if ios_button(
@@ -1534,7 +1535,7 @@ fn draw_apps_subview(
                                     )
                                     .clicked()
                                     {
-                                        state.confirm_delete_path = None;
+                                        next_confirm_delete = None;
                                         intents.push(UiIntent::DeleteAppEntry {
                                             remote_path: entry.path.clone(),
                                             is_dir: entry.is_dir,
@@ -1553,7 +1554,7 @@ fn draw_apps_subview(
                                         )
                                         .clicked()
                                         {
-                                            state.confirm_delete_path = Some(entry.path.clone());
+                                            next_confirm_delete = Some(entry.path.clone());
                                         }
                                         if entry.is_dir && !is_this_folder_default {
                                             ui.add_space(4.0);
@@ -1612,6 +1613,7 @@ fn draw_apps_subview(
                         }
                     }
                 });
+            state.confirm_delete_path = next_confirm_delete;
         });
 }
 

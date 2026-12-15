@@ -319,7 +319,26 @@ impl RaopRtp {
                                 && len >= 12 && (ctrl_packet[1] & !0x80) == CTRL_PAYLOAD_TYPE {
                                     let mut buf = buffer.lock().await;
                                     // Retransmit packets have a 4-byte header before the original RTP.
-                                    if len > RETRANSMIT_HEADER_LEN { buf.queue(&ctrl_packet[RETRANSMIT_HEADER_LEN..len], true); }
+                                    if len > RETRANSMIT_HEADER_LEN {
+                                        buf.queue(&ctrl_packet[RETRANSMIT_HEADER_LEN..len], true);
+                                        if is_raw {
+                                            while let Some(raw_au) = buf.dequeue_raw(no_resend) {
+                                                session.audio_process_raw(raw_au);
+                                            }
+                                        } else {
+                                            while let Some(samples) = buf.dequeue(no_resend) {
+                                                #[cfg(feature = "resample")]
+                                                if let Some(ref mut rs) = resampler {
+                                                    let resampled = rs.process(samples);
+                                                    session.audio_process(&resampled);
+                                                } else {
+                                                    session.audio_process(samples);
+                                                }
+                                                #[cfg(not(feature = "resample"))]
+                                                session.audio_process(samples);
+                                            }
+                                        }
+                                    }
                                 }
                         }
                         _ = shutdown_rx.changed() => break,
@@ -414,21 +433,21 @@ impl RaopRtp {
                                 let mut buf = buffer.lock().await;
                                 buf.queue(&packet_buf[4..4 + rtp_len], false);
                                 if is_raw {
-                                    if let Some(raw_au) = buf.dequeue_raw(true) {
+                                    while let Some(raw_au) = buf.dequeue_raw(true) {
                                         session.audio_process_raw(raw_au);
                                     }
-                                } else if let Some(samples) = buf.dequeue(true) {
-                                    {
-                                            #[cfg(feature = "resample")]
-                                            if let Some(ref mut rs) = resampler {
-                                                let resampled = rs.process(samples);
-                                                session.audio_process(&resampled);
-                                            } else {
-                                                session.audio_process(samples);
-                                            }
-                                            #[cfg(not(feature = "resample"))]
+                                } else {
+                                    while let Some(samples) = buf.dequeue(true) {
+                                        #[cfg(feature = "resample")]
+                                        if let Some(ref mut rs) = resampler {
+                                            let resampled = rs.process(samples);
+                                            session.audio_process(&resampled);
+                                        } else {
                                             session.audio_process(samples);
                                         }
+                                        #[cfg(not(feature = "resample"))]
+                                        session.audio_process(samples);
+                                    }
                                 }
                                 drop(buf);
                                 packet_buf.drain(..4 + rtp_len);

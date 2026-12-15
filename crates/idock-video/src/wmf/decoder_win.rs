@@ -748,8 +748,12 @@ impl WmfVideoDecoder {
             match self.mft()?.ProcessInput(0, &sample, 0) {
                 Ok(()) => {}
                 Err(e) if e.code() == MF_E_NOTACCEPTING => {
-                    while let Some(frame) = self.drain_one_output()? {
-                        latest = Some(frame);
+                    let mut latest_sample: Option<IMFSample> = None;
+                    while let Some(s) = self.drain_one_output_sample()? {
+                        latest_sample = Some(s);
+                    }
+                    if let Some(s) = latest_sample {
+                        latest = Some(self.extract_sample_to_nv12(s)?);
                     }
                     self.mft()?.ProcessInput(0, &sample, 0).map_err(|e2| {
                         DecoderError::DecodeFailed {
@@ -768,16 +772,22 @@ impl WmfVideoDecoder {
                 }
             }
 
-            while let Some(frame) = self.drain_one_output()? {
-                latest = Some(frame);
+            // Drain all ready WMF output samples first and only pay GPU->CPU staging readback
+            // once for the newest frame (skipping wasted 4.66 MiB readbacks on superseded frames).
+            let mut latest_sample: Option<IMFSample> = None;
+            while let Some(s) = self.drain_one_output_sample()? {
+                latest_sample = Some(s);
+            }
+            if let Some(s) = latest_sample {
+                latest = Some(self.extract_sample_to_nv12(s)?);
             }
             Ok(latest)
         }
     }
 
-    unsafe fn drain_one_output(
+    unsafe fn drain_one_output_sample(
         &mut self,
-    ) -> std::result::Result<Option<DecodedNv12Frame>, DecoderError> {
+    ) -> std::result::Result<Option<IMFSample>, DecoderError> {
         for _change_iter in 0..=MAX_STREAM_CHANGES {
             let mft = self.mft()?.clone();
             let stream_info: MFT_OUTPUT_STREAM_INFO = match self.cached_out_stream_info {
@@ -889,100 +899,7 @@ impl WmfVideoDecoder {
                 Ok(()) => {
                     let sample_opt = ManuallyDrop::take(&mut out_data[0].pSample);
                     let _ = ManuallyDrop::take(&mut out_data[0].pEvents);
-                    if let Some(sample) = sample_opt {
-                        // T06 Hardware DXVA fast path: if the sample wraps a GPU D3D11 texture via IMFDXGIBuffer,
-                        // copy directly through our cached staging texture into the recycled frame buffer pool!
-                        if let (Some(dxva), Ok(buf0)) =
-                            (self.dxva.as_mut(), sample.GetBufferByIndex(0))
-                        {
-                            if let Ok(dxgi_buf) = buf0.cast::<IMFDXGIBuffer>() {
-                                let mut raw_tex: *mut std::ffi::c_void = std::ptr::null_mut();
-                                if dxgi_buf
-                                    .GetResource(&ID3D11Texture2D::IID, &mut raw_tex)
-                                    .is_ok()
-                                    && !raw_tex.is_null()
-                                {
-                                    let gpu_tex = ID3D11Texture2D::from_raw(raw_tex);
-                                    let subres = dxgi_buf.GetSubresourceIndex().unwrap_or(0);
-                                    match dxva.readback_nv12_texture_into(
-                                        &gpu_tex,
-                                        subres,
-                                        self.crop_x,
-                                        self.crop_y,
-                                        self.width,
-                                        self.height,
-                                        self.preserve_gpu_stride,
-                                        &self.frame_pool,
-                                    ) {
-                                        Ok((pooled_bytes, out_stride)) => {
-                                            self.verified_gpu_surface = true;
-                                            return Ok(Some(DecodedNv12Frame {
-                                                width: self.width,
-                                                height: self.height,
-                                                stride: out_stride,
-                                                nv12_data: pooled_bytes,
-                                                from_gpu_surface: true,
-                                                color_range: self.color_range,
-                                            }));
-                                        }
-                                        Err(e) => {
-                                            if dxva.is_device_lost() {
-                                                warn!("D3D11 DXVA device removed during readback ({e}); falling back to CPU WMF path");
-                                                self.dxva = None;
-                                                self.dxva_bound = false;
-                                            } else {
-                                                debug!("D3D11 staging readback fell back to contiguous lock: {e}");
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        let contig: IMFMediaBuffer =
-                            sample.ConvertToContiguousBuffer().map_err(|e| {
-                                DecoderError::DecodeFailed {
-                                    stage: DecoderStage::Decode,
-                                    hresult: Some(hr_hex(&e)),
-                                    detail: format!("ConvertToContiguousBuffer: {e}"),
-                                }
-                            })?;
-                        let locked = MediaBufferLock::lock_read(&contig)?;
-                        let nv12_data = if self.enable_buffer_pool {
-                            super::crop_nv12_planes_into(
-                                locked.as_slice(),
-                                self.coded_width,
-                                self.coded_height,
-                                self.stride,
-                                self.crop_x,
-                                self.crop_y,
-                                self.width,
-                                self.height,
-                                &self.frame_pool,
-                            )?
-                        } else {
-                            PooledBytes::from_vec(super::crop_nv12_planes_checked(
-                                locked.as_slice(),
-                                self.coded_width,
-                                self.coded_height,
-                                self.stride,
-                                self.crop_x,
-                                self.crop_y,
-                                self.width,
-                                self.height,
-                            )?)
-                        };
-                        drop(locked);
-                        return Ok(Some(DecodedNv12Frame {
-                            width: self.width,
-                            height: self.height,
-                            stride: self.width,
-                            nv12_data,
-                            from_gpu_surface: false,
-                            color_range: self.color_range,
-                        }));
-                    }
-                    return Ok(None);
+                    return Ok(sample_opt);
                 }
                 Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
                     let _ = ManuallyDrop::take(&mut out_data[0].pSample);
@@ -1013,6 +930,101 @@ impl WmfVideoDecoder {
             detail: format!(
                 "Exceeded maximum {MAX_STREAM_CHANGES} consecutive MF_E_TRANSFORM_STREAM_CHANGE events"
             ),
+        })
+    }
+
+    unsafe fn extract_sample_to_nv12(
+        &mut self,
+        sample: IMFSample,
+    ) -> std::result::Result<DecodedNv12Frame, DecoderError> {
+        // T06 Hardware DXVA fast path: if the sample wraps a GPU D3D11 texture via IMFDXGIBuffer,
+        // copy directly through our cached staging texture into the recycled frame buffer pool!
+        if let (Some(dxva), Ok(buf0)) = (self.dxva.as_mut(), sample.GetBufferByIndex(0)) {
+            if let Ok(dxgi_buf) = buf0.cast::<IMFDXGIBuffer>() {
+                let mut raw_tex: *mut std::ffi::c_void = std::ptr::null_mut();
+                if dxgi_buf
+                    .GetResource(&ID3D11Texture2D::IID, &mut raw_tex)
+                    .is_ok()
+                    && !raw_tex.is_null()
+                {
+                    let gpu_tex = ID3D11Texture2D::from_raw(raw_tex);
+                    let subres = dxgi_buf.GetSubresourceIndex().unwrap_or(0);
+                    match dxva.readback_nv12_texture_into(
+                        &gpu_tex,
+                        subres,
+                        self.crop_x,
+                        self.crop_y,
+                        self.width,
+                        self.height,
+                        self.preserve_gpu_stride,
+                        &self.frame_pool,
+                    ) {
+                        Ok((pooled_bytes, out_stride)) => {
+                            self.verified_gpu_surface = true;
+                            return Ok(DecodedNv12Frame {
+                                width: self.width,
+                                height: self.height,
+                                stride: out_stride,
+                                nv12_data: pooled_bytes,
+                                from_gpu_surface: true,
+                                color_range: self.color_range,
+                            });
+                        }
+                        Err(e) => {
+                            if dxva.is_device_lost() {
+                                warn!("D3D11 DXVA device removed during readback ({e}); falling back to CPU WMF path");
+                                self.dxva = None;
+                                self.dxva_bound = false;
+                            } else {
+                                debug!("D3D11 staging readback fell back to contiguous lock: {e}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let contig: IMFMediaBuffer =
+            sample
+                .ConvertToContiguousBuffer()
+                .map_err(|e| DecoderError::DecodeFailed {
+                    stage: DecoderStage::Decode,
+                    hresult: Some(hr_hex(&e)),
+                    detail: format!("ConvertToContiguousBuffer: {e}"),
+                })?;
+        let locked = MediaBufferLock::lock_read(&contig)?;
+        let nv12_data = if self.enable_buffer_pool {
+            super::crop_nv12_planes_into(
+                locked.as_slice(),
+                self.coded_width,
+                self.coded_height,
+                self.stride,
+                self.crop_x,
+                self.crop_y,
+                self.width,
+                self.height,
+                &self.frame_pool,
+            )?
+        } else {
+            PooledBytes::from_vec(super::crop_nv12_planes_checked(
+                locked.as_slice(),
+                self.coded_width,
+                self.coded_height,
+                self.stride,
+                self.crop_x,
+                self.crop_y,
+                self.width,
+                self.height,
+            )?)
+        };
+        drop(locked);
+        Ok(DecodedNv12Frame {
+            width: self.width,
+            height: self.height,
+            stride: self.width,
+            nv12_data,
+            from_gpu_surface: false,
+            color_range: self.color_range,
         })
     }
 

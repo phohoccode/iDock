@@ -111,6 +111,7 @@ pub fn run_control_hub_app(
         hub_anim_active,
         hub_anim_notify,
         hub_tick_counter: 0,
+        cached_phone_snap: None,
     };
 
     event_loop
@@ -154,6 +155,7 @@ struct ControlHubApp {
     hub_anim_active: Arc<AtomicBool>,
     hub_anim_notify: Arc<tokio::sync::Notify>,
     hub_tick_counter: u64,
+    cached_phone_snap: Option<(Instant, idock_core::TelemetrySnapshot)>,
 }
 
 impl ControlHubApp {
@@ -402,18 +404,35 @@ impl ControlHubApp {
                 }
             }
 
-            // 2. Fetch remaining visible misses in a single warm AFC batch, streaming tile-by-tile
+            // 2. Fetch remaining visible misses in a single warm AFC batch; offload disk cache
+            // writes, pruning, and CPU JPEG decode/resize to a dedicated parallel decode worker
+            // so the AFC download loop runs at full network speed without blocking per tile!
             if !misses.is_empty() && !cancel.load(Ordering::Relaxed) {
+                let (dec_tx, dec_rx) =
+                    std::sync::mpsc::sync_channel::<(String, Option<Vec<u8>>)>(16);
                 let emit_proxy = proxy.clone();
                 let emit_key = cache_dev_key.clone();
+                let dec_cancel = Arc::clone(&cancel);
+                let dec_worker = std::thread::Builder::new()
+                    .name("idock-thumb-decode".into())
+                    .spawn(move || {
+                        while let Ok((remote_path, bytes_opt)) = dec_rx.recv() {
+                            if dec_cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let rgba = bytes_opt.and_then(|bytes| {
+                                write_cached_thumb(&emit_key, &remote_path, &bytes);
+                                decode_square_thumb_rgba(&bytes, 200)
+                            });
+                            let _ = emit_proxy
+                                .send_event(HubEvent::MediaThumbReady { remote_path, rgba });
+                        }
+                    })
+                    .ok();
+
                 let on_thumb: Arc<dyn Fn(String, Option<Vec<u8>>) + Send + Sync> =
                     Arc::new(move |remote_path, bytes_opt| {
-                        let rgba = bytes_opt.and_then(|bytes| {
-                            write_cached_thumb(&emit_key, &remote_path, &bytes);
-                            decode_square_thumb_rgba(&bytes, 200)
-                        });
-                        let _ =
-                            emit_proxy.send_event(HubEvent::MediaThumbReady { remote_path, rgba });
+                        let _ = dec_tx.send((remote_path, bytes_opt));
                     });
                 let _ = cb.fetch_media_thumbnails_batch(
                     &cfg,
@@ -422,6 +441,10 @@ impl ControlHubApp {
                     Arc::clone(&cancel),
                     on_thumb,
                 );
+                // `on_thumb` dropped here -> closes `dec_tx` so decode worker drains and exits cleanly
+                if let Some(h) = dec_worker {
+                    let _ = h.join();
+                }
             }
 
             if !cancel.load(Ordering::Relaxed) {
@@ -1543,7 +1566,25 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
             }
             WindowEvent::RedrawRequested => {
                 let mut intents = Vec::new();
-                let phone_live_snap = self.phone.as_ref().map(|p| p.telemetry.snapshot());
+                // Throttle full telemetry snapshots to <= 4 Hz so 60 Hz Hub animations/scrolls
+                // never contend on the TelemetryTracker Mutex during live mirroring.
+                let phone_live_snap = if let Some(ref p) = self.phone {
+                    let stale = self
+                        .cached_phone_snap
+                        .as_ref()
+                        .map(|(t, _)| t.elapsed() >= Duration::from_millis(250))
+                        .unwrap_or(true);
+                    if stale {
+                        let fresh = p.telemetry.snapshot();
+                        self.cached_phone_snap = Some((Instant::now(), fresh.clone()));
+                        Some(fresh)
+                    } else {
+                        self.cached_phone_snap.as_ref().map(|(_, s)| s.clone())
+                    }
+                } else {
+                    self.cached_phone_snap = None;
+                    None
+                };
                 let phone_live =
                     self.phone
                         .as_ref()

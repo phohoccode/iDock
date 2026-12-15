@@ -30,6 +30,8 @@ pub struct AudioBufferPolicy {
     /// Emergency ceiling (ms): only drops a 10ms frame if extreme network bursts push occupancy
     /// right up against `max_buffer_ms` despite smooth PI micro-resampling.
     pub drift_trim_threshold_ms: f32,
+    /// True for Wi-Fi transports (enables full-preroll re-entry to avoid burst crackle oscillation).
+    pub is_wifi: bool,
 }
 
 impl AudioBufferPolicy {
@@ -42,24 +44,30 @@ impl AudioBufferPolicy {
         // so tighter USB targets (20/25/30 ms) cut A/V lip-sync offset from ~55 ms down to
         // ~22–32 ms without adding video input lag, while Wi-Fi retains generous jitter cushion.
         if is_wifi {
+            // Wi-Fi CoreDevice streams traverse TLS-PSK CdTunnel + userspace TCP, where 50-90 ms
+            // delivery bursts occur under normal 5 GHz contention. Size Wi-Fi cushions to absorb
+            // bursts cleanly without repeated underrun/PLC crackle.
             match profile {
                 StreamingProfile::LowLatency => Self {
-                    max_buffer_ms: 140,
-                    preroll_ms: 35,
-                    target_buffer_ms: 35.0,
-                    drift_trim_threshold_ms: 125.0,
+                    max_buffer_ms: 180,
+                    preroll_ms: 60,
+                    target_buffer_ms: 60.0,
+                    drift_trim_threshold_ms: 155.0,
+                    is_wifi: true,
                 },
                 StreamingProfile::Balanced | StreamingProfile::Auto => Self {
-                    max_buffer_ms: 200,
-                    preroll_ms: 45,
-                    target_buffer_ms: 45.0,
-                    drift_trim_threshold_ms: 175.0,
+                    max_buffer_ms: 260,
+                    preroll_ms: 85,
+                    target_buffer_ms: 85.0,
+                    drift_trim_threshold_ms: 225.0,
+                    is_wifi: true,
                 },
                 StreamingProfile::HighQuality => Self {
-                    max_buffer_ms: 360,
-                    preroll_ms: 130,
-                    target_buffer_ms: 130.0,
-                    drift_trim_threshold_ms: 315.0,
+                    max_buffer_ms: 380,
+                    preroll_ms: 140,
+                    target_buffer_ms: 140.0,
+                    drift_trim_threshold_ms: 335.0,
+                    is_wifi: true,
                 },
             }
         } else {
@@ -75,18 +83,21 @@ impl AudioBufferPolicy {
                     preroll_ms: 25,
                     target_buffer_ms: 25.0,
                     drift_trim_threshold_ms: 105.0,
+                    is_wifi: false,
                 },
                 StreamingProfile::Balanced | StreamingProfile::Auto => Self {
                     max_buffer_ms: 160,
                     preroll_ms: 32,
                     target_buffer_ms: 32.0,
                     drift_trim_threshold_ms: 140.0,
+                    is_wifi: false,
                 },
                 StreamingProfile::HighQuality => Self {
                     max_buffer_ms: 280,
                     preroll_ms: 110,
                     target_buffer_ms: 110.0,
                     drift_trim_threshold_ms: 245.0,
+                    is_wifi: false,
                 },
             }
         }
@@ -119,6 +130,14 @@ pub struct CoreDeviceAudioMetrics {
     pub av_sync_state: String,
     pub av_sync_offset_ms: Option<f32>,
     pub av_sync_drift_ppm: f32,
+    pub drift_rate_ppm: f32,
+    pub reordered_packets: u64,
+    pub duplicates_dropped: u64,
+    pub missing_frames: u64,
+    pub plc_frames_inserted: u64,
+    pub decode_errors: u64,
+    pub wasapi_reopens: u64,
+    pub reprime_events: u64,
     pub restarts: u32,
     pub last_error: Option<String>,
 }
@@ -174,6 +193,13 @@ impl ActiveDecoderBackend {
         }
     }
 
+    pub(super) fn handle_discontinuity(&mut self) {
+        match self {
+            Self::DirectLibavcodec(p) => p.handle_discontinuity(),
+            Self::ExternalFfmpeg(p) => p.handle_discontinuity(),
+        }
+    }
+
     pub(super) fn check_and_recover_wasapi(
         &mut self,
         state: &AudioControlState,
@@ -216,7 +242,7 @@ pub struct CoreDeviceAudioEngineHandle {
 impl CoreDeviceAudioEngineHandle {
     /// Updates live adaptive audio jitter/output buffer sizing without interrupting playback.
     pub fn update_adaptive_buffer(&self, target_buffer_ms: f32, reorder_wait_ms: u32) {
-        let clamped_target_x10 = (target_buffer_ms.clamp(20.0, 200.0) * 10.0).round() as u32;
+        let clamped_target_x10 = (target_buffer_ms.clamp(20.0, 220.0) * 10.0).round() as u32;
         self.adaptive_target_ms_x10
             .store(clamped_target_x10, Ordering::Release);
         self.adaptive_reorder_wait_ms
@@ -241,16 +267,23 @@ mod tests {
         assert_eq!(usb_hq.target_buffer_ms, 110.0);
         assert_eq!(usb_hq.max_buffer_ms, 280);
 
+        assert!(!usb_ll.is_wifi);
+        assert!(!usb_bal.is_wifi);
+        assert!(!usb_hq.is_wifi);
+
         let wifi_ll =
             AudioBufferPolicy::from_profile_and_transport(StreamingProfile::LowLatency, true);
         let wifi_bal =
             AudioBufferPolicy::from_profile_and_transport(StreamingProfile::Balanced, true);
         let wifi_hq =
             AudioBufferPolicy::from_profile_and_transport(StreamingProfile::HighQuality, true);
-        assert_eq!(wifi_ll.target_buffer_ms, 35.0);
-        assert_eq!(wifi_bal.target_buffer_ms, 45.0);
-        assert_eq!(wifi_hq.target_buffer_ms, 130.0);
-        assert_eq!(wifi_hq.max_buffer_ms, 360);
+        assert!(wifi_ll.is_wifi);
+        assert!(wifi_bal.is_wifi);
+        assert!(wifi_hq.is_wifi);
+        assert_eq!(wifi_ll.target_buffer_ms, 60.0);
+        assert_eq!(wifi_bal.target_buffer_ms, 85.0);
+        assert_eq!(wifi_hq.target_buffer_ms, 140.0);
+        assert_eq!(wifi_hq.max_buffer_ms, 380);
         assert!(wifi_ll.target_buffer_ms > usb_ll.target_buffer_ms);
         assert!(wifi_bal.target_buffer_ms > usb_bal.target_buffer_ms);
         assert!(wifi_hq.target_buffer_ms > usb_hq.target_buffer_ms);

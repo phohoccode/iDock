@@ -512,22 +512,26 @@ impl RaopBuffer {
 
     /// Dequeue the next raw compressed Access Unit in sequence order (for [`Codec::AacEld`]).
     pub(crate) fn dequeue_raw(&mut self, no_resend: bool) -> Option<&[u8]> {
-        let buflen = seqnum_cmp(self.last_seqnum, self.first_seqnum) as i32 + 1;
-        if self.is_empty || buflen <= 0 {
-            return None;
-        }
+        loop {
+            let buflen = seqnum_cmp(self.last_seqnum, self.first_seqnum) as i32 + 1;
+            if self.is_empty || buflen <= 0 {
+                return None;
+            }
 
-        let idx = self.first_seqnum as usize % RAOP_BUFFER_LENGTH;
-        if !no_resend && !self.entries[idx].available && (buflen as usize) < RAOP_BUFFER_LENGTH {
-            return None;
-        }
+            let idx = self.first_seqnum as usize % RAOP_BUFFER_LENGTH;
+            if !no_resend && !self.entries[idx].available && (buflen as usize) < RAOP_BUFFER_LENGTH
+            {
+                return None;
+            }
 
-        self.first_seqnum = self.first_seqnum.wrapping_add(1);
-        if !self.entries[idx].available {
-            return None;
+            self.first_seqnum = self.first_seqnum.wrapping_add(1);
+            if !self.entries[idx].available {
+                // Advance past expired missing slot instead of stranding subsequent ready AUs.
+                continue;
+            }
+            self.entries[idx].available = false;
+            return Some(&self.entries[idx].raw_payload);
         }
-        self.entries[idx].available = false;
-        Some(&self.entries[idx].raw_payload)
     }
 
     /// Flush the buffer, discarding all queued frames.

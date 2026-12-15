@@ -1,9 +1,10 @@
 use sha2::{Digest, Sha512};
 
 /// Converts AirPlay AVCC/HVCC 4-byte length-prefixed NAL units (`[u32_be len][nal]...`) into
-/// standard Annex-B start-code NAL units (`00 00 00 01 [nal]...`) expected by Windows Media Foundation.
-pub fn avcc_to_annex_b(avcc: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(avcc.len() + 16);
+/// standard Annex-B start-code NAL units (`00 00 00 01 [nal]...`) into a reusable output buffer.
+pub fn avcc_to_annex_b_into(avcc: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(avcc.len() + 16);
     let mut i = 0usize;
     while i + 4 <= avcc.len() {
         let len = u32::from_be_bytes([avcc[i], avcc[i + 1], avcc[i + 2], avcc[i + 3]]) as usize;
@@ -15,6 +16,13 @@ pub fn avcc_to_annex_b(avcc: &[u8]) -> Vec<u8> {
         out.extend_from_slice(&avcc[i..i + len]);
         i += len;
     }
+}
+
+/// Converts AirPlay AVCC/HVCC 4-byte length-prefixed NAL units (`[u32_be len][nal]...`) into
+/// standard Annex-B start-code NAL units (`00 00 00 01 [nal]...`) expected by Windows Media Foundation.
+pub fn avcc_to_annex_b(avcc: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(avcc.len() + 16);
+    avcc_to_annex_b_into(avcc, &mut out);
     out
 }
 

@@ -92,7 +92,7 @@ pub(crate) fn skip_stale_to_latest_idr(
 }
 
 #[cfg(target_os = "windows")]
-fn boost_decode_thread_priority() {
+pub(crate) fn boost_decode_thread_priority() {
     use std::ffi::c_void;
     use windows::core::{PCSTR, PCWSTR};
     use windows::Win32::System::LibraryLoader::{
@@ -130,7 +130,7 @@ fn boost_decode_thread_priority() {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn boost_decode_thread_priority() {}
+pub(crate) fn boost_decode_thread_priority() {}
 
 /// Decodes Zero-WDA CoreDevice Annex-B HEVC NAL bursts via Windows Media Foundation HEVC MFT
 /// directly into GPU-ready NV12 `VideoFrame`s on a dedicated OS thread so synchronous WMF COM

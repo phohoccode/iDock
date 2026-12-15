@@ -11,7 +11,7 @@ use idock_core::CoreDeviceAudioPacket;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-const MAX_REORDER_WINDOW: usize = 6;
+const MAX_REORDER_WINDOW: usize = 12;
 const DEFAULT_MAX_REORDER_WAIT: Duration = Duration::from_millis(20);
 
 #[derive(Debug)]
@@ -20,6 +20,8 @@ pub(crate) enum AudioJitterEvent {
     Packet(CoreDeviceAudioPacket),
     /// Confirmed missing RTP sequence slot (caller may conceal/fill 10ms frame).
     MissingFrame { expected_seq: u16 },
+    /// Large sequence jump (`delta > 32`); caller should flush AAC-ELD decoder & ring cleanly.
+    ResetDiscontinuity,
 }
 
 struct QueuedPacket {
@@ -68,6 +70,18 @@ impl AudioRtpJitterBuffer {
         !self.queue.is_empty()
     }
 
+    pub(crate) fn reordered_count(&self) -> u64 {
+        self.reordered_count
+    }
+
+    pub(crate) fn duplicates_dropped(&self) -> u64 {
+        self.duplicates_dropped
+    }
+
+    pub(crate) fn missing_emitted(&self) -> u64 {
+        self.missing_emitted
+    }
+
     /// Dynamically adjusts the out-of-order RTP reorder wait window (10..50 ms).
     pub(crate) fn set_max_reorder_wait(&mut self, wait: Duration) {
         self.max_reorder_wait = wait.clamp(Duration::from_millis(8), Duration::from_millis(60));
@@ -96,11 +110,12 @@ impl AudioRtpJitterBuffer {
         }
 
         // Large jump (> 32 packets = >320ms gap): reset timeline immediately without inserting
-        // hundreds of fake silence frames.
+        // hundreds of fake silence frames, and ask pipeline to flush decoder/ring cleanly.
         if delta > 32 {
             self.queue.clear();
             self.next_expected = Some(seq.wrapping_add(1));
             self.base_unwrapped = self.base_unwrapped.wrapping_add(delta + 1);
+            out.push(AudioJitterEvent::ResetDiscontinuity);
             out.push(AudioJitterEvent::Packet(pkt));
             return;
         }

@@ -30,6 +30,8 @@ typedef struct IdockEldDecoder {
     AVCodecContext* ctx;
     AVPacket* pkt;
     AVFrame* frame;
+    uint8_t* in_buf;
+    size_t in_buf_cap;
 } IdockEldDecoder;
 
 IDOCK_ELD_API IdockEldDecoder* idock_eld_open(
@@ -76,11 +78,18 @@ IDOCK_ELD_API IdockEldDecoder* idock_eld_open(
     return dec;
 
 fail:
+    if (dec->in_buf) av_free(dec->in_buf);
     if (dec->frame) av_frame_free(&dec->frame);
     if (dec->pkt) av_packet_free(&dec->pkt);
     if (dec->ctx) avcodec_free_context(&dec->ctx);
     free(dec);
     return NULL;
+}
+
+IDOCK_ELD_API void idock_eld_flush(IdockEldDecoder* dec) {
+    if (dec && dec->ctx) {
+        avcodec_flush_buffers(dec->ctx);
+    }
 }
 
 /*
@@ -102,7 +111,23 @@ IDOCK_ELD_API int32_t idock_eld_decode_f32(
         return -1;
     }
 
-    dec->pkt->data = (uint8_t*)au;
+    size_t needed = (size_t)au_len + AV_INPUT_BUFFER_PADDING_SIZE;
+    if (needed > dec->in_buf_cap) {
+        size_t alloc_cap = needed < 2048 ? 2048 : needed;
+        uint8_t* new_buf = (uint8_t*)av_mallocz(alloc_cap);
+        if (!new_buf) {
+            return -5;
+        }
+        if (dec->in_buf) {
+            av_free(dec->in_buf);
+        }
+        dec->in_buf = new_buf;
+        dec->in_buf_cap = alloc_cap;
+    }
+    memcpy(dec->in_buf, au, (size_t)au_len);
+    memset(dec->in_buf + au_len, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+
+    dec->pkt->data = dec->in_buf;
     dec->pkt->size = (int)au_len;
 
     int ret = avcodec_send_packet(dec->ctx, dec->pkt);
@@ -170,6 +195,7 @@ IDOCK_ELD_API int32_t idock_eld_decode_f32(
 
 IDOCK_ELD_API void idock_eld_close(IdockEldDecoder* dec) {
     if (!dec) return;
+    if (dec->in_buf) av_free(dec->in_buf);
     if (dec->frame) av_frame_free(&dec->frame);
     if (dec->pkt) av_packet_free(&dec->pkt);
     if (dec->ctx) avcodec_free_context(&dec->ctx);

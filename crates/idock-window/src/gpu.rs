@@ -32,6 +32,12 @@ struct Uniforms {
 struct HudOverlayState {
     ctx: egui::Context,
     renderer: egui_wgpu::Renderer,
+    cached_lines: Vec<String>,
+    cached_size: (u32, u32),
+    cached_ppp_bits: u32,
+    cached_orientation: PhoneOrientation,
+    cached_tris: Vec<egui::ClippedPrimitive>,
+    cached_screen_desc: egui_wgpu::ScreenDescriptor,
 }
 
 pub struct GpuRenderer {
@@ -79,9 +85,17 @@ impl GpuRenderer {
                 last_gpu_err = Some(format!("create_surface failed on {backends:?}"));
                 continue;
             };
+            let power_preference = if std::env::var("IDOCK_GPU_PREFERENCE")
+                .map(|v| v.trim().eq_ignore_ascii_case("dgpu"))
+                .unwrap_or(false)
+            {
+                wgpu::PowerPreference::HighPerformance
+            } else {
+                wgpu::PowerPreference::LowPower
+            };
             let Some(adapter) = instance
                 .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::LowPower,
+                    power_preference,
                     compatible_surface: Some(&surface),
                     force_fallback_adapter: false,
                 })
@@ -516,9 +530,13 @@ impl GpuRenderer {
             rpass.draw(0..6, 0..1);
         }
 
-        // Optional translucent on-screen FPS/Bitrate/Latency HUD (lazy-initialized; zero cost when OFF)
+        // Optional translucent on-screen FPS/Bitrate/Latency HUD (lazy-initialized; cached at 2Hz
+        // so 58/60 frames per second skip egui layout, tessellation, and vertex buffer uploads!)
         let mut freed_hud_textures: Vec<egui::TextureId> = Vec::new();
         if let Some(lines) = hud_lines.filter(|l| !l.is_empty()) {
+            let ppp = scale_factor.clamp(1.0, 4.0);
+            let ppp_bits = ppp.to_bits();
+            let cur_size = (self.config.width, self.config.height);
             let hud = self.hud_overlay.get_or_insert_with(|| HudOverlayState {
                 ctx: egui::Context::default(),
                 renderer: egui_wgpu::Renderer::new(
@@ -528,77 +546,101 @@ impl GpuRenderer {
                     1,
                     false,
                 ),
+                cached_lines: Vec::new(),
+                cached_size: (0, 0),
+                cached_ppp_bits: 0,
+                cached_orientation: orientation,
+                cached_tris: Vec::new(),
+                cached_screen_desc: egui_wgpu::ScreenDescriptor {
+                    size_in_pixels: [cur_size.0.max(1), cur_size.1.max(1)],
+                    pixels_per_point: ppp,
+                },
             });
-            let ppp = scale_factor.clamp(1.0, 4.0);
-            let logical_w = self.config.width as f32 / ppp;
-            let logical_h = self.config.height as f32 / ppp;
-            let (anchor_x, anchor_y) = match orientation {
-                PhoneOrientation::Portrait => (
-                    layout.screen_x0 * logical_w + 10.0,
-                    layout.screen_y0 * logical_h + 48.0,
-                ),
-                PhoneOrientation::LandscapeLeft | PhoneOrientation::LandscapeRight => (
-                    layout.screen_y0 * logical_w + 14.0,
-                    layout.screen_x0 * logical_h + 14.0,
-                ),
-            };
-            let raw_input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(logical_w, logical_h),
-                )),
-                ..Default::default()
-            };
-            hud.ctx.set_pixels_per_point(ppp);
-            let full_output = hud.ctx.run(raw_input, |ctx| {
-                egui::Area::new(egui::Id::new("idock_live_fps_hud"))
-                    .fixed_pos(egui::pos2(anchor_x, anchor_y))
-                    .interactable(false)
-                    .show(ctx, |ui| {
-                        egui::Frame::NONE
-                            .fill(egui::Color32::from_rgba_unmultiplied(10, 12, 16, 212))
-                            .stroke(egui::Stroke::new(
-                                1.0_f32,
-                                egui::Color32::from_rgba_unmultiplied(120, 210, 255, 85),
-                            ))
-                            .corner_radius(egui::CornerRadius::same(10))
-                            .inner_margin(egui::Margin::symmetric(10, 7))
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                for (idx, line) in lines.iter().enumerate() {
-                                    let color = match idx {
-                                        0 => egui::Color32::from_rgb(108, 240, 180),
-                                        1 => egui::Color32::from_rgb(138, 206, 255),
-                                        _ => egui::Color32::from_rgb(232, 236, 242),
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(line)
-                                            .monospace()
-                                            .size(10.5)
-                                            .color(color),
-                                    );
-                                }
-                            });
-                    });
-            });
-            let tris = hud
-                .ctx
-                .tessellate(full_output.shapes, full_output.pixels_per_point);
-            for (id, delta) in &full_output.textures_delta.set {
-                hud.renderer
-                    .update_texture(&self.device, &self.queue, *id, delta);
+            let needs_rebuild = hud.cached_tris.is_empty()
+                || hud.cached_size != cur_size
+                || hud.cached_ppp_bits != ppp_bits
+                || hud.cached_orientation != orientation
+                || hud.cached_lines.as_slice() != lines;
+
+            if needs_rebuild {
+                let logical_w = self.config.width as f32 / ppp;
+                let logical_h = self.config.height as f32 / ppp;
+                let (anchor_x, anchor_y) = match orientation {
+                    PhoneOrientation::Portrait => (
+                        layout.screen_x0 * logical_w + 10.0,
+                        layout.screen_y0 * logical_h + 48.0,
+                    ),
+                    PhoneOrientation::LandscapeLeft | PhoneOrientation::LandscapeRight => (
+                        layout.screen_y0 * logical_w + 14.0,
+                        layout.screen_x0 * logical_h + 14.0,
+                    ),
+                };
+                let raw_input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(logical_w, logical_h),
+                    )),
+                    ..Default::default()
+                };
+                hud.ctx.set_pixels_per_point(ppp);
+                let full_output = hud.ctx.run(raw_input, |ctx| {
+                    egui::Area::new(egui::Id::new("idock_live_fps_hud"))
+                        .fixed_pos(egui::pos2(anchor_x, anchor_y))
+                        .interactable(false)
+                        .show(ctx, |ui| {
+                            egui::Frame::NONE
+                                .fill(egui::Color32::from_rgba_unmultiplied(10, 12, 16, 212))
+                                .stroke(egui::Stroke::new(
+                                    1.0_f32,
+                                    egui::Color32::from_rgba_unmultiplied(120, 210, 255, 85),
+                                ))
+                                .corner_radius(egui::CornerRadius::same(10))
+                                .inner_margin(egui::Margin::symmetric(10, 7))
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    for (idx, line) in lines.iter().enumerate() {
+                                        let color = match idx {
+                                            0 => egui::Color32::from_rgb(108, 240, 180),
+                                            1 => egui::Color32::from_rgb(138, 206, 255),
+                                            _ => egui::Color32::from_rgb(232, 236, 242),
+                                        };
+                                        ui.label(
+                                            egui::RichText::new(line)
+                                                .monospace()
+                                                .size(10.5)
+                                                .color(color),
+                                        );
+                                    }
+                                });
+                        });
+                });
+                let tris = hud
+                    .ctx
+                    .tessellate(full_output.shapes, full_output.pixels_per_point);
+                for (id, delta) in &full_output.textures_delta.set {
+                    hud.renderer
+                        .update_texture(&self.device, &self.queue, *id, delta);
+                }
+                let screen_desc = egui_wgpu::ScreenDescriptor {
+                    size_in_pixels: [self.config.width, self.config.height],
+                    pixels_per_point: full_output.pixels_per_point,
+                };
+                hud.renderer.update_buffers(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    &tris,
+                    &screen_desc,
+                );
+                hud.cached_lines.clear();
+                hud.cached_lines.extend(lines.iter().cloned());
+                hud.cached_size = cur_size;
+                hud.cached_ppp_bits = ppp_bits;
+                hud.cached_orientation = orientation;
+                hud.cached_tris = tris;
+                hud.cached_screen_desc = screen_desc;
+                freed_hud_textures = full_output.textures_delta.free;
             }
-            let screen_desc = egui_wgpu::ScreenDescriptor {
-                size_in_pixels: [self.config.width, self.config.height],
-                pixels_per_point: full_output.pixels_per_point,
-            };
-            hud.renderer.update_buffers(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                &tris,
-                &screen_desc,
-            );
             {
                 let rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("idock_hud_overlay_pass"),
@@ -615,9 +657,9 @@ impl GpuRenderer {
                     occlusion_query_set: None,
                 });
                 let mut rpass = rpass.forget_lifetime();
-                hud.renderer.render(&mut rpass, &tris, &screen_desc);
+                hud.renderer
+                    .render(&mut rpass, &hud.cached_tris, &hud.cached_screen_desc);
             }
-            freed_hud_textures = full_output.textures_delta.free;
         }
 
         self.queue.submit(Some(encoder.finish()));

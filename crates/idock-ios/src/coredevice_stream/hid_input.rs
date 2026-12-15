@@ -1,7 +1,7 @@
 use super::clipboard::SavedClipboardState;
 use super::{
-    lock_hid, run_hid_op, LiveTouchCmd, HID_MOD_LEFT_GUI, HID_MOD_LEFT_SHIFT,
-    HID_SINGLE_OP_TIMEOUT, HID_STEP_OP_TIMEOUT,
+    lock_hid, run_hid_op, HidChannelReconnector, LiveTouchCmd, HID_MOD_LEFT_GUI,
+    HID_MOD_LEFT_SHIFT, HID_SINGLE_OP_TIMEOUT, HID_STEP_OP_TIMEOUT,
 };
 use async_trait::async_trait;
 use idevice::services::core_device::hid::{
@@ -27,16 +27,14 @@ enum TextRun {
     UnicodePaste(String),
 }
 
-/// Races an async HID operation against both `timeout` and session teardown (`stop_rx`),
-/// preventing any abrupt USB unplug or half-open Wi-Fi socket from wedging the input dispatcher.
-
 /// Zero-WDA Native CoreDevice Input Backend (`dtuhidd` via `UniversalHidServiceClient` +
-/// `IndigoHidClient`) with a dedicated strict-FIFO 120Hz live-touch worker and
-/// transport-switch cancellation.
+/// `IndigoHidClient`) with a dedicated strict-FIFO live-touch worker, in-place HID self-healing,
+/// and transport-switch cancellation.
 pub struct CoreDeviceInputBackend {
     pub(super) screen_size: ScreenSize,
     pub(super) uhid: Arc<Mutex<UniversalHidServiceClient<Box<dyn ReadWrite>>>>,
     pub(super) indigo: Arc<Mutex<Option<IndigoHidClient<Box<dyn ReadWrite>>>>>,
+    pub(super) reconnector: Arc<HidChannelReconnector>,
     pub(super) pasteboard: Arc<Mutex<Option<PasteboardServiceClient<Box<dyn ReadWrite>>>>>,
     pub(super) pasteboard_available: bool,
     pub(super) vietnamese_mode: AtomicU8,
@@ -91,8 +89,16 @@ impl InputBackend for CoreDeviceInputBackend {
             point.x, point.y
         );
         let mut stop_rx = self.stop_rx.clone();
-        let mut uhid = lock_hid(&self.uhid, &mut stop_rx, "tap").await?;
-        run_hid_op(&mut stop_rx, HID_SINGLE_OP_TIMEOUT, "tap", uhid.tap(x, y)).await?;
+        let res = {
+            let mut uhid = lock_hid(&self.uhid, &mut stop_rx, "tap").await?;
+            run_hid_op(&mut stop_rx, HID_SINGLE_OP_TIMEOUT, "tap", uhid.tap(x, y)).await
+        };
+        if let Err(err) = res {
+            if !self.is_stopped() {
+                self.reconnector.reopen_uhid(&self.uhid, &mut stop_rx).await;
+            }
+            return Err(err);
+        }
         self.telemetry
             .record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
         Ok(())
@@ -173,14 +179,22 @@ impl InputBackend for CoreDeviceInputBackend {
         let total_timeout = Duration::from_millis((duration_ms + 1500).clamp(1800, 4000));
 
         let mut stop_rx = self.stop_rx.clone();
-        let mut uhid = lock_hid(&self.uhid, &mut stop_rx, "drag").await?;
-        run_hid_op(
-            &mut stop_rx,
-            total_timeout,
-            "drag",
-            uhid.drag(x1, y1, x2, y2, steps, delay),
-        )
-        .await?;
+        let res = {
+            let mut uhid = lock_hid(&self.uhid, &mut stop_rx, "drag").await?;
+            run_hid_op(
+                &mut stop_rx,
+                total_timeout,
+                "drag",
+                uhid.drag(x1, y1, x2, y2, steps, delay),
+            )
+            .await
+        };
+        if let Err(err) = res {
+            if !self.is_stopped() {
+                self.reconnector.reopen_uhid(&self.uhid, &mut stop_rx).await;
+            }
+            return Err(err);
+        }
         self.telemetry
             .record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
         Ok(())
@@ -309,90 +323,111 @@ impl InputBackend for CoreDeviceInputBackend {
 
     async fn send_key_action(&self, action: KeyAction) -> Result<bool> {
         let mut stop_rx = self.stop_rx.clone();
-        let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "send_key_action").await?;
-        let Some(indigo) = indigo_guard.as_mut() else {
-            return Err(IdockError::Input("IndigoHidClient not connected".into()));
+        let res = {
+            let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "send_key_action").await?;
+            let Some(indigo) = indigo_guard.as_mut() else {
+                return Err(IdockError::Input("IndigoHidClient not connected".into()));
+            };
+            let (modifiers, usage) = key_action_to_hid(action);
+            send_indigo_key_combo(indigo, &mut stop_rx, modifiers, usage).await
         };
-        let (modifiers, usage) = key_action_to_hid(action);
-        send_indigo_key_combo(indigo, &mut stop_rx, modifiers, usage).await?;
+        if let Err(err) = res {
+            if !self.is_stopped() {
+                self.reconnector
+                    .reopen_indigo(&self.indigo, &mut stop_rx)
+                    .await;
+            }
+            return Err(err);
+        }
         Ok(true)
     }
 
     async fn press_button(&self, button: HardwareButton) -> Result<()> {
         let mut stop_rx = self.stop_rx.clone();
-        let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "press_button").await?;
-        let Some(indigo) = indigo_guard.as_mut() else {
-            return Err(IdockError::Input("IndigoHidClient not connected".into()));
-        };
+        let res = async {
+            let mut indigo_guard = lock_hid(&self.indigo, &mut stop_rx, "press_button").await?;
+            let Some(indigo) = indigo_guard.as_mut() else {
+                return Err(IdockError::Input("IndigoHidClient not connected".into()));
+            };
 
-        if button == HardwareButton::Home {
-            info!("CoreDevice HID Home -> sending Indigo Consumer Menu (0x0C/0x40)");
-            run_hid_op(
-                &mut stop_rx,
-                HID_SINGLE_OP_TIMEOUT,
-                "home_down",
-                indigo.send_button(0x0C, 0x40, ButtonState::Down),
-            )
-            .await?;
-            tokio::time::sleep(Duration::from_millis(45)).await;
-            run_hid_op(
-                &mut stop_rx,
-                HID_SINGLE_OP_TIMEOUT,
-                "home_up",
-                indigo.send_button(0x0C, 0x40, ButtonState::Up),
-            )
-            .await?;
-            return Ok(());
-        }
-
-        if button == HardwareButton::AppSwitcher {
-            info!("CoreDevice HID AppSwitcher -> sending double Indigo Home (0x0C/0x40 x2)");
-            for i in 0..2 {
+            if button == HardwareButton::Home {
+                info!("CoreDevice HID Home -> sending Indigo Consumer Menu (0x0C/0x40)");
                 run_hid_op(
                     &mut stop_rx,
                     HID_SINGLE_OP_TIMEOUT,
-                    "appswitch_down",
+                    "home_down",
                     indigo.send_button(0x0C, 0x40, ButtonState::Down),
                 )
                 .await?;
-                tokio::time::sleep(Duration::from_millis(40)).await;
+                tokio::time::sleep(Duration::from_millis(45)).await;
                 run_hid_op(
                     &mut stop_rx,
                     HID_SINGLE_OP_TIMEOUT,
-                    "appswitch_up",
+                    "home_up",
                     indigo.send_button(0x0C, 0x40, ButtonState::Up),
                 )
                 .await?;
-                if i == 0 {
-                    tokio::time::sleep(Duration::from_millis(90)).await;
-                }
+                return Ok(());
             }
-            return Ok(());
-        }
 
-        // Consumer Page 0x0C: VolUp = 0xE9, VolDown = 0xEA, Power/Lock = 0x30
-        let (page, code) = match button {
-            HardwareButton::Home | HardwareButton::AppSwitcher => (0x0Cu64, 0x40u64),
-            HardwareButton::VolumeUp => (0x0Cu64, 0xE9u64),
-            HardwareButton::VolumeDown => (0x0Cu64, 0xEAu64),
-            HardwareButton::Mute => (0x0Cu64, 0xE2u64),
-            HardwareButton::Lock => (0x0Cu64, 0x30u64),
-        };
-        run_hid_op(
-            &mut stop_rx,
-            HID_SINGLE_OP_TIMEOUT,
-            "button_down",
-            indigo.send_button(page, code, ButtonState::Down),
-        )
-        .await?;
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        run_hid_op(
-            &mut stop_rx,
-            HID_SINGLE_OP_TIMEOUT,
-            "button_up",
-            indigo.send_button(page, code, ButtonState::Up),
-        )
-        .await?;
+            if button == HardwareButton::AppSwitcher {
+                info!("CoreDevice HID AppSwitcher -> sending double Indigo Home (0x0C/0x40 x2)");
+                for i in 0..2 {
+                    run_hid_op(
+                        &mut stop_rx,
+                        HID_SINGLE_OP_TIMEOUT,
+                        "appswitch_down",
+                        indigo.send_button(0x0C, 0x40, ButtonState::Down),
+                    )
+                    .await?;
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    run_hid_op(
+                        &mut stop_rx,
+                        HID_SINGLE_OP_TIMEOUT,
+                        "appswitch_up",
+                        indigo.send_button(0x0C, 0x40, ButtonState::Up),
+                    )
+                    .await?;
+                    if i == 0 {
+                        tokio::time::sleep(Duration::from_millis(90)).await;
+                    }
+                }
+                return Ok(());
+            }
+
+            // Consumer Page 0x0C: VolUp = 0xE9, VolDown = 0xEA, Power/Lock = 0x30
+            let (page, code) = match button {
+                HardwareButton::Home | HardwareButton::AppSwitcher => (0x0Cu64, 0x40u64),
+                HardwareButton::VolumeUp => (0x0Cu64, 0xE9u64),
+                HardwareButton::VolumeDown => (0x0Cu64, 0xEAu64),
+                HardwareButton::Mute => (0x0Cu64, 0xE2u64),
+                HardwareButton::Lock => (0x0Cu64, 0x30u64),
+            };
+            run_hid_op(
+                &mut stop_rx,
+                HID_SINGLE_OP_TIMEOUT,
+                "button_down",
+                indigo.send_button(page, code, ButtonState::Down),
+            )
+            .await?;
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            run_hid_op(
+                &mut stop_rx,
+                HID_SINGLE_OP_TIMEOUT,
+                "button_up",
+                indigo.send_button(page, code, ButtonState::Up),
+            )
+            .await
+        }
+        .await;
+        if let Err(err) = res {
+            if !self.is_stopped() {
+                self.reconnector
+                    .reopen_indigo(&self.indigo, &mut stop_rx)
+                    .await;
+            }
+            return Err(err);
+        }
         Ok(())
     }
 
