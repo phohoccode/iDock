@@ -6,7 +6,9 @@ pub(super) struct ErrorRule {
     pub(super) extra: Option<fn(trimmed: &str, lower: &str) -> bool>,
     pub(super) code: &'static str,
     pub(super) short_title: &'static str,
+    pub(super) short_title_en: &'static str,
     pub(super) message_vi: &'static str,
+    pub(super) message_en: &'static str,
     pub(super) action: ErrorAction,
 }
 
@@ -23,7 +25,9 @@ impl ErrorRule {
         LocalizedError {
             code: self.code,
             short_title: self.short_title,
+            short_title_en: self.short_title_en,
             message_vi: self.message_vi.to_string(),
+            message_en: self.message_en.to_string(),
             action: self.action,
         }
     }
@@ -46,7 +50,7 @@ fn match_hevc_codec_issue(_trimmed: &str, lower: &str) -> bool {
         .any(|needle| lower.contains(needle))
 }
 
-/// Ordered priority table for error localization (first match wins).
+/// Ordered priority table for bilingual error localization (first match wins).
 pub(super) const ERROR_RULES: &[ErrorRule] = &[
     // 1. iPhone busy: active phone / VoIP call (CoreDeviceError 9022)
     ErrorRule {
@@ -55,7 +59,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: Some(match_call_in_progress_9022),
         code: "CD-9022",
         short_title: "iPhone đang có cuộc gọi / VoIP",
+        short_title_en: "iPhone has an active call / VoIP",
         message_vi: "iOS chặn chiếu CoreDevice khi đang có cuộc gọi hoặc app VoIP (Zalo, Messenger, Discord, FaceTime...) giữ micro/CallKit. Hãy kết thúc cuộc gọi rồi bấm Kết nối lại, hoặc dùng Chỉ xem (AirPlay).",
+        message_en: "iOS blocks CoreDevice mirroring while a phone or VoIP call (FaceTime, Messenger, Discord, Zalo...) holds CallKit/mic. End the call and reconnect, or use View Only (AirPlay).",
         action: ErrorAction::OpenAirPlay,
     },
     // 2. iPhone locked / passcode required
@@ -72,7 +78,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "CD-LOCK",
         short_title: "Màn hình iPhone đang khóa",
+        short_title_en: "iPhone screen is locked",
         message_vi: "Hãy mở khóa màn hình iPhone (nhập mật mã/Face ID) rồi bấm Kết nối lại.",
+        message_en: "Unlock your iPhone (passcode or Face ID) and click Reconnect.",
         action: ErrorAction::None,
     },
     // 3. USB Trust / Pairing dialog pending or rejected
@@ -89,7 +97,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "PAIR-01",
         short_title: "Chưa bấm Tin cậy trên iPhone",
+        short_title_en: "Trust This Computer not accepted",
         message_vi: "Hãy mở khóa iPhone, chọn 'Tin cậy máy tính này' khi hộp thoại xuất hiện (hoặc rút cắm lại cáp USB) rồi quét lại.",
+        message_en: "Unlock your iPhone, tap 'Trust This Computer' when prompted (or replug the USB cable), then rescan.",
         action: ErrorAction::RescanDevices,
     },
     // 4. Developer Mode disabled (AMFI)
@@ -104,7 +114,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "DEV-01",
         short_title: "Chưa bật Chế độ nhà phát triển",
+        short_title_en: "Developer Mode is disabled",
         message_vi: "Điều khiển chuột/phím cần bật Chế độ nhà phát triển trên iPhone (Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển). Nếu bị ẩn hãy bấm 'Hiện trên iPhone', hoặc dùng Chỉ xem (AirPlay).",
+        message_en: "Mouse & keyboard control requires Developer Mode on iPhone (Settings → Privacy & Security → Developer Mode). Click 'Show on iPhone' if hidden, or use View Only (AirPlay).",
         action: ErrorAction::RevealDeveloperMode,
     },
     // 5. Developer Disk Image (DDI) missing / mount failure
@@ -120,7 +132,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "DDI-01",
         short_title: "Lỗi Developer Disk Image (DDI)",
+        short_title_en: "Developer Disk Image (DDI) error",
         message_vi: "Chưa mount được Developer Disk Image cho phiên bản iOS này. Hãy đảm bảo PC có mạng Internet, mở khóa iPhone qua cáp USB rồi bấm Mount DDI.",
+        message_en: "Failed to mount the Developer Disk Image for this iOS version. Ensure your PC has internet access, unlock your iPhone over USB, and click Enable Connection.",
         action: ErrorAction::MountDdi,
     },
     // 6. Media Foundation missing (Windows N / mfplat.dll)
@@ -136,7 +150,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "WMF-01",
         short_title: "Windows thiếu Media Foundation",
+        short_title_en: "Windows Media Foundation missing",
         message_vi: "Máy Windows này chưa có Windows Media Foundation (mfplat.dll). Trên Windows N, hãy cài 'Media Feature Pack' trong Optional Features rồi khởi động lại máy.",
+        message_en: "Windows Media Foundation (mfplat.dll) is unavailable. On Windows N editions, install 'Media Feature Pack' in Optional Features and restart your PC.",
         action: ErrorAction::OpenDoctor,
     },
     // 7. HEVC codec missing / init failed
@@ -146,7 +162,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: Some(match_hevc_codec_issue),
         code: "HEVC-01",
         short_title: "Thiếu bộ giải mã HEVC Windows",
+        short_title_en: "Windows HEVC decoder missing",
         message_vi: "Máy tính chưa có bộ giải mã HEVC cho luồng CoreDevice. Hãy cài 'HEVC Video Extensions' từ Microsoft Store, hoặc dùng tạm Chỉ xem (AirPlay).",
+        message_en: "This PC lacks an HEVC decoder required for CoreDevice video. Install 'HEVC Video Extensions' from Microsoft Store, or use View Only (AirPlay).",
         action: ErrorAction::OpenAirPlay,
     },
     // 8. H.264 / WMF MFT initialization or decode failure
@@ -163,7 +181,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "WMF-02",
         short_title: "Lỗi bộ giải mã video Windows",
+        short_title_en: "Windows video decoder error",
         message_vi: "Khởi tạo hoặc giải mã video qua Windows Media Foundation thất bại. Hãy mở Chẩn đoán (Doctor) để kiểm tra driver GPU và bộ giải mã H.264/HEVC.",
+        message_en: "Video decoding via Windows Media Foundation failed. Open Diagnostics to verify your GPU driver and H.264/HEVC decoders.",
         action: ErrorAction::OpenDoctor,
     },
     // 9. Invalid NV12 frame geometry
@@ -173,7 +193,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "VID-01",
         short_title: "Dữ liệu khung hình NV12 không hợp lệ",
+        short_title_en: "Invalid NV12 video frame geometry",
         message_vi: "Bộ giải mã trả về kích thước khung hình NV12 bất thường. Hãy ngắt và kết nối lại phiên chiếu.",
+        message_en: "The decoder returned unexpected NV12 frame dimensions. Disconnect and reconnect your mirroring session.",
         action: ErrorAction::OpenDoctor,
     },
     // 10. GPU / wgpu / window creation failure
@@ -191,7 +213,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "GPU-01",
         short_title: "Không khởi tạo được GPU hiển thị",
+        short_title_en: "Unable to initialize display GPU",
         message_vi: "Không mở được bộ kết xuất đồ họa DX12/Vulkan. Hãy cập nhật driver card màn hình rồi kiểm tra lại trong tab Chẩn đoán.",
+        message_en: "Failed to initialize the DX12/Vulkan renderer. Update your graphics driver and check Diagnostics.",
         action: ErrorAction::OpenDoctor,
     },
     // 10b. Device not found (check BEFORE generic usbmuxd rule, while letting Wi-Fi mDNS errors map to WIFI-02)
@@ -207,7 +231,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "DEV-02",
         short_title: "Không tìm thấy iPhone",
+        short_title_en: "No iPhone detected",
         message_vi: "Chưa phát hiện iPhone qua cáp USB hoặc Wi-Fi. Hãy cắm cáp USB (bấm Tin cậy) hoặc đảm bảo iPhone mở sáng trên cùng mạng Wi-Fi rồi bấm Quét lại.",
+        message_en: "No iPhone was detected over USB or Wi-Fi. Plug in your USB cable (tap Trust) or wake your iPhone on the same Wi-Fi network, then click Rescan.",
         action: ErrorAction::RescanDevices,
     },
     // 11. usbmuxd / Apple Mobile Device Service unreachable
@@ -217,7 +243,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "USB-01",
         short_title: "Dịch vụ USB Apple chưa chạy",
+        short_title_en: "Apple USB service not running",
         message_vi: "Không kết nối được usbmuxd (Apple Devices / iTunes). Hãy mở Apple Devices trên Windows hoặc kiểm tra trong tab Chẩn đoán.",
+        message_en: "Cannot reach usbmuxd (Apple Devices / iTunes). Open the Apple Devices app on Windows or check Diagnostics.",
         action: ErrorAction::OpenDoctor,
     },
     // 12. Wi-Fi pairing missing
@@ -232,7 +260,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "WIFI-01",
         short_title: "Chưa ghép đôi Wi-Fi không dây",
+        short_title_en: "Wi-Fi pairing not set up",
         message_vi: "Cắm cáp USB 1 lần duy nhất rồi bấm 'Ghép Wi-Fi' để lưu khóa kết nối không dây cho iPhone này.",
+        message_en: "Connect via USB once and click 'Pair Wi-Fi' to save wireless pairing credentials for this iPhone.",
         action: ErrorAction::WifiPair,
     },
     // 13. Wi-Fi pairing revoked / expired / rejected / TLS-PSK auth failure
@@ -253,7 +283,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "WIFI-03",
         short_title: "iPhone đã hủy ghép đôi Wi-Fi",
+        short_title_en: "Wi-Fi pairing revoked on iPhone",
         message_vi: "Khóa ghép đôi Wi-Fi đã bị hủy hoặc hết hạn trên iPhone. Hãy cắm cáp USB, mở khóa iPhone rồi bấm 'Ghép Wi-Fi' lại 1 lần.",
+        message_en: "Your saved Wi-Fi pairing expired or was revoked on iPhone. Reconnect over USB, unlock your iPhone, and click 'Pair Wi-Fi' once.",
         action: ErrorAction::WifiPair,
     },
     // 14. Wi-Fi iPhone not found on mDNS / LAN or asleep during unicast pair-verify
@@ -270,7 +302,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "WIFI-02",
         short_title: "Chưa thấy iPhone trên Wi-Fi",
+        short_title_en: "iPhone not found on Wi-Fi",
         message_vi: "Chưa kết nối được iPhone qua Wi-Fi (màn hình iPhone có thể đang tắt/ngủ hoặc khác mạng Wi-Fi). Hãy mở sáng màn hình iPhone, đảm bảo chung mạng Wi-Fi rồi bấm Quét lại.",
+        message_en: "Could not reach your iPhone over Wi-Fi (it may be asleep or on a different network). Wake your iPhone on the same Wi-Fi network and click Rescan.",
         action: ErrorAction::RescanDevices,
     },
     // 15. AirPlay receiver / port conflict
@@ -280,7 +314,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "AP-01",
         short_title: "Lỗi máy chủ nhận AirPlay",
+        short_title_en: "AirPlay receiver error",
         message_vi: "Không khởi chạy được dịch vụ AirPlay (cổng 7000/7100 có thể đang bị ứng dụng khác chiếm hoặc tường lửa chặn). Hãy kiểm tra trong Chẩn đoán.",
+        message_en: "Failed to start the AirPlay receiver (ports 7000/7100 may be in use or blocked by Windows Firewall). Check Diagnostics.",
         action: ErrorAction::OpenDoctor,
     },
     // 16. CoreDevice RSD / Tunnel / Proxy errors
@@ -290,7 +326,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "CD-01",
         short_title: "Không mở được đường hầm CoreDevice",
+        short_title_en: "Failed to open CoreDevice tunnel",
         message_vi: "Thiết lập đường hầm CoreDevice/RSD tới iPhone thất bại. Hãy mở khóa iPhone, kiểm tra cáp USB hoặc cùng mạng Wi-Fi rồi thử lại.",
+        message_en: "Establishing the CoreDevice/RSD tunnel to your iPhone failed. Unlock your iPhone, verify USB or Wi-Fi connectivity, and try again.",
         action: ErrorAction::OpenDoctor,
     },
     // 17. CoreDevice DisplayService start/stream errors
@@ -308,7 +346,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "CD-02",
         short_title: "iPhone chưa mở luồng hiển thị",
+        short_title_en: "iPhone display stream unavailable",
         message_vi: "Dịch vụ hiển thị CoreDevice trên iPhone không khởi chạy được (phiên cũ đang đóng hoặc iPhone đang bận). Hãy chờ vài giây, mở sáng màn hình iPhone rồi bấm Kết nối lại.",
+        message_en: "iPhone display streaming could not start (a previous session may still be closing or the device is busy). Wait a few seconds, wake your iPhone, and reconnect.",
         action: ErrorAction::OpenAirPlay,
     },
     // 18. HID input errors
@@ -324,7 +364,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "HID-01",
         short_title: "Mất kênh điều khiển chuột/phím",
+        short_title_en: "Mouse & keyboard channel lost",
         message_vi: "Không gửi được tín hiệu điều khiển HID tới iPhone. Hãy kiểm tra kết nối USB/Wi-Fi và kết nối lại phiên chiếu.",
+        message_en: "Failed to send mouse/keyboard input to your iPhone. Check your USB/Wi-Fi connection and reconnect.",
         action: ErrorAction::RescanDevices,
     },
     // 19. WDA / MJPEG errors
@@ -334,7 +376,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "WDA-01",
         short_title: "Lỗi luồng tương thích WDA/MJPEG",
+        short_title_en: "WDA/MJPEG compatibility stream error",
         message_vi: "Không kết nối hoặc giải mã được từ WebDriverAgent/MJPEG. Hãy đảm bảo WDA đang chạy trên iPhone hoặc chuyển sang chế độ CoreDevice Zero-WDA.",
+        message_en: "Could not connect to or decode WebDriverAgent/MJPEG. Ensure WDA is running on iPhone or switch to native CoreDevice mode.",
         action: ErrorAction::OpenDoctor,
     },
     // 20. Audio errors
@@ -344,7 +388,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "AUD-01",
         short_title: "Lỗi thiết bị âm thanh Windows",
+        short_title_en: "Windows audio output error",
         message_vi: "Không mở được đầu ra âm thanh mặc định của Windows. Hãy kiểm tra loa/tai nghe trong cài đặt âm thanh hệ thống.",
+        message_en: "Could not open the Windows audio output device. Check your speakers or headphones in Windows Sound settings.",
         action: ErrorAction::OpenDoctor,
     },
     // 21. Clipboard errors
@@ -354,7 +400,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "CLIP-01",
         short_title: "Lỗi đồng bộ Clipboard",
+        short_title_en: "Clipboard sync error",
         message_vi: "Không đọc hoặc ghi được bộ nhớ tạm (Clipboard) của Windows. Hãy thử sao chép lại.",
+        message_en: "Could not read from or write to the Windows clipboard. Try copying again.",
         action: ErrorAction::None,
     },
     // 22. Permission denied / admin required
@@ -369,7 +417,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "PERM-01",
         short_title: "Thiếu quyền truy cập hệ thống",
+        short_title_en: "Administrator permission required",
         message_vi: "Windows từ chối quyền thực thi thao tác này. Hãy chạy iDock với quyền Administrator hoặc xác nhận hộp thoại UAC.",
+        message_en: "Windows denied permission for this action. Run iDock as Administrator or approve the UAC prompt.",
         action: ErrorAction::OpenDoctor,
     },
     // 23. Network / Timeout / Connection reset
@@ -391,7 +441,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "NET-01",
         short_title: "Hết thời gian hoặc đứt kết nối",
+        short_title_en: "Connection timed out or dropped",
         message_vi: "Kết nối tới iPhone bị gián đoạn hoặc quá thời gian chờ. Hãy kiểm tra màn hình iPhone đang sáng, cùng Wi-Fi hoặc cáp USB ổn định rồi thử lại.",
+        message_en: "Connection to your iPhone timed out or dropped. Make sure your iPhone is awake on the same Wi-Fi or connected via USB, then retry.",
         action: ErrorAction::OpenDoctor,
     },
     // 24. File / Disk I/O errors
@@ -407,7 +459,9 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         extra: None,
         code: "IO-01",
         short_title: "Lỗi đọc/ghi tệp trên máy tính",
+        short_title_en: "PC file read/write error",
         message_vi: "Không thể đọc hoặc lưu tệp cấu hình/dữ liệu của iDock trên ổ đĩa. Hãy kiểm tra dung lượng ổ C và quyền thư mục AppData.",
+        message_en: "Could not read or write iDock data/config on disk. Check free disk space and AppData folder permissions.",
         action: ErrorAction::None,
     },
 ];

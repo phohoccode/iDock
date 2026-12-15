@@ -1,5 +1,6 @@
 //! Shared types and pure formatting/classification helpers for the Native File & Media Bridge.
 
+use crate::i18n::ResolvedLanguage;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -17,12 +18,17 @@ pub enum FileBridgeTransportMode {
 }
 
 impl FileBridgeTransportMode {
-    pub const fn label_vi(self) -> &'static str {
-        match self {
-            Self::Auto => "Tự động",
-            Self::Usb => "USB",
-            Self::Wifi => "Wi-Fi",
+    pub const fn label(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Auto, ResolvedLanguage::Vi) => "Tự động",
+            (Self::Auto, ResolvedLanguage::En) => "Auto",
+            (Self::Usb, _) => "USB",
+            (Self::Wifi, _) => "Wi-Fi",
         }
+    }
+
+    pub const fn label_vi(self) -> &'static str {
+        self.label(ResolvedLanguage::Vi)
     }
 }
 
@@ -77,11 +83,16 @@ pub enum MediaKind {
 }
 
 impl MediaKind {
-    pub const fn label_vi(self) -> &'static str {
-        match self {
-            Self::Photo => "Ảnh",
-            Self::Video => "Video",
+    pub const fn label(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Photo, ResolvedLanguage::Vi) => "Ảnh",
+            (Self::Photo, ResolvedLanguage::En) => "Photo",
+            (Self::Video, _) => "Video",
         }
+    }
+
+    pub const fn label_vi(self) -> &'static str {
+        self.label(ResolvedLanguage::Vi)
     }
 }
 
@@ -97,11 +108,17 @@ pub enum MediaViewMode {
 }
 
 impl MediaViewMode {
-    pub const fn label_vi(self) -> &'static str {
-        match self {
-            Self::Grid => "Lưới",
-            Self::List => "Danh sách",
+    pub const fn label(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Grid, ResolvedLanguage::Vi) => "Lưới",
+            (Self::Grid, ResolvedLanguage::En) => "Grid",
+            (Self::List, ResolvedLanguage::Vi) => "Danh sách",
+            (Self::List, ResolvedLanguage::En) => "List",
         }
+    }
+
+    pub const fn label_vi(self) -> &'static str {
+        self.label(ResolvedLanguage::Vi)
     }
 }
 
@@ -113,6 +130,19 @@ pub enum MediaFilter {
     All,
     Photos,
     Videos,
+}
+
+impl MediaFilter {
+    pub const fn label(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::All, ResolvedLanguage::Vi) => "Tất cả",
+            (Self::All, ResolvedLanguage::En) => "All",
+            (Self::Photos, ResolvedLanguage::Vi) => "Ảnh",
+            (Self::Photos, ResolvedLanguage::En) => "Photos",
+            (Self::Videos, ResolvedLanguage::Vi) => "Video",
+            (Self::Videos, ResolvedLanguage::En) => "Videos",
+        }
+    }
 }
 
 /// A single photo or video discovered in iPhone `/DCIM` (flattened across `100APPLE`, etc.).

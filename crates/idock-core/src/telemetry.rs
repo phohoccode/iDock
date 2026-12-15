@@ -1,3 +1,4 @@
+use crate::i18n::ResolvedLanguage;
 use crate::video::{MediaId, RenderOutcome, TimestampProvenance};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -137,6 +138,9 @@ pub struct TelemetrySnapshot {
     pub adaptive_workload: String,
     /// Plain everyday Vietnamese status badge for Control Hub.
     pub adaptive_status_vi: String,
+    /// Plain everyday English status badge for Control Hub.
+    #[serde(default)]
+    pub adaptive_status_en: String,
     /// Compact one-line adaptive diagnostics summary for `Ctrl+Shift+F` HUD.
     pub adaptive_hud_summary: String,
     /// Active dynamic target audio buffer occupancy (ms).
@@ -162,6 +166,21 @@ pub struct TelemetrySnapshot {
     /// Optical end-to-end input-to-photon latency requires a calibrated optical rig.
     pub input_to_photon_confidence: MetricConfidence,
     pub last_error: Option<String>,
+}
+
+impl TelemetrySnapshot {
+    pub fn adaptive_status(&self, lang: ResolvedLanguage) -> &str {
+        match lang {
+            ResolvedLanguage::Vi => &self.adaptive_status_vi,
+            ResolvedLanguage::En => {
+                if self.adaptive_status_en.is_empty() {
+                    &self.adaptive_status_vi
+                } else {
+                    &self.adaptive_status_en
+                }
+            }
+        }
+    }
 }
 
 impl Default for TelemetrySnapshot {
@@ -245,6 +264,7 @@ impl Default for TelemetrySnapshot {
             network_health: "good".to_string(),
             adaptive_workload: "balanced".to_string(),
             adaptive_status_vi: "Tự động · Cân bằng".to_string(),
+            adaptive_status_en: "Auto · Balanced".to_string(),
             adaptive_hud_summary: String::new(),
             adaptive_audio_target_ms: 32.0,
             freeze_recoveries: 0,
@@ -467,9 +487,27 @@ impl TelemetryTracker {
         hud_summary: String,
         audio_target_ms: f32,
     ) {
+        self.set_adaptive_state_bilingual(
+            workload,
+            status_vi,
+            String::new(),
+            hud_summary,
+            audio_target_ms,
+        );
+    }
+
+    pub fn set_adaptive_state_bilingual(
+        &self,
+        workload: &str,
+        status_vi: String,
+        status_en: String,
+        hud_summary: String,
+        audio_target_ms: f32,
+    ) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.adaptive_workload = workload.to_string();
             guard.snapshot.adaptive_status_vi = status_vi;
+            guard.snapshot.adaptive_status_en = status_en;
             guard.snapshot.adaptive_hud_summary = hud_summary;
             guard.snapshot.adaptive_audio_target_ms = audio_target_ms;
         }

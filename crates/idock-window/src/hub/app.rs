@@ -10,6 +10,11 @@ use crate::hub::model::{
 use crate::hub::surface::HubGpuSurface;
 use crate::hub::thumb_cache::{decode_square_thumb_rgba, read_cached_thumb, write_cached_thumb};
 use crate::hub::views::draw_ios_control_hub;
+use crate::i18n::{
+    fmt_action_failed, fmt_audio_devices_found, fmt_default_dir_set, fmt_downloaded_toast,
+    fmt_file_transport_mode, fmt_fixing_action, fmt_folder_created, fmt_rotated,
+    fmt_saved_screenshot, fmt_sending_files, fmt_upload_summary, strings,
+};
 use crate::ios_ui::{is_transient_backend, IosPalette};
 use crate::{spawn_frame_wakeup, wake_proxy, PhoneWindow};
 use idock_core::{
@@ -200,7 +205,8 @@ impl ControlHubApp {
         if let Some(old) = self.phone.take() {
             old.shutdown();
         }
-        self.busy_label = Some("Đang kết nối iPhone...".to_string());
+        let lang = self.config.language.resolve();
+        self.busy_label = Some(strings(lang).busy_connecting_iphone.to_string());
         self.toast = None;
         self.connect_error = None;
         let cb = Arc::clone(&self.callbacks);
@@ -216,14 +222,23 @@ impl ControlHubApp {
         if self.busy_label.is_some() {
             return;
         }
-        self.busy_label = Some("Đang kích hoạt kết nối iPhone...".to_string());
+        let lang = self.config.language.resolve();
+        self.busy_label = Some(strings(lang).busy_activating_iphone.to_string());
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let (ok, message) = match cb.mount_ddi(&cfg) {
                 Ok(msg) => (true, msg),
-                Err(e) => (false, format!("Không thể kích hoạt kết nối: {e}")),
+                Err(e) => (
+                    false,
+                    fmt_action_failed(
+                        lang,
+                        "Không thể kích hoạt kết nối",
+                        "Could not enable connection",
+                        &e.to_string(),
+                    ),
+                ),
             };
             let _ = proxy.send_event(HubEvent::ActionFinished {
                 ok,
@@ -237,14 +252,23 @@ impl ControlHubApp {
         if self.busy_label.is_some() {
             return;
         }
-        self.busy_label = Some("Bấm Tin cậy trên iPhone...".to_string());
+        let lang = self.config.language.resolve();
+        self.busy_label = Some(strings(lang).busy_trust_iphone.to_string());
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let (ok, message) = match cb.wifi_pair(&cfg) {
                 Ok(msg) => (true, msg),
-                Err(e) => (false, format!("Ghép Wi-Fi lỗi: {e}")),
+                Err(e) => (
+                    false,
+                    fmt_action_failed(
+                        lang,
+                        "Ghép Wi-Fi lỗi",
+                        "Wi-Fi pairing failed",
+                        &e.to_string(),
+                    ),
+                ),
             };
             let _ = proxy.send_event(HubEvent::ActionFinished {
                 ok,
@@ -258,14 +282,23 @@ impl ControlHubApp {
         if self.busy_label.is_some() {
             return;
         }
-        self.busy_label = Some("Đang hiện Chế độ nhà phát triển...".to_string());
+        let lang = self.config.language.resolve();
+        self.busy_label = Some(strings(lang).busy_revealing_dev_mode.to_string());
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let (ok, message) = match cb.reveal_developer_mode(&cfg) {
                 Ok(msg) => (true, msg),
-                Err(e) => (false, format!("Không hiện được Chế độ nhà phát triển: {e}")),
+                Err(e) => (
+                    false,
+                    fmt_action_failed(
+                        lang,
+                        "Không hiện được Chế độ nhà phát triển",
+                        "Could not reveal Developer Mode",
+                        &e.to_string(),
+                    ),
+                ),
             };
             let _ = proxy.send_event(HubEvent::ActionFinished {
                 ok,
@@ -293,13 +326,17 @@ impl ControlHubApp {
         if self.busy_label.is_some() {
             return;
         }
-        self.busy_label = Some(format!("Đang sửa: {}...", action.description));
+        let lang = self.config.language.resolve();
+        self.busy_label = Some(fmt_fixing_action(lang, &action.description));
         let cb = Arc::clone(&self.callbacks);
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let (ok, message) = match cb.apply_doctor_fix(&action) {
                 Ok(msg) => (true, msg),
-                Err(e) => (false, format!("Sửa lỗi thất bại: {e}")),
+                Err(e) => (
+                    false,
+                    fmt_action_failed(lang, "Sửa lỗi thất bại", "Fix failed", &e.to_string()),
+                ),
             };
             let _ = proxy.send_event(HubEvent::ActionFinished {
                 ok,
@@ -636,7 +673,8 @@ impl ControlHubApp {
             bytes_total: 0,
             speed_mbps: 0.0,
         });
-        self.show_toast(false, format!("Đang gửi {total} tệp sang iPhone..."));
+        let lang = self.config.language.resolve();
+        self.show_toast(false, fmt_sending_files(lang, total));
 
         // Determine target app & folder (defaults cleanly to `/Documents/iDock` so files stay tidy)
         let saved_default_dir = self
@@ -697,10 +735,7 @@ impl ControlHubApp {
                             .cloned();
                         match app {
                             Some(a) => Ok((a.bundle_id, a.display_name, saved_default_dir)),
-                            None => Err(
-                                "Chưa có ứng dụng chia sẻ tệp trên iPhone (cài VLC hoặc Documents từ App Store để nhận tệp kéo thả)."
-                                    .to_string(),
-                            ),
+                            None => Err(strings(lang).toast_no_shareable_app_drop.to_string()),
                         }
                     }
                     Err(e) => Err(e.to_string()),
@@ -760,16 +795,15 @@ impl ControlHubApp {
             pending_rgba: None,
             error: None,
         });
+        let lang = self.config.language.resolve();
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let result = match cb.fetch_media_preview_bytes(&cfg, udid.as_deref(), &remote_path) {
-                Ok(bytes) => decode_preview_rgba(&bytes, 440).ok_or_else(|| {
-                    "Không giải mã được bản xem trước — bấm \"Mở ngoài\" để xem bằng Windows."
-                        .to_string()
-                }),
+                Ok(bytes) => decode_preview_rgba(&bytes, 440)
+                    .ok_or_else(|| strings(lang).toast_preview_decode_failed.to_string()),
                 Err(e) => Err(e.to_string()),
             };
             let _ = proxy.send_event(HubEvent::MediaPreviewLoaded {
@@ -823,14 +857,16 @@ impl ControlHubApp {
                         phone.shutdown();
                         self.retry_wifi_notify = None;
                         self.audio_ctrl = None;
-                        self.show_toast(false, "Đã ngắt kết nối iPhone");
+                        let lang = self.config.language.resolve();
+                        self.show_toast(false, strings(lang).toast_disconnected);
                         self.sync_window_size();
                     }
                 }
                 UiIntent::RetryWifiNow => {
                     if let Some(notify) = &self.retry_wifi_notify {
                         notify.notify_one();
-                        self.show_toast(false, "Đang thử kết nối Wi-Fi ngay...");
+                        let lang = self.config.language.resolve();
+                        self.show_toast(false, strings(lang).toast_retrying_wifi);
                     }
                 }
                 UiIntent::DismissConnectError => {
@@ -856,30 +892,26 @@ impl ControlHubApp {
                 }
                 UiIntent::PhoneScreenshot => {
                     if let Some(phone) = &self.phone {
+                        let lang = self.config.language.resolve();
                         if let Some(file) = phone.save_screenshot() {
-                            self.show_toast(false, format!("Đã lưu: {file}"));
+                            self.show_toast(false, fmt_saved_screenshot(lang, &file));
                         } else {
-                            self.show_toast(true, "Chưa có khung hình");
+                            self.show_toast(true, strings(lang).toast_no_frame_yet);
                         }
                     }
                 }
                 UiIntent::PhoneToggleTop => {
                     if let Some(phone) = &mut self.phone {
                         let on = phone.toggle_always_on_top();
-                        self.show_toast(
-                            false,
-                            if on {
-                                "Đã bật Ghim nổi"
-                            } else {
-                                "Đã tắt Ghim nổi"
-                            },
-                        );
+                        let s = strings(self.config.language.resolve());
+                        self.show_toast(false, if on { s.toast_pin_on } else { s.toast_pin_off });
                     }
                 }
                 UiIntent::PhoneRotate => {
                     if let Some(phone) = &mut self.phone {
                         let orient = phone.rotate_next();
-                        self.show_toast(false, format!("Đã xoay: {}", orient.label_vi()));
+                        let lang = self.config.language.resolve();
+                        self.show_toast(false, fmt_rotated(lang, orient.label(lang)));
                     }
                 }
                 UiIntent::PhoneScale(delta) => {
@@ -893,23 +925,22 @@ impl ControlHubApp {
                 }
                 UiIntent::RefreshAudioDevices => {
                     self.audio_devices = self.callbacks.list_audio_devices();
+                    let lang = self.config.language.resolve();
                     self.show_toast(
                         false,
-                        format!(
-                            "Tìm thấy {} thiết bị phát âm thanh",
-                            self.audio_devices.len()
-                        ),
+                        fmt_audio_devices_found(lang, self.audio_devices.len()),
                     );
                 }
                 UiIntent::SaveConfig => {
                     if let Some(ref ctrl) = self.audio_ctrl {
                         ctrl.apply_config(&self.config);
                     }
+                    let lang = self.config.language.resolve();
                     match self.config.save() {
-                        Ok(()) => self.show_toast(false, "Đã lưu cài đặt"),
+                        Ok(()) => self.show_toast(false, strings(lang).toast_settings_saved),
                         Err(e) => {
                             let loc = idock_core::localize_error_str(&format!("I/O error: {e}"));
-                            self.show_toast(true, loc.toast_text());
+                            self.show_toast(true, loc.toast_text_for(lang));
                         }
                     }
                 }
@@ -919,7 +950,8 @@ impl ControlHubApp {
                         ctrl.apply_config(&self.config);
                     }
                     let _ = self.config.save();
-                    self.show_toast(false, "Đã đặt lại mặc định");
+                    let lang = self.config.language.resolve();
+                    self.show_toast(false, strings(lang).toast_defaults_restored);
                 }
                 UiIntent::RefreshFileBridge => self.trigger_file_overview(),
                 UiIntent::SetFileBridgeTransport(mode) => {
@@ -928,7 +960,8 @@ impl ControlHubApp {
                     let _ = self.config.save();
                     self.files_state.app_dir_cache.clear();
                     self.files_state.preview = None;
-                    self.show_toast(false, format!("Chế độ kết nối tệp: {}", mode.label_vi()));
+                    let lang = self.config.language.resolve();
+                    self.show_toast(false, fmt_file_transport_mode(lang, mode.label(lang)));
                     self.trigger_file_overview();
                 }
                 UiIntent::SetMediaViewMode(view_mode) => {
@@ -940,10 +973,9 @@ impl ControlHubApp {
                 }
                 UiIntent::PickExportFolder => {
                     let proxy = self.proxy.clone();
+                    let title = strings(self.config.language.resolve()).dialog_pick_export_folder;
                     std::thread::spawn(move || {
-                        if let Some(dir) =
-                            pick_folder_dialog("Chọn thư mục lưu ảnh & tệp từ iPhone")
-                        {
+                        if let Some(dir) = pick_folder_dialog(title) {
                             let _ = proxy.send_event(HubEvent::ExportFolderPicked(dir));
                         }
                     });
@@ -979,10 +1011,11 @@ impl ControlHubApp {
                         .strip_prefix("/Documents")
                         .unwrap_or("")
                         .trim_start_matches('/');
+                    let lang = self.config.language.resolve();
                     let msg = if short_dir.is_empty() {
-                        "Đã đặt thư mục gốc làm nơi nhận mặc định".to_string()
+                        strings(lang).toast_default_root_set.to_string()
                     } else {
-                        format!("Đã đặt \"{short_dir}\" làm nơi nhận mặc định")
+                        fmt_default_dir_set(lang, short_dir)
                     };
                     self.show_toast(false, msg);
                 }
@@ -998,8 +1031,9 @@ impl ControlHubApp {
                 }
                 UiIntent::PickAndUploadFiles => {
                     let proxy = self.proxy.clone();
+                    let title = strings(self.config.language.resolve()).dialog_pick_upload_files;
                     std::thread::spawn(move || {
-                        let files = pick_files_dialog("Chọn tệp gửi sang iPhone");
+                        let files = pick_files_dialog(title);
                         if !files.is_empty() {
                             let _ = proxy.send_event(HubEvent::UploadFilesPicked(files));
                         }
@@ -1014,6 +1048,7 @@ impl ControlHubApp {
                         let parent_dir = self.files_state.current_app_dir.clone();
                         let cb = Arc::clone(&self.callbacks);
                         let cfg = self.config.clone();
+                        let lang = cfg.language.resolve();
                         let udid = self.primary_udid();
                         let proxy = self.proxy.clone();
                         std::thread::spawn(move || {
@@ -1024,7 +1059,7 @@ impl ControlHubApp {
                                 &parent_dir,
                                 &folder_name,
                             ) {
-                                Ok(_) => (true, format!("Đã tạo thư mục \"{folder_name}\"")),
+                                Ok(_) => (true, fmt_folder_created(lang, &folder_name)),
                                 Err(e) => (false, e.to_string()),
                             };
                             let _ = proxy.send_event(HubEvent::AppMutationFinished { ok, message });
@@ -1038,6 +1073,7 @@ impl ControlHubApp {
                     if let Some(bundle_id) = self.files_state.selected_app_bundle.clone() {
                         let cb = Arc::clone(&self.callbacks);
                         let cfg = self.config.clone();
+                        let lang = cfg.language.resolve();
                         let udid = self.primary_udid();
                         let proxy = self.proxy.clone();
                         std::thread::spawn(move || {
@@ -1048,7 +1084,7 @@ impl ControlHubApp {
                                 &remote_path,
                                 is_dir,
                             ) {
-                                Ok(()) => (true, "Đã xóa mục đã chọn".to_string()),
+                                Ok(()) => (true, strings(lang).toast_deleted_item.to_string()),
                                 Err(e) => (false, e.to_string()),
                             };
                             let _ = proxy.send_event(HubEvent::AppMutationFinished { ok, message });
@@ -1058,7 +1094,8 @@ impl ControlHubApp {
                 UiIntent::CancelTransfer => {
                     if let Some(ref cancel) = self.transfer_cancel {
                         cancel.store(true, Ordering::Relaxed);
-                        self.show_toast(false, "Đang hủy truyền tệp...");
+                        let lang = self.config.language.resolve();
+                        self.show_toast(false, strings(lang).toast_cancelling_transfer);
                     }
                 }
                 UiIntent::DismissTransferSummary => {
@@ -1098,6 +1135,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 }
 
                 // Surface hotswap / decoder recovery errors in the Dynamic Island toast so signal loss is never silent
+                let lang = self.config.language.resolve();
                 match phone_snap {
                     Some(snap) => match snap.state {
                         SessionState::Error | SessionState::Recovering => {
@@ -1105,13 +1143,13 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                 if self.last_surfaced_error.as_deref() != Some(err.as_str()) {
                                     self.last_surfaced_error = Some(err.clone());
                                     let loc = idock_core::localize_error_str(&err);
-                                    self.show_toast(true, loc.toast_text());
+                                    self.show_toast(true, loc.toast_text_for(lang));
                                 }
                             }
                         }
                         SessionState::Streaming => {
                             if self.last_surfaced_error.take().is_some() {
-                                self.show_toast(false, "Đã tự động kết nối lại iPhone");
+                                self.show_toast(false, strings(lang).toast_auto_reconnected);
                             }
                         }
                         _ => {}
@@ -1207,26 +1245,30 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                 self.connect_error = None;
                                 self.retry_wifi_notify = retry_notify;
                                 self.audio_ctrl = audio_ctrl;
+                                let lang = self.config.language.resolve();
+                                let s = strings(lang);
                                 self.show_toast(
                                     false,
                                     if is_airplay {
-                                        "Đang chờ AirPlay — Chọn 'iDock Desktop' trên iPhone"
+                                        s.toast_waiting_airplay
                                     } else {
-                                        "Đã kết nối iPhone"
+                                        s.toast_connected_iphone
                                     },
                                 );
                                 self.sync_window_size();
                             }
                             Err(e) => {
+                                let lang = self.config.language.resolve();
                                 let loc = idock_core::localize_error(&e);
-                                self.show_toast(true, loc.toast_text());
+                                self.show_toast(true, loc.toast_text_for(lang));
                                 self.connect_error = Some(loc);
                             }
                         }
                     }
                     Err(err) => {
+                        let lang = self.config.language.resolve();
                         let loc = idock_core::localize_error_str(&err);
-                        self.show_toast(true, loc.toast_text());
+                        self.show_toast(true, loc.toast_text_for(lang));
                         self.connect_error = Some(loc);
                     }
                 }
@@ -1244,8 +1286,9 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     self.connect_error = None;
                     self.show_toast(false, message);
                 } else {
+                    let lang = self.config.language.resolve();
                     let loc = idock_core::localize_error_str(&message);
-                    self.show_toast(true, loc.toast_text());
+                    self.show_toast(true, loc.toast_text_for(lang));
                     self.connect_error = Some(loc);
                 }
                 if rescan {
@@ -1295,8 +1338,9 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         }
                     }
                     Err(err) => {
+                        let lang = self.config.language.resolve();
                         self.files_state.error = Some(err.clone());
-                        self.show_toast(true, "Chưa tải được danh sách tệp");
+                        self.show_toast(true, strings(lang).toast_files_load_failed);
                     }
                 }
                 if let Some(hub) = &self.hub {
@@ -1341,16 +1385,18 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 self.transfer_cancel = None;
                 match res {
                     Ok(summary) => {
+                        let lang = self.config.language.resolve();
                         let toast_msg = if summary.cancelled {
-                            "Đã hủy truyền tệp".to_string()
+                            strings(lang).toast_transfer_cancelled.to_string()
                         } else {
                             match summary.direction {
                                 TransferDirection::Download => {
-                                    format!("Đã tải {} tệp về máy tính", summary.files_transferred)
+                                    fmt_downloaded_toast(lang, summary.files_transferred)
                                 }
-                                TransferDirection::Upload => format!(
-                                    "Đã gửi {} tệp → {}",
-                                    summary.files_transferred, summary.destination_label
+                                TransferDirection::Upload => fmt_upload_summary(
+                                    lang,
+                                    summary.files_transferred,
+                                    &summary.destination_label,
                                 ),
                             }
                         };
@@ -1396,7 +1442,8 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 self.files_state.refresh_local_export_cache(&dir);
                 self.config.file_bridge_export_dir = Some(dir.display().to_string());
                 let _ = self.config.save();
-                self.show_toast(false, "Đã đổi thư mục lưu tệp");
+                let lang = self.config.language.resolve();
+                self.show_toast(false, strings(lang).toast_export_folder_changed);
                 if let Some(hub) = &self.hub {
                     hub.window.request_redraw();
                 }

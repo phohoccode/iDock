@@ -1,22 +1,26 @@
 use crate::hub::model::{HubDoctorSummary, UiIntent};
+use crate::i18n::{fmt_doctor_need_fix, fmt_doctor_warn, strings};
 use crate::ios_ui::{
     glass_card_full, ios_badge, ios_button, ios_hairline, ios_split_row, IosButtonStyle, IosIcon,
     IosPalette,
 };
 use egui::{Align, Layout, RichText};
+use idock_core::ResolvedLanguage;
 use idock_diagnostics::{CheckStatus, DiagnosticCheck};
 
 pub(super) fn draw_ios_doctor_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     doctor: Option<&HubDoctorSummary>,
     doctor_running: bool,
     is_busy: bool,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("KIỂM TRA HỆ THỐNG")
+            RichText::new(s.section_system_check)
                 .size(11.2)
                 .strong()
                 .color(pal.text_tertiary),
@@ -26,7 +30,7 @@ pub(super) fn draw_ios_doctor_tab(
                 ui.add(egui::Spinner::new().size(15.0).color(pal.accent));
             } else if ios_button(
                 ui,
-                "Quét lại",
+                s.btn_rescan,
                 Some(IosIcon::Refresh),
                 IosButtonStyle::Secondary,
                 None,
@@ -46,23 +50,21 @@ pub(super) fn draw_ios_doctor_tab(
             ui.vertical_centered(|ui| {
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("Kiểm tra nhanh kết nối & máy tính")
+                    RichText::new(s.doctor_empty_title)
                         .size(14.5)
                         .strong()
                         .color(pal.text_primary),
                 );
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(
-                        "Tự kiểm tra kết nối cáp USB, Wi-Fi, tường lửa và khả năng hiển thị trên máy tính của bạn.",
-                    )
-                    .color(pal.text_secondary)
-                    .size(12.3),
+                    RichText::new(s.doctor_empty_desc)
+                        .color(pal.text_secondary)
+                        .size(12.3),
                 );
                 ui.add_space(12.0);
                 if ios_button(
                     ui,
-                    "Kiểm tra ngay",
+                    s.btn_check_now,
                     Some(IosIcon::ShieldCheck),
                     IosButtonStyle::Primary,
                     None,
@@ -101,21 +103,21 @@ pub(super) fn draw_ios_doctor_tab(
         ui.horizontal(|ui| {
             let (badge_txt, badge_col, summary_txt) = if fail_count > 0 {
                 (
-                    format!("Cần sửa ({fail_count})"),
+                    fmt_doctor_need_fix(lang, fail_count),
                     pal.red,
-                    "Một vài mục cần hoàn tất để kết nối mượt mà nhất.",
+                    s.doctor_summary_fail,
                 )
             } else if warn_count > 0 {
                 (
-                    format!("Lưu ý ({warn_count})"),
+                    fmt_doctor_warn(lang, warn_count),
                     pal.amber,
-                    "Hệ thống cơ bản sẵn sàng, có vài điểm nhỏ nên kiểm tra.",
+                    s.doctor_summary_warn,
                 )
             } else {
                 (
-                    "Sẵn sàng".to_string(),
+                    s.doctor_badge_ready.to_string(),
                     pal.green,
-                    "Máy tính và iPhone đều đã sẵn sàng kết nối.",
+                    s.doctor_summary_ok,
                 )
             };
             ios_badge(ui, None, &badge_txt, badge_col);
@@ -133,12 +135,12 @@ pub(super) fn draw_ios_doctor_tab(
         let total = visible_checks.len();
         for (idx, check) in visible_checks.iter().enumerate() {
             let (lbl, col) = match check.status {
-                CheckStatus::Pass => ("Tốt", pal.green),
-                CheckStatus::Warn => ("Lưu ý", pal.amber),
-                CheckStatus::Fail => ("Cần sửa", pal.red),
-                CheckStatus::Skipped => ("Chưa cần", pal.text_tertiary),
+                CheckStatus::Pass => (s.doctor_status_pass, pal.green),
+                CheckStatus::Warn => (s.doctor_status_warn, pal.amber),
+                CheckStatus::Fail => (s.doctor_status_fail, pal.red),
+                CheckStatus::Skipped => (s.doctor_status_skipped, pal.text_tertiary),
             };
-            let (title_vi, summary_vi, hint_vi) = friendly_check_copy(check);
+            let (title, summary, hint_opt) = friendly_check_copy(check, lang);
             let fix_opt = check
                 .fix_action
                 .as_ref()
@@ -154,7 +156,7 @@ pub(super) fn draw_ios_doctor_tab(
                             ui.spacing_mut().item_spacing.x = 7.0;
                             ios_badge(ui, None, lbl, col);
                             ui.label(
-                                RichText::new(title_vi)
+                                RichText::new(title)
                                     .strong()
                                     .size(13.2)
                                     .color(pal.text_primary),
@@ -164,7 +166,7 @@ pub(super) fn draw_ios_doctor_tab(
                     |ui| {
                         if ios_button(
                             ui,
-                            "Sửa ngay",
+                            s.btn_fix_now,
                             None,
                             IosButtonStyle::Primary,
                             Some(88.0),
@@ -182,7 +184,7 @@ pub(super) fn draw_ios_doctor_tab(
                     ui.spacing_mut().item_spacing.x = 7.0;
                     ios_badge(ui, None, lbl, col);
                     ui.label(
-                        RichText::new(title_vi)
+                        RichText::new(title)
                             .strong()
                             .size(13.2)
                             .color(pal.text_primary),
@@ -190,15 +192,11 @@ pub(super) fn draw_ios_doctor_tab(
                 });
             }
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(summary_vi)
-                    .size(12.1)
-                    .color(pal.text_secondary),
-            );
-            if let Some(hint) = hint_vi {
+            ui.label(RichText::new(summary).size(12.1).color(pal.text_secondary));
+            if let Some(hint) = hint_opt {
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new(format!("Cách xử lý: {hint}"))
+                    RichText::new(format!("{} {hint}", s.doctor_hint_prefix))
                         .size(11.5)
                         .color(pal.text_tertiary),
                 );
@@ -210,9 +208,19 @@ pub(super) fn draw_ios_doctor_tab(
     });
 }
 
-/// Translates technical `idock-diagnostics` check items into plain, friendly Vietnamese
+/// Translates technical `idock-diagnostics` check items into plain, friendly bilingual copy
 /// for everyday users in the Control Hub GUI (leaving `idock doctor` CLI untouched).
 fn friendly_check_copy(
+    check: &DiagnosticCheck,
+    lang: ResolvedLanguage,
+) -> (&'static str, &'static str, Option<&'static str>) {
+    match lang {
+        ResolvedLanguage::Vi => friendly_check_copy_vi(check),
+        ResolvedLanguage::En => friendly_check_copy_en(check),
+    }
+}
+
+fn friendly_check_copy_vi(
     check: &DiagnosticCheck,
 ) -> (&'static str, &'static str, Option<&'static str>) {
     match check.code.as_str() {
@@ -326,6 +334,136 @@ fn friendly_check_copy(
             match check.status {
                 CheckStatus::Pass => "Hoạt động bình thường.",
                 _ => "Cần kiểm tra thêm.",
+            },
+            None,
+        ),
+    }
+}
+
+fn friendly_check_copy_en(
+    check: &DiagnosticCheck,
+) -> (&'static str, &'static str, Option<&'static str>) {
+    match check.code.as_str() {
+        "E101" => (
+            "Apple Connection Service",
+            match check.status {
+                CheckStatus::Pass => "Apple's iPhone connection service is running normally.",
+                CheckStatus::Warn => "Could not verify Apple service status on this PC.",
+                _ => "Apple Devices app is not installed or not running on Windows.",
+            },
+            match check.status {
+                CheckStatus::Pass => None,
+                _ => {
+                    Some("Install and open Apple Devices from Microsoft Store, then reconnect USB.")
+                }
+            },
+        ),
+        "E102" => (
+            "USB Cable Bridge",
+            match check.status {
+                CheckStatus::Pass => "PC USB bridge to Apple services is ready.",
+                _ => "Cannot reach Apple's local USB bridge service.",
+            },
+            match check.status {
+                CheckStatus::Pass => None,
+                _ => Some("Reopen Apple Devices or click Fix Now if available."),
+            },
+        ),
+        "E201" | "E202" => (
+            "iPhone Detection",
+            match check.status {
+                CheckStatus::Pass => "iPhone detected and ready to connect.",
+                CheckStatus::Warn => "iPhone detected, but needs unlocking or Trust confirmation.",
+                _ => "No iPhone detected over USB or Wi-Fi.",
+            },
+            match check.status {
+                CheckStatus::Pass => None,
+                _ => Some("Plug in USB, unlock your iPhone, and tap Trust This Computer."),
+            },
+        ),
+        "E301" => (
+            "Developer Mode",
+            match check.status {
+                CheckStatus::Pass => "Enabled — ready for mouse and keyboard control from PC.",
+                CheckStatus::Skipped => {
+                    "Will be checked automatically once iPhone is connected via USB."
+                }
+                _ => "Not enabled on iPhone (you can still mirror via AirPlay).",
+            },
+            match check.status {
+                CheckStatus::Pass | CheckStatus::Skipped => None,
+                _ => Some(
+                    "Open Settings → Privacy & Security → Developer Mode on iPhone and turn it on.",
+                ),
+            },
+        ),
+        "E401" => (
+            "iPhone Control Readiness",
+            match check.status {
+                CheckStatus::Pass => "iPhone is ready for direct screen streaming and control.",
+                CheckStatus::Skipped => "Will be checked automatically when iPhone connects.",
+                _ => "Control permission needs reactivation after restarting your iPhone.",
+            },
+            match check.status {
+                CheckStatus::Pass | CheckStatus::Skipped => None,
+                _ => Some("Connect via USB and click Connect or Enable in the Devices tab."),
+            },
+        ),
+        "E601" => (
+            "Firewall & Wireless Discovery",
+            match check.status {
+                CheckStatus::Pass => {
+                    "Windows allows iDock wireless connections on your local network."
+                }
+                _ => "Windows Firewall may be blocking Wi-Fi or AirPlay connections.",
+            },
+            match check.status {
+                CheckStatus::Pass => None,
+                _ => Some("Click Fix Now to allow iDock through Windows Firewall automatically."),
+            },
+        ),
+        "E701" => (
+            "Local Wi-Fi Network",
+            match check.status {
+                CheckStatus::Pass => "Local Wi-Fi is healthy and ready for wireless connections.",
+                _ => "iPhone not found on the same Wi-Fi network.",
+            },
+            match check.status {
+                CheckStatus::Pass => None,
+                _ => Some("Ensure your iPhone and PC are connected to the same Wi-Fi network."),
+            },
+        ),
+        "E801" => (
+            "Display Graphics (GPU)",
+            match check.status {
+                CheckStatus::Pass => "Hardware-accelerated display rendering is ready.",
+                _ => "Hardware graphics acceleration is unavailable on this PC.",
+            },
+            match check.status {
+                CheckStatus::Pass => None,
+                _ => Some("Update your Windows graphics driver and rescan."),
+            },
+        ),
+        "E802" => (
+            "Windows Video Decoder",
+            match check.status {
+                CheckStatus::Pass => "Windows is ready to decode sharp video from your iPhone.",
+                CheckStatus::Warn => "Windows HEVC Video Extensions package is missing.",
+                _ => "Windows is missing required video playback components.",
+            },
+            match check.status {
+                CheckStatus::Pass => None,
+                CheckStatus::Warn => {
+                    Some("Install HEVC Video Extensions from Microsoft Store for direct streaming.")
+                }
+                _ => Some("Install Media Feature Pack in Windows Settings and restart your PC."),
+            },
+        ),
+        _ => (
+            "System Check",
+            match check.status {
+                CheckStatus::Pass => "Operating normally.",
+                _ => "Needs review.",
             },
             None,
         ),

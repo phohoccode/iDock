@@ -6,6 +6,7 @@
 //! 2. The host `AdaptiveStreamingEngine` for dynamic audio/video jitter cushion sizing and
 //!    network health classification.
 
+use crate::i18n::ResolvedLanguage;
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
@@ -30,13 +31,21 @@ impl NetworkHealthClass {
         }
     }
 
-    pub const fn label_vi(self) -> &'static str {
-        match self {
-            Self::Good => "Mạng tốt",
-            Self::Fair => "Mạng trung bình",
-            Self::Weak => "Mạng yếu",
-            Self::Critical => "Mạng rất yếu",
+    pub const fn label(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Good, ResolvedLanguage::Vi) => "Mạng tốt",
+            (Self::Good, ResolvedLanguage::En) => "Good network",
+            (Self::Fair, ResolvedLanguage::Vi) => "Mạng trung bình",
+            (Self::Fair, ResolvedLanguage::En) => "Fair network",
+            (Self::Weak, ResolvedLanguage::Vi) => "Mạng yếu",
+            (Self::Weak, ResolvedLanguage::En) => "Weak network",
+            (Self::Critical, ResolvedLanguage::Vi) => "Mạng rất yếu",
+            (Self::Critical, ResolvedLanguage::En) => "Poor network",
         }
+    }
+
+    pub const fn label_vi(self) -> &'static str {
+        self.label(ResolvedLanguage::Vi)
     }
 }
 

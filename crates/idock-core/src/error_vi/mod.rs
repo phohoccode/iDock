@@ -10,6 +10,7 @@
 mod rules;
 
 use crate::error::IdockError;
+use crate::i18n::ResolvedLanguage;
 use rules::ERROR_RULES;
 use serde::{Deserialize, Serialize};
 
@@ -28,47 +29,88 @@ pub enum ErrorAction {
 }
 
 impl ErrorAction {
-    pub fn button_label_vi(self) -> Option<&'static str> {
-        match self {
-            Self::None => None,
-            Self::OpenAirPlay => Some("Mở AirPlay"),
-            Self::OpenDoctor => Some("Mở Kiểm tra"),
-            Self::RevealDeveloperMode => Some("Hiện trên iPhone"),
-            Self::MountDdi => Some("Kích hoạt kết nối"),
-            Self::WifiPair => Some("Ghép Wi-Fi"),
-            Self::RescanDevices => Some("Quét lại"),
+    pub fn button_label(self, lang: ResolvedLanguage) -> Option<&'static str> {
+        match (self, lang) {
+            (Self::None, _) => None,
+            (Self::OpenAirPlay, ResolvedLanguage::Vi) => Some("Mở AirPlay"),
+            (Self::OpenAirPlay, ResolvedLanguage::En) => Some("Open AirPlay"),
+            (Self::OpenDoctor, ResolvedLanguage::Vi) => Some("Mở Kiểm tra"),
+            (Self::OpenDoctor, ResolvedLanguage::En) => Some("Open Diagnostics"),
+            (Self::RevealDeveloperMode, ResolvedLanguage::Vi) => Some("Hiện trên iPhone"),
+            (Self::RevealDeveloperMode, ResolvedLanguage::En) => Some("Show on iPhone"),
+            (Self::MountDdi, ResolvedLanguage::Vi) => Some("Kích hoạt kết nối"),
+            (Self::MountDdi, ResolvedLanguage::En) => Some("Enable Connection"),
+            (Self::WifiPair, ResolvedLanguage::Vi) => Some("Ghép Wi-Fi"),
+            (Self::WifiPair, ResolvedLanguage::En) => Some("Pair Wi-Fi"),
+            (Self::RescanDevices, ResolvedLanguage::Vi) => Some("Quét lại"),
+            (Self::RescanDevices, ResolvedLanguage::En) => Some("Rescan"),
         }
+    }
+
+    pub fn button_label_vi(self) -> Option<&'static str> {
+        self.button_label(ResolvedLanguage::Vi)
     }
 }
 
-/// Structured Vietnamese error representation for UI & CLI surfaces.
+/// Structured bilingual error representation for UI & CLI surfaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalizedError {
     pub code: &'static str,
     pub short_title: &'static str,
+    pub short_title_en: &'static str,
     pub message_vi: String,
+    pub message_en: String,
     pub action: ErrorAction,
 }
 
 impl LocalizedError {
+    pub fn title(&self, lang: ResolvedLanguage) -> &'static str {
+        match lang {
+            ResolvedLanguage::Vi => self.short_title,
+            ResolvedLanguage::En => self.short_title_en,
+        }
+    }
+
+    pub fn message(&self, lang: ResolvedLanguage) -> &str {
+        match lang {
+            ResolvedLanguage::Vi => &self.message_vi,
+            ResolvedLanguage::En => &self.message_en,
+        }
+    }
+
     /// Concise Dynamic Island toast string (`<= 38 chars`, never clipped awkwardly).
     pub fn toast_text(&self) -> String {
-        format!("[{}] {}", self.code, self.short_title)
+        self.toast_text_for(ResolvedLanguage::Vi)
+    }
+
+    pub fn toast_text_for(&self, lang: ResolvedLanguage) -> String {
+        format!("[{}] {}", self.code, self.title(lang))
     }
 
     /// Concise single-line CLI / startup dialog message.
     pub fn cli_text(&self) -> String {
-        format!("[{}] {} — {}", self.code, self.short_title, self.message_vi)
+        self.cli_text_for(ResolvedLanguage::Vi)
+    }
+
+    pub fn cli_text_for(&self, lang: ResolvedLanguage) -> String {
+        format!(
+            "[{}] {} — {}",
+            self.code,
+            self.title(lang),
+            self.message(lang)
+        )
     }
 }
 
-/// Localizes a typed [`IdockError`] into a structured Vietnamese [`LocalizedError`].
+/// Localizes a typed [`IdockError`] into a structured bilingual [`LocalizedError`].
 pub fn localize_error(err: &IdockError) -> LocalizedError {
     match err {
         IdockError::UsbmuxdUnreachable { .. } => LocalizedError {
             code: "USB-01",
             short_title: "Apple Devices / usbmuxd chưa chạy",
+            short_title_en: "Apple Devices / usbmuxd not running",
             message_vi: "Không kết nối được dịch vụ Apple usbmuxd (127.0.0.1:27015). Hãy mở ứng dụng Apple Devices (hoặc cài từ Microsoft Store) rồi cắm lại cáp USB.".to_string(),
+            message_en: "Cannot reach Apple usbmuxd service (127.0.0.1:27015). Open the Apple Devices app (or install it from Microsoft Store) and reconnect your USB cable.".to_string(),
             action: ErrorAction::OpenDoctor,
         },
         IdockError::Io(io_err) => localize_error_str(&format!("I/O error: {io_err}")),
@@ -77,7 +119,7 @@ pub fn localize_error(err: &IdockError) -> LocalizedError {
 }
 
 /// Localizes any raw error string (from `IdockError`, `anyhow::Error`, Apple XPC/CoreDevice,
-/// WMF, wgpu, or network layers) into a clean Vietnamese [`LocalizedError`].
+/// WMF, wgpu, or network layers) into a clean bilingual [`LocalizedError`].
 pub fn localize_error_str(raw: &str) -> LocalizedError {
     let trimmed = strip_technical_prefixes(raw);
     let lower = trimmed.to_ascii_lowercase();
@@ -93,7 +135,9 @@ pub fn localize_error_str(raw: &str) -> LocalizedError {
         return LocalizedError {
             code: "IDOCK",
             short_title: "Thông báo kết nối",
+            short_title_en: "Connection notice",
             message_vi: trimmed.to_string(),
+            message_en: trimmed.to_string(),
             action: ErrorAction::None,
         };
     }
@@ -102,7 +146,9 @@ pub fn localize_error_str(raw: &str) -> LocalizedError {
     LocalizedError {
         code: "ERR-00",
         short_title: "Đã xảy ra lỗi không xác định",
+        short_title_en: "Unexpected connection error",
         message_vi: "Không thể hoàn tất thao tác kết nối với iPhone. Hãy thử mở khóa iPhone, quét lại thiết bị hoặc mở Chẩn đoán (Doctor) để kiểm tra chi tiết (log lưu tại %LOCALAPPDATA%\\iDock\\logs\\idock.log).".to_string(),
+        message_en: "Could not complete the operation with your iPhone. Unlock your iPhone, rescan devices, or open Diagnostics for details (log saved at %LOCALAPPDATA%\\iDock\\logs\\idock.log).".to_string(),
         action: ErrorAction::OpenDoctor,
     }
 }

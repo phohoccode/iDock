@@ -1,16 +1,18 @@
 use crate::hub::model::{HubMirrorRequest, MergedDevice, UiIntent};
+use crate::i18n::strings;
 use crate::ios_ui::{
     glass_card_full, ios_badge, ios_button, ios_control_tile, ios_hairline, ios_split_row,
     ios_switch, is_transient_backend, paint_icon, paint_ios_battery, paint_ios_settings_icon,
     paint_iphone_hero_widget, IosButtonStyle, IosIcon, IosPalette,
 };
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
-use idock_core::{ConnectionType, HardwareButton, IdockConfig};
+use idock_core::{ConnectionType, HardwareButton, IdockConfig, ResolvedLanguage};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_ios_devices_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     devices: &[MergedDevice],
     is_busy: bool,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
@@ -21,6 +23,7 @@ pub(super) fn draw_ios_devices_tab(
     config: &mut IdockConfig,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     let is_live = phone_live.is_some();
     let live_backend = phone_live
         .map(|(_, _, _, _, backend, _, _)| backend.as_str())
@@ -38,14 +41,14 @@ pub(super) fn draw_ios_devices_tab(
                 paint_iphone_hero_widget(ui, Vec2::new(44.0, 80.0), false);
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("Chưa tìm thấy iPhone")
+                    RichText::new(s.devices_none_title)
                         .size(16.0)
                         .strong()
                         .color(pal.text_primary),
                 );
                 ui.add_space(3.0);
                 ui.label(
-                    RichText::new("Cắm cáp USB hoặc kết nối chung Wi-Fi để bắt đầu")
+                    RichText::new(s.devices_none_subtitle)
                         .size(12.4)
                         .color(pal.text_secondary),
                 );
@@ -53,7 +56,7 @@ pub(super) fn draw_ios_devices_tab(
                 if live_is_airplay {
                     if ios_button(
                         ui,
-                        "Ngắt AirPlay",
+                        s.btn_disconnect_airplay,
                         Some(IosIcon::Disconnect),
                         IosButtonStyle::Destructive,
                         None,
@@ -66,14 +69,14 @@ pub(super) fn draw_ios_devices_tab(
                     }
                 } else if ios_button(
                     ui,
-                    "Chỉ xem qua AirPlay",
+                    s.btn_airplay_view_only,
                     Some(IosIcon::AirPlay),
                     IosButtonStyle::Primary,
                     None,
                     34.0,
                     pal,
                 )
-                .on_hover_text("Chiếu màn hình nhanh qua AirPlay — không cần thiết lập thêm")
+                .on_hover_text(s.tooltip_airplay_view_only)
                 .clicked()
                 {
                     intents.push(UiIntent::StartMirror(HubMirrorRequest::AirPlayViewOnly));
@@ -83,7 +86,7 @@ pub(super) fn draw_ios_devices_tab(
         });
         ui.add_space(12.0);
         ui.label(
-            RichText::new("BẮT ĐẦU NHANH")
+            RichText::new(s.section_quick_start)
                 .size(11.2)
                 .strong()
                 .color(pal.text_tertiary),
@@ -91,33 +94,33 @@ pub(super) fn draw_ios_devices_tab(
         ui.add_space(6.0);
         glass_card_full(ui, pal, |ui| {
             ui.label(
-                RichText::new("Chỉ xem màn hình")
+                RichText::new(s.quick_view_only_title)
                     .size(12.8)
                     .strong()
                     .color(pal.green),
             );
             ui.add_space(2.0);
             ui.label(
-                RichText::new("Bấm Chỉ xem qua AirPlay ở trên → mở Trung tâm điều khiển trên iPhone → Phản chiếu màn hình → chọn iDock Desktop.")
+                RichText::new(s.quick_view_only_desc)
                     .size(12.1)
                     .color(pal.text_secondary),
             );
             ios_hairline(ui, pal, 0.0);
             ui.label(
-                RichText::new("Điều khiển bằng chuột & bàn phím")
+                RichText::new(s.quick_control_title)
                     .size(12.8)
                     .strong()
                     .color(pal.text_primary),
             );
             ui.add_space(3.0);
             ui.label(
-                RichText::new("1. Cài Apple Devices từ Microsoft Store, cắm cáp USB và bấm Tin cậy trên iPhone.")
+                RichText::new(s.quick_control_step1)
                     .size(12.1)
                     .color(pal.text_secondary),
             );
             ui.add_space(3.0);
             ui.label(
-                RichText::new("2. Bật Chế độ nhà phát triển trong Cài đặt → Quyền riêng tư & Bảo mật trên iPhone (chỉ làm 1 lần).")
+                RichText::new(s.quick_control_step2)
                     .size(12.1)
                     .color(pal.text_secondary),
             );
@@ -201,7 +204,7 @@ pub(super) fn draw_ios_devices_tab(
                                     if is_live {
                                         if ios_button(
                                             ui,
-                                            "Ngắt",
+                                            s.btn_disconnect,
                                             None,
                                             IosButtonStyle::Destructive,
                                             Some(right_w),
@@ -214,7 +217,7 @@ pub(super) fn draw_ios_devices_tab(
                                         }
                                     } else if ios_button(
                                         ui,
-                                        "Kết nối",
+                                        s.btn_connect,
                                         None,
                                         IosButtonStyle::Primary,
                                         Some(right_w),
@@ -222,9 +225,9 @@ pub(super) fn draw_ios_devices_tab(
                                         pal,
                                     )
                                     .on_hover_text(if dev.has_usb {
-                                        "Kết nối nhanh qua cáp USB"
+                                        s.tooltip_connect_usb
                                     } else {
-                                        "Kết nối không dây qua Wi-Fi"
+                                        s.tooltip_connect_wifi
                                     })
                                     .clicked()
                                     {
@@ -261,7 +264,7 @@ pub(super) fn draw_ios_devices_tab(
                     12.0,
                     |ui| {
                         ui.label(
-                            RichText::new("Đang khôi phục kết nối...")
+                            RichText::new(s.recovering_title)
                                 .size(13.0)
                                 .strong()
                                 .color(pal.amber),
@@ -275,7 +278,7 @@ pub(super) fn draw_ios_devices_tab(
                         if can_retry_wifi {
                             if ios_button(
                                 ui,
-                                "Thử lại Wi-Fi",
+                                s.btn_retry_wifi,
                                 None,
                                 IosButtonStyle::Primary,
                                 Some(116.0),
@@ -295,23 +298,26 @@ pub(super) fn draw_ios_devices_tab(
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("ĐIỀU KHIỂN NHANH")
+                RichText::new(s.section_quick_controls)
                     .size(11.2)
                     .strong()
                     .color(pal.text_tertiary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let adaptive_badge = live_snap
-                    .map(|s| s.adaptive_status_vi.as_str())
-                    .filter(|s| !s.is_empty());
+                    .map(|snap| snap.adaptive_status(lang))
+                    .filter(|txt| !txt.is_empty());
                 if is_recovering {
                     ui.label(
-                        RichText::new("Đang kết nối lại...")
+                        RichText::new(s.status_reconnecting)
                             .size(11.5)
                             .color(pal.amber),
                     );
                 } else if let Some(adp) = adaptive_badge {
-                    let is_warn = adp.contains("Mạng yếu") || adp.contains("khôi phục");
+                    let is_warn = adp.contains("Mạng yếu")
+                        || adp.contains("khôi phục")
+                        || adp.contains("Weak network")
+                        || adp.contains("Recovering");
                     ui.label(RichText::new(adp).size(11.5).color(if is_warn {
                         pal.amber
                     } else {
@@ -328,8 +334,17 @@ pub(super) fn draw_ios_devices_tab(
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Home, "Home", false, false, pal)
-                .clicked()
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Home,
+                s.tile_home,
+                false,
+                false,
+                pal,
+            )
+            .clicked()
             {
                 intents.push(UiIntent::PhoneButton(HardwareButton::Home));
             }
@@ -338,7 +353,7 @@ pub(super) fn draw_ios_devices_tab(
                 tile_w,
                 tile_h,
                 IosIcon::AppSwitcher,
-                "Đa nhiệm",
+                s.tile_apps,
                 false,
                 false,
                 pal,
@@ -352,7 +367,7 @@ pub(super) fn draw_ios_devices_tab(
                 tile_w,
                 tile_h,
                 IosIcon::Lock,
-                "Khóa máy",
+                s.tile_lock,
                 false,
                 false,
                 pal,
@@ -366,7 +381,7 @@ pub(super) fn draw_ios_devices_tab(
                 tile_w,
                 tile_h,
                 IosIcon::Camera,
-                "Chụp ảnh",
+                s.tile_shot,
                 false,
                 false,
                 pal,
@@ -384,7 +399,7 @@ pub(super) fn draw_ios_devices_tab(
                 tile_w,
                 tile_h,
                 IosIcon::Pin,
-                "Ghim nổi",
+                s.tile_pin,
                 *on_top,
                 false,
                 pal,
@@ -398,7 +413,7 @@ pub(super) fn draw_ios_devices_tab(
                 tile_w,
                 tile_h,
                 IosIcon::ZoomOut,
-                "Thu nhỏ",
+                s.tile_zoom_out,
                 false,
                 false,
                 pal,
@@ -412,7 +427,7 @@ pub(super) fn draw_ios_devices_tab(
                 tile_w,
                 tile_h,
                 IosIcon::ZoomIn,
-                "Phóng to",
+                s.tile_zoom_in,
                 false,
                 false,
                 pal,
@@ -426,12 +441,12 @@ pub(super) fn draw_ios_devices_tab(
                 tile_w,
                 tile_h,
                 IosIcon::Rotate,
-                "Xoay 90°",
+                s.tile_rotate,
                 *is_land,
                 false,
                 pal,
             )
-            .on_hover_text("Xoay ngang / dọc (Ctrl+Shift+R)")
+            .on_hover_text(s.tooltip_rotate)
             .clicked()
             {
                 intents.push(UiIntent::PhoneRotate);
@@ -460,11 +475,11 @@ pub(super) fn draw_ios_devices_tab(
                 );
                 ui.add_space(2.0);
                 let status_lbl = if !config.enable_audio {
-                    "Âm thanh: Đang tắt"
+                    s.audio_status_off
                 } else if config.audio_muted {
-                    "Âm thanh: Đã tắt tiếng"
+                    s.audio_status_muted
                 } else {
-                    "Âm thanh iPhone"
+                    s.audio_status_on
                 };
                 ui.label(
                     RichText::new(status_lbl)
@@ -486,9 +501,9 @@ pub(super) fn draw_ios_devices_tab(
                         if ios_button(
                             ui,
                             if config.audio_muted {
-                                "Bật tiếng"
+                                s.btn_unmute
                             } else {
-                                "Tắt tiếng"
+                                s.btn_mute
                             },
                             None,
                             style,
@@ -542,19 +557,27 @@ pub(super) fn draw_ios_devices_tab(
         return;
     }
 
-    // 3. Inline readable Vietnamese error card (only when disconnected)
+    // 3. Inline readable bilingual error card (only when disconnected)
     if let Some(loc_err) = connect_error {
         glass_card_full(ui, pal, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(loc_err.short_title)
+                    RichText::new(loc_err.title(lang))
                         .size(13.2)
                         .strong()
                         .color(pal.red),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ios_button(ui, "Đóng", None, IosButtonStyle::Subtle, None, 24.0, pal)
-                        .clicked()
+                    if ios_button(
+                        ui,
+                        s.btn_close,
+                        None,
+                        IosButtonStyle::Subtle,
+                        None,
+                        24.0,
+                        pal,
+                    )
+                    .clicked()
                     {
                         intents.push(UiIntent::DismissConnectError);
                     }
@@ -562,11 +585,11 @@ pub(super) fn draw_ios_devices_tab(
             });
             ui.add_space(4.0);
             ui.label(
-                RichText::new(&loc_err.message_vi)
+                RichText::new(loc_err.message(lang))
                     .size(12.0)
                     .color(pal.text_secondary),
             );
-            if let Some(btn_label) = loc_err.action.button_label_vi() {
+            if let Some(btn_label) = loc_err.action.button_label(lang) {
                 ui.add_space(9.0);
                 ui.horizontal(|ui| {
                     if ios_button(
@@ -618,7 +641,7 @@ pub(super) fn draw_ios_devices_tab(
 
         if need_dev_mode || need_activate || need_wifi_pair {
             ui.label(
-                RichText::new("CẦN HOÀN TẤT")
+                RichText::new(s.section_setup_required)
                     .size(11.2)
                     .strong()
                     .color(pal.text_tertiary),
@@ -648,13 +671,13 @@ pub(super) fn draw_ios_devices_tab(
                                     });
                                     ui.vertical(|ui| {
                                         ui.label(
-                                            RichText::new("Chế độ nhà phát triển")
+                                            RichText::new(s.setup_dev_mode_title)
                                                 .size(13.5)
                                                 .strong()
                                                 .color(pal.text_primary),
                                         );
                                         ui.label(
-                                            RichText::new("Bật 1 lần trên iPhone để điều khiển bằng chuột & phím")
+                                            RichText::new(s.setup_dev_mode_desc)
                                                 .size(11.6)
                                                 .color(pal.text_secondary),
                                         );
@@ -665,7 +688,7 @@ pub(super) fn draw_ios_devices_tab(
                                 ui.add_space(4.0);
                                 if ios_button(
                                     ui,
-                                    "Hiện trên iPhone",
+                                    s.btn_reveal_dev_mode,
                                     None,
                                     IosButtonStyle::Secondary,
                                     Some(114.0),
@@ -702,13 +725,13 @@ pub(super) fn draw_ios_devices_tab(
                                     });
                                     ui.vertical(|ui| {
                                         ui.label(
-                                            RichText::new("Kích hoạt điều khiển")
+                                            RichText::new(s.setup_activate_title)
                                                 .size(13.5)
                                                 .strong()
                                                 .color(pal.text_primary),
                                         );
                                         ui.label(
-                                            RichText::new("Cần kích hoạt lại sau khi khởi động lại iPhone")
+                                            RichText::new(s.setup_activate_desc)
                                                 .size(11.6)
                                                 .color(pal.text_secondary),
                                         );
@@ -719,7 +742,7 @@ pub(super) fn draw_ios_devices_tab(
                                 ui.add_space(4.0);
                                 if ios_button(
                                     ui,
-                                    "Kích hoạt",
+                                    s.btn_activate,
                                     None,
                                     IosButtonStyle::Secondary,
                                     Some(100.0),
@@ -755,13 +778,13 @@ pub(super) fn draw_ios_devices_tab(
                                     });
                                     ui.vertical(|ui| {
                                         ui.label(
-                                            RichText::new("Dùng không dây qua Wi-Fi")
+                                            RichText::new(s.setup_wifi_title)
                                                 .size(13.5)
                                                 .strong()
                                                 .color(pal.text_primary),
                                         );
                                         ui.label(
-                                            RichText::new("Ghép 1 lần qua cáp để lần sau không cần dây")
+                                            RichText::new(s.setup_wifi_desc)
                                                 .size(11.6)
                                                 .color(pal.text_secondary),
                                         );
@@ -772,7 +795,7 @@ pub(super) fn draw_ios_devices_tab(
                                 ui.add_space(4.0);
                                 if ios_button(
                                     ui,
-                                    "Ghép Wi-Fi",
+                                    s.btn_pair_wifi,
                                     None,
                                     IosButtonStyle::Secondary,
                                     Some(100.0),
@@ -811,13 +834,13 @@ pub(super) fn draw_ios_devices_tab(
                             });
                             ui.vertical(|ui| {
                                 ui.label(
-                                    RichText::new("Chỉ xem qua AirPlay")
+                                    RichText::new(s.btn_airplay_view_only)
                                         .size(13.5)
                                         .strong()
                                         .color(pal.text_primary),
                                 );
                                 ui.label(
-                                    RichText::new("Chiếu nhanh không cần điều khiển chuột & phím")
+                                    RichText::new(s.airplay_secondary_desc)
                                         .size(11.6)
                                         .color(pal.text_secondary),
                                 );
@@ -828,7 +851,7 @@ pub(super) fn draw_ios_devices_tab(
                         ui.add_space(4.0);
                         if ios_button(
                             ui,
-                            "Mở AirPlay",
+                            s.btn_open_airplay,
                             None,
                             IosButtonStyle::Secondary,
                             Some(104.0),
