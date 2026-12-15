@@ -16,7 +16,7 @@ const { dict, repo } = Astro.props;
   style="border-color: var(--divider);"
 >
   <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-    <div class="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
+    <div class="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
       <!-- Left Editorial Header -->
       <div class="lg:col-span-4" data-reveal="mask">
         <div
@@ -31,14 +31,14 @@ const { dict, repo } = Astro.props;
         >
           {dict.title}
         </h2>
-        <p class="mt-4 text-sm leading-relaxed sm:text-base" style="color: var(--text-secondary);">
+        <p class="mt-3 text-sm leading-relaxed" style="color: var(--text-secondary);">
           {dict.subtitle}
         </p>
         <a
           href={`${repo.repoUrl}/blob/main/COMPATIBILITY.md`}
           target="_blank"
           rel="noopener noreferrer"
-          class="link-underline mt-6 inline-flex items-center gap-1.5 text-xs font-semibold"
+          class="link-underline mt-5 inline-flex items-center gap-1.5 text-xs font-semibold"
           style="color: var(--accent-text);"
         >
           <span>{dict.docsLinkText}</span>
@@ -46,13 +46,10 @@ const { dict, repo } = Astro.props;
         </a>
       </div>
 
-      <!-- Right Cardless Hairline Accordion (Native Keyboard-Accessible <details>) -->
+      <!-- Right Cardless Hairline Accordion (All Collapsed by Default for Clean Scanning) -->
       <div class="divide-y border-t border-b lg:col-span-8" style="border-color: var(--divider);">
-        {dict.items.map((item, idx) => (
-          <details
-            class="group py-5"
-            open={idx === 0}
-          >
+        {dict.items.map((item) => (
+          <details class="group py-4">
             <summary
               class="flex cursor-pointer list-none items-start justify-between gap-4 rounded-lg text-left text-sm font-semibold leading-snug select-none transition-colors hover:text-[var(--accent-text)] sm:text-[15px] [&::-webkit-details-marker]:hidden"
               style="color: var(--text);"
@@ -73,7 +70,7 @@ const { dict, repo } = Astro.props;
               </svg>
             </summary>
             <p
-              class="mt-3 pr-6 text-xs leading-relaxed sm:text-sm sm:leading-relaxed"
+              class="mt-2.5 pr-6 text-xs leading-relaxed sm:text-sm sm:leading-relaxed"
               style="color: var(--text-secondary);"
             >
               {item.a}

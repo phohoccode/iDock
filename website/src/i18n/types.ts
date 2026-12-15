@@ -21,7 +21,6 @@ export interface Dictionary {
   nav: {
     features: string;
     modes: string;
-    useCases: string;
     gettingStarted: string;
     faq: string;
     download: string;
@@ -53,26 +52,24 @@ export interface Dictionary {
     tryBtn: string;
     viewScreenBtn: string;
     items: Array<{
+      icon: 'mirror' | 'control' | 'audio' | 'photos' | 'files' | 'connect';
       preset?: 'display' | 'input' | 'audio' | 'handoff';
       galleryIndex?: number;
       num: string;
-      eyebrow: string;
       title: string;
       body: string;
-      benefitTag: string;
       scopeNote: string;
     }>;
     connectivity: {
       eyebrow: string;
       title: string;
-      subtitle: string;
       compareLinkText: string;
       methods: Array<{
         id: 'usb' | 'wifi' | 'airplay';
+        flowLabel: string;
         badge: string;
         title: string;
-        bestFor: string;
-        capabilities: string;
+        summary: string;
         requirement: string;
       }>;
     };
@@ -82,11 +79,10 @@ export interface Dictionary {
     title: string;
     subtitle: string;
     items: Array<{
-      num: string;
+      icon: 'work' | 'photos' | 'present' | 'media' | 'dev';
       category: string;
       title: string;
-      problem: string;
-      solution: string;
+      benefit: string;
       note?: string;
     }>;
   };
@@ -104,6 +100,7 @@ export interface Dictionary {
     }>;
     trustEyebrow: string;
     pillars: Array<{
+      icon: 'local' | 'open' | 'verified';
       badge: string;
       title: string;
       description: string;
@@ -164,8 +161,8 @@ export interface Dictionary {
     title: string;
     subtitle: string;
     requirementsTitle: string;
-    compatibilityNote: string;
-    shortcutsTitle: string;
+    setupTabsLabel: string;
+    shortcutsToggle: string;
     shortcuts: Array<{ keys: string; action: string }>;
   };
   faq: {
@@ -187,6 +184,7 @@ export interface Dictionary {
     mobileCopiedBtn: string;
     recommendedTag: string;
     downloadBtn: string;
+    otherFormatsToggle: string;
     allReleasesBtn: string;
     advancedToggle: string;
     checksumTitle: string;
@@ -211,13 +209,6 @@ export interface Dictionary {
     arm64Package: DownloadPackage;
   };
   footer: {
-    finalCta: {
-      eyebrow: string;
-      title: string;
-      subtitle: string;
-      primaryBtn: string;
-      secondaryBtn: string;
-    };
     tagline: string;
     privacyNote: string;
     productCol: string;

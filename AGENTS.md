@@ -60,6 +60,7 @@
   - Maintain strict Vietnamese/English parity, preserve the existing UI/UX, **avoid hardcoded release version/metadata** in `website/src/` (keep copy evergreen and let `sync-release.mjs` / GitHub Releases provide live version, notes, and checksums), and verify `npm run build` + `npm test` before release approval.
 - **Website Governance & Design Preservation (`docs/website/`):**
   - Follow **Design Evolution (not Full Redesign)** as documented in `docs/website/design-principles.md`, `docs/website/design-system.md`, `docs/website/content-guidelines.md`, `docs/website/product-feature-registry.md`, `docs/website/section-architecture.md`, and `docs/website/release-sync-policy.md`.
+  - Follow **Content Simplicity & Visual Storytelling** (`docs/website/content-simplification-guidelines.md`, `docs/website/content-mapping.md`, `docs/website/visual-storytelling-guidelines.md`): **never add a new paragraph if the message can be communicated more clearly through existing copy, a real product visual/interaction, or a single concise sentence.** Keep landing page copy scannable (0 paragraphs > 25 words on main scan flow) and use 3-level Progressive Disclosure (Scan → Explore → Deep Dive) without hiding mandatory requirements or limits.
   - Keep `#hero-product-stage` parallax host outside React islands (`Hero.astro`), ensure all benchmark/feature claims cite verified evidence (no unconditioned absolutes), and verify zero console errors, zero horizontal overflow (320–1920px), and `npm test` + `npm run build` before proposing website updates.
 
 ---
