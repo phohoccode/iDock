@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Folder, Images, LayoutGrid, Maximize2, MonitorSmartphone, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { GlassLayer } from '@/components/liquid-glass/glass-layer';
 import { showcasePreviewWidth, type ProductShowcaseData } from '@/lib/product-showcase';
 
 type Feature = ProductShowcaseData['features'][number];
@@ -229,7 +231,12 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
             );
           })}
 
-          <span aria-hidden="true" className="absolute right-3 bottom-3 z-10 grid size-10 place-items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors group-hover:text-[var(--accent-text)] sm:right-4 sm:bottom-4">
+          <span
+            data-glass-host=""
+            aria-hidden="true"
+            className="absolute right-3 bottom-3 z-10 grid size-10 place-items-center rounded-xl border border-black/10 bg-[#e8eef7] text-slate-900 shadow-sm transition-colors group-hover:text-[var(--accent-text)] sm:right-4 sm:bottom-4 dark:border-white/15 dark:bg-[#171e2c] dark:text-slate-100"
+          >
+            <GlassLayer material="tinted" pull={false} />
             <Maximize2 className="size-4" />
           </span>
         </button>
@@ -264,14 +271,16 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
                 </a>
               )}
             </div>
-            <button
-              type="button"
+            <GlassButton
+              material="clear"
+              size="sm"
+              pull={false}
               aria-label={data.closeImage}
               onClick={() => dialog.current?.close()}
-              className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-lg border border-[var(--border)] hover:bg-[var(--bg-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)]"
+              className="h-10 w-10 shrink-0 rounded-xl px-0"
             >
               <X className="size-4" aria-hidden="true" />
-            </button>
+            </GlassButton>
           </header>
           {enlargedIndex !== null && (
             <div className="flex min-h-0 items-center justify-center p-3 sm:p-5">

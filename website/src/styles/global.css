@@ -1,5 +1,24 @@
 @import "tailwindcss";
 @import "./motion.css";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Fira Code Variable — Latin & Latin-Ext only (drops unused Cyrillic/Greek/Symbols2 subsets) */
+@font-face {
+  font-family: "Fira Code Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 700;
+  src: url("@fontsource-variable/fira-code/files/fira-code-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: "Fira Code Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 700;
+  src: url("@fontsource-variable/fira-code/files/fira-code-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
 
 @theme {
   --font-sans: "Space Grotesk Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -280,4 +299,118 @@
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
+}
+
+/* Liquid Glass shared runtime CSS (loaded once globally instead of duplicating per Astro island) */
+[data-glass-tempo="quick"] {
+  --glass-swap-time: 0.25s;
+  --glass-swap-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --glass-letter-time: 0.25s;
+  --glass-letter-ease: cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-glass-tempo="default"] {
+  --glass-swap-time: 0.38s;
+  --glass-swap-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --glass-letter-time: 0.4s;
+  --glass-letter-ease: ease-out;
+}
+@layer components {
+  :where([data-glass-host]) {
+    position: relative;
+    isolation: isolate;
+  }
+}
+[data-glass-host],
+[data-glass-anchor] {
+  -webkit-tap-highlight-color: transparent;
+}
+[data-glass-host][data-glass-ready] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+@keyframes glass-marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+[data-glass-marquee] {
+  animation: glass-marquee var(--glass-marquee-duration, 5s) linear infinite;
+}
+@keyframes glass-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    transform: translateY(4px);
+  }
+}
+[data-glass-in] {
+  animation: glass-in var(--glass-swap-time, 0.38s) var(--glass-swap-ease, cubic-bezier(0.2, 0.8, 0.2, 1)) both;
+}
+@keyframes glass-letter {
+  from {
+    opacity: 0;
+    filter: blur(10px) brightness(0);
+  }
+}
+[data-glass-letter] {
+  animation: glass-letter var(--glass-letter-time, 0.4s) var(--glass-letter-ease, ease-out) both;
+  animation-delay: calc(var(--glass-c, 0) * 0.01s);
+}
+@keyframes glass-draw {
+  from {
+    stroke-dashoffset: 25;
+  }
+}
+[data-glass-draw] {
+  stroke-dasharray: 25;
+  animation: glass-draw 0.42s cubic-bezier(0.65, 0, 0.35, 1) 0.12s both;
+}
+@keyframes glass-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+[data-glass-spin] {
+  animation: glass-spin 0.8s linear infinite;
+}
+[data-glass-ready] [data-glass-fallback] {
+  visibility: hidden;
+}
+[data-glass-ready] [data-glass-fallback] [data-glass-marquee] {
+  animation: none;
+}
+@keyframes glass-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes glass-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-glass-marquee],
+  [data-glass-draw] {
+    animation: none;
+  }
+  [data-glass-in],
+  [data-glass-letter] {
+    animation: glass-fade 0.15s ease-out both;
+  }
+  [data-glass-spin] {
+    animation: glass-breathe 1.6s ease-in-out infinite;
+  }
+}
+
+/* Defer layout/paint work on heavy static below-the-fold sections (excluding WebGL glass islands) */
+#use-cases,
+#performance,
+#faq,
+footer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 640px;
 }

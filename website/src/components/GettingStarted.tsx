@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useRef, useState, type CSSProperties } from 'react';
 import {
   ChevronDown,
   Keyboard,
@@ -8,9 +8,12 @@ import {
   Table2,
   Volume2,
 } from 'lucide-react';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 import type { Dictionary } from '@/i18n/types';
 import type { Compatibility } from '@/lib/compatibility';
-import CompatibilityDialog from './CompatibilityDialog';
+
+const CompatibilityDialog = lazy(() => import('./CompatibilityDialog'));
 
 interface Props {
   dict: Dictionary['gettingStarted'];
@@ -21,7 +24,16 @@ const reqIcons = [Laptop, Smartphone, ShieldCheck, Volume2];
 
 export default function GettingStarted({ dict, compatibility }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const [dialogMounted, setDialogMounted] = useState(false);
   const [selectedGuideId, setSelectedGuideId] = useState<'coredevice' | 'airplay'>('coredevice');
+
+  const openCompatibilityDialog = () => {
+    if (dialogRef.current) {
+      if (!dialogRef.current.open) dialogRef.current.showModal();
+    } else {
+      setDialogMounted(true);
+    }
+  };
 
   const orderedGuides = [
     compatibility.guides.find((g) => g.id === 'coredevice'),
@@ -56,18 +68,21 @@ export default function GettingStarted({ dict, compatibility }: Props) {
             </p>
           </div>
 
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            aria-controls="compatibility-dialog"
-            onClick={() => dialogRef.current?.showModal()}
-            data-reveal-react="slide"
-            className="btn-press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 self-start rounded-xl border px-4 text-xs font-semibold hover:bg-[var(--bg-subtle)] md:min-h-0 md:h-10 md:self-auto"
-            style={{ '--reveal-delay': '45ms', borderColor: 'var(--border-strong)', color: 'var(--text)' } as CSSProperties}
-          >
-            <Table2 className="h-4 w-4" style={{ color: 'var(--accent-text)' }} aria-hidden="true" />
-            <span>{compatibility.compare}</span>
-          </button>
+          <div data-reveal-react="slide" style={{ '--reveal-delay': '45ms' } as CSSProperties} className="shrink-0 self-start md:self-auto">
+            <GlassButton
+              material="clear"
+              size="md"
+              aria-label={compatibility.compare}
+              icon={<Table2 className="h-4 w-4 text-[var(--accent-text)]" aria-hidden="true" />}
+              iconPosition="start"
+              aria-haspopup="dialog"
+              aria-controls={dialogMounted ? 'compatibility-dialog' : undefined}
+              onClick={openCompatibilityDialog}
+              className="rounded-xl text-xs"
+            >
+              {compatibility.compare}
+            </GlassButton>
+          </div>
         </div>
 
         {/* Compact Visual Requirements Strip (4 Scannable Columns with Icons) */}
@@ -103,37 +118,19 @@ export default function GettingStarted({ dict, compatibility }: Props) {
           </div>
         </div>
 
-        {/* Interactive Tabbed 3-Step Setup (Choose Your Path — Cuts Cognitive Load in Half) */}
+        {/* Interactive Tabbed 3-Step Setup (Choose Your Path — Liquid Glass Travelling Lens) */}
         <div className="mt-10 border-t pt-8" style={{ borderColor: 'var(--divider)' }}>
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div
-              role="tablist"
+            <GlassTabs<'coredevice' | 'airplay'>
               aria-label={dict.setupTabsLabel}
-              className="inline-grid w-full grid-cols-2 rounded-xl border p-1 sm:w-auto"
-              style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-subtle)' }}
-            >
-              {orderedGuides.map((guide) => {
-                const active = guide.id === activeGuide.id;
-                return (
-                  <button
-                    key={guide.id}
-                    type="button"
-                    role="tab"
-                    id={`setup-tab-${guide.id}`}
-                    aria-selected={active}
-                    aria-controls={`setup-panel-${guide.id}`}
-                    onClick={() => setSelectedGuideId(guide.id)}
-                    className="min-h-[40px] cursor-pointer rounded-lg px-3.5 text-xs font-semibold transition-colors sm:min-h-0 sm:h-9"
-                    style={{
-                      backgroundColor: active ? 'var(--accent)' : 'transparent',
-                      color: active ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {guide.badge}
-                  </button>
-                );
-              })}
-            </div>
+              value={selectedGuideId}
+              onValueChange={setSelectedGuideId}
+              size="md"
+              options={orderedGuides.map((guide) => ({
+                value: guide.id as 'coredevice' | 'airplay',
+                label: guide.badge,
+              }))}
+            />
           </div>
 
           <div
@@ -202,7 +199,11 @@ export default function GettingStarted({ dict, compatibility }: Props) {
         </details>
       </div>
 
-      <CompatibilityDialog compatibility={compatibility} dialogRef={dialogRef} />
+      {dialogMounted && (
+        <Suspense fallback={null}>
+          <CompatibilityDialog compatibility={compatibility} dialogRef={dialogRef} autoOpen />
+        </Suspense>
+      )}
     </section>
   );
 }

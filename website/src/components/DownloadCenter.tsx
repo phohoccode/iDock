@@ -10,6 +10,11 @@ import {
   X,
   ChevronDown,
 } from 'lucide-react';
+import { GlassActionButton } from '@/components/liquid-glass/glass-action-button';
+import { GlassBadge } from '@/components/liquid-glass/glass-badge';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { GlassCard } from '@/components/liquid-glass/glass-card';
+import { createDownloadSweep } from '@/lib/liquid-sweep';
 import type { Dictionary } from '@/i18n/types';
 import { checksumCommand, noteGroups, repository } from '@/lib/release-data';
 import { useRelease } from '@/lib/release-client';
@@ -133,24 +138,23 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
             <p className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
               {dict.detectedOsOther}
             </p>
-            <button
-              type="button"
+            <GlassButton
+              material="clear"
+              size="sm"
+              pull={false}
               onClick={() => void shareOrCopyPageLink()}
-              className="btn-press inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+              icon={
+                copiedLink ? (
+                  <Check className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
+                ) : (
+                  <Share2 className="h-3.5 w-3.5 text-[var(--accent-text)]" aria-hidden="true" />
+                )
+              }
+              iconPosition="start"
+              className="min-h-[38px] rounded-xl px-3 text-xs"
             >
-              {copiedLink ? (
-                <>
-                  <Check className="h-3.5 w-3.5" style={{ color: 'var(--emerald)' }} aria-hidden="true" />
-                  <span style={{ color: 'var(--emerald)' }}>{dict.mobileCopiedBtn}</span>
-                </>
-              ) : (
-                <>
-                  <Share2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} aria-hidden="true" />
-                  <span>{dict.mobileShareBtn}</span>
-                </>
-              )}
-            </button>
+              {copiedLink ? dict.mobileCopiedBtn : dict.mobileShareBtn}
+            </GlassButton>
           </div>
         )}
 
@@ -160,7 +164,7 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
           </p>
         )}
 
-        {/* Classic 3 Functional Download Cards */}
+        {/* Functional Liquid Glass Download Cards */}
         <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
           {packages.map((pkg, idx) => {
             const matchedAsset = release?.packages[pkg.id];
@@ -168,76 +172,122 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
             const fileSize = matchedAsset
               ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(matchedAsset.size / 1_000_000) + ' MB'
               : '';
+            const targetHref = matchedAsset?.url ?? releaseUrl;
+            const buttonLabel = matchedAsset ? `${dict.downloadBtn} ${release?.tag ?? ''}`.trim() : dict.githubBtn;
+
+            const startDownload = () => {
+              const link = document.createElement('a');
+              link.href = targetHref;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              document.body.appendChild(link);
+              link.click();
+              link.remove();
+            };
 
             return (
               <div
                 key={pkg.id}
                 data-reveal-react="slide"
-                className="flex flex-col justify-between rounded-2xl border p-6 transition-colors sm:p-7"
-                style={{
-                  '--reveal-delay': `${idx * 45}ms`,
-                  borderColor: pkg.recommended ? 'var(--accent-border)' : 'var(--border)',
-                  backgroundColor: pkg.recommended ? 'var(--bg-elevated)' : 'transparent',
-                } as CSSProperties}
+                style={{ '--reveal-delay': `${idx * 45}ms` } as CSSProperties}
+                className="flex"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-xl font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
-                        {pkg.title}
-                      </h3>
-                      <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                        {pkg.subtitle}
-                      </p>
+                <GlassCard
+                  blur={4}
+                  tint={pkg.recommended ? 0.72 : 0.52}
+                  optics={
+                    pkg.recommended
+                      ? { borderColor: '#4da3ff', borderAlpha: 0.48, borderWidth: 1.1 }
+                      : undefined
+                  }
+                  className="flex w-full flex-col justify-between rounded-2xl p-6 sm:p-7"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-xl font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
+                          {pkg.title}
+                        </h3>
+                        <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                          {pkg.subtitle}
+                        </p>
+                      </div>
+                      {pkg.recommended && (
+                        <GlassBadge
+                          marquee={false}
+                          className="h-[24px]! w-auto! shrink-0 bg-[var(--accent)] px-3 text-[11px] text-white"
+                        >
+                          {dict.recommendedTag}
+                        </GlassBadge>
+                      )}
                     </div>
-                    {pkg.recommended && (
-                      <span
-                        className="rounded-full whitespace-nowrap px-2.5 py-0.5 text-[11px] font-semibold text-white"
-                        style={{ backgroundColor: 'var(--accent)' }}
+
+                    <div className="mt-4 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <span className="break-all">{fileName}</span>
+                      {fileSize && <span className="whitespace-nowrap">({fileSize})</span>}
+                    </div>
+
+                    <ul className="mt-5 space-y-2.5">
+                      {pkg.bullets.map((b) => (
+                        <li
+                          key={b}
+                          className="flex items-start gap-2.5 text-xs leading-relaxed sm:text-[13px]"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <span
+                            className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: pkg.recommended ? 'var(--accent-text)' : 'var(--text-muted)' }}
+                          />
+                          <span>{b}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-8">
+                    {pkg.recommended ? (
+                      <GlassActionButton
+                        material="tinted"
+                        size="md"
+                        aria-label={buttonLabel}
+                        className="w-full justify-center bg-[var(--accent)] text-white"
+                        icon={
+                          matchedAsset ? (
+                            <Download className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                          )
+                        }
+                        pendingLabel={locale === 'vi' ? 'Đang tải xuống' : 'Starting download'}
+                        successLabel={locale === 'vi' ? 'Đã bắt đầu tải' : 'Download started'}
+                        resetAfter={2200}
+                        onAction={() => new Promise((resolve) => window.setTimeout(resolve, 90))}
+                        sweep={createDownloadSweep(startDownload, 'center')}
                       >
-                        {dict.recommendedTag}
-                      </span>
+                        {buttonLabel}
+                      </GlassActionButton>
+                    ) : (
+                      <GlassButton
+                        asChild
+                        material="clear"
+                        size="md"
+                        icon={
+                          matchedAsset ? (
+                            <Download className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                          )
+                        }
+                        iconPosition="start"
+                        className="h-11 w-full rounded-xl"
+                      >
+                        <a href={targetHref} target="_blank" rel="noopener noreferrer" aria-label={buttonLabel}>
+                          {buttonLabel}
+                        </a>
+                      </GlassButton>
                     )}
                   </div>
-
-                  <div className="mt-4 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
-                    <span className="break-all">{fileName}</span>
-                    {fileSize && <span className="whitespace-nowrap">({fileSize})</span>}
-                  </div>
-
-                  <ul className="mt-5 space-y-2.5">
-                    {pkg.bullets.map((b) => (
-                      <li
-                        key={b}
-                        className="flex items-start gap-2.5 text-xs leading-relaxed sm:text-[13px]"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        <span
-                          className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: pkg.recommended ? 'var(--accent-text)' : 'var(--text-muted)' }}
-                        />
-                        <span>{b}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <a
-                  href={matchedAsset?.url ?? releaseUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-press mt-8 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold"
-                  style={{
-                    backgroundColor: pkg.recommended ? 'var(--accent)' : 'transparent',
-                    color: pkg.recommended ? '#ffffff' : 'var(--text)',
-                    border: pkg.recommended ? 'none' : '1px solid var(--border-strong)',
-                  }}
-                >
-                  {matchedAsset ? <Download className="h-4 w-4" aria-hidden="true" /> : <ExternalLink className="h-4 w-4" aria-hidden="true" />}
-                  <span>
-                    {matchedAsset ? `${dict.downloadBtn} ${release?.tag ?? ''}`.trim() : dict.githubBtn}
-                  </span>
-                </a>
+                </GlassCard>
               </div>
             );
           })}
@@ -286,23 +336,24 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
                     <p className="break-all text-xs" style={{ color: 'var(--text-secondary)' }}>{file.name}</p>
                     <div className="dark-code-surface mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0b0e14] px-4 py-3">
                       <code className="overflow-x-auto text-[11px] text-sky-300">{command}</code>
-                      <button
-                        type="button"
+                      <GlassButton
+                        material="clear"
+                        size="sm"
+                        pull={false}
+                        aria-label={copiedChecksum === command ? dict.copiedBtn : dict.copyChecksumBtn}
                         onClick={() => void copyChecksum(command)}
-                        className="btn-press inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-white/12 bg-white/5 px-2.5 font-mono text-[11px] text-slate-200 hover:bg-white/10"
-                      >
-                        {copiedChecksum === command ? (
-                          <>
+                        icon={
+                          copiedChecksum === command ? (
                             <Check className="h-3.5 w-3.5 text-[#34d366]" aria-hidden="true" />
-                            <span className="text-[#34d366]">{dict.copiedBtn}</span>
-                          </>
-                        ) : (
-                          <>
+                          ) : (
                             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{dict.copyChecksumBtn}</span>
-                          </>
-                        )}
-                      </button>
+                          )
+                        }
+                        iconPosition="start"
+                        className="h-8 rounded-lg px-2.5 font-mono text-[11px] text-slate-200"
+                      >
+                        {copiedChecksum === command ? dict.copiedBtn : dict.copyChecksumBtn}
+                      </GlassButton>
                     </div>
                     <p className="mt-1.5 break-all font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
                       {file.sha256 ?? (file.checksumConflict ? dict.checksumConflict : dict.checksumMissing)}
@@ -404,16 +455,17 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
               <h3 id="changelog-modal-title" className="text-lg font-semibold" style={{ color: 'var(--text)' }}>
                 {dict.changelogModalTitle}
               </h3>
-              <button
+              <GlassButton
                 ref={changelogCloseRef}
-                type="button"
+                material="clear"
+                size="sm"
+                pull={false}
                 onClick={closeChangelog}
                 aria-label={dict.closeBtn}
-                className="btn-press inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)]"
-                style={{ color: 'var(--text-secondary)' }}
+                className="h-9 w-9 shrink-0 rounded-xl px-0"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              </GlassButton>
             </div>
 
             <div className="thin-scrollbar max-h-[68vh] space-y-6 overflow-y-auto p-6">

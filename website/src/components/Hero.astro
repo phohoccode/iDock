@@ -3,6 +3,7 @@ import type { Dictionary } from '@/i18n/types';
 import type { RepoMetadata } from '@/lib/repo-meta';
 import { withBase } from '@/lib/paths';
 import HeroLaptopStage from './hero/HeroLaptopStage';
+import HeroActions from './HeroActions';
 
 interface Props {
   dict: Dictionary;
@@ -41,44 +42,15 @@ const { dict, repo } = Astro.props;
         {dict.hero.subtitle}
       </p>
 
-      <!-- Uniform Primary Action Row (h-12 = 48px) -->
-      <div
-        class="hero-enter mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row sm:flex-wrap sm:gap-3.5"
-        style="--hero-delay: 150ms;"
-      >
-        <a
-          href="#download"
-          class="btn-press inline-flex h-12 w-full items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold text-white sm:w-auto"
-          style="background-color: var(--accent);"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
-          <span>{dict.hero.primaryCta}</span>
-        </a>
-
-        <a
-          href="#hero-product-stage"
-          class="btn-press inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border px-6 text-sm font-semibold transition-colors hover:bg-[var(--bg-subtle)] sm:w-auto"
-          style="border-color: var(--border-strong); color: var(--text);"
-        >
-          <span>{dict.hero.secondaryCta}</span>
-          <span aria-hidden="true">↓</span>
-        </a>
-
-        <a
-          href={repo.repoUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="link-underline inline-flex h-12 items-center justify-center gap-1.5 px-3 text-sm font-medium transition-colors hover:text-[var(--text)]"
-          style="color: var(--text-secondary);"
-        >
-          <span>{dict.hero.tertiaryCta}</span>
-          <span aria-hidden="true">↗</span>
-        </a>
-      </div>
+      <!-- Uniform Primary Action Row (Liquid Glass CTA + Sweep) -->
+      <HeroActions
+        client:load
+        locale={dict.locale}
+        primaryCta={dict.hero.primaryCta}
+        secondaryCta={dict.hero.secondaryCta}
+        tertiaryCta={dict.hero.tertiaryCta}
+        repoUrl={repo.repoUrl}
+      />
     </div>
 
     <!-- Open Hero Product Stage: Parallax host stays outside React island to guarantee clean hydration -->
@@ -88,7 +60,7 @@ const { dict, repo } = Astro.props;
       style="--hero-delay: 200ms;"
     >
       <HeroLaptopStage
-        client:load
+        client:idle
         locale={dict.locale}
         caption={dict.hero.laptopCaption}
         simNotice={dict.hero.simNotice}

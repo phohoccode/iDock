@@ -1,11 +1,13 @@
-import type { RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 import { Check, ChevronDown, Info, Minus, X } from 'lucide-react';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
 import type { Compatibility } from '@/lib/compatibility';
 import { useRelease } from '@/lib/release-client';
 
 interface Props {
   compatibility: Compatibility;
   dialogRef: RefObject<HTMLDialogElement | null>;
+  autoOpen?: boolean;
 }
 
 const statusIcons = {
@@ -14,8 +16,14 @@ const statusIcons = {
   limited: { Icon: Info, color: 'var(--accent-text)' },
 };
 
-export default function CompatibilityDialog({ compatibility, dialogRef }: Props) {
+export default function CompatibilityDialog({ compatibility, dialogRef, autoOpen = false }: Props) {
   const { release } = useRelease();
+
+  useEffect(() => {
+    if (autoOpen && dialogRef.current && !dialogRef.current.open) {
+      dialogRef.current.showModal();
+    }
+  }, [autoOpen, dialogRef]);
   return (
     <dialog
       ref={dialogRef}
@@ -37,14 +45,16 @@ export default function CompatibilityDialog({ compatibility, dialogRef }: Props)
               {compatibility.subtitle}
             </p>
           </div>
-          <button
-            type="button"
+          <GlassButton
+            material="clear"
+            size="sm"
+            pull={false}
             aria-label={compatibility.close}
             onClick={() => dialogRef.current?.close()}
-            className="btn-press flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)]"
+            className="h-10 w-10 shrink-0 rounded-xl px-0"
           >
             <X className="size-4.5" aria-hidden="true" />
-          </button>
+          </GlassButton>
         </header>
 
         <div className="thin-scrollbar min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-7 sm:py-5">

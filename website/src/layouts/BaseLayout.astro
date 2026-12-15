@@ -1,6 +1,5 @@
 ---
 import '@fontsource-variable/space-grotesk';
-import '@fontsource-variable/fira-code';
 import spaceGroteskLatinWoff2 from '@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2?url';
 import spaceGroteskViWoff2 from '@fontsource-variable/space-grotesk/files/space-grotesk-vietnamese-wght-normal.woff2?url';
 import firaCodeLatinWoff2 from '@fontsource-variable/fira-code/files/fira-code-latin-wght-normal.woff2?url';
@@ -188,39 +187,7 @@ const softwareLdJson = {
           });
         });
 
-        // 2. Mobile Menu Toggle (with Escape, outside-click & focus return)
-        var menuBtn = document.getElementById('mobile-menu-toggle');
-        var mobileMenu = document.getElementById('mobile-menu');
-        if (menuBtn && mobileMenu) {
-          function closeMobileMenu(restoreFocus) {
-            if (mobileMenu.classList.contains('hidden')) return;
-            mobileMenu.classList.add('hidden');
-            menuBtn.setAttribute('aria-expanded', 'false');
-            if (restoreFocus) menuBtn.focus();
-          }
-          menuBtn.addEventListener('click', function () {
-            var expanded = menuBtn.getAttribute('aria-expanded') === 'true';
-            menuBtn.setAttribute('aria-expanded', String(!expanded));
-            mobileMenu.classList.toggle('hidden');
-          });
-          mobileMenu.querySelectorAll('a').forEach(function (link) {
-            link.addEventListener('click', function () {
-              closeMobileMenu(false);
-            });
-          });
-          document.addEventListener('keydown', function (event) {
-            if (event.key === 'Escape') {
-              closeMobileMenu(true);
-            }
-          });
-          document.addEventListener('click', function (event) {
-            if (mobileMenu.classList.contains('hidden')) return;
-            var header = menuBtn.closest('header');
-            if (header && event.target instanceof Node && !header.contains(event.target)) {
-              closeMobileMenu(false);
-            }
-          });
-        }
+        // 2. Mobile Menu Toggle is managed directly by NavbarActions (Liquid Glass React island).
 
         // 3. Shared IntersectionObserver for Selective Reveals, SVG Drawing & Real Counters
         function animateCounter(el) {
@@ -362,27 +329,36 @@ const softwareLdJson = {
           });
         }
 
-        // 5. Scroll Progress Bar + Subtle Desktop Hero Parallax (rAF-throttled, GPU transform only)
+        // 5. Scroll Progress Bar + Subtle Desktop Hero Parallax (rAF-throttled, cached layout, zero reflow)
         var progressBar = document.getElementById('scroll-progress-bar');
         var heroStage = document.getElementById('hero-product-stage');
         if (!reducedMotion && (progressBar || heroStage)) {
           var ticking = false;
+          var cachedDocHeight = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+          var cachedDesktop = window.innerWidth >= 1024;
+          function updateScrollMetrics() {
+            cachedDocHeight = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+            cachedDesktop = window.innerWidth >= 1024;
+          }
+          window.addEventListener('resize', updateScrollMetrics, { passive: true });
+          window.addEventListener('load', updateScrollMetrics);
+          if ('ResizeObserver' in window) {
+            new ResizeObserver(updateScrollMetrics).observe(document.documentElement);
+          }
           function onScroll() {
             if (ticking) return;
             ticking = true;
             requestAnimationFrame(function () {
               var scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
-              var docHeight = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
               if (progressBar) {
-                var progress = Math.min(1, Math.max(0, scrollTop / docHeight));
+                var progress = Math.min(1, Math.max(0, scrollTop / cachedDocHeight));
                 progressBar.style.transform = 'scaleX(' + progress.toFixed(4) + ')';
               }
-              if (heroStage && window.innerWidth >= 1024 && scrollTop < 900) {
+              if (heroStage && cachedDesktop && scrollTop < 900) {
                 var ratio = Math.min(1, scrollTop / 680);
                 var shiftY = (-ratio * 14).toFixed(1);
                 heroStage.style.setProperty('--parallax-y', shiftY + 'px');
               }
-              checkVisibleReveals();
               ticking = false;
             });
           }

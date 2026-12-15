@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import {
   Airplay,
   Camera,
@@ -23,7 +24,9 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useRelease } from '@/lib/release-client';
-import ControlHubFilesTab, { type HubPalette } from './ControlHubFilesTab';
+import type { HubPalette } from './ControlHubFilesTab';
+
+const ControlHubFilesTab = lazy(() => import('./ControlHubFilesTab'));
 import type {
   DoctorCheckItem,
   FileTransportPref,
@@ -455,34 +458,36 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
         )}
 
         {hubTab === 'files' && (
-          <ControlHubFilesTab
-            copy={copy}
-            pal={pal}
-            hubDark={hubDark}
-            channel={channel}
-            fileTransport={props.fileTransport}
-            filesSubTab={props.filesSubTab}
-            mediaFilter={props.mediaFilter}
-            mediaViewMode={props.mediaViewMode}
-            mediaItems={props.mediaItems}
-            selectedMediaIds={props.selectedMediaIds}
-            folderItems={props.folderItems}
-            filesBanner={props.filesBanner}
-            onSetFileTransport={props.onSetFileTransport}
-            onSetFilesSubTab={props.onSetFilesSubTab}
-            onSetMediaFilter={props.onSetMediaFilter}
-            onSetMediaViewMode={props.onSetMediaViewMode}
-            onToggleMediaSelect={props.onToggleMediaSelect}
-            onToggleSelectAllMedia={props.onToggleSelectAllMedia}
-            onDownloadSelectedMedia={props.onDownloadSelectedMedia}
-            onBackupNewMedia={props.onBackupNewMedia}
-            onCreateFolder={props.onCreateFolder}
-            onSendSampleFile={props.onSendSampleFile}
-            onDownloadFolderItem={props.onDownloadFolderItem}
-            onDeleteFolderItem={props.onDeleteFolderItem}
-            onDismissBanner={props.onDismissBanner}
-            onRefreshFiles={props.onRefreshFiles}
-          />
+          <Suspense fallback={null}>
+            <ControlHubFilesTab
+              copy={copy}
+              pal={pal}
+              hubDark={hubDark}
+              channel={channel}
+              fileTransport={props.fileTransport}
+              filesSubTab={props.filesSubTab}
+              mediaFilter={props.mediaFilter}
+              mediaViewMode={props.mediaViewMode}
+              mediaItems={props.mediaItems}
+              selectedMediaIds={props.selectedMediaIds}
+              folderItems={props.folderItems}
+              filesBanner={props.filesBanner}
+              onSetFileTransport={props.onSetFileTransport}
+              onSetFilesSubTab={props.onSetFilesSubTab}
+              onSetMediaFilter={props.onSetMediaFilter}
+              onSetMediaViewMode={props.onSetMediaViewMode}
+              onToggleMediaSelect={props.onToggleMediaSelect}
+              onToggleSelectAllMedia={props.onToggleSelectAllMedia}
+              onDownloadSelectedMedia={props.onDownloadSelectedMedia}
+              onBackupNewMedia={props.onBackupNewMedia}
+              onCreateFolder={props.onCreateFolder}
+              onSendSampleFile={props.onSendSampleFile}
+              onDownloadFolderItem={props.onDownloadFolderItem}
+              onDeleteFolderItem={props.onDeleteFolderItem}
+              onDismissBanner={props.onDismissBanner}
+              onRefreshFiles={props.onRefreshFiles}
+            />
+          </Suspense>
         )}
 
         {hubTab === 'doctor' && (

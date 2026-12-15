@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useEffect, useState, type CSSProperties } from 'react';
 import { Monitor, Terminal } from 'lucide-react';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 import type { Dictionary } from '@/i18n/types';
 import type { ProductShowcaseData } from '@/lib/product-showcase';
 import { useRelease } from '@/lib/release-client';
-import PowerShellShowcase from './PowerShellShowcase';
 import ProductShowcase from './ProductShowcase';
+
+const PowerShellShowcase = lazy(() => import('./PowerShellShowcase'));
 
 type ModeTab = 'gui' | 'cli';
 
@@ -20,7 +22,6 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
   const [activeTab, setActiveTab] = useState<ModeTab>('gui');
   const [captureIndex, setCaptureIndex] = useState(0);
   const [commandIndex, setCommandIndex] = useState(0);
-  const tabs = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const win = window as Window & { __idockPendingGalleryIndex?: number };
@@ -43,27 +44,6 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
     return () => window.removeEventListener('idock:gallery-select', onSelect);
   }, [product.features.length]);
 
-  function navigate(event: KeyboardEvent<HTMLButtonElement>) {
-    let next: ModeTab;
-    switch (event.key) {
-      case 'ArrowLeft':
-      case 'ArrowRight':
-        next = activeTab === 'gui' ? 'cli' : 'gui';
-        break;
-      case 'Home':
-        next = 'gui';
-        break;
-      case 'End':
-        next = 'cli';
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
-    setActiveTab(next);
-    tabs.current?.querySelector<HTMLButtonElement>(`#app-mode-${next}`)?.focus();
-  }
-
   return (
     <section
       id="modes"
@@ -84,41 +64,20 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
             </p>
           </div>
           <div
-            ref={tabs}
-            role="tablist"
-            aria-label={dict.label}
             data-reveal-react="slide"
             style={{ '--reveal-delay': '75ms' } as CSSProperties}
-            className="relative grid w-full max-w-[375px] grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-1 lg:w-[375px]"
+            className="w-full max-w-[390px] lg:w-auto"
           >
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-8px)/2)] rounded-lg bg-[var(--accent)] transition-transform duration-300"
-              style={{
-                transform: activeTab === 'cli' ? 'translateX(100%)' : undefined,
-                transitionTimingFunction: 'var(--ease-spring)',
-              }}
+            <GlassTabs<ModeTab>
+              aria-label={dict.label}
+              value={activeTab}
+              onValueChange={setActiveTab}
+              size="lg"
+              options={[
+                { value: 'gui', label: dict.tabs.gui.label, icon: <Monitor className="size-4" aria-hidden="true" /> },
+                { value: 'cli', label: dict.tabs.cli.label, icon: <Terminal className="size-4" aria-hidden="true" /> },
+              ]}
             />
-            {([
-              { id: 'gui', label: dict.tabs.gui.label, Icon: Monitor },
-              { id: 'cli', label: dict.tabs.cli.label, Icon: Terminal },
-            ] as const).map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                id={`app-mode-${id}`}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === id}
-                aria-controls={`app-mode-panel-${id}`}
-                tabIndex={activeTab === id ? 0 : -1}
-                onClick={() => setActiveTab(id)}
-                onKeyDown={navigate}
-                className="relative z-10 inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] aria-selected:text-white md:min-h-0 md:h-9"
-              >
-                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            ))}
           </div>
         </div>
 
@@ -139,13 +98,15 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
           </div>
           <div id="app-mode-panel-cli" role="tabpanel" aria-labelledby="app-mode-cli" hidden={activeTab !== 'cli'}>
             {activeTab === 'cli' && (
-              <PowerShellShowcase
-                dict={dict.tabs.cli}
-                initialCommandIndex={commandIndex}
-                onCommandSelect={setCommandIndex}
-                version={release?.version ?? ''}
-                sourceBuildUrl={sourceBuildUrl}
-              />
+              <Suspense fallback={null}>
+                <PowerShellShowcase
+                  dict={dict.tabs.cli}
+                  initialCommandIndex={commandIndex}
+                  onCommandSelect={setCommandIndex}
+                  version={release?.version ?? ''}
+                  sourceBuildUrl={sourceBuildUrl}
+                />
+              </Suspense>
             )}
           </div>
         </div>

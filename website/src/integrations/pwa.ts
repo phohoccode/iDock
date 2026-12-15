@@ -88,7 +88,8 @@ function shouldPrecache(relPath: string): boolean {
     return true;
   }
   if (relPath.startsWith('_astro/')) {
-    return true;
+    // Precache critical CSS and Latin/Vietnamese fonts only; JS islands are cached on first request by the SW fetch handler.
+    return relPath.endsWith('.css') || relPath.endsWith('.woff2');
   }
   const heroScreenshot = `screenshots/${showcaseAssets.dashboard.image}`;
   if (relPath === `${heroScreenshot}.webp` || relPath === `${heroScreenshot}-${showcasePreviewWidth}.webp`) {
