@@ -6,6 +6,7 @@
 //! undocumented source encoder commands or restarts streams.
 
 use crate::capability::SessionMode;
+use crate::i18n::ResolvedLanguage;
 use crate::network_stats::{classify_network_health, NetworkHealthClass};
 use crate::session_epoch::{backend_streaming_caps, BackendStreamingCaps, SourceQualityControl};
 use crate::telemetry::TelemetrySnapshot;
@@ -29,13 +30,21 @@ pub enum StreamingProfile {
 }
 
 impl StreamingProfile {
-    pub fn label_vi(self) -> &'static str {
-        match self {
-            Self::Auto => "Tự động",
-            Self::LowLatency => "Nhanh",
-            Self::Balanced => "Cân bằng",
-            Self::HighQuality => "Êm",
+    pub const fn label(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Auto, ResolvedLanguage::Vi) => "Tự động",
+            (Self::Auto, ResolvedLanguage::En) => "Auto",
+            (Self::LowLatency, ResolvedLanguage::Vi) => "Nhanh",
+            (Self::LowLatency, ResolvedLanguage::En) => "Low Latency",
+            (Self::Balanced, ResolvedLanguage::Vi) => "Cân bằng",
+            (Self::Balanced, ResolvedLanguage::En) => "Balanced",
+            (Self::HighQuality, ResolvedLanguage::Vi) => "Êm",
+            (Self::HighQuality, ResolvedLanguage::En) => "Smooth",
         }
+    }
+
+    pub fn label_vi(self) -> &'static str {
+        self.label(ResolvedLanguage::Vi)
     }
 
     /// Whether this profile prefers `Mailbox` over `Fifo` when the surface supports both.
@@ -131,13 +140,21 @@ pub enum PressureClass {
 }
 
 impl PressureClass {
-    pub fn label_vi(self) -> &'static str {
-        match self {
-            Self::Healthy => "Ổn định",
-            Self::Elevated => "Tải tăng",
-            Self::High => "Tải cao",
-            Self::Critical => "Quá tải",
+    pub const fn label(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Healthy, ResolvedLanguage::Vi) => "Ổn định",
+            (Self::Healthy, ResolvedLanguage::En) => "Healthy",
+            (Self::Elevated, ResolvedLanguage::Vi) => "Tải tăng",
+            (Self::Elevated, ResolvedLanguage::En) => "Elevated",
+            (Self::High, ResolvedLanguage::Vi) => "Tải cao",
+            (Self::High, ResolvedLanguage::En) => "High load",
+            (Self::Critical, ResolvedLanguage::Vi) => "Quá tải",
+            (Self::Critical, ResolvedLanguage::En) => "Overloaded",
         }
+    }
+
+    pub fn label_vi(self) -> &'static str {
+        self.label(ResolvedLanguage::Vi)
     }
 }
 
@@ -344,13 +361,21 @@ impl WorkloadMode {
         }
     }
 
-    pub const fn label_vi(self) -> &'static str {
-        match self {
-            Self::Balanced => "Cân bằng",
-            Self::Gaming => "Chơi game",
-            Self::Video => "Xem phim",
-            Self::Typing => "Nhập văn bản",
+    pub const fn label(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Balanced, ResolvedLanguage::Vi) => "Cân bằng",
+            (Self::Balanced, ResolvedLanguage::En) => "Balanced",
+            (Self::Gaming, ResolvedLanguage::Vi) => "Chơi game",
+            (Self::Gaming, ResolvedLanguage::En) => "Gaming",
+            (Self::Video, ResolvedLanguage::Vi) => "Xem phim",
+            (Self::Video, ResolvedLanguage::En) => "Video",
+            (Self::Typing, ResolvedLanguage::Vi) => "Nhập văn bản",
+            (Self::Typing, ResolvedLanguage::En) => "Typing",
         }
+    }
+
+    pub const fn label_vi(self) -> &'static str {
+        self.label(ResolvedLanguage::Vi)
     }
 
     pub const fn hud_tag(self) -> &'static str {
@@ -639,8 +664,19 @@ pub struct AdaptiveTargets {
     pub freeze_action: FreezeAction,
     /// Plain, everyday Vietnamese status text for the main UI badge.
     pub status_label_vi: String,
+    /// Plain, everyday English status text for the main UI badge.
+    pub status_label_en: String,
     /// Compact one-line technical summary for the `Ctrl+Shift+F` HUD.
     pub hud_summary: String,
+}
+
+impl AdaptiveTargets {
+    pub fn status_label(&self, lang: ResolvedLanguage) -> &str {
+        match lang {
+            ResolvedLanguage::Vi => &self.status_label_vi,
+            ResolvedLanguage::En => &self.status_label_en,
+        }
+    }
 }
 
 /// Unified real-time Adaptive Intelligence Streaming Engine coordinating:
@@ -754,21 +790,23 @@ impl AdaptiveStreamingEngine {
         let base_audio_ms: f32 = match self.profile {
             StreamingProfile::LowLatency => {
                 if input.is_wifi {
-                    32.0
+                    60.0
                 } else {
                     22.0
                 }
             }
             StreamingProfile::HighQuality => {
+                // Match empirically validated AudioBufferPolicy burst-safe floors
+                // (absorbs iOS AVConference 50-100.4 ms USB coalescing & Wi-Fi CdTunnel bursts).
                 if input.is_wifi {
-                    110.0
+                    140.0
                 } else {
-                    85.0
+                    110.0
                 }
             }
             StreamingProfile::Balanced => {
                 if input.is_wifi {
-                    45.0
+                    85.0
                 } else {
                     32.0
                 }
@@ -776,28 +814,28 @@ impl AdaptiveStreamingEngine {
             StreamingProfile::Auto => match workload {
                 WorkloadMode::Gaming => {
                     if input.is_wifi {
-                        30.0
+                        65.0
                     } else {
                         22.0
                     }
                 }
                 WorkloadMode::Typing => {
                     if input.is_wifi {
-                        38.0
+                        75.0
                     } else {
                         28.0
                     }
                 }
                 WorkloadMode::Video => {
                     if input.is_wifi {
-                        75.0
+                        105.0
                     } else {
                         55.0
                     }
                 }
                 WorkloadMode::Balanced => {
                     if input.is_wifi {
-                        45.0
+                        85.0
                     } else {
                         32.0
                     }
@@ -813,7 +851,7 @@ impl AdaptiveStreamingEngine {
         };
         let audio_target_buffer_ms =
             (base_audio_ms + network_audio_add_ms + self.underrun_cushion_bonus_ms)
-                .clamp(20.0, if input.is_wifi { 145.0 } else { 120.0 });
+                .clamp(20.0, if input.is_wifi { 220.0 } else { 160.0 });
 
         let audio_reorder_wait_ms: u32 = match (input.is_wifi, network, workload) {
             (_, NetworkHealthClass::Critical, _) => 45,
@@ -844,19 +882,31 @@ impl AdaptiveStreamingEngine {
             }
         };
 
-        let status_label_vi = if self.freeze_det.is_frozen() || freeze_action != FreezeAction::None
-        {
-            "Đang tự khôi phục hình ảnh".to_string()
-        } else if matches!(
-            network,
-            NetworkHealthClass::Weak | NetworkHealthClass::Critical
-        ) {
-            "Mạng yếu · Đang tự tối ưu".to_string()
-        } else if self.profile == StreamingProfile::Auto {
-            format!("Tự động · {}", workload.label_vi())
-        } else {
-            self.profile.label_vi().to_string()
-        };
+        let (status_label_vi, status_label_en) =
+            if self.freeze_det.is_frozen() || freeze_action != FreezeAction::None {
+                (
+                    "Đang tự khôi phục hình ảnh".to_string(),
+                    "Recovering video stream".to_string(),
+                )
+            } else if matches!(
+                network,
+                NetworkHealthClass::Weak | NetworkHealthClass::Critical
+            ) {
+                (
+                    "Mạng yếu · Đang tự tối ưu".to_string(),
+                    "Weak network · Auto-optimizing".to_string(),
+                )
+            } else if self.profile == StreamingProfile::Auto {
+                (
+                    format!("Tự động · {}", workload.label(ResolvedLanguage::Vi)),
+                    format!("Auto · {}", workload.label(ResolvedLanguage::En)),
+                )
+            } else {
+                (
+                    self.profile.label(ResolvedLanguage::Vi).to_string(),
+                    self.profile.label(ResolvedLanguage::En).to_string(),
+                )
+            };
 
         let hud_summary = format!(
             "ADP {}/{} | net {:.1}ms {:.1}% ({}) | abuf {:.0}ms r{}ms | rec {}",
@@ -888,6 +938,7 @@ impl AdaptiveStreamingEngine {
             request_mode_stepdown,
             freeze_action,
             status_label_vi,
+            status_label_en,
             hud_summary,
         }
     }
@@ -1131,5 +1182,45 @@ mod tests {
         assert!(engine.evaluate(congested_usb, dt).request_mode_stepdown);
         // Cooldown prevents immediate re-trigger
         assert!(!engine.evaluate(congested_usb, dt).request_mode_stepdown);
+    }
+
+    #[test]
+    fn high_quality_preserves_burst_safe_audio_cushion() {
+        let dt = Duration::from_secs(1);
+        let mut usb_engine = AdaptiveStreamingEngine::new(
+            SessionMode::CoreDeviceUsb,
+            StreamingProfile::HighQuality,
+            1,
+        );
+        let usb_targets = usb_engine.evaluate(
+            AdaptiveTickInput {
+                is_wifi: false,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert!(
+            usb_targets.audio_target_buffer_ms >= 110.0,
+            "USB HighQuality cushion must stay >= 110ms (got {})",
+            usb_targets.audio_target_buffer_ms
+        );
+
+        let mut wifi_engine = AdaptiveStreamingEngine::new(
+            SessionMode::CoreDeviceWifi,
+            StreamingProfile::HighQuality,
+            1,
+        );
+        let wifi_targets = wifi_engine.evaluate(
+            AdaptiveTickInput {
+                is_wifi: true,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert!(
+            wifi_targets.audio_target_buffer_ms >= 130.0,
+            "Wi-Fi HighQuality cushion must stay >= 130ms (got {})",
+            wifi_targets.audio_target_buffer_ms
+        );
     }
 }

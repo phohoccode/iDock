@@ -1,7 +1,9 @@
+pub mod afc_fast;
 pub mod audio_mask_probe;
 pub mod coredevice_stream;
 pub mod ddi;
 pub mod discovery;
+pub mod fast_provider;
 pub mod file_bridge;
 pub mod forwarder;
 pub mod inspect;

@@ -150,13 +150,14 @@ struct AirPlayPcmSink {
 
 impl AirPlayPcmSink {
     fn open_output(&mut self, device_name: Option<String>) {
-        // AirPlay streams over Wi-Fi (often 44.1 kHz -> 48 kHz WASAPI): give 45ms pre-roll/target
-        // with smooth stateful cubic resampling and PI drift compensation inside `AudioOutput`.
+        // AirPlay streams over Wi-Fi (often 44.1 kHz -> 48 kHz WASAPI): give 70ms burst-safe
+        // pre-roll/target with strict full-preroll recovery to eliminate Wi-Fi crackle.
         let cfg = AudioOutputConfig {
             device_name: device_name.clone(),
-            max_buffer_ms: 200,
-            preroll_ms: 45,
-            target_buffer_ms: Some(45.0),
+            max_buffer_ms: 240,
+            preroll_ms: 70,
+            target_buffer_ms: Some(70.0),
+            strict_full_reprime: true,
         };
         match AudioOutput::open_with_config(cfg) {
             Ok(output) => {
@@ -292,6 +293,7 @@ impl AirPlayPcmSink {
                         st.occupancy_ms,
                         st.underruns,
                     );
+                    tel.set_audio_overruns(st.overruns);
                 }
             }
         }
@@ -385,20 +387,52 @@ impl AirPlayFfmpegEldPipe {
             .spawn(move || {
                 let mut raw = vec![0u8; chunk_bytes];
                 let mut pcm = Vec::with_capacity(480 * ch_usize);
+                let mut leftover = [0u8; 4];
+                let mut leftover_len = 0usize;
                 loop {
                     match stdout.read(&mut raw) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            let valid = (n / 4) * 4;
-                            if valid == 0 {
-                                continue;
-                            }
                             pcm.clear();
-                            for c in raw[..valid].chunks_exact(4) {
-                                pcm.push(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+                            let mut pos = 0usize;
+                            if leftover_len > 0 {
+                                let need = 4 - leftover_len;
+                                if n < need {
+                                    leftover[leftover_len..leftover_len + n]
+                                        .copy_from_slice(&raw[..n]);
+                                    leftover_len += n;
+                                    continue;
+                                }
+                                leftover[leftover_len..4].copy_from_slice(&raw[..need]);
+                                let s = f32::from_le_bytes(leftover);
+                                pcm.push(if s.is_finite() {
+                                    s.clamp(-1.0, 1.0)
+                                } else {
+                                    0.0
+                                });
+                                leftover_len = 0;
+                                pos = need;
                             }
-                            if let Ok(mut guard) = sink.lock() {
-                                guard.push_pcm(&pcm, sample_rate_hz, ch_usize);
+                            let rem = n - pos;
+                            let valid = (rem / 4) * 4;
+                            let (chunks, _) = raw[pos..pos + valid].as_chunks::<4>();
+                            for c in chunks {
+                                let s = f32::from_le_bytes(*c);
+                                pcm.push(if s.is_finite() {
+                                    s.clamp(-1.0, 1.0)
+                                } else {
+                                    0.0
+                                });
+                            }
+                            let tail = rem - valid;
+                            if tail > 0 {
+                                leftover[..tail].copy_from_slice(&raw[pos + valid..n]);
+                                leftover_len = tail;
+                            }
+                            if !pcm.is_empty() {
+                                if let Ok(mut guard) = sink.lock() {
+                                    guard.push_pcm(&pcm, sample_rate_hz, ch_usize);
+                                }
                             }
                         }
                     }

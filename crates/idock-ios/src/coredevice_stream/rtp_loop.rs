@@ -45,8 +45,13 @@ pub(crate) fn classify_rtp_sequence(prev_seq: Option<u16>, seq: u16) -> RtpSeqOr
 }
 
 const FIR_MIN_INTERVAL: Duration = Duration::from_millis(150);
-const RECOVERY_FIR_INTERVAL: Duration = Duration::from_millis(500);
+const RECOVERY_FIR_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_IN_WINDOW_REORDER_BEHIND: u16 = 16;
+
+enum OutboundUdp {
+    Video(u16, Vec<u8>),
+    Audio(u16, Vec<u8>),
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_rtp_av_pump(
@@ -70,6 +75,47 @@ pub(super) fn spawn_rtp_av_pump(
         let _keep_control = keepalive;
         let mut display_client = display_client;
         let _keep_handle = handle;
+        let video_udp = Arc::new(video_udp);
+        let audio_udp = Arc::new(audio_udp);
+
+        // Decouple outbound UDP control packets (FrameAck, RCTL, RTCP RR, FIR) onto a dedicated
+        // async sender task so Wi-Fi CdTunnel TCP write backpressure NEVER stalls inbound RTP recv!
+        let (outbound_tx, mut outbound_rx) = mpsc::channel::<OutboundUdp>(48);
+        let outbound_dead = Arc::new(AtomicBool::new(false));
+        let v_udp_tx = Arc::clone(&video_udp);
+        let a_udp_tx = Arc::clone(&audio_udp);
+        let dead_flag = Arc::clone(&outbound_dead);
+        let mut out_stop_rx = stop_rx.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    changed = out_stop_rx.changed() => {
+                        if changed.is_err() || *out_stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    maybe = outbound_rx.recv() => {
+                        let Some(msg) = maybe else { break };
+                        let res = match msg {
+                            OutboundUdp::Video(port, data) => v_udp_tx.send_to(port, data).await,
+                            OutboundUdp::Audio(port, data) => a_udp_tx.send_to(port, data).await,
+                        };
+                        if res.is_err() {
+                            dead_flag.store(true, Ordering::Release);
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        let send_video_ctrl = |port: u16, data: Vec<u8>| {
+            let _ = outbound_tx.try_send(OutboundUdp::Video(port, data));
+        };
+        let send_audio_ctrl = |port: u16, data: Vec<u8>| {
+            let _ = outbound_tx.try_send(OutboundUdp::Audio(port, data));
+        };
+        let mut rctl_tick_count: u64 = 0;
 
         let mut depacketizer = HevcDepacketizer::new();
         let mut video_sr_mapper = RtcpSrClockMapper::new(24_000);
@@ -95,7 +141,8 @@ pub(super) fn spawn_rtp_av_pump(
         let mut logged_video_ts_samples = 0u32;
         let mut requested_initial_keyframe = false;
         let mut pending_discontinuity = false;
-        let mut pending_au: Vec<u8> = Vec::with_capacity(64 * 1024);
+        let mut next_au_cap: usize = 96 * 1024;
+        let mut pending_au: Vec<u8> = Vec::with_capacity(next_au_cap);
         let session_start = Instant::now();
         // F08 + VFR-safe watchdog:
         // - `last_video_channel_rx_at` tracks ANY traffic on `video_udp` (Video RTCP SR + Video RTP),
@@ -141,7 +188,7 @@ pub(super) fn spawn_rtp_av_pump(
                                     lsr: sr.ntp_middle,
                                     dlsr: am.dlsr,
                                 }];
-                                let _ = audio_udp.send_to(ap, build_liveness(our_ssrc + 1, "idock", &blocks)).await;
+                                send_audio_ctrl(ap, build_liveness(our_ssrc + 1, "idock", &blocks));
                             }
                         } else if let Some(apkt) = RtpPacket::parse(&dg.data) {
                             let rx_now = Instant::now();
@@ -194,14 +241,20 @@ pub(super) fn spawn_rtp_av_pump(
                             stream_telemetry.record_audio_rtp_packet(apkt.payload_type);
                             if !apkt.payload.is_empty() {
                                 // Non-blocking try_send: audio must NEVER stall video RTP or HID!
-                                let _ = audio_tx.try_send(CoreDeviceAudioPacket {
-                                    payload_type: apkt.payload_type,
-                                    sequence_number: apkt.sequence_number,
-                                    timestamp: apkt.timestamp,
-                                    received_at: Instant::now(),
-                                    ntp_media_time_us: audio_sr_mapper.rtp_to_ntp_us(apkt.timestamp),
-                                    payload: apkt.payload.to_vec(),
-                                });
+                                if audio_tx
+                                    .try_send(CoreDeviceAudioPacket {
+                                        payload_type: apkt.payload_type,
+                                        sequence_number: apkt.sequence_number,
+                                        timestamp: apkt.timestamp,
+                                        received_at: Instant::now(),
+                                        ntp_media_time_us: audio_sr_mapper
+                                            .rtp_to_ntp_us(apkt.timestamp),
+                                        payload: apkt.payload.to_vec(),
+                                    })
+                                    .is_err()
+                                {
+                                    stream_telemetry.record_audio_channel_drop();
+                                }
                             }
                         }
                     }
@@ -241,7 +294,7 @@ pub(super) fn spawn_rtp_av_pump(
                                 } else {
                                     build_liveness(our_ssrc, "idock", &blocks)
                                 };
-                                let _ = video_udp.send_to(pp, reply).await;
+                                send_video_ctrl(pp, reply);
                             }
                         }
                         continue;
@@ -294,7 +347,7 @@ pub(super) fn spawn_rtp_av_pump(
                                         let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
                                         fir_seq = fir_seq.wrapping_add(1);
                                         last_fir_at = Instant::now();
-                                        let _ = video_udp.send_to(pp, p).await;
+                                        send_video_ctrl(pp, p);
                                     }
                                 }
                             }
@@ -346,8 +399,14 @@ pub(super) fn spawn_rtp_av_pump(
                             let mut allow_frame_ack =
                                 !pending_discontinuity && !awaiting_keyframe.load(Ordering::Acquire);
                             if !pending_au.is_empty() {
-                                let au_bytes = std::mem::take(&mut pending_au);
-                                let au_len = au_bytes.len();
+                                let au_len = pending_au.len();
+                                // Adaptively pre-size the replacement buffer to avoid 5-7 reallocs/frame
+                                next_au_cap = ((next_au_cap * 3 + au_len + 8192) / 4)
+                                    .clamp(64 * 1024, 256 * 1024);
+                                let au_bytes = std::mem::replace(
+                                    &mut pending_au,
+                                    Vec::with_capacity(next_au_cap),
+                                );
                                 let flags = inspect_hevc_annex_b(&au_bytes);
                                 if flags.is_irap {
                                     allow_frame_ack = true;
@@ -367,7 +426,7 @@ pub(super) fn spawn_rtp_av_pump(
                                             let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
                                             fir_seq = fir_seq.wrapping_add(1);
                                             last_fir_at = Instant::now();
-                                            let _ = video_udp.send_to(pp, p).await;
+                                            send_video_ctrl(pp, p);
                                         }
                                     }
                                 } else {
@@ -397,7 +456,7 @@ pub(super) fn spawn_rtp_av_pump(
                                                     let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
                                                     fir_seq = fir_seq.wrapping_add(1);
                                                     last_fir_at = Instant::now();
-                                                    let _ = video_udp.send_to(pp, p).await;
+                                                    send_video_ctrl(pp, p);
                                                 }
                                             }
                                         }
@@ -407,13 +466,18 @@ pub(super) fn spawn_rtp_av_pump(
                             if allow_frame_ack {
                                 if let Some(pp) = peer_port {
                                     let ack = build_frame_ack(our_ssrc, pkt.timestamp);
-                                    let _ = video_udp.send_to(pp, ack).await;
+                                    send_video_ctrl(pp, ack);
                                 }
                             }
                         }
                     }
                 }
                 _ = rctl_tick.tick() => {
+                    if outbound_dead.load(Ordering::Acquire) {
+                        warn!("CoreDevice outbound UDP sender reported tunnel closed -> exiting stream");
+                        break;
+                    }
+                    rctl_tick_count = rctl_tick_count.wrapping_add(1);
                     // Periodic 50ms RCTL receiver-control report required by Apple AVConference
                     if let Some(pp) = peer_port {
                         let clock_ms = (session_start.elapsed().as_millis() & 0xFFFF) as u16;
@@ -421,12 +485,10 @@ pub(super) fn spawn_rtp_av_pump(
                             .map(|b| highest_seq_u16.wrapping_sub(b))
                             .unwrap_or(0);
                         let rctl = build_rctl(our_ssrc, clock_ms, frame_count, rel_seq);
-                        if video_udp.send_to(pp, rctl).await.is_err() {
-                            warn!("CoreDevice RCTL send failed (tunnel closed) -> exiting stream");
-                            break;
-                        }
+                        send_video_ctrl(pp, rctl);
+
                         let forced_fir = force_fir.swap(false, Ordering::AcqRel);
-                        // Periodic FIR retry while HevcRecoveryGate is waiting for a clean IDR,
+                        // Periodic 250ms FIR retry while HevcRecoveryGate is waiting for a clean IDR,
                         // or immediate FIR burst requested by proactive VFR freeze detector.
                         if (forced_fir
                             || (awaiting_keyframe.load(Ordering::Acquire)
@@ -453,7 +515,26 @@ pub(super) fn spawn_rtp_av_pump(
                             );
                             fir_seq = fir_seq.wrapping_add(1);
                             last_fir_at = now;
-                            let _ = video_udp.send_to(pp, kf_req).await;
+                            send_video_ctrl(pp, kf_req);
+                        } else if rctl_tick_count.is_multiple_of(5)
+                            && media_ssrc != 0
+                            && (video_net_stats.jitter_ms() >= 12.0
+                                || video_net_stats.last_packet_loss_pct() > 0.5)
+                        {
+                            // Fast 250ms congestion RTCP RR feedback when Wi-Fi jitter/loss spikes
+                            // so iOS AVConference adapts bitrate down smoothly before stuttering.
+                            let now = Instant::now();
+                            let vm = video_net_stats.take_report_metrics(now);
+                            let blocks = [ReportBlock {
+                                source_ssrc: media_ssrc,
+                                fraction_lost: vm.fraction_lost,
+                                cumulative_lost: (vm.cumulative_lost.max(0) as u32) & 0x00FF_FFFF,
+                                highest_seq: vm.extended_highest_seq.max(highest_seq),
+                                jitter: vm.jitter_ticks,
+                                lsr: last_lsr,
+                                dlsr: vm.dlsr,
+                            }];
+                            send_video_ctrl(pp, build_liveness(our_ssrc, "idock", &blocks));
                         }
                     }
                 }
@@ -482,7 +563,7 @@ pub(super) fn spawn_rtp_av_pump(
                     let combined_loss_pct = vm
                         .packet_loss_pct
                         .max(audio_net_stats.last_packet_loss_pct());
-                    let total_disc = stream_telemetry.snapshot().discontinuities;
+                    let total_disc = stream_telemetry.discontinuities();
                     let disc_delta = total_disc.saturating_sub(prev_discontinuities_tick);
                     prev_discontinuities_tick = total_disc;
                     let net_health =
@@ -520,10 +601,11 @@ pub(super) fn spawn_rtp_av_pump(
                         } else {
                             build_liveness(our_ssrc, "idock", &blocks)
                         };
-                        if video_udp.send_to(pp, pkt).await.is_err() {
+                        if outbound_dead.load(Ordering::Acquire) {
                             warn!("CoreDevice RTCP liveness send failed -> triggering auto-reconnect");
                             break;
                         }
+                        send_video_ctrl(pp, pkt);
                     }
                 }
             }

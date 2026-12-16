@@ -64,17 +64,27 @@ impl UsbmuxdClient {
     }
 
     async fn connect_raw(&self) -> Result<TcpStream> {
-        let stream = timeout(self.timeout, TcpStream::connect(&self.endpoint))
-            .await
-            .map_err(|_| IdockError::UsbmuxdUnreachable {
-                endpoint: self.endpoint.clone(),
-                reason: "connection timed out".to_string(),
-            })?
-            .map_err(|e| IdockError::UsbmuxdUnreachable {
-                endpoint: self.endpoint.clone(),
-                reason: e.to_string(),
-            })?;
-        let _ = stream.set_nodelay(true);
+        let stream = if let Ok(sock_addr) = self.endpoint.parse::<std::net::SocketAddr>() {
+            crate::wireless::tunnel::connect_tuned_tcp(sock_addr, self.timeout, 4 * 1024 * 1024)
+                .await
+                .map_err(|e| IdockError::UsbmuxdUnreachable {
+                    endpoint: self.endpoint.clone(),
+                    reason: e.to_string(),
+                })?
+        } else {
+            let s = timeout(self.timeout, TcpStream::connect(&self.endpoint))
+                .await
+                .map_err(|_| IdockError::UsbmuxdUnreachable {
+                    endpoint: self.endpoint.clone(),
+                    reason: "connection timed out".to_string(),
+                })?
+                .map_err(|e| IdockError::UsbmuxdUnreachable {
+                    endpoint: self.endpoint.clone(),
+                    reason: e.to_string(),
+                })?;
+            let _ = s.set_nodelay(true);
+            s
+        };
         Ok(stream)
     }
 

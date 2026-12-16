@@ -1,4 +1,4 @@
-use idock_core::{Point, ScreenSize};
+use idock_core::{Point, ResolvedLanguage, ScreenSize};
 
 /// Display orientation of the floating iPhone Pro chassis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,12 +34,19 @@ impl PhoneOrientation {
         }
     }
 
-    pub fn label_vi(self) -> &'static str {
-        match self {
-            Self::Portrait => "Dọc",
-            Self::LandscapeLeft => "Ngang (Trái)",
-            Self::LandscapeRight => "Ngang (Phải)",
+    pub fn label(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (Self::Portrait, ResolvedLanguage::Vi) => "Dọc",
+            (Self::Portrait, ResolvedLanguage::En) => "Portrait",
+            (Self::LandscapeLeft, ResolvedLanguage::Vi) => "Ngang (Trái)",
+            (Self::LandscapeLeft, ResolvedLanguage::En) => "Landscape (Left)",
+            (Self::LandscapeRight, ResolvedLanguage::Vi) => "Ngang (Phải)",
+            (Self::LandscapeRight, ResolvedLanguage::En) => "Landscape (Right)",
         }
+    }
+
+    pub fn label_vi(self) -> &'static str {
+        self.label(ResolvedLanguage::Vi)
     }
 }
 

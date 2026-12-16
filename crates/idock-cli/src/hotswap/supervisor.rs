@@ -403,9 +403,10 @@ pub fn spawn_hotswap_supervisor(
                                 targets.audio_reorder_wait_ms,
                             );
                         }
-                        telemetry.set_adaptive_state(
+                        telemetry.set_adaptive_state_bilingual(
                             targets.workload.as_str(),
                             targets.status_label_vi,
+                            targets.status_label_en,
                             targets.hud_summary,
                             targets.audio_target_buffer_ms,
                         );
@@ -562,11 +563,12 @@ pub fn spawn_hotswap_supervisor(
                 let was_usb_unplug = matches!(transport, ActiveTransport::Usb { .. }) && !usb_was_present;
                 telemetry.reset_live_metrics();
                 telemetry.set_state(SessionState::Recovering);
+                let lang = idock_core::IdockConfig::load_or_default().language.resolve();
                 telemetry.set_backends(
                     if was_usb_unplug {
-                        "Đang chuyển sang Wi-Fi..."
+                        lang.pick("Đang chuyển sang Wi-Fi...", "Switching to Wi-Fi...")
                     } else {
-                        "Đang kết nối lại..."
+                        lang.pick("Đang kết nối lại...", "Reconnecting...")
                     },
                     "CoreDevice HID 120Hz",
                 );
@@ -710,7 +712,10 @@ pub fn spawn_hotswap_supervisor(
                                     telemetry.record_error(concise);
                                     telemetry.set_state(SessionState::Error);
                                     telemetry.set_backends(
-                                        "Wi-Fi đã bị hủy ghép đôi — Cắm USB để ghép lại",
+                                        lang.pick(
+                                            "Wi-Fi đã bị hủy ghép đôi — Cắm USB để ghép lại",
+                                            "Wi-Fi pairing revoked — Plug USB to re-pair",
+                                        ),
                                         "CoreDevice HID 120Hz",
                                     );
                                 }
@@ -719,7 +724,11 @@ pub fn spawn_hotswap_supervisor(
                     } else if !in_standby && !has_wifi_pair {
                         warn!("No saved Wi-Fi pairing found (run `idock wifi-pair` once via USB for automatic Wi-Fi failover). Waiting for USB...");
                         last_wifi_err = Some(
-                            "Chưa ghép đôi Wi-Fi — cắm cáp USB và bấm 'Ghép Wi-Fi' 1 lần.".into(),
+                            lang.pick(
+                                "Chưa ghép đôi Wi-Fi — cắm cáp USB và bấm 'Ghép Wi-Fi' 1 lần.",
+                                "Wi-Fi not paired — connect USB and click 'Pair Wi-Fi' once.",
+                            )
+                            .into(),
                         );
                     }
 
@@ -741,14 +750,20 @@ pub fn spawn_hotswap_supervisor(
                             in_standby = true;
                             standby_ticks = 0;
                             let msg = last_wifi_err.clone().unwrap_or_else(|| {
-                                "Chưa thấy iPhone trên Wi-Fi — mở khóa iPhone hoặc cắm lại cáp USB."
-                                    .to_string()
+                                lang.pick(
+                                    "Chưa thấy iPhone trên Wi-Fi — mở khóa iPhone hoặc cắm lại cáp USB.",
+                                    "iPhone not found on Wi-Fi — unlock iPhone or reconnect USB.",
+                                )
+                                .to_string()
                             });
                             warn!("Fast recovery burst exhausted; entering standby: {msg}");
                             telemetry.record_error(msg);
                             telemetry.set_state(SessionState::Recovering);
                             telemetry.set_backends(
-                                "Mất tín hiệu — Đang chờ Wi-Fi/USB...",
+                                lang.pick(
+                                    "Mất tín hiệu — Đang chờ Wi-Fi/USB...",
+                                    "Signal lost — Waiting for Wi-Fi/USB...",
+                                ),
                                 "CoreDevice HID 120Hz",
                             );
                             RecoveryBudget::standby_poll_interval()
@@ -766,14 +781,14 @@ pub fn spawn_hotswap_supervisor(
                                 }
                             }
                             _ = notify.notified() => {
-                                info!("Manual 'Thử lại Wi-Fi ngay' requested -> running immediate recovery burst");
+                                info!("Manual 'Retry Wi-Fi' requested -> running immediate recovery burst");
                                 in_standby = false;
                                 wifi_revoked = false;
                                 standby_ticks = 0;
                                 recovery_budget.reset();
                                 telemetry.set_state(SessionState::Recovering);
                                 telemetry.set_backends(
-                                    "Đang thử lại Wi-Fi...",
+                                    lang.pick("Đang thử lại Wi-Fi...", "Retrying Wi-Fi..."),
                                     "CoreDevice HID 120Hz",
                                 );
                             }
@@ -805,8 +820,11 @@ pub fn spawn_hotswap_supervisor(
 }
 
 fn summarize_wifi_failover_error(raw: &str) -> String {
+    let lang = idock_core::IdockConfig::load_or_default()
+        .language
+        .resolve();
     let loc = idock_core::localize_error_str(raw);
-    format!("[{}] {}", loc.code, loc.message_vi)
+    format!("[{}] {}", loc.code, loc.message(lang))
 }
 
 async fn find_usb_device(mux: UsbmuxdClient, bound_udid: String) -> Option<(String, u32)> {

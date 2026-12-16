@@ -30,6 +30,9 @@ pub struct AudioOutputConfig {
     /// Soft steady-state target occupancy (ms) maintained via smooth PI micro-resampling.
     /// When `None`, defaults to `preroll_ms.max(35)`.
     pub target_buffer_ms: Option<f32>,
+    /// When `true` (e.g. Wi-Fi CdTunnel), always wait for full `preroll_ms` after any underrun
+    /// instead of half-preroll soft recovery, preventing burst-induced crackle oscillation.
+    pub strict_full_reprime: bool,
 }
 
 impl Default for AudioOutputConfig {
@@ -39,6 +42,7 @@ impl Default for AudioOutputConfig {
             max_buffer_ms: 180,
             preroll_ms: 35,
             target_buffer_ms: None,
+            strict_full_reprime: false,
         }
     }
 }

@@ -1,3 +1,4 @@
+use crate::i18n::ResolvedLanguage;
 use crate::video::{MediaId, RenderOutcome, TimestampProvenance};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -121,6 +122,7 @@ pub struct TelemetrySnapshot {
     pub audio_buffer_ms: f32,
     pub audio_underruns: u64,
     pub audio_overruns: u64,
+    pub audio_channel_drops: u64,
     pub audio_rtp_packets: u64,
     pub audio_rtp_payload_type: Option<u8>,
     pub av_sync_state: String,
@@ -136,6 +138,9 @@ pub struct TelemetrySnapshot {
     pub adaptive_workload: String,
     /// Plain everyday Vietnamese status badge for Control Hub.
     pub adaptive_status_vi: String,
+    /// Plain everyday English status badge for Control Hub.
+    #[serde(default)]
+    pub adaptive_status_en: String,
     /// Compact one-line adaptive diagnostics summary for `Ctrl+Shift+F` HUD.
     pub adaptive_hud_summary: String,
     /// Active dynamic target audio buffer occupancy (ms).
@@ -161,6 +166,21 @@ pub struct TelemetrySnapshot {
     /// Optical end-to-end input-to-photon latency requires a calibrated optical rig.
     pub input_to_photon_confidence: MetricConfidence,
     pub last_error: Option<String>,
+}
+
+impl TelemetrySnapshot {
+    pub fn adaptive_status(&self, lang: ResolvedLanguage) -> &str {
+        match lang {
+            ResolvedLanguage::Vi => &self.adaptive_status_vi,
+            ResolvedLanguage::En => {
+                if self.adaptive_status_en.is_empty() {
+                    &self.adaptive_status_vi
+                } else {
+                    &self.adaptive_status_en
+                }
+            }
+        }
+    }
 }
 
 impl Default for TelemetrySnapshot {
@@ -233,6 +253,7 @@ impl Default for TelemetrySnapshot {
             audio_buffer_ms: 0.0,
             audio_underruns: 0,
             audio_overruns: 0,
+            audio_channel_drops: 0,
             audio_rtp_packets: 0,
             audio_rtp_payload_type: None,
             av_sync_state: "independent_unverified".to_string(),
@@ -243,6 +264,7 @@ impl Default for TelemetrySnapshot {
             network_health: "good".to_string(),
             adaptive_workload: "balanced".to_string(),
             adaptive_status_vi: "Tự động · Cân bằng".to_string(),
+            adaptive_status_en: "Auto · Balanced".to_string(),
             adaptive_hud_summary: String::new(),
             adaptive_audio_target_ms: 32.0,
             freeze_recoveries: 0,
@@ -291,7 +313,10 @@ pub struct TelemetryTracker {
     inner: Arc<Mutex<InnerTelemetry>>,
     session_epoch_atomic: Arc<AtomicU64>,
     audio_rtp_packets_atomic: Arc<AtomicU64>,
+    audio_rtp_pt_atomic: Arc<std::sync::atomic::AtomicU8>,
     audio_active_packets_atomic: Arc<AtomicU64>,
+    audio_channel_drops_atomic: Arc<AtomicU64>,
+    discontinuities_atomic: Arc<AtomicU64>,
     input_pointer_events_atomic: Arc<AtomicU64>,
     input_typing_events_atomic: Arc<AtomicU64>,
     is_landscape_atomic: Arc<AtomicBool>,
@@ -337,7 +362,10 @@ impl TelemetryTracker {
             })),
             session_epoch_atomic: Arc::new(AtomicU64::new(0)),
             audio_rtp_packets_atomic: Arc::new(AtomicU64::new(0)),
+            audio_rtp_pt_atomic: Arc::new(std::sync::atomic::AtomicU8::new(u8::MAX)),
             audio_active_packets_atomic: Arc::new(AtomicU64::new(0)),
+            audio_channel_drops_atomic: Arc::new(AtomicU64::new(0)),
+            discontinuities_atomic: Arc::new(AtomicU64::new(0)),
             input_pointer_events_atomic: Arc::new(AtomicU64::new(0)),
             input_typing_events_atomic: Arc::new(AtomicU64::new(0)),
             is_landscape_atomic: Arc::new(AtomicBool::new(false)),
@@ -358,6 +386,19 @@ impl TelemetryTracker {
     #[inline]
     pub fn audio_rtp_packets(&self) -> u64 {
         self.audio_rtp_packets_atomic.load(Ordering::Relaxed)
+    }
+
+    /// Lock-free hot-path getter for total video stream discontinuities.
+    #[inline]
+    pub fn discontinuities(&self) -> u64 {
+        self.discontinuities_atomic.load(Ordering::Relaxed)
+    }
+
+    /// Lock-free hot-path recorder for dropped audio RTP packets when audio channel is full.
+    #[inline]
+    pub fn record_audio_channel_drop(&self) {
+        self.audio_channel_drops_atomic
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     /// Lock-free hot-path recorder for active (non-silence) audio packets.
@@ -446,9 +487,27 @@ impl TelemetryTracker {
         hud_summary: String,
         audio_target_ms: f32,
     ) {
+        self.set_adaptive_state_bilingual(
+            workload,
+            status_vi,
+            String::new(),
+            hud_summary,
+            audio_target_ms,
+        );
+    }
+
+    pub fn set_adaptive_state_bilingual(
+        &self,
+        workload: &str,
+        status_vi: String,
+        status_en: String,
+        hud_summary: String,
+        audio_target_ms: f32,
+    ) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.adaptive_workload = workload.to_string();
             guard.snapshot.adaptive_status_vi = status_vi;
+            guard.snapshot.adaptive_status_en = status_en;
             guard.snapshot.adaptive_hud_summary = hud_summary;
             guard.snapshot.adaptive_audio_target_ms = audio_target_ms;
         }
@@ -573,14 +632,12 @@ impl TelemetryTracker {
         }
     }
 
-    pub fn set_av_sync_full(
-        &self,
-        state: impl Into<String>,
-        offset_ms: Option<f32>,
-        drift_ppm: Option<f32>,
-    ) {
+    pub fn set_av_sync_full(&self, state: &str, offset_ms: Option<f32>, drift_ppm: Option<f32>) {
         if let Ok(mut guard) = self.inner.lock() {
-            guard.snapshot.av_sync_state = state.into();
+            if guard.snapshot.av_sync_state != state {
+                guard.snapshot.av_sync_state.clear();
+                guard.snapshot.av_sync_state.push_str(state);
+            }
             guard.snapshot.av_offset_ms = offset_ms;
             guard.snapshot.av_drift_ppm = drift_ppm;
         }
@@ -610,18 +667,20 @@ impl TelemetryTracker {
         }
     }
 
+    #[inline]
     pub fn record_audio_rtp_packet(&self, payload_type: u8) {
         self.audio_rtp_packets_atomic
             .fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.snapshot.audio_rtp_packets += 1;
-            guard.snapshot.audio_rtp_payload_type = Some(payload_type);
-        }
+        self.audio_rtp_pt_atomic
+            .store(payload_type, Ordering::Relaxed);
     }
 
-    pub fn set_av_sync(&self, state: impl Into<String>, offset_ms: Option<f32>) {
+    pub fn set_av_sync(&self, state: &str, offset_ms: Option<f32>) {
         if let Ok(mut guard) = self.inner.lock() {
-            guard.snapshot.av_sync_state = state.into();
+            if guard.snapshot.av_sync_state != state {
+                guard.snapshot.av_sync_state.clear();
+                guard.snapshot.av_sync_state.push_str(state);
+            }
             guard.snapshot.av_offset_ms = offset_ms;
         }
     }
@@ -835,6 +894,7 @@ impl TelemetryTracker {
     }
 
     pub fn record_discontinuity(&self) {
+        self.discontinuities_atomic.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.discontinuities += 1;
         }
@@ -908,7 +968,17 @@ impl TelemetryTracker {
                 snap.source_fps = 1000.0 / median_dt_ms;
             }
         }
+        snap.audio_rtp_packets = self.audio_rtp_packets_atomic.load(Ordering::Relaxed);
+        let pt = self.audio_rtp_pt_atomic.load(Ordering::Relaxed);
+        if pt != u8::MAX {
+            snap.audio_rtp_payload_type = Some(pt);
+        }
         snap.audio_active_packets = self.audio_active_packets_atomic.load(Ordering::Relaxed);
+        snap.audio_channel_drops = self.audio_channel_drops_atomic.load(Ordering::Relaxed);
+        snap.discontinuities = self
+            .discontinuities_atomic
+            .load(Ordering::Relaxed)
+            .max(snap.discontinuities);
         snap.input_pointer_events = self.input_pointer_events_atomic.load(Ordering::Relaxed);
         snap.input_typing_events = self.input_typing_events_atomic.load(Ordering::Relaxed);
         snap.is_landscape = self.is_landscape_atomic.load(Ordering::Relaxed);
@@ -979,30 +1049,40 @@ fn push_sample(ring: &mut VecDeque<f32>, value: f32) {
 }
 
 fn compute_quantile(samples: &VecDeque<f32>, q: f32) -> f32 {
-    if samples.is_empty() {
+    let n = samples.len().min(STAGE_SAMPLE_WINDOW);
+    if n == 0 {
         return 0.0;
     }
-    let mut sorted: Vec<f32> = samples.iter().copied().collect();
-    sorted.sort_by(|a, b| a.total_cmp(b));
-    let idx = ((sorted.len() as f32 * q).ceil() as usize)
+    let mut buf = [0.0_f32; STAGE_SAMPLE_WINDOW];
+    for (dst, &src) in buf.iter_mut().zip(samples.iter()) {
+        *dst = src;
+    }
+    let slice = &mut buf[..n];
+    slice.sort_by(|a, b| a.total_cmp(b));
+    let idx = ((n as f32 * q).ceil() as usize)
         .saturating_sub(1)
-        .min(sorted.len() - 1);
-    sorted[idx]
+        .min(n - 1);
+    slice[idx]
 }
 
 fn compute_quantiles(samples: &VecDeque<f32>) -> (f32, f32, f32, f32) {
-    if samples.is_empty() {
+    let n = samples.len().min(STAGE_SAMPLE_WINDOW);
+    if n == 0 {
         return (0.0, 0.0, 0.0, 0.0);
     }
-    let mut sorted: Vec<f32> = samples.iter().copied().collect();
-    sorted.sort_by(|a, b| a.total_cmp(b));
+    let mut buf = [0.0_f32; STAGE_SAMPLE_WINDOW];
+    for (dst, &src) in buf.iter_mut().zip(samples.iter()) {
+        *dst = src;
+    }
+    let slice = &mut buf[..n];
+    slice.sort_by(|a, b| a.total_cmp(b));
     let at = |q: f32| {
-        let idx = ((sorted.len() as f32 * q).ceil() as usize)
+        let idx = ((n as f32 * q).ceil() as usize)
             .saturating_sub(1)
-            .min(sorted.len() - 1);
-        sorted[idx]
+            .min(n - 1);
+        slice[idx]
     };
-    (at(0.50), at(0.95), at(0.99), *sorted.last().unwrap_or(&0.0))
+    (at(0.50), at(0.95), at(0.99), slice[n - 1])
 }
 
 #[cfg(test)]

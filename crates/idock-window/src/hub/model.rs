@@ -365,30 +365,34 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
 
     fn load_file_bridge_overview(
         &self,
-        _config: &IdockConfig,
+        config: &IdockConfig,
         _udid: Option<&str>,
     ) -> Result<FileBridgeOverview> {
         Err(IdockError::Other(
-            "Tính năng truyền tệp chưa được bật trong bản build này.".into(),
+            crate::i18n::strings(config.language.resolve())
+                .error_file_bridge_disabled
+                .into(),
         ))
     }
 
     fn list_app_documents(
         &self,
-        _config: &IdockConfig,
+        config: &IdockConfig,
         _udid: Option<&str>,
         _bundle_id: &str,
         _rel_dir: &str,
     ) -> Result<Vec<RemoteFileEntry>> {
         Err(IdockError::Other(
-            "Tính năng truyền tệp chưa được bật trong bản build này.".into(),
+            crate::i18n::strings(config.language.resolve())
+                .error_file_bridge_disabled
+                .into(),
         ))
     }
 
     #[allow(clippy::too_many_arguments)]
     fn export_dcim_media(
         &self,
-        _config: &IdockConfig,
+        config: &IdockConfig,
         _udid: Option<&str>,
         _items: Vec<MediaItem>,
         _dest_dir: PathBuf,
@@ -397,14 +401,16 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
         _on_progress: Arc<dyn Fn(TransferProgress) + Send + Sync>,
     ) -> Result<TransferSummary> {
         Err(IdockError::Other(
-            "Tính năng truyền tệp chưa được bật trong bản build này.".into(),
+            crate::i18n::strings(config.language.resolve())
+                .error_file_bridge_disabled
+                .into(),
         ))
     }
 
     #[allow(clippy::too_many_arguments)]
     fn download_app_file(
         &self,
-        _config: &IdockConfig,
+        config: &IdockConfig,
         _udid: Option<&str>,
         _bundle_id: String,
         _remote_path: String,
@@ -414,14 +420,16 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
         _on_progress: Arc<dyn Fn(TransferProgress) + Send + Sync>,
     ) -> Result<TransferSummary> {
         Err(IdockError::Other(
-            "Tính năng truyền tệp chưa được bật trong bản build này.".into(),
+            crate::i18n::strings(config.language.resolve())
+                .error_file_bridge_disabled
+                .into(),
         ))
     }
 
     #[allow(clippy::too_many_arguments)]
     fn upload_files_to_app(
         &self,
-        _config: &IdockConfig,
+        config: &IdockConfig,
         _udid: Option<&str>,
         _bundle_id: String,
         _app_display_name: String,
@@ -431,44 +439,52 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
         _on_progress: Arc<dyn Fn(TransferProgress) + Send + Sync>,
     ) -> Result<TransferSummary> {
         Err(IdockError::Other(
-            "Tính năng truyền tệp chưa được bật trong bản build này.".into(),
+            crate::i18n::strings(config.language.resolve())
+                .error_file_bridge_disabled
+                .into(),
         ))
     }
 
     fn create_app_folder(
         &self,
-        _config: &IdockConfig,
+        config: &IdockConfig,
         _udid: Option<&str>,
         _bundle_id: &str,
         _parent_dir: &str,
         _folder_name: &str,
     ) -> Result<String> {
         Err(IdockError::Other(
-            "Tính năng truyền tệp chưa được bật trong bản build này.".into(),
+            crate::i18n::strings(config.language.resolve())
+                .error_file_bridge_disabled
+                .into(),
         ))
     }
 
     fn delete_app_entry(
         &self,
-        _config: &IdockConfig,
+        config: &IdockConfig,
         _udid: Option<&str>,
         _bundle_id: &str,
         _remote_path: &str,
         _is_dir: bool,
     ) -> Result<()> {
         Err(IdockError::Other(
-            "Tính năng truyền tệp chưa được bật trong bản build này.".into(),
+            crate::i18n::strings(config.language.resolve())
+                .error_file_bridge_disabled
+                .into(),
         ))
     }
 
     fn fetch_media_preview_bytes(
         &self,
-        _config: &IdockConfig,
+        config: &IdockConfig,
         _udid: Option<&str>,
         _remote_path: &str,
     ) -> Result<Vec<u8>> {
         Err(IdockError::Other(
-            "Tính năng xem trước chưa được bật trong bản build này.".into(),
+            crate::i18n::strings(config.language.resolve())
+                .error_preview_disabled
+                .into(),
         ))
     }
 
@@ -485,12 +501,14 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
 
     fn download_media_to_temp(
         &self,
-        _config: &IdockConfig,
+        config: &IdockConfig,
         _udid: Option<&str>,
         _item: &MediaItem,
     ) -> Result<PathBuf> {
         Err(IdockError::Other(
-            "Tính năng mở tệp ngoài chưa được bật trong bản build này.".into(),
+            crate::i18n::strings(config.language.resolve())
+                .error_open_external_disabled
+                .into(),
         ))
     }
 }

@@ -6,14 +6,16 @@
 //!    userspace TCP overhead), reaching full 5 GHz LAN throughput (~25–45 MB/s) and parallel `/DCIM` scan.
 //! 3. **Encrypted Wi-Fi RSD (`RemotePairing` -> `CdTunnel`)** — automatic fallback when port 62078 is closed.
 
-use crate::inspect::make_usbmuxd_provider;
+use crate::afc_fast::{
+    fast_stream_afc_to_local, fast_stream_local_to_afc, read_afc_file_bounded_fast,
+};
+use crate::fast_provider::{cache_usb_device_name, cached_usb_device_name, FastUsbmuxdProvider};
 use crate::usbmuxd::UsbmuxdClient;
 use crate::wireless::{
     open_direct_wifi_lockdown_link, open_wireless_rsd_tunnel, DirectWifiTcpProvider,
     WirelessRsdTunnel,
 };
-use idevice::provider::{IdeviceProvider, UsbmuxdProvider};
-use idevice::services::afc::opcode::AfcFopenMode;
+use idevice::provider::IdeviceProvider;
 use idevice::services::afc::AfcClient;
 use idevice::services::house_arrest::HouseArrestClient;
 use idevice::services::installation_proxy::InstallationProxyClient;
@@ -25,20 +27,24 @@ use idock_core::{
     IdockError, MediaItem, RemoteFileEntry, Result, ShareableApp, TransferDirection,
     TransferProgress, TransferSummary,
 };
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, Notify, Semaphore};
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
 const FAST_CHUNK_BYTES: usize = 1024 * 1024; // 1 MiB for native OS TCP (USB & Direct Wi-Fi)
-const TUNNEL_CHUNK_BYTES: usize = 256 * 1024; // 256 KiB for userspace CdTunnel Wi-Fi RSD
+const TUNNEL_CHUNK_BYTES: usize = 512 * 1024; // 512 KiB for userspace CdTunnel Wi-Fi RSD (2x fewer RTTs)
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
 const WARM_SESSION_TTL: Duration = Duration::from_secs(60);
 const MAX_PARALLEL_DCIM_WORKERS: usize = 4;
+const MAX_PARALLEL_EXPORT_WORKERS: usize = 3;
+const MAX_PARALLEL_UPLOAD_WORKERS: usize = 2;
+const THUMB_VARIANTS: [&str; 5] = ["5005.JPG", "5003.JPG", "5001.JPG", "5005.jpg", "5003.jpg"];
+static PREFERRED_THUMB_VARIANT: AtomicUsize = AtomicUsize::new(0);
 /// Number of newest `/DCIM` items to fetch full size/date metadata for during Wi-Fi RSD Fast-Scan.
 /// Keeps Wi-Fi overview load under ~2–3 seconds even on libraries with 2,000+ photos while listing
 /// every single photo & video so older items remain previewable and downloadable.
@@ -51,7 +57,7 @@ const USB_FAST_STAT_LIMIT: usize = 1_000;
 
 enum BridgeLink {
     Usb {
-        provider: Arc<UsbmuxdProvider>,
+        provider: Arc<FastUsbmuxdProvider>,
         device_name: String,
     },
     WifiDirect {
@@ -83,6 +89,20 @@ impl BridgeLink {
         match self {
             Self::Usb { .. } | Self::WifiDirect { .. } => FAST_CHUNK_BYTES,
             Self::WifiRsd { .. } => TUNNEL_CHUNK_BYTES,
+        }
+    }
+
+    fn download_pipeline_depth(&self) -> usize {
+        match self {
+            Self::Usb { .. } | Self::WifiDirect { .. } => 3,
+            Self::WifiRsd { .. } => 2,
+        }
+    }
+
+    fn upload_pipeline_depth(&self) -> usize {
+        match self {
+            Self::Usb { .. } | Self::WifiDirect { .. } => 2,
+            Self::WifiRsd { .. } => 2,
         }
     }
 
@@ -191,7 +211,7 @@ impl BridgeLink {
 
 #[derive(Clone)]
 enum ParallelAfcProvider {
-    Usb(Arc<UsbmuxdProvider>),
+    Usb(Arc<FastUsbmuxdProvider>),
     WifiDirect(Arc<DirectWifiTcpProvider>),
 }
 
@@ -206,6 +226,23 @@ impl ParallelAfcProvider {
             message: e.to_string(),
         })
     }
+
+    async fn connect_house_arrest(&self, bundle_id: &str) -> Result<AfcClient> {
+        let ha = match self {
+            Self::Usb(p) => HouseArrestClient::connect(p.as_ref()).await,
+            Self::WifiDirect(p) => HouseArrestClient::connect(p.as_ref()).await,
+        }
+        .map_err(|e| IdockError::Protocol {
+            stage: "file_bridge::parallel_house_arrest".into(),
+            message: e.to_string(),
+        })?;
+        ha.vend_documents(bundle_id)
+            .await
+            .map_err(|e| IdockError::Protocol {
+                stage: "file_bridge::parallel_vend_documents".into(),
+                message: e.to_string(),
+            })
+    }
 }
 
 struct WarmBridgeSession {
@@ -213,13 +250,40 @@ struct WarmBridgeSession {
     target_udid: Option<String>,
     link: BridgeLink,
     warm_afc: Option<AfcClient>,
+    warm_house_arrest: HashMap<String, AfcClient>,
     last_used: Instant,
+}
+
+impl WarmBridgeSession {
+    async fn take_or_connect_house_arrest(&mut self, bundle_id: &str) -> Result<AfcClient> {
+        if let Some(existing) = self.warm_house_arrest.remove(bundle_id) {
+            return Ok(existing);
+        }
+        self.link.connect_house_arrest(bundle_id).await
+    }
+
+    fn return_house_arrest(&mut self, bundle_id: &str, afc: AfcClient) {
+        // Keep at most 4 warm app containers to respect iOS `afcd` FD limits
+        if self.warm_house_arrest.len() >= 4 && !self.warm_house_arrest.contains_key(bundle_id) {
+            if let Some(oldest_key) = self.warm_house_arrest.keys().next().cloned() {
+                self.warm_house_arrest.remove(&oldest_key);
+            }
+        }
+        self.warm_house_arrest.insert(bundle_id.to_string(), afc);
+    }
 }
 
 fn warm_session_pool() -> &'static Mutex<Option<WarmBridgeSession>> {
     static POOL: OnceLock<Mutex<Option<WarmBridgeSession>>> = OnceLock::new();
     POOL.get_or_init(|| Mutex::new(None))
 }
+
+fn warm_session_notify() -> &'static Notify {
+    static NOTIFY: OnceLock<Notify> = OnceLock::new();
+    NOTIFY.get_or_init(Notify::new)
+}
+
+static WARM_SESSION_CHECKED_OUT: AtomicBool = AtomicBool::new(false);
 
 /// Evicts any cached warm File Bridge connection (called on manual Refresh or transport mode switch).
 pub async fn invalidate_file_bridge_cache() {
@@ -234,32 +298,52 @@ async fn acquire_warm_session(
     force_fresh: bool,
 ) -> Result<WarmBridgeSession> {
     if !force_fresh {
-        let mut guard = warm_session_pool().lock().await;
-        if let Some(sess) = guard.take() {
-            let same_mode = sess.mode == mode;
-            let same_udid = sess.target_udid.as_deref() == target_udid;
-            if same_mode && same_udid && sess.last_used.elapsed() < WARM_SESSION_TTL {
-                return Ok(sess);
+        // Try immediate checkout; if a cancelling background thumbnail worker currently holds
+        // the warm session, wait briefly (<= 250ms) for graceful handoff instead of paying a
+        // 2-4s cold Wi-Fi RSD reconnect!
+        for wait_try in 0..2 {
+            let notified = warm_session_notify().notified();
+            {
+                let mut guard = warm_session_pool().lock().await;
+                if let Some(sess) = guard.take() {
+                    let same_mode = sess.mode == mode;
+                    let same_udid = sess.target_udid.as_deref() == target_udid;
+                    if same_mode && same_udid && sess.last_used.elapsed() < WARM_SESSION_TTL {
+                        WARM_SESSION_CHECKED_OUT.store(true, Ordering::Release);
+                        return Ok(sess);
+                    }
+                }
+            }
+            if wait_try == 0 && WARM_SESSION_CHECKED_OUT.load(Ordering::Acquire) {
+                let _ = tokio::time::timeout(Duration::from_millis(250), notified).await;
+            } else {
+                break;
             }
         }
     } else {
         invalidate_file_bridge_cache().await;
     }
 
-    let link = open_best_bridge_link(usbmuxd_addr, target_udid, mode).await?;
+    let (link, probed_afc) = open_best_bridge_link(usbmuxd_addr, target_udid, mode).await?;
+    WARM_SESSION_CHECKED_OUT.store(true, Ordering::Release);
     Ok(WarmBridgeSession {
         mode,
         target_udid: target_udid.map(ToOwned::to_owned),
         link,
-        warm_afc: None,
+        warm_afc: probed_afc,
+        warm_house_arrest: HashMap::new(),
         last_used: Instant::now(),
     })
 }
 
 async fn return_warm_session(mut sess: WarmBridgeSession) {
     sess.last_used = Instant::now();
-    let mut guard = warm_session_pool().lock().await;
-    *guard = Some(sess);
+    {
+        let mut guard = warm_session_pool().lock().await;
+        *guard = Some(sess);
+    }
+    WARM_SESSION_CHECKED_OUT.store(false, Ordering::Release);
+    warm_session_notify().notify_one();
 }
 
 /// Connects to the best available iPhone transport respecting `mode` (`Auto`, `Usb`, `Wifi`).
@@ -267,7 +351,7 @@ async fn open_best_bridge_link(
     usbmuxd_addr: &str,
     target_udid: Option<&str>,
     mode: FileBridgeTransportMode,
-) -> Result<BridgeLink> {
+) -> Result<(BridgeLink, Option<AfcClient>)> {
     if matches!(
         mode,
         FileBridgeTransportMode::Auto | FileBridgeTransportMode::Usb
@@ -279,15 +363,24 @@ async fn open_best_bridge_link(
                     && target_udid.map(|u| u == d.udid).unwrap_or(true)
             });
             if let Some(d) = usb_match {
-                if let Ok(provider) = make_usbmuxd_provider(usbmuxd_addr, &d.udid, d.device_id) {
-                    let device_name = query_usb_device_name(provider.as_ref())
+                let provider =
+                    Arc::new(FastUsbmuxdProvider::new(usbmuxd_addr, &d.udid, d.device_id));
+                let device_name = if let Some(cached) = cached_usb_device_name(&d.udid) {
+                    cached
+                } else {
+                    let queried = query_usb_device_name(provider.as_ref())
                         .await
                         .unwrap_or_else(|| "iPhone".to_string());
-                    return Ok(BridgeLink::Usb {
+                    cache_usb_device_name(&d.udid, &queried);
+                    queried
+                };
+                return Ok((
+                    BridgeLink::Usb {
                         provider,
                         device_name,
-                    });
-                }
+                    },
+                    None,
+                ));
             }
         }
         if mode == FileBridgeTransportMode::Usb {
@@ -299,18 +392,26 @@ async fn open_best_bridge_link(
     }
 
     // Wi-Fi Tier 1: Direct native-OS TCP (`ip:62078`) — zero CdTunnel overhead (~25-45 MB/s)!
-    if let Ok(direct) = open_direct_wifi_lockdown_link(usbmuxd_addr, target_udid).await {
-        return Ok(BridgeLink::WifiDirect {
-            provider: Arc::new(direct.provider),
-            device_name: direct.device_name,
-        });
+    if let Ok((direct, probed_afc)) =
+        open_direct_wifi_lockdown_link(usbmuxd_addr, target_udid).await
+    {
+        return Ok((
+            BridgeLink::WifiDirect {
+                provider: Arc::new(direct.provider),
+                device_name: direct.device_name,
+            },
+            Some(probed_afc),
+        ));
     }
 
     // Wi-Fi Tier 2: Encrypted CoreDevice RSD tunnel fallback
     match open_wireless_rsd_tunnel(None, target_udid).await {
-        Ok(tunnel) => Ok(BridgeLink::WifiRsd {
-            tunnel: Box::new(tunnel),
-        }),
+        Ok(tunnel) => Ok((
+            BridgeLink::WifiRsd {
+                tunnel: Box::new(tunnel),
+            },
+            None,
+        )),
         Err(e) => Err(IdockError::DeviceNotFound(format!(
             "Chưa kết nối được iPhone qua Wi-Fi. Hãy đảm bảo đã ghép Wi-Fi, cùng mạng và màn hình iPhone đang sáng (hoặc cắm cáp USB). ({e})"
         ))),
@@ -438,7 +539,9 @@ async fn scan_dcim_media_parallel(
     };
     let lazy_tail = raw_entries.split_off(stat_limit);
 
-    // Phase 2: Fan out the upfront `get_file_info` batch across up to 4 parallel AFC workers
+    // Phase 2: Fan out the upfront `get_file_info` batch across up to 4 parallel AFC workers.
+    // Any batch whose worker failed to connect is returned as `Err(chunk)` and recovered on `afc`
+    // so we NEVER silently lose 25% of photos!
     let chunk_len = stat_limit.div_ceil(MAX_PARALLEL_DCIM_WORKERS).max(1);
     let sem = Arc::new(Semaphore::new(MAX_PARALLEL_DCIM_WORKERS));
     let mut set = JoinSet::new();
@@ -451,8 +554,12 @@ async fn scan_dcim_media_parallel(
         let permit_sem = Arc::clone(&sem);
         let prov = provider.clone();
         set.spawn(async move {
-            let _permit = permit_sem.acquire_owned().await.ok()?;
-            let mut worker_afc = prov.connect_afc().await.ok()?;
+            let Ok(_permit) = permit_sem.acquire_owned().await else {
+                return Err(chunk);
+            };
+            let Ok(mut worker_afc) = prov.connect_afc().await else {
+                return Err(chunk);
+            };
             let mut out = Vec::with_capacity(chunk.len());
             for (full_path, name, kind) in chunk {
                 let Ok(info) = worker_afc.get_file_info(&full_path).await else {
@@ -472,14 +579,37 @@ async fn scan_dcim_media_parallel(
                     kind,
                 });
             }
-            Some(out)
+            Ok(out)
         });
     }
 
     let mut all_items = Vec::with_capacity(stat_limit + lazy_tail.len());
+    let mut failed_batches = Vec::new();
     while let Some(joined) = set.join_next().await {
-        if let Ok(Some(mut chunk)) = joined {
-            all_items.append(&mut chunk);
+        match joined {
+            Ok(Ok(mut chunk)) => all_items.append(&mut chunk),
+            Ok(Err(chunk)) => failed_batches.push(chunk),
+            Err(_) => {}
+        }
+    }
+    for chunk in failed_batches {
+        for (full_path, name, kind) in chunk {
+            let Ok(info) = afc.get_file_info(&full_path).await else {
+                continue;
+            };
+            if info.st_ifmt != "S_IFREG" {
+                continue;
+            }
+            let modified_unix = info.modified.and_utc().timestamp();
+            let modified_label = info.modified.format("%d/%m/%Y %H:%M").to_string();
+            all_items.push(MediaItem {
+                remote_path: full_path,
+                name,
+                size_bytes: info.size as u64,
+                modified_unix,
+                modified_label,
+                kind,
+            });
         }
     }
     sort_media_newest_first(&mut all_items);
@@ -669,7 +799,7 @@ pub fn join_documents_path(parent: &str, child_name: &str) -> Option<String> {
     Some(format!("{base}/{clean}"))
 }
 
-/// Lists all files & folders inside an app's `/Documents` (reuses warm session with auto-retry).
+/// Lists all files & folders inside an app's `/Documents` (reuses cached HouseArrest session).
 pub async fn list_app_documents(
     usbmuxd_addr: &str,
     target_udid: Option<&str>,
@@ -680,8 +810,17 @@ pub async fn list_app_documents(
     let dir_path = normalize_documents_path(rel_dir);
     for attempt in 0..2 {
         let mut sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, attempt > 0).await?;
-        match list_app_documents_on_link(&mut sess.link, bundle_id, &dir_path).await {
+        let mut afc = match sess.take_or_connect_house_arrest(bundle_id).await {
+            Ok(a) => a,
+            Err(e) if attempt == 0 => {
+                warn!("Warm session house_arrest connect failed ({e}); reconnecting once...");
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        match list_app_documents_on_afc(&mut afc, &dir_path).await {
             Ok(entries) => {
+                sess.return_house_arrest(bundle_id, afc);
                 return_warm_session(sess).await;
                 return Ok(entries);
             }
@@ -694,12 +833,10 @@ pub async fn list_app_documents(
     unreachable!()
 }
 
-async fn list_app_documents_on_link(
-    link: &mut BridgeLink,
-    bundle_id: &str,
+async fn list_app_documents_on_afc(
+    afc: &mut AfcClient,
     dir_path: &str,
 ) -> Result<Vec<RemoteFileEntry>> {
-    let mut afc = link.connect_house_arrest(bundle_id).await?;
     let names = match afc.list_dir(dir_path).await {
         Ok(list) => list,
         Err(_) if dir_path == "/Documents/iDock" => {
@@ -773,16 +910,21 @@ pub async fn create_app_folder(
     })?;
     for attempt in 0..2 {
         let mut sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, attempt > 0).await?;
-        let res = async {
-            let mut afc = sess.link.connect_house_arrest(bundle_id).await?;
-            afc.mk_dir(&target).await.map_err(|e| IdockError::Protocol {
-                stage: "file_bridge::mk_dir".into(),
-                message: format!("Không tạo được thư mục mới: {e}"),
-            })
-        }
-        .await;
+        let mut afc = match sess.take_or_connect_house_arrest(bundle_id).await {
+            Ok(a) => a,
+            Err(e) if attempt == 0 => {
+                warn!("Warm session create_app_folder connect failed ({e}); retrying once...");
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let res = afc.mk_dir(&target).await.map_err(|e| IdockError::Protocol {
+            stage: "file_bridge::mk_dir".into(),
+            message: format!("Không tạo được thư mục mới: {e}"),
+        });
         match res {
             Ok(()) => {
+                sess.return_house_arrest(bundle_id, afc);
                 return_warm_session(sess).await;
                 return Ok(target);
             }
@@ -812,21 +954,26 @@ pub async fn delete_app_entry(
     }
     for attempt in 0..2 {
         let mut sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, attempt > 0).await?;
-        let res = async {
-            let mut afc = sess.link.connect_house_arrest(bundle_id).await?;
-            let r = if is_dir {
-                afc.remove_all(&clean).await
-            } else {
-                afc.remove(&clean).await
-            };
-            r.map_err(|e| IdockError::Protocol {
-                stage: "file_bridge::delete".into(),
-                message: format!("Không xóa được mục đã chọn: {e}"),
-            })
-        }
-        .await;
+        let mut afc = match sess.take_or_connect_house_arrest(bundle_id).await {
+            Ok(a) => a,
+            Err(e) if attempt == 0 => {
+                warn!("Warm session delete_app_entry connect failed ({e}); retrying once...");
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let r = if is_dir {
+            afc.remove_all(&clean).await
+        } else {
+            afc.remove(&clean).await
+        };
+        let res = r.map_err(|e| IdockError::Protocol {
+            stage: "file_bridge::delete".into(),
+            message: format!("Không xóa được mục đã chọn: {e}"),
+        });
         match res {
             Ok(()) => {
+                sess.return_house_arrest(bundle_id, afc);
                 return_warm_session(sess).await;
                 return Ok(());
             }
@@ -840,6 +987,8 @@ pub async fn delete_app_entry(
 }
 
 /// Exports selected (or all new) original photos & videos from iPhone `/DCIM` to `dest_dir`.
+/// Uses pipelined AFC I/O with overlapped disk writes and up to 3 parallel AFC workers on USB /
+/// Direct Wi-Fi for multi-file batches.
 #[allow(clippy::too_many_arguments)]
 pub async fn export_dcim_media<F>(
     usbmuxd_addr: &str,
@@ -854,9 +1003,13 @@ pub async fn export_dcim_media<F>(
 where
     F: FnMut(TransferProgress),
 {
-    std::fs::create_dir_all(dest_dir).map_err(IdockError::Io)?;
+    tokio::fs::create_dir_all(dest_dir)
+        .await
+        .map_err(IdockError::Io)?;
     let mut sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, false).await?;
     let chunk_size = sess.link.chunk_bytes();
+    let pipe_depth = sess.link.download_pipeline_depth();
+    let parallel_prov = sess.link.parallel_provider();
     let mut afc = match sess.warm_afc.take() {
         Some(existing) => existing,
         None => sess.link.connect_afc().await?,
@@ -864,99 +1017,253 @@ where
 
     let files_total = items.len();
     let bytes_total: u64 = items.iter().map(|i| i.size_bytes).sum();
-    let mut files_done = 0usize;
-    let mut files_transferred = 0usize;
-    let mut files_skipped = 0usize;
-    let mut bytes_done = 0u64;
-    let mut bytes_transferred = 0u64;
     let started = Instant::now();
-    let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
+    let mut speed_est = SpeedEstimator::new(started);
+
+    // Offload local skip-existing metadata sweep off the Tokio worker thread!
+    let dest_owned = dest_dir.to_path_buf();
+    let items_owned: Vec<MediaItem> = items.to_vec();
+    let (to_download, mut files_skipped, skipped_bytes) = tokio::task::spawn_blocking(move || {
+        let mut pending = Vec::with_capacity(items_owned.len());
+        let mut skipped = 0usize;
+        let mut s_bytes = 0u64;
+        for item in items_owned {
+            let safe_name =
+                sanitize_remote_name(&item.name).unwrap_or_else(|| "media.bin".to_string());
+            let final_path = dest_owned.join(&safe_name);
+            if skip_existing && is_already_exported_locally(&final_path, item.size_bytes) {
+                skipped += 1;
+                s_bytes = s_bytes.saturating_add(item.size_bytes);
+            } else {
+                pending.push((item, safe_name, final_path));
+            }
+        }
+        (pending, skipped, s_bytes)
+    })
+    .await
+    .map_err(|e| IdockError::Other(format!("Export plan scan error: {e}")))?;
+
+    let mut files_done = files_skipped;
+    let mut files_transferred = 0usize;
+    let mut bytes_done = skipped_bytes;
+    let mut bytes_transferred = 0u64;
     let mut cancelled = false;
 
-    for item in items {
-        if cancel.load(Ordering::Relaxed) {
-            cancelled = true;
-            break;
-        }
-        let safe_name = sanitize_remote_name(&item.name).unwrap_or_else(|| "media.bin".to_string());
-        let final_path = dest_dir.join(&safe_name);
+    if to_download.len() >= 2 && parallel_prov.is_some() {
+        let prov = parallel_prov.unwrap();
+        let worker_count = to_download.len().min(MAX_PARALLEL_EXPORT_WORKERS);
+        let work_queue = Arc::new(Mutex::new(std::collections::VecDeque::from(to_download)));
+        let shared_bytes_done = Arc::new(AtomicU64::new(bytes_done));
+        let shared_bytes_tx = Arc::new(AtomicU64::new(0));
+        let shared_files_done = Arc::new(AtomicUsize::new(files_done));
+        let shared_files_tx = Arc::new(AtomicUsize::new(0));
+        let shared_current = Arc::new(std::sync::Mutex::new(String::new()));
+        let (prog_tx, mut prog_rx) = tokio::sync::mpsc::channel::<()>(16);
 
-        if skip_existing && is_already_exported_locally(&final_path, item.size_bytes) {
-            files_done += 1;
-            files_skipped += 1;
-            bytes_done = bytes_done.saturating_add(item.size_bytes);
+        let mut workers: JoinSet<Result<(Option<AfcClient>, bool)>> = JoinSet::new();
+        let mut primary_afc = Some(afc);
+
+        for w_idx in 0..worker_count {
+            let q = Arc::clone(&work_queue);
+            let prov_c = prov.clone();
+            let dest_c = dest_dir.to_path_buf();
+            let cancel_c = Arc::clone(&cancel);
+            let b_done = Arc::clone(&shared_bytes_done);
+            let b_tx = Arc::clone(&shared_bytes_tx);
+            let f_done = Arc::clone(&shared_files_done);
+            let f_tx = Arc::clone(&shared_files_tx);
+            let cur_name = Arc::clone(&shared_current);
+            let p_tx = prog_tx.clone();
+            let mut local_afc = if w_idx == 0 { primary_afc.take() } else { None };
+
+            workers.spawn(async move {
+                let mut client = match local_afc.take() {
+                    Some(c) => c,
+                    None => match prov_c.connect_afc().await {
+                        Ok(c) => c,
+                        Err(_) => return Ok((None, false)),
+                    },
+                };
+                let mut was_cancelled = false;
+                loop {
+                    if cancel_c.load(Ordering::Relaxed) {
+                        was_cancelled = true;
+                        break;
+                    }
+                    let next_item = { q.lock().await.pop_front() };
+                    let Some((item, safe_name, final_path)) = next_item else {
+                        break;
+                    };
+                    if let Ok(mut guard) = cur_name.lock() {
+                        *guard = item.name.clone();
+                    }
+                    let tmp_path = dest_c.join(format!("{safe_name}.w{w_idx}.idockpart"));
+                    let b_done_cb = Arc::clone(&b_done);
+                    let b_tx_cb = Arc::clone(&b_tx);
+                    let p_tx_cb = p_tx.clone();
+                    let res = fast_stream_afc_to_local(
+                        &mut client,
+                        &item.remote_path,
+                        &tmp_path,
+                        item.size_bytes,
+                        chunk_size,
+                        pipe_depth,
+                        &cancel_c,
+                        |n| {
+                            b_done_cb.fetch_add(n, Ordering::Relaxed);
+                            b_tx_cb.fetch_add(n, Ordering::Relaxed);
+                            let _ = p_tx_cb.try_send(());
+                        },
+                    )
+                    .await;
+                    match res {
+                        Ok(true) => {
+                            let _ = tokio::fs::remove_file(&final_path).await;
+                            tokio::fs::rename(&tmp_path, &final_path)
+                                .await
+                                .map_err(IdockError::Io)?;
+                            f_done.fetch_add(1, Ordering::Relaxed);
+                            f_tx.fetch_add(1, Ordering::Relaxed);
+                            let _ = p_tx.try_send(());
+                        }
+                        Ok(false) => {
+                            let _ = tokio::fs::remove_file(&tmp_path).await;
+                            was_cancelled = true;
+                            break;
+                        }
+                        Err(e) => {
+                            let _ = tokio::fs::remove_file(&tmp_path).await;
+                            return Err(e);
+                        }
+                    }
+                }
+                Ok((Some(client), was_cancelled))
+            });
+        }
+        drop(prog_tx);
+
+        let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
+        while prog_rx.recv().await.is_some() {
             if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
                 last_emit = Instant::now();
-                on_progress(make_progress(
+                let bd = shared_bytes_done.load(Ordering::Relaxed);
+                let bt = shared_bytes_tx.load(Ordering::Relaxed);
+                let fd = shared_files_done.load(Ordering::Relaxed);
+                let cur = shared_current.lock().map(|g| g.clone()).unwrap_or_default();
+                on_progress(make_progress_ewma(
                     TransferDirection::Download,
-                    &item.name,
-                    files_done,
+                    &cur,
+                    fd,
                     files_total,
                     files_skipped,
-                    bytes_done,
+                    bd,
                     bytes_total,
-                    bytes_transferred,
-                    started,
+                    bt,
+                    &mut speed_est,
                 ));
             }
-            continue;
         }
 
-        let tmp_path = dest_dir.join(format!("{safe_name}.idockpart"));
-        let res = stream_afc_to_local(
-            &mut afc,
-            &item.remote_path,
-            &tmp_path,
-            chunk_size,
-            &cancel,
-            |chunk_bytes| {
-                bytes_done = bytes_done.saturating_add(chunk_bytes);
-                bytes_transferred = bytes_transferred.saturating_add(chunk_bytes);
-                if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
-                    last_emit = Instant::now();
-                    on_progress(make_progress(
-                        TransferDirection::Download,
-                        &item.name,
-                        files_done,
-                        files_total,
-                        files_skipped,
-                        bytes_done,
-                        bytes_total,
-                        bytes_transferred,
-                        started,
-                    ));
+        let mut first_err: Option<IdockError> = None;
+        let mut kept_afc: Option<AfcClient> = None;
+        while let Some(joined) = workers.join_next().await {
+            match joined {
+                Ok(Ok((client_opt, was_c))) => {
+                    if was_c {
+                        cancelled = true;
+                    }
+                    if kept_afc.is_none() {
+                        kept_afc = client_opt;
+                    }
                 }
-            },
-        )
-        .await;
-
-        match res {
-            Ok(true) => {
-                if final_path.exists() {
-                    let _ = std::fs::remove_file(&final_path);
+                Ok(Err(e)) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
                 }
-                std::fs::rename(&tmp_path, &final_path).map_err(IdockError::Io)?;
-                files_done += 1;
-                files_transferred += 1;
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(IdockError::Other(format!("Export worker join: {e}")));
+                    }
+                }
             }
-            Ok(false) => {
-                let _ = std::fs::remove_file(&tmp_path);
+        }
+
+        files_done = shared_files_done.load(Ordering::Relaxed);
+        files_transferred = shared_files_tx.load(Ordering::Relaxed);
+        bytes_done = shared_bytes_done.load(Ordering::Relaxed);
+        bytes_transferred = shared_bytes_tx.load(Ordering::Relaxed);
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+        if let Some(c) = kept_afc {
+            sess.warm_afc = Some(c);
+            return_warm_session(sess).await;
+        }
+    } else {
+        let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
+        for (item, safe_name, final_path) in to_download {
+            if cancel.load(Ordering::Relaxed) {
                 cancelled = true;
                 break;
             }
-            Err(e) => {
-                let _ = std::fs::remove_file(&tmp_path);
-                return Err(e);
+            let tmp_path = dest_dir.join(format!("{safe_name}.idockpart"));
+            let res = fast_stream_afc_to_local(
+                &mut afc,
+                &item.remote_path,
+                &tmp_path,
+                item.size_bytes,
+                chunk_size,
+                pipe_depth,
+                &cancel,
+                |chunk_bytes| {
+                    bytes_done = bytes_done.saturating_add(chunk_bytes);
+                    bytes_transferred = bytes_transferred.saturating_add(chunk_bytes);
+                    if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+                        last_emit = Instant::now();
+                        on_progress(make_progress_ewma(
+                            TransferDirection::Download,
+                            &item.name,
+                            files_done,
+                            files_total,
+                            files_skipped,
+                            bytes_done,
+                            bytes_total,
+                            bytes_transferred,
+                            &mut speed_est,
+                        ));
+                    }
+                },
+            )
+            .await;
+
+            match res {
+                Ok(true) => {
+                    let _ = tokio::fs::remove_file(&final_path).await;
+                    tokio::fs::rename(&tmp_path, &final_path)
+                        .await
+                        .map_err(IdockError::Io)?;
+                    files_done += 1;
+                    files_transferred += 1;
+                }
+                Ok(false) => {
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                    cancelled = true;
+                    break;
+                }
+                Err(e) => {
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                    return Err(e);
+                }
             }
         }
-    }
-
-    if !cancelled {
+        // `fast_stream_afc_to_local` closes the remote FD cleanly even on cancel, so keep warm session!
         sess.warm_afc = Some(afc);
         return_warm_session(sess).await;
     }
+    let _ = &mut files_skipped;
 
-    on_progress(make_progress(
+    on_progress(make_progress_ewma(
         TransferDirection::Download,
         "",
         files_done,
@@ -965,7 +1272,7 @@ where
         bytes_done,
         bytes_total,
         bytes_transferred,
-        started,
+        &mut speed_est,
     ));
 
     Ok(TransferSummary {
@@ -995,7 +1302,9 @@ pub async fn download_app_file<F>(
 where
     F: FnMut(TransferProgress),
 {
-    std::fs::create_dir_all(dest_dir).map_err(IdockError::Io)?;
+    tokio::fs::create_dir_all(dest_dir)
+        .await
+        .map_err(IdockError::Io)?;
     let clean_remote = normalize_documents_path(remote_path);
     let file_name = clean_remote
         .rsplit('/')
@@ -1005,31 +1314,35 @@ where
 
     let mut sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, false).await?;
     let chunk_size = sess.link.chunk_bytes();
-    let mut afc = match sess.link.connect_house_arrest(bundle_id).await {
+    let pipe_depth = sess.link.download_pipeline_depth();
+    let mut afc = match sess.take_or_connect_house_arrest(bundle_id).await {
         Ok(a) => a,
         Err(_) => {
             sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, true).await?;
-            sess.link.connect_house_arrest(bundle_id).await?
+            sess.take_or_connect_house_arrest(bundle_id).await?
         }
     };
 
     let final_path = dest_dir.join(&file_name);
     let tmp_path = dest_dir.join(format!("{file_name}.idockpart"));
     let started = Instant::now();
+    let mut speed_est = SpeedEstimator::new(started);
     let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
     let mut bytes_done = 0u64;
 
-    let res = stream_afc_to_local(
+    let res = fast_stream_afc_to_local(
         &mut afc,
         &clean_remote,
         &tmp_path,
+        size_bytes,
         chunk_size,
+        pipe_depth,
         &cancel,
         |chunk| {
             bytes_done = bytes_done.saturating_add(chunk);
             if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
                 last_emit = Instant::now();
-                on_progress(make_progress(
+                on_progress(make_progress_ewma(
                     TransferDirection::Download,
                     &file_name,
                     0,
@@ -1038,7 +1351,7 @@ where
                     bytes_done,
                     size_bytes.max(bytes_done),
                     bytes_done,
-                    started,
+                    &mut speed_est,
                 ));
             }
         },
@@ -1047,19 +1360,22 @@ where
 
     let cancelled = match res {
         Ok(true) => {
-            if final_path.exists() {
-                let _ = std::fs::remove_file(&final_path);
-            }
-            std::fs::rename(&tmp_path, &final_path).map_err(IdockError::Io)?;
+            let _ = tokio::fs::remove_file(&final_path).await;
+            tokio::fs::rename(&tmp_path, &final_path)
+                .await
+                .map_err(IdockError::Io)?;
+            sess.return_house_arrest(bundle_id, afc);
             return_warm_session(sess).await;
             false
         }
         Ok(false) => {
-            let _ = std::fs::remove_file(&tmp_path);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            sess.return_house_arrest(bundle_id, afc);
+            return_warm_session(sess).await;
             true
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&tmp_path);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
             return Err(e);
         }
     };
@@ -1076,7 +1392,8 @@ where
 }
 
 /// Uploads one or more local files (or folders, recursively) from Windows into an app's
-/// `/Documents` directory on iPhone (`House Arrest`).
+/// `/Documents` directory on iPhone (`House Arrest`) using pipelined AFC writes and up to 2
+/// parallel workers for multi-file batches on USB / Direct Wi-Fi.
 #[allow(clippy::too_many_arguments)]
 pub async fn upload_files_to_app<F>(
     usbmuxd_addr: &str,
@@ -1093,12 +1410,19 @@ where
     F: FnMut(TransferProgress),
 {
     let base_remote = normalize_documents_path(remote_dir);
-    let mut upload_plan: Vec<(PathBuf, String, u64)> = Vec::new();
-    let mut dirs_to_create: Vec<String> = Vec::new();
+    let local_owned: Vec<PathBuf> = local_paths.to_vec();
+    let base_for_scan = base_remote.clone();
+    let (dirs_to_create, upload_plan) = tokio::task::spawn_blocking(move || {
+        let mut plan: Vec<(PathBuf, String, u64)> = Vec::new();
+        let mut dirs: Vec<String> = Vec::new();
+        for local in &local_owned {
+            collect_upload_plan(local, &base_for_scan, &mut dirs, &mut plan)?;
+        }
+        Ok::<_, IdockError>((dirs, plan))
+    })
+    .await
+    .map_err(|e| IdockError::Other(format!("Upload plan scan error: {e}")))??;
 
-    for local in local_paths {
-        collect_upload_plan(local, &base_remote, &mut dirs_to_create, &mut upload_plan)?;
-    }
     if upload_plan.is_empty() {
         return Err(IdockError::Other(
             "Không có tệp hợp lệ nào để gửi sang iPhone.".into(),
@@ -1107,11 +1431,13 @@ where
 
     let mut sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, false).await?;
     let chunk_size = sess.link.chunk_bytes();
-    let mut afc = match sess.link.connect_house_arrest(bundle_id).await {
+    let pipe_depth = sess.link.upload_pipeline_depth();
+    let parallel_prov = sess.link.parallel_provider();
+    let mut afc = match sess.take_or_connect_house_arrest(bundle_id).await {
         Ok(a) => a,
         Err(_) => {
             sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, true).await?;
-            sess.link.connect_house_arrest(bundle_id).await?
+            sess.take_or_connect_house_arrest(bundle_id).await?
         }
     };
 
@@ -1125,62 +1451,214 @@ where
 
     let files_total = upload_plan.len();
     let bytes_total: u64 = upload_plan.iter().map(|(_, _, sz)| *sz).sum();
+    let started = Instant::now();
+    let mut speed_est = SpeedEstimator::new(started);
     let mut files_done = 0usize;
     let mut bytes_done = 0u64;
-    let started = Instant::now();
-    let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
     let mut cancelled = false;
 
-    for (local_path, remote_path, _) in &upload_plan {
-        if cancel.load(Ordering::Relaxed) {
-            cancelled = true;
-            break;
-        }
-        let file_label = local_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file")
-            .to_string();
+    if upload_plan.len() >= 2 && parallel_prov.is_some() {
+        let prov = parallel_prov.unwrap();
+        let worker_count = upload_plan.len().min(MAX_PARALLEL_UPLOAD_WORKERS);
+        let work_queue = Arc::new(Mutex::new(std::collections::VecDeque::from(upload_plan)));
+        let shared_bytes = Arc::new(AtomicU64::new(0));
+        let shared_files = Arc::new(AtomicUsize::new(0));
+        let shared_current = Arc::new(std::sync::Mutex::new(String::new()));
+        let (prog_tx, mut prog_rx) = tokio::sync::mpsc::channel::<()>(16);
 
-        let completed = stream_local_to_afc(
-            &mut afc,
-            local_path,
-            remote_path,
-            chunk_size,
-            &cancel,
-            |chunk| {
-                bytes_done = bytes_done.saturating_add(chunk);
-                if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
-                    last_emit = Instant::now();
-                    on_progress(make_progress(
-                        TransferDirection::Upload,
-                        &file_label,
-                        files_done,
-                        files_total,
-                        0,
-                        bytes_done,
-                        bytes_total,
-                        bytes_done,
-                        started,
-                    ));
+        let mut workers: JoinSet<Result<(Option<AfcClient>, bool)>> = JoinSet::new();
+        let mut primary_afc = Some(afc);
+
+        for w_idx in 0..worker_count {
+            let q = Arc::clone(&work_queue);
+            let prov_c = prov.clone();
+            let bundle_c = bundle_id.to_string();
+            let cancel_c = Arc::clone(&cancel);
+            let b_done = Arc::clone(&shared_bytes);
+            let f_done = Arc::clone(&shared_files);
+            let cur_name = Arc::clone(&shared_current);
+            let p_tx = prog_tx.clone();
+            let mut local_afc = if w_idx == 0 { primary_afc.take() } else { None };
+
+            workers.spawn(async move {
+                let mut client = match local_afc.take() {
+                    Some(c) => c,
+                    None => match prov_c.connect_house_arrest(&bundle_c).await {
+                        Ok(c) => c,
+                        Err(_) => return Ok((None, false)),
+                    },
+                };
+                let mut was_cancelled = false;
+                loop {
+                    if cancel_c.load(Ordering::Relaxed) {
+                        was_cancelled = true;
+                        break;
+                    }
+                    let next_item = { q.lock().await.pop_front() };
+                    let Some((local_path, remote_path, _)) = next_item else {
+                        break;
+                    };
+                    let file_label = local_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("file")
+                        .to_string();
+                    if let Ok(mut guard) = cur_name.lock() {
+                        *guard = file_label;
+                    }
+                    let b_cb = Arc::clone(&b_done);
+                    let p_cb = p_tx.clone();
+                    let completed = fast_stream_local_to_afc(
+                        &mut client,
+                        &local_path,
+                        &remote_path,
+                        chunk_size,
+                        pipe_depth,
+                        Arc::clone(&cancel_c),
+                        move |n| {
+                            b_cb.fetch_add(n, Ordering::Relaxed);
+                            let _ = p_cb.try_send(());
+                        },
+                    )
+                    .await?;
+                    if !completed {
+                        let _ = client.remove(&remote_path).await;
+                        was_cancelled = true;
+                        break;
+                    }
+                    f_done.fetch_add(1, Ordering::Relaxed);
+                    let _ = p_tx.try_send(());
                 }
-            },
-        )
-        .await?;
-
-        if !completed {
-            let _ = afc.remove(remote_path).await;
-            cancelled = true;
-            break;
+                Ok((Some(client), was_cancelled))
+            });
         }
-        files_done += 1;
-    }
+        drop(prog_tx);
 
-    if !cancelled {
+        let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
+        while prog_rx.recv().await.is_some() {
+            if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+                last_emit = Instant::now();
+                let bd = shared_bytes.load(Ordering::Relaxed);
+                let fd = shared_files.load(Ordering::Relaxed);
+                let cur = shared_current.lock().map(|g| g.clone()).unwrap_or_default();
+                on_progress(make_progress_ewma(
+                    TransferDirection::Upload,
+                    &cur,
+                    fd,
+                    files_total,
+                    0,
+                    bd,
+                    bytes_total,
+                    bd,
+                    &mut speed_est,
+                ));
+            }
+        }
+
+        let mut first_err: Option<IdockError> = None;
+        let mut kept_afc: Option<AfcClient> = None;
+        while let Some(joined) = workers.join_next().await {
+            match joined {
+                Ok(Ok((client_opt, was_c))) => {
+                    if was_c {
+                        cancelled = true;
+                    }
+                    if kept_afc.is_none() {
+                        kept_afc = client_opt;
+                    }
+                }
+                Ok(Err(e)) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(IdockError::Other(format!("Upload worker join: {e}")));
+                    }
+                }
+            }
+        }
+
+        files_done = shared_files.load(Ordering::Relaxed);
+        bytes_done = shared_bytes.load(Ordering::Relaxed);
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+        if let Some(c) = kept_afc {
+            sess.return_house_arrest(bundle_id, c);
+            return_warm_session(sess).await;
+        }
+    } else {
+        let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
+        for (local_path, remote_path, _) in &upload_plan {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
+            let file_label = local_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file")
+                .to_string();
+
+            let chunk_acc = Arc::new(AtomicU64::new(0));
+            let file_completed = {
+                let chunk_acc_cb = Arc::clone(&chunk_acc);
+                let completed = fast_stream_local_to_afc(
+                    &mut afc,
+                    local_path,
+                    remote_path,
+                    chunk_size,
+                    pipe_depth,
+                    Arc::clone(&cancel),
+                    move |chunk| {
+                        chunk_acc_cb.fetch_add(chunk, Ordering::Relaxed);
+                    },
+                );
+                // Drive progress polling concurrently with single-file upload via lightweight ticker
+                tokio::pin!(completed);
+                let mut prog_tick = tokio::time::interval(PROGRESS_EMIT_INTERVAL);
+                prog_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tokio::select! {
+                        res = &mut completed => break res?,
+                        _ = prog_tick.tick() => {
+                            let cur_file_bytes = chunk_acc.load(Ordering::Relaxed);
+                            if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+                                last_emit = Instant::now();
+                                let total_now = bytes_done.saturating_add(cur_file_bytes);
+                                on_progress(make_progress_ewma(
+                                    TransferDirection::Upload,
+                                    &file_label,
+                                    files_done,
+                                    files_total,
+                                    0,
+                                    total_now,
+                                    bytes_total,
+                                    total_now,
+                                    &mut speed_est,
+                                ));
+                            }
+                        }
+                    }
+                }
+            };
+            bytes_done = bytes_done.saturating_add(chunk_acc.load(Ordering::Relaxed));
+
+            if !file_completed {
+                let _ = afc.remove(remote_path).await;
+                cancelled = true;
+                break;
+            }
+            files_done += 1;
+        }
+
+        sess.return_house_arrest(bundle_id, afc);
         return_warm_session(sess).await;
     }
 
-    on_progress(make_progress(
+    on_progress(make_progress_ewma(
         TransferDirection::Upload,
         "",
         files_done,
@@ -1189,7 +1667,7 @@ where
         bytes_done,
         bytes_total,
         bytes_done,
-        started,
+        &mut speed_est,
     ));
 
     let sub_suffix = base_remote
@@ -1408,11 +1886,19 @@ async fn fetch_grid_thumb_on_afc(
     const MAX_RAW_PHOTO_FALLBACK: usize = 3 * 1024 * 1024;
     let thumb_dir = format!("/PhotoData/Thumbnails/V2{remote_path}");
 
-    // Fast path: direct open of Apple's standard small square/grid JPEG variants (1 RPC!)
-    for variant in ["5005.JPG", "5003.JPG", "5001.JPG", "5005.jpg", "5003.jpg"] {
+    // Fast path: try the last winning thumbnail variant FIRST (1 RTT instead of 5 failed opens!)
+    let pref_idx = PREFERRED_THUMB_VARIANT.load(Ordering::Relaxed) % THUMB_VARIANTS.len();
+    for offset in 0..THUMB_VARIANTS.len() {
+        let idx = (pref_idx + offset) % THUMB_VARIANTS.len();
+        let variant = THUMB_VARIANTS[idx];
         let candidate = format!("{thumb_dir}/{variant}");
         match read_afc_file_bounded(afc, &candidate, MAX_GRID_THUMB_BYTES).await {
-            Ok(bytes) if !bytes.is_empty() => return Ok(Some(bytes)),
+            Ok(bytes) if !bytes.is_empty() => {
+                if offset != 0 {
+                    PREFERRED_THUMB_VARIANT.store(idx, Ordering::Relaxed);
+                }
+                return Ok(Some(bytes));
+            }
             Ok(_) => {}
             Err(e) if is_afc_transport_error(&e) => return Err(e),
             Err(_) => {}
@@ -1481,16 +1967,19 @@ pub async fn download_media_to_temp(
     let tmp_path = cache_dir.join(format!("{safe_name}.idockpart"));
     let mut sess = acquire_warm_session(usbmuxd_addr, target_udid, mode, false).await?;
     let chunk_size = sess.link.chunk_bytes();
+    let pipe_depth = sess.link.download_pipeline_depth();
     let mut afc = match sess.warm_afc.take() {
         Some(existing) => existing,
         None => sess.link.connect_afc().await?,
     };
     let cancel = AtomicBool::new(false);
-    let res = stream_afc_to_local(
+    let res = fast_stream_afc_to_local(
         &mut afc,
         &item.remote_path,
         &tmp_path,
+        item.size_bytes,
         chunk_size,
+        pipe_depth,
         &cancel,
         |_| {},
     )
@@ -1521,38 +2010,7 @@ async fn read_afc_file_bounded(
     remote_path: &str,
     max_bytes: usize,
 ) -> Result<Vec<u8>> {
-    let mut fd = afc
-        .open(remote_path, AfcFopenMode::RdOnly)
-        .await
-        .map_err(|e| IdockError::Protocol {
-            stage: "file_bridge::preview_open".into(),
-            message: e.to_string(),
-        })?;
-    let mut out = Vec::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        match fd.read(&mut buf).await {
-            Ok(0) => break,
-            Ok(n) => {
-                if out.len().saturating_add(n) > max_bytes {
-                    let _ = fd.close().await;
-                    return Err(IdockError::Other(
-                        "Tệp quá lớn để xem trước nhanh — bấm \"Mở ngoài\" để xem.".into(),
-                    ));
-                }
-                out.extend_from_slice(&buf[..n]);
-            }
-            Err(e) => {
-                let _ = fd.close().await;
-                return Err(IdockError::Protocol {
-                    stage: "file_bridge::preview_read".into(),
-                    message: e.to_string(),
-                });
-            }
-        }
-    }
-    let _ = fd.close().await;
-    Ok(out)
+    read_afc_file_bounded_fast(afc, remote_path, max_bytes).await
 }
 
 fn collect_upload_plan(
@@ -1582,126 +2040,50 @@ fn collect_upload_plan(
     Ok(())
 }
 
-async fn stream_afc_to_local<F>(
-    afc: &mut AfcClient,
-    remote_path: &str,
-    local_path: &Path,
-    chunk_bytes: usize,
-    cancel: &AtomicBool,
-    mut on_chunk: F,
-) -> Result<bool>
-where
-    F: FnMut(u64),
-{
-    let mut remote_fd = afc
-        .open(remote_path, AfcFopenMode::RdOnly)
-        .await
-        .map_err(|e| IdockError::Protocol {
-            stage: "file_bridge::afc_open_read".into(),
-            message: format!("Không mở được tệp trên iPhone ({remote_path}): {e}"),
-        })?;
-
-    let mut local_file = tokio::fs::File::create(local_path)
-        .await
-        .map_err(IdockError::Io)?;
-
-    let mut buf = vec![0u8; chunk_bytes];
-    let mut finished = true;
-    let mut io_err: Option<IdockError> = None;
-
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            finished = false;
-            break;
-        }
-        match remote_fd.read(&mut buf).await {
-            Ok(0) => break,
-            Ok(n) => {
-                if let Err(e) = local_file.write_all(&buf[..n]).await {
-                    io_err = Some(IdockError::Io(e));
-                    break;
-                }
-                on_chunk(n as u64);
-            }
-            Err(e) => {
-                io_err = Some(IdockError::Protocol {
-                    stage: "file_bridge::afc_read".into(),
-                    message: format!("Lỗi đọc dữ liệu từ iPhone: {e}"),
-                });
-                break;
-            }
-        }
-    }
-
-    let _ = local_file.flush().await;
-    drop(local_file);
-    let _ = remote_fd.close().await;
-
-    if let Some(err) = io_err {
-        return Err(err);
-    }
-    Ok(finished)
+struct SpeedEstimator {
+    started: Instant,
+    last_sample_at: Instant,
+    last_bytes: u64,
+    ewma_mbps: f32,
 }
 
-async fn stream_local_to_afc<F>(
-    afc: &mut AfcClient,
-    local_path: &Path,
-    remote_path: &str,
-    chunk_bytes: usize,
-    cancel: &AtomicBool,
-    mut on_chunk: F,
-) -> Result<bool>
-where
-    F: FnMut(u64),
-{
-    let mut local_file = tokio::fs::File::open(local_path)
-        .await
-        .map_err(IdockError::Io)?;
-    let mut remote_fd =
-        afc.open(remote_path, AfcFopenMode::Wr)
-            .await
-            .map_err(|e| IdockError::Protocol {
-                stage: "file_bridge::afc_open_write".into(),
-                message: format!("Không tạo được tệp trên iPhone ({remote_path}): {e}"),
-            })?;
-
-    let mut buf = vec![0u8; chunk_bytes];
-    let mut finished = true;
-    let mut io_err: Option<IdockError> = None;
-
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            finished = false;
-            break;
-        }
-        match local_file.read(&mut buf).await {
-            Ok(0) => break,
-            Ok(n) => {
-                if let Err(e) = remote_fd.write_all(&buf[..n]).await {
-                    io_err = Some(IdockError::Protocol {
-                        stage: "file_bridge::afc_write".into(),
-                        message: format!("Lỗi ghi tệp sang iPhone: {e}"),
-                    });
-                    break;
-                }
-                on_chunk(n as u64);
-            }
-            Err(e) => {
-                io_err = Some(IdockError::Io(e));
-                break;
-            }
+impl SpeedEstimator {
+    fn new(started: Instant) -> Self {
+        Self {
+            started,
+            last_sample_at: started,
+            last_bytes: 0,
+            ewma_mbps: 0.0,
         }
     }
 
-    let _ = remote_fd.close().await;
-    if let Some(err) = io_err {
-        return Err(err);
+    fn update(&mut self, bytes_transferred: u64) -> f32 {
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(self.last_sample_at)
+            .as_secs_f64();
+        if dt >= 0.10 {
+            let delta = bytes_transferred.saturating_sub(self.last_bytes);
+            let inst = (delta as f64 / (1024.0 * 1024.0) / dt) as f32;
+            self.ewma_mbps = if self.ewma_mbps <= 0.01 {
+                inst
+            } else {
+                self.ewma_mbps * 0.65 + inst * 0.35
+            };
+            self.last_sample_at = now;
+            self.last_bytes = bytes_transferred;
+        }
+        if self.ewma_mbps > 0.01 {
+            self.ewma_mbps
+        } else {
+            let elapsed = self.started.elapsed().as_secs_f64().max(0.05);
+            (bytes_transferred as f64 / (1024.0 * 1024.0) / elapsed) as f32
+        }
     }
-    Ok(finished)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn make_progress(
+fn make_progress_ewma(
     direction: TransferDirection,
     current_file: &str,
     files_done: usize,
@@ -1710,10 +2092,9 @@ fn make_progress(
     bytes_done: u64,
     bytes_total: u64,
     bytes_transferred: u64,
-    started: Instant,
+    speed_est: &mut SpeedEstimator,
 ) -> TransferProgress {
-    let elapsed = started.elapsed().as_secs_f64().max(0.05);
-    let speed_mbps = (bytes_transferred as f64 / (1024.0 * 1024.0) / elapsed) as f32;
+    let speed_mbps = speed_est.update(bytes_transferred);
     TransferProgress {
         direction,
         current_file: current_file.to_string(),

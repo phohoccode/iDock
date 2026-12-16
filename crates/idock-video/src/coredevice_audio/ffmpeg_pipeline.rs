@@ -430,6 +430,14 @@ impl ActiveAudioPipeline {
         }
     }
 
+    pub(super) fn handle_discontinuity(&mut self) {
+        if let Ok(guard) = self.wasapi_slot.read() {
+            if let Some(ref out) = *guard {
+                out.flush();
+            }
+        }
+    }
+
     pub(super) fn check_and_recover_wasapi(
         &mut self,
         state: &AudioControlState,
@@ -447,20 +455,17 @@ impl ActiveAudioPipeline {
             self.wasapi_recover_attempts = 0;
             return;
         }
-        if self.wasapi_recover_attempts >= 5 {
-            return;
-        }
-        let backoff = Duration::from_millis(250 * (1u64 << self.wasapi_recover_attempts.min(3)));
+        let backoff_ms = (250u64 << self.wasapi_recover_attempts.min(4)).min(5_000);
         if let Some(last) = self.last_wasapi_recover_at {
-            if last.elapsed() < backoff {
+            if last.elapsed() < Duration::from_millis(backoff_ms) {
                 return;
             }
         }
         self.last_wasapi_recover_at = Some(Instant::now());
-        self.wasapi_recover_attempts += 1;
+        self.wasapi_recover_attempts = self.wasapi_recover_attempts.saturating_add(1);
         warn!(
-            "WASAPI audio endpoint unhealthy/invalidated (FFmpeg); auto-recovering (attempt {}/5)...",
-            self.wasapi_recover_attempts
+            "WASAPI audio endpoint unhealthy/changed (FFmpeg); auto-recovering (attempt #{}, next backoff {}ms)...",
+            self.wasapi_recover_attempts, backoff_ms
         );
         match open_wasapi_for_state(state, policy) {
             Ok(new_out) => {
@@ -486,6 +491,7 @@ impl ActiveAudioPipeline {
                     m.device_name = st.device_name;
                     m.sample_rate_hz = st.sample_rate_hz;
                     m.channels = st.channels;
+                    m.wasapi_reopens = m.wasapi_reopens.saturating_add(1);
                 });
             }
             Err(e) => {

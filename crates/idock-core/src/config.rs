@@ -1,5 +1,6 @@
 use crate::adaptive::StreamingProfile;
 use crate::file_bridge::{FileBridgeTransportMode, MediaViewMode};
+use crate::i18n::AppLanguage;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -61,6 +62,9 @@ pub struct IdockConfig {
     /// Preferred display layout (`Grid` or `List`) for the `Ảnh & Video` browser.
     #[serde(default)]
     pub file_bridge_media_view: MediaViewMode,
+    /// Preferred UI language (`auto` detects from Windows locale, or explicit `vi` / `en`).
+    #[serde(default)]
+    pub language: AppLanguage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -134,6 +138,7 @@ impl Default for IdockConfig {
             file_bridge_default_dir: None,
             file_bridge_transport: FileBridgeTransportMode::Auto,
             file_bridge_media_view: MediaViewMode::Grid,
+            language: AppLanguage::Auto,
         }
     }
 }
@@ -178,6 +183,7 @@ mod tests {
         assert!((cfg.audio_volume - 0.90).abs() < 1e-6);
         assert!(!cfg.audio_muted);
         assert!(cfg.audio_output_device.is_none());
+        assert_eq!(cfg.language, AppLanguage::Auto);
         assert!(cfg.auto_mute_iphone_on_connect);
         assert_eq!(cfg.vietnamese_input_mode, VietnameseInputMode::Vni);
     }

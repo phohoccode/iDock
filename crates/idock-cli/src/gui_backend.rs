@@ -93,11 +93,14 @@ impl HubBackendCallbacks for CliHubCallbacks {
                             });
                         }
                         Err(_) => {
+                            let lang = config.language.resolve();
                             entries.push(HubDeviceEntry {
                                 udid: d.udid.clone(),
                                 device_id: Some(d.device_id),
                                 name: "iPhone (USB)".to_string(),
-                                model: "Chưa mở khóa / chưa Tin cậy".to_string(),
+                                model: lang
+                                    .pick("Chưa mở khóa / chưa Tin cậy", "Locked / Not Trusted")
+                                    .to_string(),
                                 ios_version: "?".to_string(),
                                 battery_percent: None,
                                 connection: ConnectionType::Usb,
@@ -182,6 +185,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
     }
 
     fn mount_ddi(&self, config: &IdockConfig) -> Result<String> {
+        let lang = config.language.resolve();
         self.rt_handle.block_on(async {
             let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
             let devs = mux.list_devices().await?;
@@ -190,26 +194,33 @@ impl HubBackendCallbacks for CliHubCallbacks {
                 .find(|d| d.connection_type == ConnectionType::Usb)
                 .ok_or_else(|| {
                     IdockError::DeviceNotFound(
-                        "Không tìm thấy iPhone qua USB. Hãy cắm cáp USB trước khi Mount DDI."
-                            .into(),
+                        lang.pick(
+                            "Không tìm thấy iPhone qua USB. Hãy cắm cáp USB trước khi Mount DDI.",
+                            "No USB iPhone detected. Plug in your USB cable before enabling connection.",
+                        )
+                        .into(),
                     )
                 })?;
             let outcome = mount_ddi_auto(&config.usbmuxd_addr, &usb.udid, usb.device_id).await?;
-            Ok(if outcome.already_mounted {
-                format!(
-                    "Developer Disk Image đã được mount sẵn ({}).",
-                    outcome.method
-                )
-            } else {
-                format!(
-                    "Mount Developer Disk Image thành công ({})!",
-                    outcome.method
-                )
+            Ok(match (lang, outcome.already_mounted) {
+                (idock_core::ResolvedLanguage::Vi, true) => {
+                    format!("Developer Disk Image đã được mount sẵn ({}).", outcome.method)
+                }
+                (idock_core::ResolvedLanguage::Vi, false) => {
+                    format!("Mount Developer Disk Image thành công ({})!", outcome.method)
+                }
+                (idock_core::ResolvedLanguage::En, true) => {
+                    format!("Developer Disk Image already mounted ({}).", outcome.method)
+                }
+                (idock_core::ResolvedLanguage::En, false) => {
+                    format!("Mounted Developer Disk Image successfully ({})!", outcome.method)
+                }
             })
         })
     }
 
     fn wifi_pair(&self, config: &IdockConfig) -> Result<String> {
+        let lang = config.language.resolve();
         self.rt_handle.block_on(async {
             let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
             let devs = mux.list_devices().await?;
@@ -218,19 +229,30 @@ impl HubBackendCallbacks for CliHubCallbacks {
                 .find(|d| d.connection_type == ConnectionType::Usb)
                 .ok_or_else(|| {
                     IdockError::DeviceNotFound(
-                        "Hãy cắm cáp USB 1 lần duy nhất để ghép đôi Wi-Fi Zero-WDA.".into(),
+                        lang.pick(
+                            "Hãy cắm cáp USB 1 lần duy nhất để ghép đôi Wi-Fi Zero-WDA.",
+                            "Plug in your USB cable once to pair Wi-Fi.",
+                        )
+                        .into(),
                     )
                 })?;
             let meta =
                 pair_wireless_over_usb(&config.usbmuxd_addr, &usb.udid, usb.device_id).await?;
-            Ok(format!(
-                "Ghép đôi Wi-Fi thành công cho {} (iOS {})! Bây giờ bạn có thể rút cáp ra và kết nối qua Wi-Fi.",
-                meta.device_name, meta.ios_version
-            ))
+            Ok(match lang {
+                idock_core::ResolvedLanguage::Vi => format!(
+                    "Ghép đôi Wi-Fi thành công cho {} (iOS {})! Bây giờ bạn có thể rút cáp ra và kết nối qua Wi-Fi.",
+                    meta.device_name, meta.ios_version
+                ),
+                idock_core::ResolvedLanguage::En => format!(
+                    "Wi-Fi paired for {} (iOS {})! You can now unplug USB and connect wirelessly.",
+                    meta.device_name, meta.ios_version
+                ),
+            })
         })
     }
 
     fn reveal_developer_mode(&self, config: &IdockConfig) -> Result<String> {
+        let lang = config.language.resolve();
         self.rt_handle.block_on(async {
             let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
             let devs = mux.list_devices().await?;
@@ -239,11 +261,20 @@ impl HubBackendCallbacks for CliHubCallbacks {
                 .find(|d| d.connection_type == ConnectionType::Usb)
                 .ok_or_else(|| {
                     IdockError::DeviceNotFound(
-                        "Hãy cắm cáp USB để hiện mục Chế độ nhà phát triển trên iPhone.".into(),
+                        lang.pick(
+                            "Hãy cắm cáp USB để hiện mục Chế độ nhà phát triển trên iPhone.",
+                            "Plug in your USB cable to reveal Developer Mode on iPhone.",
+                        )
+                        .into(),
                     )
                 })?;
             reveal_developer_mode_ui(&config.usbmuxd_addr, &usb.udid, usb.device_id).await?;
-            Ok("Đã hiện mục Chế độ nhà phát triển trong Cài đặt iPhone!".to_string())
+            Ok(lang
+                .pick(
+                    "Đã hiện mục Chế độ nhà phát triển trong Cài đặt iPhone!",
+                    "Developer Mode is now visible in iPhone Settings!",
+                )
+                .to_string())
         })
     }
 
@@ -644,7 +675,14 @@ impl CliHubCallbacks {
 
         Ok(HubMirrorLaunch {
             options: MirrorWindowOptions {
-                title: "iDock — AirPlay (Chỉ xem · Không cần Developer Mode)".to_string(),
+                title: config
+                    .language
+                    .resolve()
+                    .pick(
+                        "iDock — AirPlay (Chỉ xem · Không cần Developer Mode)",
+                        "iDock — AirPlay (View Only · No Developer Mode Required)",
+                    )
+                    .to_string(),
                 ios_logical_size: logical_size,
                 right_click_action: config.right_click_action,
                 enable_clipboard_sync: false,

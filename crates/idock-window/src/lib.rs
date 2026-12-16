@@ -1,5 +1,6 @@
 mod gpu;
 pub mod hub;
+pub mod i18n;
 pub mod icon;
 mod input_dispatch;
 mod ios_ui;

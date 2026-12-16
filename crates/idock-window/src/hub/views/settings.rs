@@ -1,24 +1,27 @@
 use crate::hub::model::UiIntent;
+use crate::i18n::strings;
 use crate::ios_ui::{
     glass_card_full, ios_button, ios_hairline, ios_segmented_control, ios_switch, IosButtonStyle,
     IosIcon, IosPalette,
 };
 use egui::{Align, FontData, FontDefinitions, FontFamily, Layout, RichText};
 use idock_core::config::{RightClickAction, UiThemeMode, VietnameseInputMode};
-use idock_core::{IdockConfig, StreamingProfile};
+use idock_core::{AppLanguage, IdockConfig, ResolvedLanguage, StreamingProfile};
 use std::sync::Arc;
 use tracing::info;
 
 pub(super) fn draw_ios_settings_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     audio_devices: &[String],
     config: &mut IdockConfig,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     // 1. AUDIO
     ui.label(
-        RichText::new("ÂM THANH")
+        RichText::new(s.section_audio)
             .size(11.2)
             .strong()
             .color(pal.text_tertiary),
@@ -28,7 +31,7 @@ pub(super) fn draw_ios_settings_tab(
     glass_card_full(ui, pal, |ui| {
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Phát âm thanh iPhone ra loa máy tính")
+                RichText::new(s.setting_enable_audio)
                     .size(13.5)
                     .color(pal.text_primary),
             );
@@ -48,7 +51,7 @@ pub(super) fn draw_ios_settings_tab(
                 pal.text_secondary
             };
             ui.label(
-                RichText::new("Tự tắt loa iPhone khi kết nối")
+                RichText::new(s.setting_auto_mute_iphone)
                     .size(13.5)
                     .color(label_color),
             );
@@ -60,7 +63,7 @@ pub(super) fn draw_ios_settings_tab(
         });
         ui.add_space(2.0);
         ui.label(
-            RichText::new("Tránh vọng tiếng khi nghe âm thanh qua loa máy tính.")
+            RichText::new(s.setting_auto_mute_desc)
                 .size(11.4)
                 .color(pal.text_tertiary),
         );
@@ -68,7 +71,11 @@ pub(super) fn draw_ios_settings_tab(
         ios_hairline(ui, pal, 0.0);
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Âm lượng").size(13.5).color(pal.text_primary));
+            ui.label(
+                RichText::new(s.setting_volume)
+                    .size(13.5)
+                    .color(pal.text_primary),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let mute_style = if config.audio_muted {
                     IosButtonStyle::Destructive
@@ -78,9 +85,9 @@ pub(super) fn draw_ios_settings_tab(
                 if ios_button(
                     ui,
                     if config.audio_muted {
-                        "Bật tiếng"
+                        s.btn_unmute
                     } else {
-                        "Tắt tiếng"
+                        s.btn_mute
                     },
                     Some(if config.audio_muted {
                         IosIcon::VolumeOff
@@ -133,14 +140,14 @@ pub(super) fn draw_ios_settings_tab(
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Loa đầu ra")
+                RichText::new(s.setting_output_device)
                     .size(13.5)
                     .color(pal.text_primary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ios_button(
                     ui,
-                    "Làm mới",
+                    s.btn_refresh,
                     Some(IosIcon::Refresh),
                     IosButtonStyle::Subtle,
                     None,
@@ -157,13 +164,16 @@ pub(super) fn draw_ios_settings_tab(
         let current_dev_label = config
             .audio_output_device
             .as_deref()
-            .unwrap_or("Mặc định hệ thống");
+            .unwrap_or(s.setting_system_default);
         egui::ComboBox::from_id_salt("idock_audio_output_device")
             .width(ui.available_width())
             .selected_text(current_dev_label)
             .show_ui(ui, |ui| {
                 let is_def = config.audio_output_device.is_none();
-                if ui.selectable_label(is_def, "Mặc định hệ thống").clicked() {
+                if ui
+                    .selectable_label(is_def, s.setting_system_default)
+                    .clicked()
+                {
                     config.audio_output_device = None;
                     intents.push(UiIntent::SaveConfig);
                 }
@@ -180,7 +190,7 @@ pub(super) fn draw_ios_settings_tab(
     // 2. APPEARANCE & WINDOW
     ui.add_space(14.0);
     ui.label(
-        RichText::new("GIAO DIỆN & CỬA SỔ")
+        RichText::new(s.section_appearance)
             .size(11.2)
             .strong()
             .color(pal.text_tertiary),
@@ -189,7 +199,30 @@ pub(super) fn draw_ios_settings_tab(
 
     glass_card_full(ui, pal, |ui| {
         ui.label(
-            RichText::new("Giao diện")
+            RichText::new(s.setting_language)
+                .size(13.5)
+                .color(pal.text_primary),
+        );
+        ui.add_space(6.0);
+        if ios_segmented_control(
+            ui,
+            "seg_language",
+            &mut config.language,
+            &[
+                (AppLanguage::Auto, s.lang_auto),
+                (AppLanguage::Vi, s.lang_vi),
+                (AppLanguage::En, s.lang_en),
+            ],
+            32.0,
+            pal,
+        ) {
+            intents.push(UiIntent::SaveConfig);
+        }
+
+        ios_hairline(ui, pal, 0.0);
+
+        ui.label(
+            RichText::new(s.setting_theme)
                 .size(13.5)
                 .color(pal.text_primary),
         );
@@ -198,7 +231,10 @@ pub(super) fn draw_ios_settings_tab(
             ui,
             "seg_theme",
             &mut config.ui_theme,
-            &[(UiThemeMode::Dark, "Tối"), (UiThemeMode::Light, "Sáng")],
+            &[
+                (UiThemeMode::Dark, s.theme_dark),
+                (UiThemeMode::Light, s.theme_light),
+            ],
             32.0,
             pal,
         ) {
@@ -209,7 +245,7 @@ pub(super) fn draw_ios_settings_tab(
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Ghim iPhone luôn nổi trên cùng")
+                RichText::new(s.setting_always_on_top)
                     .size(13.5)
                     .color(pal.text_primary),
             );
@@ -224,7 +260,7 @@ pub(super) fn draw_ios_settings_tab(
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Sao chép & dán hai chiều (Ctrl+C / V)")
+                RichText::new(s.setting_clipboard_sync)
                     .size(13.5)
                     .color(pal.text_primary),
             );
@@ -239,7 +275,7 @@ pub(super) fn draw_ios_settings_tab(
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Kích thước cửa sổ mặc định")
+                RichText::new(s.setting_default_height)
                     .size(13.5)
                     .color(pal.text_primary),
             );
@@ -274,7 +310,7 @@ pub(super) fn draw_ios_settings_tab(
     // 3. CONTROLS & DISPLAY MODE
     ui.add_space(14.0);
     ui.label(
-        RichText::new("ĐIỀU KHIỂN & HIỂN THỊ")
+        RichText::new(s.section_controls)
             .size(11.2)
             .strong()
             .color(pal.text_tertiary),
@@ -283,7 +319,7 @@ pub(super) fn draw_ios_settings_tab(
 
     glass_card_full(ui, pal, |ui| {
         ui.label(
-            RichText::new("Kiểu gõ tiếng Việt")
+            RichText::new(s.setting_vn_input)
                 .size(13.5)
                 .color(pal.text_primary),
         );
@@ -304,7 +340,7 @@ pub(super) fn draw_ios_settings_tab(
         }
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Chọn khớp với kiểu gõ tiếng Việt đang bật trên iPhone.")
+            RichText::new(s.setting_vn_input_desc)
                 .size(11.4)
                 .color(pal.text_tertiary),
         );
@@ -312,7 +348,7 @@ pub(super) fn draw_ios_settings_tab(
         ios_hairline(ui, pal, 0.0);
 
         ui.label(
-            RichText::new("Khi bấm chuột phải")
+            RichText::new(s.setting_right_click)
                 .size(13.5)
                 .color(pal.text_primary),
         );
@@ -322,9 +358,9 @@ pub(super) fn draw_ios_settings_tab(
             "seg_right_click",
             &mut config.right_click_action,
             &[
-                (RightClickAction::EdgeSwipeBack, "Quay lại"),
-                (RightClickAction::Home, "Home"),
-                (RightClickAction::None, "Tắt"),
+                (RightClickAction::EdgeSwipeBack, s.right_click_back),
+                (RightClickAction::Home, s.right_click_home),
+                (RightClickAction::None, s.right_click_off),
             ],
             32.0,
             pal,
@@ -335,7 +371,7 @@ pub(super) fn draw_ios_settings_tab(
         ios_hairline(ui, pal, 0.0);
 
         ui.label(
-            RichText::new("Chế độ hiển thị")
+            RichText::new(s.setting_display_mode)
                 .size(13.5)
                 .color(pal.text_primary),
         );
@@ -345,10 +381,19 @@ pub(super) fn draw_ios_settings_tab(
             "seg_profile",
             &mut config.streaming_profile,
             &[
-                (StreamingProfile::Auto, "Tự động"),
-                (StreamingProfile::LowLatency, "Nhanh"),
-                (StreamingProfile::Balanced, "Cân bằng"),
-                (StreamingProfile::HighQuality, "Êm"),
+                (StreamingProfile::Auto, StreamingProfile::Auto.label(lang)),
+                (
+                    StreamingProfile::LowLatency,
+                    StreamingProfile::LowLatency.label(lang),
+                ),
+                (
+                    StreamingProfile::Balanced,
+                    StreamingProfile::Balanced.label(lang),
+                ),
+                (
+                    StreamingProfile::HighQuality,
+                    StreamingProfile::HighQuality.label(lang),
+                ),
             ],
             32.0,
             pal,
@@ -357,16 +402,10 @@ pub(super) fn draw_ios_settings_tab(
         }
         ui.add_space(4.0);
         let profile_desc = match config.streaming_profile {
-            StreamingProfile::Auto => {
-                "Tự nhận diện Chơi game, Xem phim hay Nhập chữ và tự thích nghi khi mạng yếu."
-            }
-            StreamingProfile::LowLatency => {
-                "Ưu tiên phản hồi nhanh nhất khi thao tác chuột và bàn phím."
-            }
-            StreamingProfile::Balanced => "Cân bằng giữa hình ảnh mượt mà và độ nhạy thao tác.",
-            StreamingProfile::HighQuality => {
-                "Ưu tiên hình ảnh và âm thanh êm ổn định khi xem phim hoặc nghe nhạc."
-            }
+            StreamingProfile::Auto => s.profile_desc_auto,
+            StreamingProfile::LowLatency => s.profile_desc_low_latency,
+            StreamingProfile::Balanced => s.profile_desc_balanced,
+            StreamingProfile::HighQuality => s.profile_desc_high_quality,
         };
         ui.label(
             RichText::new(profile_desc)
@@ -378,14 +417,14 @@ pub(super) fn draw_ios_settings_tab(
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Khôi phục cài đặt mặc định")
+                RichText::new(s.setting_reset_defaults)
                     .size(13.2)
                     .color(pal.text_secondary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ios_button(
                     ui,
-                    "Đặt lại",
+                    s.btn_reset,
                     Some(IosIcon::RotateReset),
                     IosButtonStyle::Destructive,
                     None,
@@ -412,7 +451,7 @@ pub(super) fn draw_ios_settings_tab(
                         .color(pal.text_primary),
                 );
                 ui.label(
-                    RichText::new("Mã nguồn mở · bởi phohoccode")
+                    RichText::new(s.about_subtitle)
                         .size(11.4)
                         .color(pal.text_tertiary),
                 );

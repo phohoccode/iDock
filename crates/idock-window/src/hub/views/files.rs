@@ -1,4 +1,8 @@
 use crate::hub::model::{FileBridgeSubTab, FileBridgeUiState, UiIntent};
+use crate::i18n::{
+    fmt_download_selected, fmt_download_summary, fmt_media_subtab, fmt_root_folder,
+    fmt_storage_line, fmt_transfer_progress, fmt_upload_summary, strings,
+};
 use crate::ios_ui::{
     glass_card_full, ios_badge, ios_button, ios_hairline, ios_segmented_control, paint_icon,
     IosButtonStyle, IosIcon, IosPalette,
@@ -10,7 +14,7 @@ use egui::{
 use idock_core::{
     default_file_bridge_export_dir, format_bytes_human, FileBridgeTransport,
     FileBridgeTransportMode, IdockConfig, MediaFilter, MediaItem, MediaKind, MediaViewMode,
-    TransferDirection,
+    ResolvedLanguage, TransferDirection,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,10 +23,12 @@ use std::time::{Duration, Instant};
 pub(super) fn draw_ios_files_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     state: &mut FileBridgeUiState,
     config: &IdockConfig,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     let export_dir = config
         .file_bridge_export_dir
         .as_deref()
@@ -34,7 +40,7 @@ pub(super) fn draw_ios_files_tab(
     // 1. Compact Header Row
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("TỆP TIN & ẢNH")
+            RichText::new(s.section_files_media)
                 .size(11.2)
                 .strong()
                 .color(pal.text_tertiary),
@@ -56,7 +62,7 @@ pub(super) fn draw_ios_files_tab(
                 ui.add_enabled_ui(!transferring, |ui| {
                     if ios_button(
                         ui,
-                        "Làm mới",
+                        s.btn_refresh,
                         Some(IosIcon::Refresh),
                         IosButtonStyle::Secondary,
                         None,
@@ -78,7 +84,10 @@ pub(super) fn draw_ios_files_tab(
                         "seg_files_transport",
                         &mut mode,
                         &[
-                            (FileBridgeTransportMode::Auto, "Tự động"),
+                            (
+                                FileBridgeTransportMode::Auto,
+                                FileBridgeTransportMode::Auto.label(lang),
+                            ),
                             (FileBridgeTransportMode::Usb, "USB"),
                             (FileBridgeTransportMode::Wifi, "Wi-Fi"),
                         ],
@@ -98,8 +107,8 @@ pub(super) fn draw_ios_files_tab(
         glass_card_full(ui, pal, |ui| {
             ui.horizontal(|ui| {
                 let title = match prog.direction {
-                    TransferDirection::Download => "Đang tải về máy tính...",
-                    TransferDirection::Upload => "Đang gửi sang iPhone...",
+                    TransferDirection::Download => s.transfer_downloading,
+                    TransferDirection::Upload => s.transfer_uploading,
                 };
                 ui.label(
                     RichText::new(title)
@@ -110,7 +119,7 @@ pub(super) fn draw_ios_files_tab(
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ios_button(
                         ui,
-                        "Hủy",
+                        s.btn_cancel,
                         None,
                         IosButtonStyle::Destructive,
                         None,
@@ -125,12 +134,14 @@ pub(super) fn draw_ios_files_tab(
                     let speed_s = if prog.speed_mbps >= 0.1 {
                         format!("{:.1} MB/s", prog.speed_mbps)
                     } else {
-                        "Đang chuẩn bị...".to_string()
+                        s.transfer_preparing.to_string()
                     };
                     ui.label(
-                        RichText::new(format!(
-                            "{}/{} tệp · {speed_s}",
-                            prog.files_done, prog.files_total
+                        RichText::new(fmt_transfer_progress(
+                            lang,
+                            prog.files_done,
+                            prog.files_total,
+                            &speed_s,
                         ))
                         .size(11.5)
                         .color(pal.accent),
@@ -154,38 +165,35 @@ pub(super) fn draw_ios_files_tab(
         glass_card_full(ui, pal, |ui| {
             ui.horizontal(|ui| {
                 let (badge_txt, badge_col) = if sum.cancelled {
-                    ("Đã hủy", pal.amber)
+                    (s.transfer_cancelled_badge, pal.amber)
                 } else {
-                    ("Hoàn tất", pal.green)
+                    (s.transfer_done_badge, pal.green)
                 };
                 ios_badge(ui, None, badge_txt, badge_col);
                 ui.add_space(4.0);
                 let msg = match sum.direction {
-                    TransferDirection::Download => {
-                        if sum.files_skipped > 0 {
-                            format!(
-                                "Đã tải {} tệp ({}) · bỏ qua {} trùng",
-                                sum.files_transferred,
-                                format_bytes_human(sum.bytes_transferred),
-                                sum.files_skipped
-                            )
-                        } else {
-                            format!(
-                                "Đã tải {} tệp ({})",
-                                sum.files_transferred,
-                                format_bytes_human(sum.bytes_transferred)
-                            )
-                        }
-                    }
-                    TransferDirection::Upload => format!(
-                        "Đã gửi {} tệp → {}",
-                        sum.files_transferred, sum.destination_label
+                    TransferDirection::Download => fmt_download_summary(
+                        lang,
+                        sum.files_transferred,
+                        &format_bytes_human(sum.bytes_transferred),
+                        sum.files_skipped,
                     ),
+                    TransferDirection::Upload => {
+                        fmt_upload_summary(lang, sum.files_transferred, &sum.destination_label)
+                    }
                 };
                 ui.label(RichText::new(msg).size(12.0).color(pal.text_primary));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ios_button(ui, "Đóng", None, IosButtonStyle::Subtle, None, 22.0, pal)
-                        .clicked()
+                    if ios_button(
+                        ui,
+                        s.btn_close,
+                        None,
+                        IosButtonStyle::Subtle,
+                        None,
+                        22.0,
+                        pal,
+                    )
+                    .clicked()
                     {
                         intents.push(UiIntent::DismissTransferSummary);
                     }
@@ -193,7 +201,7 @@ pub(super) fn draw_ios_files_tab(
                         ui.add_space(4.0);
                         if ios_button(
                             ui,
-                            "Mở thư mục",
+                            s.btn_open_folder,
                             Some(IosIcon::FolderOpen),
                             IosButtonStyle::Secondary,
                             None,
@@ -220,7 +228,7 @@ pub(super) fn draw_ios_files_tab(
                     ui.add(egui::Spinner::new().size(24.0).color(pal.accent));
                     ui.add_space(10.0);
                     ui.label(
-                        RichText::new("Đang đọc thư viện ảnh và tệp trên iPhone...")
+                        RichText::new(s.files_loading)
                             .size(13.4)
                             .color(pal.text_secondary),
                     );
@@ -229,15 +237,13 @@ pub(super) fn draw_ios_files_tab(
                     paint_icon(ui.painter(), r, IosIcon::Folder, pal.accent);
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Truyền Ảnh & Tệp trực tiếp với iPhone")
+                        RichText::new(s.files_empty_title)
                             .size(14.8)
                             .strong()
                             .color(pal.text_primary),
                     );
                     ui.add_space(4.0);
-                    let desc = state.error.as_deref().unwrap_or(
-                        "Xuất ảnh/video gốc không nén và gửi tệp hai chiều qua cáp USB hoặc Wi-Fi.",
-                    );
+                    let desc = state.error.as_deref().unwrap_or(s.files_empty_desc);
                     ui.label(
                         RichText::new(desc)
                             .size(12.2)
@@ -250,7 +256,7 @@ pub(super) fn draw_ios_files_tab(
                     ui.add_space(12.0);
                     if ios_button(
                         ui,
-                        "Tải danh sách",
+                        s.btn_load_list,
                         Some(IosIcon::Refresh),
                         IosButtonStyle::Primary,
                         None,
@@ -294,11 +300,11 @@ pub(super) fn draw_ios_files_tab(
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!(
-                                "Đã dùng {} / {} · Trống {}",
-                                format_bytes_human(overview.storage.used_bytes()),
-                                format_bytes_human(overview.storage.total_bytes),
-                                format_bytes_human(overview.storage.free_bytes)
+                            RichText::new(fmt_storage_line(
+                                lang,
+                                &format_bytes_human(overview.storage.used_bytes()),
+                                &format_bytes_human(overview.storage.total_bytes),
+                                &format_bytes_human(overview.storage.free_bytes),
                             ))
                             .size(11.3)
                             .color(pal.text_secondary),
@@ -320,19 +326,31 @@ pub(super) fn draw_ios_files_tab(
 
             ui.horizontal(|ui| {
                 let short_dest = compact_path_display(&export_dir);
-                ui.label(RichText::new("Lưu về:").size(11.8).color(pal.text_tertiary));
+                ui.label(
+                    RichText::new(s.files_save_to)
+                        .size(11.8)
+                        .color(pal.text_tertiary),
+                );
                 ui.label(RichText::new(short_dest).size(11.8).color(pal.text_primary))
                     .on_hover_text(export_dir.display().to_string());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ios_button(ui, "Đổi", None, IosButtonStyle::Subtle, None, 22.0, pal)
-                        .clicked()
+                    if ios_button(
+                        ui,
+                        s.btn_change,
+                        None,
+                        IosButtonStyle::Subtle,
+                        None,
+                        22.0,
+                        pal,
+                    )
+                    .clicked()
                     {
                         intents.push(UiIntent::PickExportFolder);
                     }
                     ui.add_space(4.0);
                     if ios_button(
                         ui,
-                        "Mở",
+                        s.btn_open,
                         Some(IosIcon::FolderOpen),
                         IosButtonStyle::Subtle,
                         None,
@@ -349,7 +367,7 @@ pub(super) fn draw_ios_files_tab(
     ui.add_space(8.0);
 
     // 7. Mode Switcher (Photos & Videos vs Dedicated iDock Folder)
-    let media_lbl = format!("Ảnh & Video ({})", overview.media.len());
+    let media_lbl = fmt_media_subtab(lang, overview.media.len());
     let prev_sub = state.sub_tab;
     ios_segmented_control(
         ui,
@@ -357,7 +375,7 @@ pub(super) fn draw_ios_files_tab(
         &mut state.sub_tab,
         &[
             (FileBridgeSubTab::Media, media_lbl.as_str()),
-            (FileBridgeSubTab::Apps, "Thư mục iDock"),
+            (FileBridgeSubTab::Apps, s.files_subtab_idock_dir),
         ],
         32.0,
         pal,
@@ -383,6 +401,7 @@ pub(super) fn draw_ios_files_tab(
         FileBridgeSubTab::Media => draw_media_subview(
             ui,
             pal,
+            lang,
             state,
             &overview.media,
             config.file_bridge_media_view,
@@ -392,6 +411,7 @@ pub(super) fn draw_ios_files_tab(
         FileBridgeSubTab::Apps => draw_apps_subview(
             ui,
             pal,
+            lang,
             state,
             &overview.apps,
             config,
@@ -401,18 +421,21 @@ pub(super) fn draw_ios_files_tab(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_media_subview(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     state: &mut FileBridgeUiState,
     all_media: &[MediaItem],
     view_mode: MediaViewMode,
     transferring: bool,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     // Inline Preview Panel (shown when user clicks any photo or video row)
     if state.preview.is_some() {
-        draw_media_preview_card(ui, pal, state, transferring, intents);
+        draw_media_preview_card(ui, pal, lang, state, transferring, intents);
         ui.add_space(8.0);
     }
 
@@ -422,9 +445,9 @@ fn draw_media_subview(
         "seg_media_filter",
         &mut state.media_filter,
         &[
-            (MediaFilter::All, "Tất cả"),
-            (MediaFilter::Photos, "Ảnh"),
-            (MediaFilter::Videos, "Video"),
+            (MediaFilter::All, MediaFilter::All.label(lang)),
+            (MediaFilter::Photos, MediaFilter::Photos.label(lang)),
+            (MediaFilter::Videos, MediaFilter::Videos.label(lang)),
         ],
         28.0,
         pal,
@@ -440,15 +463,15 @@ fn draw_media_subview(
     let filtered_len = state.filtered_media_indices.len();
     let selected_count = state.ensure_selected_filtered_count(all_media);
 
-    // Action Toolbar — only display "Tải đã chọn (N)" when 1+ items are checked (clean & zero blank pill!)
+    // Action Toolbar — only display Download Selected (N) when 1+ items are checked
     ui.horizontal(|ui| {
         let all_selected = filtered_len > 0 && selected_count == filtered_len;
         if ios_button(
             ui,
             if all_selected {
-                "Bỏ chọn"
+                s.btn_deselect_all
             } else {
-                "Chọn tất cả"
+                s.btn_select_all
             },
             None,
             IosButtonStyle::Subtle,
@@ -469,8 +492,8 @@ fn draw_media_subview(
                 "seg_media_view_mode",
                 &mut cur_view,
                 &[
-                    (MediaViewMode::Grid, "Lưới"),
-                    (MediaViewMode::List, "Danh sách"),
+                    (MediaViewMode::Grid, MediaViewMode::Grid.label(lang)),
+                    (MediaViewMode::List, MediaViewMode::List.label(lang)),
                 ],
                 26.0,
                 pal,
@@ -483,16 +506,14 @@ fn draw_media_subview(
             ui.add_enabled_ui(!transferring && filtered_len > 0, |ui| {
                 if ios_button(
                     ui,
-                    "Sao lưu ảnh mới",
+                    s.btn_backup_new_photos,
                     Some(IosIcon::Download),
                     IosButtonStyle::Primary,
                     None,
                     26.0,
                     pal,
                 )
-                .on_hover_text(
-                    "Xuất tất cả ảnh/video gốc mới nhất và tự bỏ qua tệp đã có trên máy tính",
-                )
+                .on_hover_text(s.tooltip_backup_new_photos)
                 .clicked()
                 {
                     let items: Vec<MediaItem> = state
@@ -509,7 +530,7 @@ fn draw_media_subview(
             if selected_count > 0 {
                 ui.add_space(6.0);
                 ui.add_enabled_ui(!transferring, |ui| {
-                    let lbl = format!("Tải đã chọn ({selected_count})");
+                    let lbl = fmt_download_selected(lang, selected_count);
                     if ios_button(ui, &lbl, None, IosButtonStyle::Secondary, None, 26.0, pal)
                         .clicked()
                     {
@@ -544,7 +565,7 @@ fn draw_media_subview(
                 ui.vertical_centered(|ui| {
                     ui.add_space(22.0);
                     ui.label(
-                        RichText::new("Không có ảnh hoặc video nào trong mục này")
+                        RichText::new(s.files_no_media_in_filter)
                             .size(12.6)
                             .color(pal.text_secondary),
                     );
@@ -564,6 +585,7 @@ fn draw_media_subview(
                 MediaViewMode::Grid => draw_media_grid(
                     ui,
                     pal,
+                    lang,
                     state,
                     all_media,
                     filtered_len,
@@ -574,6 +596,7 @@ fn draw_media_subview(
                 MediaViewMode::List => draw_media_list(
                     ui,
                     pal,
+                    lang,
                     state,
                     all_media,
                     filtered_len,
@@ -589,6 +612,7 @@ fn draw_media_subview(
 fn draw_media_grid(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     state: &mut FileBridgeUiState,
     all_media: &[MediaItem],
     filtered_len: usize,
@@ -596,6 +620,7 @@ fn draw_media_grid(
     active_preview_path: Option<&str>,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     state.upload_pending_thumbs(ui.ctx());
     state.thumb_wanted.clear();
 
@@ -837,9 +862,9 @@ fn draw_media_grid(
                             tip.push_str(&format_bytes_human(item.size_bytes));
                         }
                         if already_local {
-                            tip.push_str(" (Đã lưu)");
+                            tip.push_str(&format!(" ({})", s.files_saved_badge));
                         }
-                        tip.push_str("\nBấm để xem trước · Bấm góc trái để chọn");
+                        tip.push_str(s.files_grid_tip_hint);
                         resp.on_hover_text(tip);
                     }
                 });
@@ -877,6 +902,7 @@ fn compact_tile_name(name: &str) -> String {
 fn draw_media_list(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     state: &mut FileBridgeUiState,
     all_media: &[MediaItem],
     filtered_len: usize,
@@ -884,6 +910,7 @@ fn draw_media_list(
     active_preview_path: Option<&str>,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     let row_h = 32.0;
     egui::ScrollArea::vertical()
         .id_salt("media_list_scroll")
@@ -938,12 +965,12 @@ fn draw_media_list(
                                 .sense(Sense::click()),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Bấm để xem trước");
+                        .on_hover_text(s.files_click_to_preview);
                     if name_resp.clicked() {
                         intents.push(UiIntent::PreviewMedia(item.clone()));
                     }
                     if already_local {
-                        ios_badge(ui, None, "Đã lưu", pal.green);
+                        ios_badge(ui, None, s.files_saved_badge, pal.green);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if item.size_bytes > 0 {
@@ -973,10 +1000,12 @@ fn draw_media_list(
 fn draw_media_preview_card(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     state: &mut FileBridgeUiState,
     transferring: bool,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     let Some(preview) = state.preview.as_mut() else {
         return;
     };
@@ -1004,7 +1033,7 @@ fn draw_media_preview_card(
                 MediaKind::Photo => (IosIcon::Image, pal.accent),
                 MediaKind::Video => (IosIcon::Film, Color32::from_rgb(191, 90, 242)),
             };
-            ios_badge(ui, Some(ic), item.kind.label_vi(), col);
+            ios_badge(ui, Some(ic), item.kind.label(lang), col);
             ui.label(
                 RichText::new(&item.name)
                     .size(12.6)
@@ -1026,7 +1055,16 @@ fn draw_media_preview_card(
                 ui.label(RichText::new(meta_line).size(11.2).color(pal.text_tertiary));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ios_button(ui, "Đóng", None, IosButtonStyle::Subtle, None, 22.0, pal).clicked()
+                if ios_button(
+                    ui,
+                    s.btn_close,
+                    None,
+                    IosButtonStyle::Subtle,
+                    None,
+                    22.0,
+                    pal,
+                )
+                .clicked()
                 {
                     intents.push(UiIntent::ClosePreview);
                 }
@@ -1052,8 +1090,9 @@ fn draw_media_preview_card(
                         if loading {
                             ui.add(egui::Spinner::new().size(20.0).color(pal.accent));
                         } else if let Some((tid, orig_sz)) = tex_info {
-                            let scale =
-                                (box_size.x / orig_sz.x).min(box_size.y / orig_sz.y).min(1.0);
+                            let scale = (box_size.x / orig_sz.x)
+                                .min(box_size.y / orig_sz.y)
+                                .min(1.0);
                             let draw_sz = orig_sz * scale;
                             ui.add(
                                 egui::Image::new(egui::load::SizedTexture::new(tid, draw_sz))
@@ -1061,7 +1100,7 @@ fn draw_media_preview_card(
                             );
                         } else {
                             ui.label(
-                                RichText::new("Xem bằng app Windows")
+                                RichText::new(s.preview_open_with_windows)
                                     .size(11.2)
                                     .color(pal.text_tertiary),
                             );
@@ -1078,14 +1117,14 @@ fn draw_media_preview_card(
                     ui.add_space(6.0);
                 } else if item.kind == MediaKind::Video {
                     ui.label(
-                        RichText::new("Ảnh thu nhỏ từ video gốc. Bấm Mở ngoài để phát video đầy đủ trên Windows.")
+                        RichText::new(s.preview_video_note)
                             .size(11.4)
                             .color(pal.text_secondary),
                     );
                     ui.add_space(6.0);
                 } else {
                     ui.label(
-                        RichText::new("Bản xem trước nhanh từ iPhone. Bấm Tải về để lưu ảnh gốc 100% không nén.")
+                        RichText::new(s.preview_photo_note)
                             .size(11.4)
                             .color(pal.text_secondary),
                     );
@@ -1096,7 +1135,7 @@ fn draw_media_preview_card(
                     ui.add_enabled_ui(!transferring, |ui| {
                         if ios_button(
                             ui,
-                            "Tải về",
+                            s.btn_download,
                             Some(IosIcon::Download),
                             IosButtonStyle::Primary,
                             None,
@@ -1115,20 +1154,20 @@ fn draw_media_preview_card(
                     if opening_ext {
                         ui.add(egui::Spinner::new().size(15.0).color(pal.accent));
                         ui.label(
-                            RichText::new("Đang mở...")
+                            RichText::new(s.preview_opening)
                                 .size(11.5)
                                 .color(pal.text_secondary),
                         );
                     } else if ios_button(
                         ui,
-                        "Mở ngoài",
+                        s.btn_open_external,
                         Some(IosIcon::ExternalLink),
                         IosButtonStyle::Secondary,
                         None,
                         28.0,
                         pal,
                     )
-                    .on_hover_text("Mở tệp gốc bằng Windows Photos / Media Player")
+                    .on_hover_text(s.tooltip_open_external)
                     .clicked()
                     {
                         intents.push(UiIntent::OpenMediaExternal(item));
@@ -1139,15 +1178,18 @@ fn draw_media_preview_card(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_apps_subview(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     state: &mut FileBridgeUiState,
     apps: &[idock_core::ShareableApp],
     config: &IdockConfig,
     transferring: bool,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     if apps.is_empty() {
         glass_card_full(ui, pal, |ui| {
             ui.vertical_centered(|ui| {
@@ -1156,18 +1198,16 @@ fn draw_apps_subview(
                 paint_icon(ui.painter(), r, IosIcon::Folder, pal.amber);
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("Chưa có ứng dụng chia sẻ tệp trên iPhone")
+                    RichText::new(s.files_no_shareable_apps_title)
                         .size(13.8)
                         .strong()
                         .color(pal.text_primary),
                 );
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(
-                        "Hãy cài một ứng dụng miễn phí hỗ trợ chia sẻ tệp như VLC hoặc Documents từ App Store để gửi và nhận tệp hai chiều ngay trong ứng dụng Tệp trên iPhone.",
-                    )
-                    .size(12.0)
-                    .color(pal.text_secondary),
+                    RichText::new(s.files_no_shareable_apps_desc)
+                        .size(12.0)
+                        .color(pal.text_secondary),
                 );
                 ui.add_space(12.0);
             });
@@ -1198,9 +1238,10 @@ fn draw_apps_subview(
     let is_current_dir_default =
         default_bundle == current_bundle && default_dir == state.current_app_dir;
 
-    let current_path_label = format_iphone_files_path(&current_app_name, &state.current_app_dir);
+    let current_path_label =
+        format_iphone_files_path(&current_app_name, &state.current_app_dir, lang);
 
-    // Clean Single-Folder `Thư mục iDock` Header Card (host app selector neatly tucked inside `Đổi nơi chứa`)
+    // Clean Single-Folder iDock Header Card
     let full_w = ui.available_width();
     Frame::new()
         .fill(pal.card_bg)
@@ -1213,19 +1254,17 @@ fn draw_apps_subview(
                 let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
                 paint_icon(ui.painter(), ic_rect, IosIcon::Folder, pal.amber);
                 ui.label(
-                    RichText::new("Thư mục iDock trên iPhone")
+                    RichText::new(s.files_idock_folder_title)
                         .size(12.8)
                         .strong()
                         .color(pal.text_primary),
                 )
-                .on_hover_text(
-                    "iOS chỉ cho máy tính lưu tệp vào thư mục nằm trong một ứng dụng có sẵn để bạn mở xem trực tiếp ngay trong ứng dụng Tệp trên iPhone.",
-                );
+                .on_hover_text(s.files_idock_folder_desc);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let toggle_lbl = if state.show_host_app_picker {
-                        "Ẩn tùy chọn"
+                        s.btn_hide_options
                     } else {
-                        "Đổi nơi chứa"
+                        s.btn_change_location
                     };
                     if ios_button(
                         ui,
@@ -1236,7 +1275,7 @@ fn draw_apps_subview(
                         24.0,
                         pal,
                     )
-                    .on_hover_text("Đổi ứng dụng chứa thư mục iDock hoặc xem thư mục gốc")
+                    .on_hover_text(s.tooltip_change_location)
                     .clicked()
                     {
                         state.show_host_app_picker = !state.show_host_app_picker;
@@ -1245,7 +1284,7 @@ fn draw_apps_subview(
             });
             ui.add_space(3.0);
             ui.label(
-                RichText::new(format!("Mở trên iPhone: {current_path_label}"))
+                RichText::new(format!("{} {current_path_label}", s.files_open_on_iphone))
                     .size(11.3)
                     .color(pal.text_tertiary),
             );
@@ -1255,7 +1294,7 @@ fn draw_apps_subview(
                 ios_hairline(ui, pal, 0.0);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Đặt trong:")
+                        RichText::new(s.files_located_in)
                             .size(12.0)
                             .color(pal.text_secondary),
                     );
@@ -1269,18 +1308,17 @@ fn draw_apps_subview(
                                     state.selected_app_bundle = Some(app.bundle_id.clone());
                                     state.current_app_dir = "/Documents/iDock".to_string();
                                     state.confirm_delete_path = None;
-                                    intents.push(UiIntent::SelectShareableApp(
-                                        app.bundle_id.clone(),
-                                    ));
+                                    intents
+                                        .push(UiIntent::SelectShareableApp(app.bundle_id.clone()));
                                 }
                             }
                         });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let in_idock_dir = state.current_app_dir.starts_with("/Documents/iDock");
                         let root_lbl = if in_idock_dir {
-                            "Xem gốc"
+                            s.btn_view_root
                         } else {
-                            "Về iDock"
+                            s.btn_go_idock
                         };
                         if ios_button(ui, root_lbl, None, IosButtonStyle::Subtle, None, 24.0, pal)
                             .clicked()
@@ -1296,7 +1334,7 @@ fn draw_apps_subview(
                             ui.add_space(4.0);
                             if ios_button(
                                 ui,
-                                "Đặt mặc định",
+                                s.btn_set_default,
                                 Some(IosIcon::Star),
                                 IosButtonStyle::Secondary,
                                 None,
@@ -1324,7 +1362,7 @@ fn draw_apps_subview(
         if can_go_back
             && ios_button(
                 ui,
-                "Quay lại",
+                s.btn_back,
                 Some(IosIcon::ArrowLeft),
                 IosButtonStyle::Subtle,
                 None,
@@ -1342,7 +1380,7 @@ fn draw_apps_subview(
             .unwrap_or("")
             .trim_start_matches('/');
         let crumb_lbl = if crumb.is_empty() {
-            format!("Thư mục gốc ({current_app_name})")
+            fmt_root_folder(lang, &current_app_name)
         } else {
             crumb.replace('/', " › ")
         };
@@ -1357,7 +1395,7 @@ fn draw_apps_subview(
             ui.add_enabled_ui(!transferring, |ui| {
                 if ios_button(
                     ui,
-                    "Gửi tệp",
+                    s.btn_send_files,
                     Some(IosIcon::Upload),
                     IosButtonStyle::Primary,
                     None,
@@ -1371,7 +1409,7 @@ fn draw_apps_subview(
                 ui.add_space(6.0);
                 if ios_button(
                     ui,
-                    "Thư mục mới",
+                    s.btn_new_folder,
                     Some(IosIcon::FolderPlus),
                     IosButtonStyle::Secondary,
                     None,
@@ -1392,18 +1430,27 @@ fn draw_apps_subview(
         glass_card_full(ui, pal, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Tên thư mục:")
+                    RichText::new(s.files_folder_name_label)
                         .size(12.2)
                         .color(pal.text_secondary),
                 );
                 let te = ui.add(
                     egui::TextEdit::singleline(&mut state.new_folder_name)
                         .desired_width(230.0)
-                        .hint_text("Ví dụ: iDock"),
+                        .hint_text(s.files_folder_name_hint),
                 );
                 let enter_pressed =
                     te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (ios_button(ui, "Tạo", None, IosButtonStyle::Primary, None, 26.0, pal).clicked()
+                if (ios_button(
+                    ui,
+                    s.btn_create,
+                    None,
+                    IosButtonStyle::Primary,
+                    None,
+                    26.0,
+                    pal,
+                )
+                .clicked()
                     || enter_pressed)
                     && !state.new_folder_name.trim().is_empty()
                 {
@@ -1412,7 +1459,16 @@ fn draw_apps_subview(
                     state.new_folder_name.clear();
                     intents.push(UiIntent::CreateAppFolder(name));
                 }
-                if ios_button(ui, "Hủy", None, IosButtonStyle::Subtle, None, 26.0, pal).clicked()
+                if ios_button(
+                    ui,
+                    s.btn_cancel,
+                    None,
+                    IosButtonStyle::Subtle,
+                    None,
+                    26.0,
+                    pal,
+                )
+                .clicked()
                 {
                     state.show_new_folder_input = false;
                     state.new_folder_name.clear();
@@ -1422,7 +1478,7 @@ fn draw_apps_subview(
     }
     ui.add_space(6.0);
 
-    // Tall Entries List Card (with 1-click "Mặc định" star right on each folder row!)
+    // Tall Entries List Card (with 1-click default star right on each folder row!)
     let full_w = ui.available_width();
     Frame::new()
         .fill(pal.card_bg)
@@ -1437,7 +1493,7 @@ fn draw_apps_subview(
                     ui.add(egui::Spinner::new().size(20.0).color(pal.accent));
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("Đang tải thư mục...")
+                        RichText::new(s.files_loading_dir)
                             .size(12.2)
                             .color(pal.text_secondary),
                     );
@@ -1449,28 +1505,27 @@ fn draw_apps_subview(
                 ui.vertical_centered(|ui| {
                     ui.add_space(24.0);
                     ui.label(
-                        RichText::new(
-                            "Thư mục đang trống — bấm Gửi tệp hoặc kéo thả tệp từ Windows vào đây",
-                        )
-                        .size(12.3)
-                        .color(pal.text_secondary),
+                        RichText::new(s.files_dir_empty_hint)
+                            .size(12.3)
+                            .color(pal.text_secondary),
                     );
                     ui.add_space(24.0);
                 });
                 return;
             }
 
-            let entries = state.app_entries.clone();
+            let total = state.app_entries.len();
+            let mut next_confirm_delete = state.confirm_delete_path.clone();
             let list_h = (ui.available_height() - 10.0).clamp(220.0, 390.0);
             egui::ScrollArea::vertical()
                 .id_salt("app_files_scroll")
                 .max_height(list_h)
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let total = entries.len();
-                    for (idx, entry) in entries.iter().enumerate() {
+                .show_rows(ui, 31.0, total, |ui, row_range| {
+                    for idx in row_range {
+                        let entry = &state.app_entries[idx];
                         let confirming_del =
-                            state.confirm_delete_path.as_deref() == Some(entry.path.as_str());
+                            next_confirm_delete.as_deref() == Some(entry.path.as_str());
                         let is_this_folder_default = entry.is_dir
                             && default_bundle == current_bundle
                             && default_dir == entry.path;
@@ -1492,11 +1547,11 @@ fn draw_apps_subview(
                                     )
                                     .on_hover_cursor(CursorIcon::PointingHand);
                                 if name_resp.clicked() {
-                                    state.confirm_delete_path = None;
+                                    next_confirm_delete = None;
                                     intents.push(UiIntent::NavigateAppDir(entry.path.clone()));
                                 }
                                 if is_this_folder_default {
-                                    ios_badge(ui, Some(IosIcon::Star), "Mặc định", pal.accent);
+                                    ios_badge(ui, Some(IosIcon::Star), s.badge_default, pal.accent);
                                 }
                             } else {
                                 paint_icon(ui.painter(), ic_rect, IosIcon::FileText, pal.accent);
@@ -1511,7 +1566,7 @@ fn draw_apps_subview(
                                 if confirming_del {
                                     if ios_button(
                                         ui,
-                                        "Hủy",
+                                        s.btn_cancel,
                                         None,
                                         IosButtonStyle::Subtle,
                                         None,
@@ -1520,12 +1575,12 @@ fn draw_apps_subview(
                                     )
                                     .clicked()
                                     {
-                                        state.confirm_delete_path = None;
+                                        next_confirm_delete = None;
                                     }
                                     ui.add_space(4.0);
                                     if ios_button(
                                         ui,
-                                        "Xác nhận xóa",
+                                        s.btn_confirm_delete,
                                         None,
                                         IosButtonStyle::Destructive,
                                         None,
@@ -1534,7 +1589,7 @@ fn draw_apps_subview(
                                     )
                                     .clicked()
                                     {
-                                        state.confirm_delete_path = None;
+                                        next_confirm_delete = None;
                                         intents.push(UiIntent::DeleteAppEntry {
                                             remote_path: entry.path.clone(),
                                             is_dir: entry.is_dir,
@@ -1544,7 +1599,7 @@ fn draw_apps_subview(
                                     ui.add_enabled_ui(!transferring, |ui| {
                                         if ios_button(
                                             ui,
-                                            "Xóa",
+                                            s.btn_delete,
                                             Some(IosIcon::Trash),
                                             IosButtonStyle::Subtle,
                                             None,
@@ -1553,22 +1608,20 @@ fn draw_apps_subview(
                                         )
                                         .clicked()
                                         {
-                                            state.confirm_delete_path = Some(entry.path.clone());
+                                            next_confirm_delete = Some(entry.path.clone());
                                         }
                                         if entry.is_dir && !is_this_folder_default {
                                             ui.add_space(4.0);
                                             if ios_button(
                                                 ui,
-                                                "Mặc định",
+                                                s.badge_default,
                                                 Some(IosIcon::Star),
                                                 IosButtonStyle::Secondary,
                                                 None,
                                                 24.0,
                                                 pal,
                                             )
-                                            .on_hover_text(
-                                                "Đặt thư mục này làm nơi nhận mặc định khi kéo thả tệp từ Desktop",
-                                            )
+                                            .on_hover_text(s.tooltip_set_default_dir)
                                             .clicked()
                                             {
                                                 intents.push(UiIntent::SetDefaultDropTarget {
@@ -1580,7 +1633,7 @@ fn draw_apps_subview(
                                             ui.add_space(4.0);
                                             if ios_button(
                                                 ui,
-                                                "Tải",
+                                                s.btn_download_short,
                                                 Some(IosIcon::Download),
                                                 IosButtonStyle::Secondary,
                                                 None,
@@ -1612,33 +1665,33 @@ fn draw_apps_subview(
                         }
                     }
                 });
+            state.confirm_delete_path = next_confirm_delete;
         });
 }
 
-fn format_iphone_files_path(app_name: &str, dir: &str) -> String {
+fn format_iphone_files_path(app_name: &str, dir: &str, lang: ResolvedLanguage) -> String {
+    let prefix = strings(lang).ios_files_root_prefix;
     let sub = dir
         .strip_prefix("/Documents")
         .unwrap_or("")
         .trim_start_matches('/');
     if sub.is_empty() {
-        format!("Tệp › Trên iPhone › {app_name}")
+        format!("{prefix} › {app_name}")
     } else {
-        format!(
-            "Tệp › Trên iPhone › {app_name} › {}",
-            sub.replace('/', " › ")
-        )
+        format!("{prefix} › {app_name} › {}", sub.replace('/', " › "))
     }
 }
 
 pub(super) fn format_active_drop_destination(
     state: &FileBridgeUiState,
     config: &IdockConfig,
+    lang: ResolvedLanguage,
 ) -> String {
     if state.sub_tab == FileBridgeSubTab::Apps {
         let app = state
             .selected_app_name()
             .unwrap_or_else(|| "iPhone".to_string());
-        return format_iphone_files_path(&app, &state.current_app_dir);
+        return format_iphone_files_path(&app, &state.current_app_dir, lang);
     }
     let default_dir = config
         .file_bridge_default_dir
@@ -1657,7 +1710,7 @@ pub(super) fn format_active_drop_destination(
                 .map(|a| a.display_name.clone())
         })
         .unwrap_or_else(|| "iPhone".to_string());
-    format_iphone_files_path(&app_name, default_dir)
+    format_iphone_files_path(&app_name, default_dir, lang)
 }
 
 fn paint_progress_bar(ui: &mut egui::Ui, fraction: f32, fill_col: Color32, pal: IosPalette) {

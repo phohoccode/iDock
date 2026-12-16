@@ -14,29 +14,33 @@ struct ProducerDspState {
     drift: AudioDriftController,
     scratch: Vec<f32>,
     base_target_ms: f32,
+    underrun_bonus_ms: f32,
     max_adaptive_target_ms: f32,
     current_target_ms: f32,
     last_seen_underruns: u64,
     last_underrun_at: Option<Instant>,
     last_decay_at: Instant,
     last_push_at: Option<Instant>,
+    bt_preroll_applied: bool,
 }
 
 impl ProducerDspState {
     fn new(base_target_ms: f32, max_buffer_ms: u32) -> Self {
-        let base = base_target_ms.clamp(20.0, (max_buffer_ms as f32 * 0.5).max(25.0));
-        let max_adapt = (base + 40.0).min((max_buffer_ms as f32) * 0.55).max(base);
+        let base = base_target_ms.clamp(20.0, (max_buffer_ms as f32 * 0.65).max(25.0));
+        let max_adapt = (base + 45.0).min((max_buffer_ms as f32) * 0.72).max(base);
         Self {
             resampler: StatefulCubicResampler::new(),
             drift: AudioDriftController::new(base),
             scratch: Vec::with_capacity(2048),
             base_target_ms: base,
+            underrun_bonus_ms: 0.0,
             max_adaptive_target_ms: max_adapt,
             current_target_ms: base,
             last_seen_underruns: 0,
             last_underrun_at: None,
             last_decay_at: Instant::now(),
             last_push_at: None,
+            bt_preroll_applied: false,
         }
     }
 }
@@ -51,6 +55,7 @@ pub struct AudioOutput {
     volume_bits: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     stream_healthy: Arc<AtomicBool>,
+    callback_frames: Arc<AtomicU32>,
     device_name: String,
     sample_rate_hz: u32,
     channels: u16,
@@ -80,6 +85,7 @@ struct OpenedAudioMeta {
     volume_bits: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     stream_healthy: Arc<AtomicBool>,
+    callback_frames: Arc<AtomicU32>,
     device_name: String,
     sample_rate_hz: u32,
     channels: u16,
@@ -139,13 +145,17 @@ impl AudioOutput {
                         .clamp(20.0, (max_ms as f32 * 0.6).max(25.0));
                     let preroll_samples = ((sample_rate_hz as usize * preroll_ms as usize) / 1000)
                         * channels as usize;
-                    let ring = Arc::new(SpscAudioRing::with_min_capacity_and_preroll(
+                    let ring = Arc::new(SpscAudioRing::with_format(
                         max_occupancy_samples * 2,
                         preroll_samples,
+                        sample_rate_hz,
+                        channels as usize,
                     ));
+                    ring.set_strict_full_reprime(cfg.strict_full_reprime);
                     let volume_bits = Arc::new(AtomicU32::new(1.0_f32.to_bits()));
                     let muted = Arc::new(AtomicBool::new(false));
                     let stream_healthy = Arc::new(AtomicBool::new(true));
+                    let callback_frames = Arc::new(AtomicU32::new(0));
 
                     let stream_config: cpal::StreamConfig = supported.into();
                     let stream = match sample_format {
@@ -156,6 +166,7 @@ impl AudioOutput {
                             Arc::clone(&volume_bits),
                             Arc::clone(&muted),
                             Arc::clone(&stream_healthy),
+                            Arc::clone(&callback_frames),
                         )?,
                         SampleFormat::I16 => build_i16_stream(
                             &device,
@@ -164,6 +175,7 @@ impl AudioOutput {
                             Arc::clone(&volume_bits),
                             Arc::clone(&muted),
                             Arc::clone(&stream_healthy),
+                            Arc::clone(&callback_frames),
                         )?,
                         SampleFormat::U16 => build_u16_stream(
                             &device,
@@ -172,6 +184,7 @@ impl AudioOutput {
                             Arc::clone(&volume_bits),
                             Arc::clone(&muted),
                             Arc::clone(&stream_healthy),
+                            Arc::clone(&callback_frames),
                         )?,
                         other => {
                             return Err(IdockError::Video(format!(
@@ -194,6 +207,7 @@ impl AudioOutput {
                             volume_bits,
                             muted,
                             stream_healthy,
+                            callback_frames,
                             device_name,
                             sample_rate_hz,
                             channels,
@@ -207,10 +221,39 @@ impl AudioOutput {
 
                 match opened {
                     Ok((meta, stream)) => {
-                        let _mmcss_guard = MmcssProAudioGuard::enter();
+                        let follow_windows_default = cfg.device_name.is_none();
+                        let active_device_name = meta.device_name.clone();
+                        let health_watch = Arc::clone(&meta.stream_healthy);
                         let _ = init_tx.send(Ok(meta));
                         // Keep `stream` alive on its owning WASAPI thread until `AudioOutput` drops.
-                        let _ = stop_rx.recv();
+                        // When following Windows' default output device (`device_name == None`),
+                        // poll every 1.5s so plugging headphones or switching default output
+                        // seamlessly triggers automatic stream reopen without restarting mirror.
+                        loop {
+                            match stop_rx.recv_timeout(Duration::from_millis(1500)) {
+                                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                    break;
+                                }
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                    if follow_windows_default
+                                        && health_watch.load(Ordering::Acquire)
+                                    {
+                                        if let Some(cur_name) = cpal::default_host()
+                                            .default_output_device()
+                                            .and_then(|d| d.name().ok())
+                                        {
+                                            if cur_name != active_device_name {
+                                                info!(
+                                                    "Windows default audio output changed: '{}' -> '{}'; signaling seamless reopen",
+                                                    active_device_name, cur_name
+                                                );
+                                                health_watch.store(false, Ordering::Release);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         drop(stream);
                     }
                     Err(err) => {
@@ -240,6 +283,7 @@ impl AudioOutput {
             volume_bits: meta.volume_bits,
             muted: meta.muted,
             stream_healthy: meta.stream_healthy,
+            callback_frames: meta.callback_frames,
             device_name: meta.device_name,
             sample_rate_hz: meta.sample_rate_hz,
             channels: meta.channels,
@@ -263,26 +307,32 @@ impl AudioOutput {
     }
 
     /// Dynamically updates the steady-state audio target buffer (ms) driven by the
-    /// Adaptive Intelligence Engine. Runs strictly off the real-time WASAPI callback thread
-    /// and glides smoothly via PI micro-resampling with zero audible glitches.
+    /// Adaptive Intelligence Engine. Preserves any active underrun bonus floor so adaptive
+    /// updates never clobber recent underrun protection.
     pub fn set_adaptive_target_ms(&self, target_ms: f32) {
         if let Ok(mut dsp) = self.dsp.lock() {
             let cap_ms = (self.max_occupancy_samples as f32 * 1000.0)
                 / (self.sample_rate_hz.max(1) as f32 * self.channels.max(1) as f32);
             let clamped = target_ms.clamp(20.0, (cap_ms * 0.65).max(25.0));
+            let max_adapt = (clamped + 45.0).min(cap_ms * 0.72).max(clamped);
+            let effective = (clamped + dsp.underrun_bonus_ms).min(max_adapt);
             if (clamped - dsp.base_target_ms).abs() < 1.0
-                && (clamped - dsp.current_target_ms).abs() < 1.0
+                && (effective - dsp.current_target_ms).abs() < 1.0
             {
                 return;
             }
             dsp.base_target_ms = clamped;
-            dsp.max_adaptive_target_ms = (clamped + 40.0).min(cap_ms * 0.72).max(clamped);
-            dsp.current_target_ms = clamped;
-            dsp.drift.set_target_ms(clamped);
-            let new_preroll =
-                ((self.sample_rate_hz as f32 * clamped) / 1000.0) as usize * self.channels as usize;
+            dsp.max_adaptive_target_ms = max_adapt;
+            dsp.current_target_ms = effective;
+            dsp.drift.set_target_ms(effective);
+            let new_preroll = ((self.sample_rate_hz as f32 * effective) / 1000.0) as usize
+                * self.channels as usize;
             self.ring.set_preroll_samples(new_preroll);
         }
+    }
+
+    pub fn reprime_events(&self) -> u64 {
+        self.ring.reprime_events()
     }
 
     /// Current smooth PI drift-compensation rate adjustment in parts-per-million.
@@ -331,18 +381,39 @@ impl AudioOutput {
         let occ_ms = self.current_occupancy_ms();
         let underruns_now = self.ring.underruns();
 
-        let Ok(mut dsp) = self.dsp.lock() else {
-            self.ring.push_slice(samples, self.max_occupancy_samples);
-            return;
+        let mut dsp = match self.dsp.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
         };
 
-        // Adaptive jitter cushion: bump target +10 ms on underrun (bounded), and gently relax
-        // -5 ms after every 30s of zero-underrun stability.
+        // Ensure Bluetooth / large-period WASAPI drivers get at least `2 * period + 10 ms` cushion.
+        if !dsp.bt_preroll_applied {
+            let cb_frames = self.callback_frames.load(Ordering::Acquire);
+            if cb_frames > 0 {
+                dsp.bt_preroll_applied = true;
+                let cb_period_ms = (cb_frames as f32 * 1000.0) / self.sample_rate_hz.max(1) as f32;
+                let min_safe_ms = (cb_period_ms * 2.0 + 10.0).min(dsp.max_adaptive_target_ms);
+                if min_safe_ms > dsp.current_target_ms + 2.0 {
+                    dsp.base_target_ms = dsp.base_target_ms.max(min_safe_ms);
+                    dsp.current_target_ms = dsp.current_target_ms.max(min_safe_ms);
+                    let target_now = dsp.current_target_ms;
+                    dsp.drift.set_target_ms(target_now);
+                    let new_preroll = ((self.sample_rate_hz as f32 * target_now) / 1000.0) as usize
+                        * self.channels as usize;
+                    self.ring.set_preroll_samples(new_preroll);
+                }
+            }
+        }
+
+        // Adaptive jitter cushion: bump `underrun_bonus_ms` +10 ms on underrun (bounded), and
+        // gently relax -5 ms after every 30s of zero-underrun stability.
         if underruns_now > dsp.last_seen_underruns {
             dsp.last_seen_underruns = underruns_now;
             dsp.last_underrun_at = Some(now);
             dsp.last_decay_at = now;
-            let next_target = (dsp.current_target_ms + 10.0).min(dsp.max_adaptive_target_ms);
+            dsp.underrun_bonus_ms = (dsp.underrun_bonus_ms + 10.0).min(45.0);
+            let next_target =
+                (dsp.base_target_ms + dsp.underrun_bonus_ms).min(dsp.max_adaptive_target_ms);
             if (next_target - dsp.current_target_ms).abs() > 0.5 {
                 dsp.current_target_ms = next_target;
                 dsp.drift.set_target_ms(next_target);
@@ -350,7 +421,7 @@ impl AudioOutput {
                     * self.channels as usize;
                 self.ring.set_preroll_samples(new_preroll);
             }
-        } else if dsp.current_target_ms > dsp.base_target_ms
+        } else if dsp.underrun_bonus_ms > 0.0
             && now.saturating_duration_since(dsp.last_decay_at) >= Duration::from_secs(30)
             && dsp
                 .last_underrun_at
@@ -358,7 +429,9 @@ impl AudioOutput {
                 .unwrap_or(true)
         {
             dsp.last_decay_at = now;
-            let next_target = (dsp.current_target_ms - 5.0).max(dsp.base_target_ms);
+            dsp.underrun_bonus_ms = (dsp.underrun_bonus_ms - 5.0).max(0.0);
+            let next_target =
+                (dsp.base_target_ms + dsp.underrun_bonus_ms).min(dsp.max_adaptive_target_ms);
             dsp.current_target_ms = next_target;
             dsp.drift.set_target_ms(next_target);
             let new_preroll = ((self.sample_rate_hz as f32 * next_target) / 1000.0) as usize
@@ -460,12 +533,20 @@ fn build_f32_stream(
     volume_bits: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     stream_healthy: Arc<AtomicBool>,
+    callback_frames: Arc<AtomicU32>,
 ) -> Result<cpal::Stream> {
-    let mut smooth = ConsumerSmoothState::new(config.channels as usize);
+    let ch = (config.channels as usize).max(1);
+    let mut smooth = ConsumerSmoothState::with_sample_rate(ch, config.sample_rate.0);
+    let mut mmcss: Option<MmcssProAudioGuard> = None;
     device
         .build_output_stream(
             config,
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                if mmcss.is_none() {
+                    // Register MMCSS "Pro Audio" on the ACTUAL real-time cpal audio callback thread!
+                    mmcss = Some(MmcssProAudioGuard::enter());
+                    callback_frames.store((data.len() / ch) as u32, Ordering::Release);
+                }
                 let g = target_gain(&volume_bits, &muted);
                 ring.pop_with_smooth(data, g, &mut smooth);
             },
@@ -485,13 +566,22 @@ fn build_i16_stream(
     volume_bits: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     stream_healthy: Arc<AtomicBool>,
+    callback_frames: Arc<AtomicU32>,
 ) -> Result<cpal::Stream> {
-    let mut smooth = ConsumerSmoothState::new(config.channels as usize);
-    let mut scratch = vec![0.0_f32; 4096];
+    let ch = (config.channels as usize).max(1);
+    let mut smooth = ConsumerSmoothState::with_sample_rate(ch, config.sample_rate.0);
+    // Align scratch buffer to whole frames so 5.1 (6ch) endpoints never split a frame mid-chunk!
+    let scratch_len = ((4096 / ch) * ch).max(ch);
+    let mut scratch = vec![0.0_f32; scratch_len];
+    let mut mmcss: Option<MmcssProAudioGuard> = None;
     device
         .build_output_stream(
             config,
             move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                if mmcss.is_none() {
+                    mmcss = Some(MmcssProAudioGuard::enter());
+                    callback_frames.store((data.len() / ch) as u32, Ordering::Release);
+                }
                 let g = target_gain(&volume_bits, &muted);
                 let mut offset = 0;
                 while offset < data.len() {
@@ -519,13 +609,21 @@ fn build_u16_stream(
     volume_bits: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     stream_healthy: Arc<AtomicBool>,
+    callback_frames: Arc<AtomicU32>,
 ) -> Result<cpal::Stream> {
-    let mut smooth = ConsumerSmoothState::new(config.channels as usize);
-    let mut scratch = vec![0.0_f32; 4096];
+    let ch = (config.channels as usize).max(1);
+    let mut smooth = ConsumerSmoothState::with_sample_rate(ch, config.sample_rate.0);
+    let scratch_len = ((4096 / ch) * ch).max(ch);
+    let mut scratch = vec![0.0_f32; scratch_len];
+    let mut mmcss: Option<MmcssProAudioGuard> = None;
     device
         .build_output_stream(
             config,
             move |data: &mut [u16], _: &cpal::OutputCallbackInfo| {
+                if mmcss.is_none() {
+                    mmcss = Some(MmcssProAudioGuard::enter());
+                    callback_frames.store((data.len() / ch) as u32, Ordering::Release);
+                }
                 let g = target_gain(&volume_bits, &muted);
                 let mut offset = 0;
                 while offset < data.len() {
@@ -546,14 +644,21 @@ fn build_u16_stream(
         .map_err(|e| IdockError::Video(format!("build_output_stream(u16): {e}")))
 }
 
-/// Dynamically registers the WASAPI owner thread with Windows MMCSS `"Pro Audio"` via
-/// `avrt.dll` loaded strictly from `System32` (ZERO direct PE DLL import).
+/// Dynamically registers the actual real-time WASAPI audio render thread with Windows MMCSS
+/// `"Pro Audio"` via `avrt.dll` loaded strictly from `System32` (ZERO direct PE DLL import),
+/// and releases both the MMCSS handle and the `HMODULE` refcount cleanly on Drop.
 struct MmcssProAudioGuard {
+    #[cfg(target_os = "windows")]
+    module: windows::Win32::Foundation::HMODULE,
     #[cfg(target_os = "windows")]
     handle: *mut std::ffi::c_void,
     #[cfg(target_os = "windows")]
     revert_fn: Option<unsafe extern "system" fn(*mut std::ffi::c_void) -> i32>,
 }
+
+// SAFETY: `MmcssProAudioGuard` is constructed lazily on the audio callback thread and dropped
+// once when the stream closes; both `AvRevertMmThreadCharacteristics` and `FreeLibrary` are safe.
+unsafe impl Send for MmcssProAudioGuard {}
 
 impl MmcssProAudioGuard {
     fn enter() -> Self {
@@ -561,6 +666,7 @@ impl MmcssProAudioGuard {
         {
             use std::ffi::c_void;
             use windows::core::{PCSTR, PCWSTR};
+            use windows::Win32::Foundation::{FreeLibrary, HMODULE};
             use windows::Win32::System::LibraryLoader::{
                 GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
             };
@@ -596,14 +702,17 @@ impl MmcssProAudioGuard {
                         let handle = set_fn(task_wide.as_ptr(), &mut task_idx);
                         if !handle.is_null() {
                             return Self {
+                                module,
                                 handle,
                                 revert_fn: Some(rev_fn),
                             };
                         }
                     }
+                    let _ = FreeLibrary(module);
                 }
             }
             Self {
+                module: HMODULE(std::ptr::null_mut()),
                 handle: std::ptr::null_mut(),
                 revert_fn: None,
             }
@@ -618,11 +727,20 @@ impl MmcssProAudioGuard {
 impl Drop for MmcssProAudioGuard {
     fn drop(&mut self) {
         #[cfg(target_os = "windows")]
-        if !self.handle.is_null() {
-            if let Some(rev) = self.revert_fn {
-                unsafe {
-                    let _ = rev(self.handle);
+        {
+            if !self.handle.is_null() {
+                if let Some(rev) = self.revert_fn {
+                    unsafe {
+                        let _ = rev(self.handle);
+                    }
                 }
+                self.handle = std::ptr::null_mut();
+            }
+            if !self.module.is_invalid() {
+                unsafe {
+                    let _ = windows::Win32::Foundation::FreeLibrary(self.module);
+                }
+                self.module = windows::Win32::Foundation::HMODULE(std::ptr::null_mut());
             }
         }
     }

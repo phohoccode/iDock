@@ -1,6 +1,6 @@
 mod discovery;
 mod store;
-mod tunnel;
+pub(crate) mod tunnel;
 mod usb_pairing;
 
 pub use discovery::{discover_wireless_coredevices, probe_cached_wireless_endpoint};

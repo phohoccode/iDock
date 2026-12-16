@@ -60,9 +60,17 @@ impl HubGpuSurface {
                 last_gpu_err = Some(format!("create_surface failed on {backends:?}"));
                 continue;
             };
+            let power_preference = if std::env::var("IDOCK_GPU_PREFERENCE")
+                .map(|v| v.trim().eq_ignore_ascii_case("dgpu"))
+                .unwrap_or(false)
+            {
+                wgpu::PowerPreference::HighPerformance
+            } else {
+                wgpu::PowerPreference::LowPower
+            };
             let Some(adapter) =
                 pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::LowPower,
+                    power_preference,
                     compatible_surface: Some(&surface),
                     force_fallback_adapter: false,
                 }))
@@ -115,19 +123,14 @@ impl HubGpuSurface {
             caps.alpha_modes[0]
         };
 
-        // Prefer non-blocking Mailbox on Control Hub so its periodic telemetry redraws NEVER
-        // stall the shared `winit` event loop on VSync while the floating PhoneWindow renders 60fps.
-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-            wgpu::PresentMode::Mailbox
-        } else if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
-            wgpu::PresentMode::Fifo
-        } else {
-            caps.present_modes
-                .first()
-                .copied()
-                .unwrap_or(wgpu::PresentMode::Fifo)
-        };
-        let desired_maximum_frame_latency = if present_mode == wgpu::PresentMode::Mailbox {
+        // Prefer non-blocking present modes (Mailbox -> FifoRelaxed -> Immediate -> Fifo) so
+        // Control Hub animations/scrolls NEVER stall the shared `winit` event loop on VSync
+        // while the floating PhoneWindow renders 60fps (Intel UHD Vulkan exposes [Immediate, Fifo]).
+        let present_mode = select_hub_present_mode(&caps.present_modes);
+        let desired_maximum_frame_latency = if matches!(
+            present_mode,
+            wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate
+        ) {
             1
         } else {
             2
@@ -277,5 +280,45 @@ impl HubGpuSurface {
             self.egui_renderer.free_texture(id);
         }
         repaint_after
+    }
+}
+
+pub(crate) fn select_hub_present_mode(available: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    if available.contains(&wgpu::PresentMode::Mailbox) {
+        wgpu::PresentMode::Mailbox
+    } else if available.contains(&wgpu::PresentMode::FifoRelaxed) {
+        wgpu::PresentMode::FifoRelaxed
+    } else if available.contains(&wgpu::PresentMode::Immediate) {
+        wgpu::PresentMode::Immediate
+    } else if available.contains(&wgpu::PresentMode::Fifo) {
+        wgpu::PresentMode::Fifo
+    } else {
+        available
+            .first()
+            .copied()
+            .unwrap_or(wgpu::PresentMode::Fifo)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_present_mode_prefers_non_blocking_on_intel_vulkan() {
+        let intel_vulkan = [wgpu::PresentMode::Immediate, wgpu::PresentMode::Fifo];
+        assert_eq!(
+            select_hub_present_mode(&intel_vulkan),
+            wgpu::PresentMode::Immediate
+        );
+        let dgpu_vulkan = [
+            wgpu::PresentMode::Fifo,
+            wgpu::PresentMode::Mailbox,
+            wgpu::PresentMode::Immediate,
+        ];
+        assert_eq!(
+            select_hub_present_mode(&dgpu_vulkan),
+            wgpu::PresentMode::Mailbox
+        );
     }
 }

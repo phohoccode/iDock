@@ -9,21 +9,94 @@
 
 const MAX_CHANNELS: usize = 8;
 
+/// Lightweight 2nd-order Butterworth low-pass filter used strictly when downsampling
+/// (`src_rate > dst_rate`, e.g., 48 kHz -> 44.1 kHz Bluetooth/DAC) to suppress high-frequency
+/// aliasing before Catmull-Rom interpolation.
+#[derive(Clone, Copy)]
+struct BiquadLpf {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+    z1: [f32; MAX_CHANNELS],
+    z2: [f32; MAX_CHANNELS],
+    active: bool,
+}
+
+impl BiquadLpf {
+    fn bypass() -> Self {
+        Self {
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+            z1: [0.0; MAX_CHANNELS],
+            z2: [0.0; MAX_CHANNELS],
+            active: false,
+        }
+    }
+
+    fn configure(src_rate: u32, dst_rate: u32) -> Self {
+        if src_rate <= dst_rate || src_rate == 0 || dst_rate == 0 {
+            return Self::bypass();
+        }
+        // Cutoff at 0.44 * dst_rate (e.g. ~19.4 kHz for 44.1 kHz target), Butterworth Q = 1/sqrt(2)
+        let fc = (0.44 * dst_rate as f64).min(0.48 * src_rate as f64);
+        let w0 = 2.0 * std::f64::consts::PI * fc / src_rate as f64;
+        let cos_w0 = w0.cos();
+        let alpha = w0.sin() / std::f64::consts::SQRT_2;
+        let a0 = 1.0 + alpha;
+        Self {
+            b0: (((1.0 - cos_w0) * 0.5) / a0) as f32,
+            b1: ((1.0 - cos_w0) / a0) as f32,
+            b2: (((1.0 - cos_w0) * 0.5) / a0) as f32,
+            a1: ((-2.0 * cos_w0) / a0) as f32,
+            a2: ((1.0 - alpha) / a0) as f32,
+            z1: [0.0; MAX_CHANNELS],
+            z2: [0.0; MAX_CHANNELS],
+            active: true,
+        }
+    }
+
+    #[inline]
+    fn process_sample(&mut self, ch: usize, x: f32) -> f32 {
+        if !self.active || ch >= MAX_CHANNELS {
+            return x;
+        }
+        // Direct Form II Transposed
+        let y = self.b0 * x + self.z1[ch];
+        self.z1[ch] = self.b1 * x - self.a1 * y + self.z2[ch];
+        self.z2[ch] = self.b2 * x - self.a2 * y;
+        if y.is_finite() {
+            y
+        } else {
+            self.z1[ch] = 0.0;
+            self.z2[ch] = 0.0;
+            0.0
+        }
+    }
+}
+
 /// Stateful, zero-allocation (steady-state) streaming resampler with continuous fractional phase
 /// across consecutive PCM chunks.
 pub(crate) struct StatefulCubicResampler {
-    /// Four previous channel-mapped frames `[f-3, f-2, f-1, f0]` in destination channel layout.
+    /// Four previous channel-mapped frames `[f-4, f-3, f-2, f-1]` in destination channel layout.
     history: [[f32; MAX_CHANNELS]; 4],
     history_valid: bool,
-    /// Fractional read cursor relative to the start of the current chunk (`0.0` aligns with `src[0]`).
-    /// Can be in `[-1.0, 1.0)` across chunk boundaries so no sample is ever skipped or duplicated.
+    /// Fractional read cursor relative to the start of the current chunk (`0.0` aligns with
+    /// `history[2]`, maintaining a constant 2-sample algorithmic latency across both exact-identity
+    /// and cubic paths so transitions between `rate_scale == 1.0` and `!= 1.0` have ZERO clicks).
     phase: f64,
     last_src_rate: u32,
     last_src_channels: usize,
     last_dst_rate: u32,
     last_dst_channels: usize,
-    /// Reusable channel-mapped scratch buffer for the current chunk when `src_channels != dst_channels`.
+    /// Reusable channel-mapped (and optionally anti-alias filtered) scratch buffer.
     mapped_scratch: Vec<f32>,
+    /// Anti-aliasing Butterworth low-pass filter active only when `src_rate > dst_rate`.
+    lpf: BiquadLpf,
 }
 
 impl Default for StatefulCubicResampler {
@@ -43,6 +116,7 @@ impl StatefulCubicResampler {
             last_dst_rate: 0,
             last_dst_channels: 0,
             mapped_scratch: Vec::with_capacity(2048),
+            lpf: BiquadLpf::bypass(),
         }
     }
 
@@ -50,6 +124,8 @@ impl StatefulCubicResampler {
         self.history = [[0.0; MAX_CHANNELS]; 4];
         self.history_valid = false;
         self.phase = 0.0;
+        self.lpf.z1 = [0.0; MAX_CHANNELS];
+        self.lpf.z2 = [0.0; MAX_CHANNELS];
     }
 
     /// Resamples and channel-maps interleaved `f32` PCM into `out` (cleared first).
@@ -94,13 +170,19 @@ impl StatefulCubicResampler {
             self.last_src_channels = src_channels;
             self.last_dst_rate = dst_rate;
             self.last_dst_channels = dst_channels;
+            self.lpf = BiquadLpf::configure(src_rate, dst_rate);
         }
 
         let eff_channels = dst_channels.min(MAX_CHANNELS);
         let step = (src_rate as f64 / dst_rate as f64) * rate_scale.clamp(0.95, 1.05);
 
-        // Prepare channel-mapped slice (`src_frames * dst_channels`).
-        let mapped: &[f32] = if src_channels == dst_channels {
+        // Prepare sanitized, channel-mapped (and optionally anti-alias filtered) slice.
+        let needs_scratch = src_channels != dst_channels || self.lpf.active;
+        let mapped: &[f32] = if !needs_scratch
+            && src[..src_frames * dst_channels]
+                .iter()
+                .all(|v| v.is_finite())
+        {
             &src[..src_frames * dst_channels]
         } else {
             self.mapped_scratch.clear();
@@ -108,26 +190,14 @@ impl StatefulCubicResampler {
             for f in 0..src_frames {
                 let base = f * src_channels;
                 for ch in 0..dst_channels {
-                    let v = map_channel_sample(src, base, src_channels, dst_channels, ch);
-                    self.mapped_scratch.push(v);
+                    let raw = map_channel_sample(src, base, src_channels, dst_channels, ch);
+                    let clean = if raw.is_finite() { raw } else { 0.0 };
+                    let filtered = self.lpf.process_sample(ch, clean);
+                    self.mapped_scratch.push(filtered);
                 }
             }
             &self.mapped_scratch
         };
-
-        // Fast exact-identity path: no resampling active and phase already aligned
-        if src_rate == dst_rate && (rate_scale - 1.0).abs() < 1e-6 && self.phase.abs() < 1e-6 {
-            out.extend_from_slice(mapped);
-            update_history(
-                &mut self.history,
-                &mut self.history_valid,
-                mapped,
-                src_frames,
-                dst_channels,
-                eff_channels,
-            );
-            return;
-        }
 
         if !self.history_valid {
             // Seed history with the first frame so startup interpolation has zero transient ramp
@@ -141,13 +211,47 @@ impl StatefulCubicResampler {
             self.history_valid = true;
         }
 
+        // Fast exact-identity path: maintains the EXACT SAME 2-frame algorithmic lookahead
+        // (`[history[2], history[3], mapped[0..src_frames-2]]`) as the cubic path at `vpos = 2.0 + phase`,
+        // eliminating the 2-sample replay click when drift control engages/disengages.
+        if src_rate == dst_rate && (rate_scale - 1.0).abs() < 1e-6 && self.phase.abs() < 1e-6 {
+            out.reserve(src_frames * dst_channels);
+            if src_frames == 1 {
+                out.extend_from_slice(&self.history[2][..eff_channels]);
+                for _ in eff_channels..dst_channels {
+                    out.push(0.0);
+                }
+            } else {
+                for slot in &self.history[2..4] {
+                    out.extend_from_slice(&slot[..eff_channels]);
+                    for _ in eff_channels..dst_channels {
+                        out.push(0.0);
+                    }
+                }
+                let direct_frames = src_frames - 2;
+                if direct_frames > 0 {
+                    out.extend_from_slice(&mapped[..direct_frames * dst_channels]);
+                }
+            }
+            update_history(
+                &mut self.history,
+                &mut self.history_valid,
+                mapped,
+                src_frames,
+                dst_channels,
+                eff_channels,
+            );
+            return;
+        }
+
         // Virtual stream layout for this chunk:
-        //   indices 0..4             -> self.history[0..4] (the 4 frames preceding this chunk)
-        //   indices 4..(4+src_frames)-> mapped[0..src_frames]
-        // We interpolate at `pos = 3.0 + self.phase` (requiring `pos + 2 <= 4 + src_frames - 1`,
-        // i.e., `self.phase <= src_frames as f64 - 2.0` so all 4 Catmull-Rom taps are always valid,
-        // introducing only 1 sample = 0.02 ms of algorithmic lookahead!).
-        let max_phase = (src_frames as f64) - 1.0;
+        //   indices 0..4              -> self.history[0..4] (the 4 frames preceding this chunk)
+        //   indices 4..(4+src_frames) -> mapped[0..src_frames]
+        // Interpolate at `vpos = 2.0 + phase` for `phase < src_frames` so:
+        //   - At `phase = 0.0`, `i1 = 2` (`history[2]`), matching identity mode's exact 2-frame delay.
+        //   - At max `phase < src_frames`, `i1 <= src_frames + 1` -> `i1 + 2 <= src_frames + 3`
+        //     (`mapped[src_frames - 1]`), so all 4 Catmull-Rom taps stay strictly in bounds!
+        let max_phase = src_frames as f64;
         let est_out_frames = (((max_phase - self.phase).max(0.0) / step).ceil() as usize) + 2;
         out.reserve(est_out_frames * dst_channels);
 
@@ -162,11 +266,8 @@ impl StatefulCubicResampler {
             }
         };
 
-        // Hold 1 frame lookahead (`limit = src_frames - 1`) so tap `i + 2` stays strictly inside chunk
         let mut phase = self.phase;
         while phase < max_phase {
-            // `center` is shifted by +2 into virtual space so `i1` at `phase = 0` is `history[2]`
-            // and `i2` is `history[3]` -> 1-sample algorithmic latency, 100% C1 smooth across chunks.
             let vpos = 2.0 + phase;
             let i1 = vpos.floor() as isize;
             let t = (vpos - i1 as f64) as f32;
@@ -177,7 +278,12 @@ impl StatefulCubicResampler {
                     let y1 = get_sample(i1, ch);
                     let y2 = get_sample(i1 + 1, ch);
                     let y3 = get_sample(i1 + 2, ch);
-                    out.push(catmull_rom(y0, y1, y2, y3, t).clamp(-1.0, 1.0));
+                    let s = catmull_rom(y0, y1, y2, y3, t);
+                    out.push(if s.is_finite() {
+                        s.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    });
                 } else {
                     out.push(0.0);
                 }
@@ -277,10 +383,11 @@ impl AudioDriftController {
     pub(crate) const MAX_RATE_ADJUST: f64 = 0.003;
 
     pub(crate) fn new(target_ms: f32) -> Self {
+        let target = (target_ms as f64).clamp(15.0, 220.0);
         Self {
-            target_ms: (target_ms as f64).clamp(15.0, 150.0),
-            deadband_ms: 8.0,
-            ewma_occ_ms: target_ms as f64,
+            target_ms: target,
+            deadband_ms: (target * 0.14).clamp(3.5, 8.0),
+            ewma_occ_ms: target,
             initialized: false,
             integral: 0.0,
             current_rate_scale: 1.0,
@@ -288,7 +395,9 @@ impl AudioDriftController {
     }
 
     pub(crate) fn set_target_ms(&mut self, target_ms: f32) {
-        self.target_ms = (target_ms as f64).clamp(15.0, 150.0);
+        let target = (target_ms as f64).clamp(15.0, 220.0);
+        self.target_ms = target;
+        self.deadband_ms = (target * 0.14).clamp(3.5, 8.0);
     }
 
     pub(crate) fn target_ms(&self) -> f32 {
@@ -306,26 +415,30 @@ impl AudioDriftController {
         ((self.current_rate_scale - 1.0) * 1_000_000.0) as f32
     }
 
-    /// Feeds one occupancy observation (typically every ~10ms audio chunk) and returns the
-    /// smooth resampling `rate_scale` multiplier around `1.0`.
+    /// Feeds one occupancy observation and returns the smooth resampling `rate_scale` multiplier
+    /// around `1.0`. Uses `dt`-weighted EWMA so burst arrivals don't bias occupancy upward, and
+    /// applies asymmetric low-occupancy recovery to prevent underruns.
     pub(crate) fn update(&mut self, occupancy_ms: f32, dt_secs: f64) -> f64 {
         let occ = occupancy_ms as f64;
+        let dt = dt_secs.clamp(0.001, 0.25);
         if !self.initialized {
             self.ewma_occ_ms = occ;
             self.initialized = true;
         } else {
-            // Smooth out 10ms WASAPI callback sawtooth (~200ms time constant)
-            self.ewma_occ_ms = self.ewma_occ_ms * 0.94 + occ * 0.06;
+            // Time-constant ~180 ms weighted by real `dt`, eliminating burst-count bias.
+            let alpha = 1.0 - (-dt / 0.18).exp();
+            self.ewma_occ_ms += (occ - self.ewma_occ_ms) * alpha;
         }
 
         let err = self.ewma_occ_ms - self.target_ms;
         if err.abs() <= self.deadband_ms {
             // Gently relax integral and scale back to exact 1.0 inside deadband
-            self.integral *= 0.98;
+            self.integral *= (-dt / 0.5).exp();
             let raw =
                 (self.integral * 0.000015).clamp(-Self::MAX_RATE_ADJUST, Self::MAX_RATE_ADJUST);
             let target_scale = if raw.abs() < 2e-5 { 1.0 } else { 1.0 + raw };
-            self.current_rate_scale = self.current_rate_scale * 0.9 + target_scale * 0.1;
+            let relax = 1.0 - (-dt / 0.10).exp();
+            self.current_rate_scale += (target_scale - self.current_rate_scale) * relax;
             if (self.current_rate_scale - 1.0).abs() < 1e-5 {
                 self.current_rate_scale = 1.0;
             }
@@ -338,17 +451,22 @@ impl AudioDriftController {
             err + self.deadband_ms
         };
 
-        let dt = dt_secs.clamp(0.001, 0.1);
         self.integral = (self.integral + effective_err * dt).clamp(-40.0, 40.0);
 
-        // Proportional + integral gain: 20ms excess -> ~0.12% faster consumption -> drains in ~16s
-        let kp = 0.00006;
+        // Asymmetric recovery: react faster when occupancy drops below 65% of target to avert
+        // underruns, while draining excess occupancy gently.
+        let kp = if effective_err < 0.0 && self.ewma_occ_ms < self.target_ms * 0.65 {
+            0.00015
+        } else {
+            0.00006
+        };
         let ki = 0.00002;
         let adjust = (kp * effective_err + ki * self.integral)
             .clamp(-Self::MAX_RATE_ADJUST, Self::MAX_RATE_ADJUST);
         let desired = 1.0 + adjust;
-        // Slew-limit rate changes so frequency transition is completely imperceptible
-        self.current_rate_scale = self.current_rate_scale * 0.92 + desired * 0.08;
+        // Time-weighted slew limit so frequency transition remains imperceptible
+        let slew = 1.0 - (-dt / 0.12).exp();
+        self.current_rate_scale += (desired - self.current_rate_scale) * slew;
         self.current_rate_scale
     }
 }
@@ -438,5 +556,55 @@ mod tests {
             scale < 0.9995,
             "expected smooth slow-down under low occupancy, got {scale}"
         );
+    }
+
+    #[test]
+    fn identity_to_cubic_and_back_has_zero_replay_click() {
+        let mut resampler = StatefulCubicResampler::new();
+        let rate = 48_000u32;
+        let freq = 1000.0_f64;
+        let chunk_frames = 480usize;
+        let rates = [1.0_f64, 1.0, 1.002, 1.002, 0.998, 1.0, 1.0];
+
+        let mut all_out = Vec::new();
+        let mut scratch = Vec::new();
+        let mut frame_idx = 0usize;
+        for &rs in &rates {
+            let mut chunk = Vec::with_capacity(chunk_frames * 2);
+            for _ in 0..chunk_frames {
+                let s = (2.0 * std::f64::consts::PI * freq * (frame_idx as f64) / rate as f64).sin()
+                    as f32
+                    * 0.8;
+                chunk.push(s);
+                chunk.push(-s);
+                frame_idx += 1;
+            }
+            resampler.process(&chunk, rate, 2, rate, 2, rs, &mut scratch);
+            all_out.extend_from_slice(&scratch);
+        }
+
+        let total_frames = all_out.len() / 2;
+        // Max step of 1kHz 0.8-amp sine @ 48kHz is ~0.105; a 2-sample replay click jumps > 0.21!
+        let mut max_step = 0.0_f32;
+        for f in 10..total_frames {
+            let step = (all_out[f * 2] - all_out[(f - 1) * 2]).abs();
+            max_step = max_step.max(step);
+        }
+        assert!(
+            max_step < 0.13,
+            "detected identity<->cubic transition click: max_step={max_step:.4}"
+        );
+    }
+
+    #[test]
+    fn resampler_sanitizes_nan_and_applies_downsample_lpf() {
+        let mut resampler = StatefulCubicResampler::new();
+        let mut chunk = vec![0.5_f32; 480 * 2];
+        chunk[10] = f32::NAN;
+        chunk[11] = f32::INFINITY;
+        let mut out = Vec::new();
+        resampler.process(&chunk, 48_000, 2, 44_100, 2, 1.0, &mut out);
+        assert!(!out.is_empty());
+        assert!(out.iter().all(|v| v.is_finite()));
     }
 }

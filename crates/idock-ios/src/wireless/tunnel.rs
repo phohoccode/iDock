@@ -415,17 +415,12 @@ async fn connect_single_wireless_candidate(
     );
 
     let tunnel_addr = SocketAddr::new(endpoint.ip, tunnel_port);
-    let tunnel_tcp = tokio::time::timeout(Duration::from_secs(4), TcpStream::connect(tunnel_addr))
+    let tunnel_tcp = connect_tuned_tcp(tunnel_addr, Duration::from_secs(4), 2 * 1024 * 1024)
         .await
-        .map_err(|_| IdockError::Protocol {
-            stage: "wireless::tunnel_tcp_timeout".into(),
-            message: format!("Timed out connecting to CDTunnel {tunnel_addr}"),
-        })?
         .map_err(|e| IdockError::Protocol {
             stage: "wireless::tunnel_tcp_connect".into(),
             message: format!("CDTunnel TCP connect {tunnel_addr}: {e}"),
         })?;
-    let _ = tunnel_tcp.set_nodelay(true);
 
     // Pure-Rust TLS 1.2 PSK + CDTunnel handshake
     let cd_tunnel = tokio::time::timeout(
@@ -633,17 +628,12 @@ async fn connect_via_unicast_lockdown(
             "Unicast Wi-Fi Lockdown opened TLS-PSK CDTunnel listener on {ip}:{tunnel_port}!"
         );
         let tunnel_addr = SocketAddr::new(ip, tunnel_port);
-        let tunnel_tcp = tokio::time::timeout(Duration::from_secs(4), TcpStream::connect(tunnel_addr))
+        let tunnel_tcp = connect_tuned_tcp(tunnel_addr, Duration::from_secs(4), 2 * 1024 * 1024)
             .await
-            .map_err(|_| IdockError::Protocol {
-                stage: "wireless::unicast_tunnel_timeout".into(),
-                message: format!("Timed out connecting to CDTunnel {tunnel_addr}"),
-            })?
             .map_err(|e| IdockError::Protocol {
                 stage: "wireless::unicast_tunnel_connect".into(),
                 message: format!("CDTunnel TCP connect {tunnel_addr}: {e}"),
             })?;
-        let _ = tunnel_tcp.set_nodelay(true);
 
         let cd_tunnel = tokio::time::timeout(
             Duration::from_secs(5),
@@ -1071,7 +1061,7 @@ fn direct_wifi_afc_blocked_udids() -> &'static std::sync::Mutex<std::collections
 pub async fn open_direct_wifi_lockdown_link(
     usbmuxd_addr: &str,
     target_udid: Option<&str>,
-) -> Result<DirectWifiLockdownLink> {
+) -> Result<(DirectWifiLockdownLink, idevice::services::afc::AfcClient)> {
     let saved = load_saved_wireless_pairings().await;
     if saved.is_empty() {
         return Err(IdockError::DeviceNotFound(
@@ -1152,28 +1142,32 @@ pub async fn open_direct_wifi_lockdown_link(
             connect_timeout: Duration::from_millis(1500),
         };
 
-        // End-to-end probe: verify BOTH `lockdownd` AND an actual `com.apple.afc` read succeed!
+        // End-to-end probe: verify BOTH `lockdownd` AND an actual `com.apple.afc` read succeed,
+        // returning the verified `AfcClient` directly so callers don't pay a second handshake!
         let probe_ok = tokio::time::timeout(Duration::from_millis(2400), async {
             let mut afc = idevice::services::afc::AfcClient::connect(&provider).await?;
             let _ = afc.get_device_info().await?;
-            Ok::<(), IdeviceError>(())
+            Ok::<idevice::services::afc::AfcClient, IdeviceError>(afc)
         })
         .await;
 
         match probe_ok {
-            Ok(Ok(())) => {
+            Ok(Ok(afc)) => {
                 meta.last_known_ip = Some(ip.to_string());
                 persist_wireless_meta(&meta);
                 info!(
                     "Direct Wi-Fi TCP 62078 AFC File Bridge verified for {} ({ip}) — zero CdTunnel overhead!",
                     meta.device_name
                 );
-                return Ok(DirectWifiLockdownLink {
-                    udid: meta.udid,
-                    device_name: meta.device_name,
-                    ip,
-                    provider,
-                });
+                return Ok((
+                    DirectWifiLockdownLink {
+                        udid: meta.udid,
+                        device_name: meta.device_name,
+                        ip,
+                        provider,
+                    },
+                    afc,
+                ));
             }
             Ok(Err(e)) => {
                 warn!(
@@ -1201,4 +1195,26 @@ pub async fn open_direct_wifi_lockdown_link(
     Err(last_err.unwrap_or_else(|| {
         IdockError::DeviceNotFound("Không mở được kết nối Wi-Fi TCP trực tiếp.".into())
     }))
+}
+
+/// Connects a TCP socket with `TCP_NODELAY` and larger OS `SO_RCVBUF`/`SO_SNDBUF` buffers
+/// to absorb Wi-Fi jitter bursts and boost large-file throughput without adding new dependencies.
+pub(crate) async fn connect_tuned_tcp(
+    addr: SocketAddr,
+    timeout: Duration,
+    buf_bytes: u32,
+) -> std::io::Result<TcpStream> {
+    let socket = match addr {
+        SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
+    };
+    let _ = socket.set_recv_buffer_size(buf_bytes);
+    let _ = socket.set_send_buffer_size(buf_bytes);
+    let stream = tokio::time::timeout(timeout, socket.connect(addr))
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "TCP connect timed out")
+        })??;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
 }

@@ -6,12 +6,24 @@ pub(crate) fn show_windows_startup_error_dialog(sanitized_err: &str) {
     {
         use windows::core::PCWSTR;
         use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
-        let title = "iDock — Không thể mở giao diện đồ họa\0"
+        let lang = idock_core::IdockConfig::load_or_default()
+            .language
+            .resolve();
+        let title = lang
+            .pick(
+                "iDock — Không thể mở giao diện đồ họa\0",
+                "iDock — Unable to Open Graphics UI\0",
+            )
             .encode_utf16()
             .collect::<Vec<u16>>();
-        let body = format!(
-            "iDock không thể khởi tạo giao diện Control Hub trên máy này.\n\nChi tiết: {sanitized_err}\n\nHãy mở PowerShell và chạy `idock doctor` để kiểm tra GPU/driver hoặc dùng chế độ dòng lệnh.\0"
-        )
+        let body = match lang {
+            idock_core::ResolvedLanguage::Vi => format!(
+                "iDock không thể khởi tạo giao diện Control Hub trên máy này.\n\nChi tiết: {sanitized_err}\n\nHãy mở PowerShell và chạy `idock doctor` để kiểm tra GPU/driver hoặc dùng chế độ dòng lệnh.\0"
+            ),
+            idock_core::ResolvedLanguage::En => format!(
+                "iDock could not initialize the Control Hub graphics UI on this PC.\n\nDetails: {sanitized_err}\n\nOpen PowerShell and run `idock doctor` to check GPU/drivers or use CLI mode.\0"
+            ),
+        }
         .encode_utf16()
         .collect::<Vec<u16>>();
         unsafe {

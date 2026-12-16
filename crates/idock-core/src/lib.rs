@@ -7,6 +7,7 @@ pub mod device;
 pub mod error;
 pub mod error_vi;
 pub mod file_bridge;
+pub mod i18n;
 pub mod input;
 pub mod network_stats;
 pub mod platform_paths;
@@ -43,6 +44,7 @@ pub use file_bridge::{
     FileBridgeTransport, FileBridgeTransportMode, MediaFilter, MediaItem, MediaKind, MediaViewMode,
     RemoteFileEntry, ShareableApp, TransferDirection, TransferProgress, TransferSummary,
 };
+pub use i18n::{detect_system_language, parse_locale_tag, AppLanguage, ResolvedLanguage};
 pub use input::{HardwareButton, InputBackend, KeyAction, Point, ScreenSize};
 pub use network_stats::{
     classify_network_health, NetworkHealthClass, RtcpReportMetrics, RtpNetworkStats,

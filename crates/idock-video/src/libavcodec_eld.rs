@@ -41,6 +41,7 @@ impl LibavcodecLinkMode {
 type FnOpen = unsafe extern "C" fn(*const u8, u32, u32, u32) -> *mut c_void;
 type FnDecode =
     unsafe extern "C" fn(*mut c_void, *const u8, u32, *mut f32, u32, *mut u32, *mut u32) -> i32;
+type FnFlush = unsafe extern "C" fn(*mut c_void);
 type FnClose = unsafe extern "C" fn(*mut c_void);
 
 #[cfg(feature = "experimental-libavcodec-static")]
@@ -60,6 +61,7 @@ extern "C" {
         out_sample_rate_hz: *mut u32,
         out_channels: *mut u32,
     ) -> i32;
+    fn idock_eld_flush(dec: *mut c_void);
     fn idock_eld_close(dec: *mut c_void);
 }
 
@@ -117,6 +119,7 @@ unsafe impl Send for DynamicModuleGuard {}
 pub struct LibavcodecEldDecoder {
     handle: *mut c_void,
     fn_decode: FnDecode,
+    fn_flush: Option<FnFlush>,
     fn_close: FnClose,
     mode: LibavcodecLinkMode,
     _module_guard: Option<DynamicModuleGuard>,
@@ -159,6 +162,7 @@ impl LibavcodecEldDecoder {
             return Ok(Self {
                 handle,
                 fn_decode: idock_eld_decode_f32,
+                fn_flush: Some(idock_eld_flush),
                 fn_close: idock_eld_close,
                 mode: LibavcodecLinkMode::StaticEmbedded,
                 _module_guard: None,
@@ -217,12 +221,15 @@ impl LibavcodecEldDecoder {
         let sym_decode =
             unsafe { GetProcAddress(module, PCSTR(c"idock_eld_decode_f32".as_ptr().cast())) }
                 .ok_or_else(|| IdockError::Video("Missing export `idock_eld_decode_f32`".into()))?;
+        let sym_flush =
+            unsafe { GetProcAddress(module, PCSTR(c"idock_eld_flush".as_ptr().cast())) };
         let sym_close =
             unsafe { GetProcAddress(module, PCSTR(c"idock_eld_close".as_ptr().cast())) }
                 .ok_or_else(|| IdockError::Video("Missing export `idock_eld_close`".into()))?;
 
         let fn_open: FnOpen = unsafe { std::mem::transmute(sym_open) };
         let fn_decode: FnDecode = unsafe { std::mem::transmute(sym_decode) };
+        let fn_flush: Option<FnFlush> = sym_flush.map(|sym| unsafe { std::mem::transmute(sym) });
         let fn_close: FnClose = unsafe { std::mem::transmute(sym_close) };
 
         let handle = unsafe {
@@ -243,6 +250,7 @@ impl LibavcodecEldDecoder {
         Ok(Self {
             handle,
             fn_decode,
+            fn_flush,
             fn_close,
             mode: LibavcodecLinkMode::DynamicSidecar(dll_path),
             _module_guard: Some(guard),
@@ -251,6 +259,16 @@ impl LibavcodecEldDecoder {
 
     pub fn mode(&self) -> &LibavcodecLinkMode {
         &self.mode
+    }
+
+    /// Flushes internal `AVCodecContext` MDCT / overlap state after large RTP discontinuities
+    /// or consecutive decode errors.
+    pub fn flush(&mut self) {
+        if let (false, Some(f)) = (self.handle.is_null(), self.fn_flush) {
+            unsafe {
+                f(self.handle);
+            }
+        }
     }
 
     /// Decodes one raw AAC-ELD Access Unit directly into interleaved `f32` PCM in `out_pcm`.
@@ -280,6 +298,12 @@ impl LibavcodecEldDecoder {
             )));
         }
         out_pcm.truncate(n as usize);
+        // Sanitize non-finite samples so NaN/Inf can never poison downstream resampler/ring state.
+        for s in out_pcm.iter_mut() {
+            if !s.is_finite() {
+                *s = 0.0;
+            }
+        }
         Ok((sr, ch as u16))
     }
 }
@@ -317,5 +341,16 @@ mod tests {
         assert_eq!(ch, 2);
         assert_eq!(pcm.len(), 480 * 2);
         assert!(pcm.iter().all(|s| s.is_finite()));
+
+        // Verify padded input handles truncated/corrupt AU safely and flush resets cleanly
+        let corrupt = [0xFFu8, 0xF1];
+        let _ = dec.decode_au_f32(&corrupt, &mut pcm);
+        dec.flush();
+        let (sr2, ch2) = dec
+            .decode_au_f32(&silence_au, &mut pcm)
+            .expect("decoder must recover cleanly after flush");
+        assert_eq!(sr2, 48_000);
+        assert_eq!(ch2, 2);
+        assert_eq!(pcm.len(), 480 * 2);
     }
 }

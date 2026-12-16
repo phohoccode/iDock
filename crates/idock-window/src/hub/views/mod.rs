@@ -6,6 +6,7 @@ mod settings;
 use crate::hub::model::{
     FileBridgeUiState, HubDoctorSummary, HubMirrorRequest, HubTab, MergedDevice, UiIntent,
 };
+use crate::i18n::strings;
 use crate::ios_ui::{
     glass_card_full, ios_button, ios_circle_icon_button, ios_control_tile,
     paint_dynamic_island_centered, paint_floating_tab_bar, paint_icon, IosButtonStyle, IosIcon,
@@ -17,7 +18,7 @@ use egui::{
     Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, StrokeKind, Vec2,
 };
 use files::{draw_ios_files_tab, format_active_drop_destination};
-use idock_core::{HardwareButton, IdockConfig};
+use idock_core::{HardwareButton, IdockConfig, ResolvedLanguage};
 pub(crate) use settings::configure_vietnamese_fonts;
 use settings::draw_ios_settings_tab;
 
@@ -43,6 +44,8 @@ pub(crate) fn draw_ios_control_hub(
     config: &mut IdockConfig,
     intents: &mut Vec<UiIntent>,
 ) {
+    let lang = config.language.resolve();
+    let s = strings(lang);
     // Outer transparent frame -> paints the 28px rounded Apple Liquid Glass window shell
     egui::CentralPanel::default()
         .frame(
@@ -83,7 +86,7 @@ pub(crate) fn draw_ios_control_hub(
                                 28.0,
                                 pal,
                                 false,
-                                "Làm mới danh sách thiết bị",
+                                s.tooltip_refresh_devices,
                             )
                             .clicked()
                             {
@@ -112,9 +115,9 @@ pub(crate) fn draw_ios_control_hub(
                                 pal,
                                 false,
                                 if mini_mode {
-                                    "Mở rộng Control Hub"
+                                    s.tooltip_expand_hub
                                 } else {
-                                    "Thu gọn thành thanh Mini"
+                                    s.tooltip_collapse_mini
                                 },
                             )
                             .clicked()
@@ -127,7 +130,7 @@ pub(crate) fn draw_ios_control_hub(
                                 26.0,
                                 pal,
                                 false,
-                                "Thu nhỏ xuống Taskbar",
+                                s.tooltip_minimize,
                             )
                             .clicked()
                             {
@@ -139,7 +142,7 @@ pub(crate) fn draw_ios_control_hub(
                                 26.0,
                                 pal,
                                 true,
-                                "Đóng iDock",
+                                s.tooltip_close_app,
                             )
                             .clicked()
                             {
@@ -177,7 +180,7 @@ pub(crate) fn draw_ios_control_hub(
                     ui.add_space(12.0);
 
                     if mini_mode {
-                        draw_ios_mini_bar(ui, pal, phone_live, intents);
+                        draw_ios_mini_bar(ui, pal, lang, phone_live, intents);
                         return;
                     }
 
@@ -194,6 +197,7 @@ pub(crate) fn draw_ios_control_hub(
                                 HubTab::Devices => draw_ios_devices_tab(
                                     ui,
                                     pal,
+                                    lang,
                                     devices,
                                     busy_label.is_some(),
                                     phone_live,
@@ -205,26 +209,32 @@ pub(crate) fn draw_ios_control_hub(
                                     intents,
                                 ),
                                 HubTab::Files => {
-                                    draw_ios_files_tab(ui, pal, files_state, config, intents)
+                                    draw_ios_files_tab(ui, pal, lang, files_state, config, intents)
                                 }
                                 HubTab::Doctor => draw_ios_doctor_tab(
                                     ui,
                                     pal,
+                                    lang,
                                     doctor,
                                     doctor_running,
                                     busy_label.is_some(),
                                     intents,
                                 ),
-                                HubTab::Settings => {
-                                    draw_ios_settings_tab(ui, pal, audio_devices, config, intents)
-                                }
+                                HubTab::Settings => draw_ios_settings_tab(
+                                    ui,
+                                    pal,
+                                    lang,
+                                    audio_devices,
+                                    config,
+                                    intents,
+                                ),
                             });
                     });
 
                     // Full-width & full-height AirDrop Glass Drop Overlay when dragging files over iDock
                     // Painted mathematically dead-centered via Painter (zero off-center badge, zero deprecation warning!)
                     if files_state.drag_hovering {
-                        let drop_dest = format_active_drop_destination(files_state, config);
+                        let drop_dest = format_active_drop_destination(files_state, config, lang);
                         let raw_rect = body_resp.response.rect;
                         let overlay_rect = egui::Rect::from_min_max(
                             egui::Pos2::new(raw_rect.min.x, raw_rect.min.y - 3.0),
@@ -290,7 +300,7 @@ pub(crate) fn draw_ios_control_hub(
                                 p.text(
                                     egui::Pos2::new(cx, cy + 4.0),
                                     egui::Align2::CENTER_CENTER,
-                                    "Thả tệp để gửi sang iPhone",
+                                    s.drop_title,
                                     egui::FontId::proportional(16.8),
                                     pal.text_primary,
                                 );
@@ -356,7 +366,7 @@ pub(crate) fn draw_ios_control_hub(
                                 p.text(
                                     egui::Pos2::new(cx, cy + 72.0),
                                     egui::Align2::CENTER_CENTER,
-                                    "Hỗ trợ thả nhiều tệp hoặc cả thư mục cùng lúc",
+                                    s.drop_hint,
                                     egui::FontId::proportional(12.0),
                                     pal.text_secondary,
                                 );
@@ -366,10 +376,10 @@ pub(crate) fn draw_ios_control_hub(
                     // 3. Bottom iOS Floating Liquid Glass Pill Tab Bar + Subtle Author Footer
                     ui.add_space(6.0);
                     let items = [
-                        (HubTab::Devices, IosIcon::Phone, "Thiết bị"),
-                        (HubTab::Files, IosIcon::Folder, "Tệp tin"),
-                        (HubTab::Doctor, IosIcon::ShieldCheck, "Kiểm tra"),
-                        (HubTab::Settings, IosIcon::Sliders, "Cài đặt"),
+                        (HubTab::Devices, IosIcon::Phone, s.tab_devices),
+                        (HubTab::Files, IosIcon::Folder, s.tab_files),
+                        (HubTab::Doctor, IosIcon::ShieldCheck, s.tab_doctor),
+                        (HubTab::Settings, IosIcon::Sliders, s.tab_settings),
                     ];
                     if paint_floating_tab_bar(ui, tab, &items, pal) {
                         if *tab == HubTab::Doctor && doctor.is_none() && !doctor_running {
@@ -396,7 +406,7 @@ pub(crate) fn draw_ios_control_hub(
                                 )
                                 .sense(Sense::click()),
                             )
-                            .on_hover_text("Mở https://github.com/phohoccode/iDock");
+                            .on_hover_text(s.tooltip_open_github);
                         if resp.clicked() {
                             ctx.open_url(egui::OpenUrl::new_tab(
                                 "https://github.com/phohoccode/iDock",
@@ -410,17 +420,28 @@ pub(crate) fn draw_ios_control_hub(
 fn draw_ios_mini_bar(
     ui: &mut egui::Ui,
     pal: IosPalette,
+    lang: ResolvedLanguage,
     phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
     intents: &mut Vec<UiIntent>,
 ) {
+    let s = strings(lang);
     if let Some((_, _fps, _dec, _kbps, _backend, on_top, is_land)) = phone_live {
         let gap = 6.0;
         let tile_w = ((ui.available_width() - gap * 6.0) / 7.0).max(48.0);
         let tile_h = 62.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Home, "Home", false, false, pal)
-                .clicked()
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Home,
+                s.tile_home,
+                false,
+                false,
+                pal,
+            )
+            .clicked()
             {
                 intents.push(UiIntent::PhoneButton(HardwareButton::Home));
             }
@@ -429,7 +450,7 @@ fn draw_ios_mini_bar(
                 tile_w,
                 tile_h,
                 IosIcon::AppSwitcher,
-                "Đa nhiệm",
+                s.tile_apps_mini,
                 false,
                 false,
                 pal,
@@ -438,8 +459,17 @@ fn draw_ios_mini_bar(
             {
                 intents.push(UiIntent::PhoneButton(HardwareButton::AppSwitcher));
             }
-            if ios_control_tile(ui, tile_w, tile_h, IosIcon::Lock, "Khóa", false, false, pal)
-                .clicked()
+            if ios_control_tile(
+                ui,
+                tile_w,
+                tile_h,
+                IosIcon::Lock,
+                s.tile_lock_mini,
+                false,
+                false,
+                pal,
+            )
+            .clicked()
             {
                 intents.push(UiIntent::PhoneButton(HardwareButton::Lock));
             }
@@ -448,7 +478,7 @@ fn draw_ios_mini_bar(
                 tile_w,
                 tile_h,
                 IosIcon::Rotate,
-                "Xoay",
+                s.tile_rotate_mini,
                 *is_land,
                 false,
                 pal,
@@ -462,7 +492,7 @@ fn draw_ios_mini_bar(
                 tile_w,
                 tile_h,
                 IosIcon::Camera,
-                "Chụp",
+                s.tile_shot_mini,
                 false,
                 false,
                 pal,
@@ -476,7 +506,7 @@ fn draw_ios_mini_bar(
                 tile_w,
                 tile_h,
                 IosIcon::Pin,
-                "Ghim",
+                s.tile_pin_mini,
                 *on_top,
                 false,
                 pal,
@@ -490,7 +520,7 @@ fn draw_ios_mini_bar(
                 tile_w,
                 tile_h,
                 IosIcon::Disconnect,
-                "Ngắt",
+                s.btn_disconnect,
                 false,
                 true,
                 pal,
@@ -504,14 +534,14 @@ fn draw_ios_mini_bar(
         glass_card_full(ui, pal, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Chưa kết nối iPhone")
+                    RichText::new(s.mini_not_connected)
                         .color(pal.text_secondary)
                         .size(13.5),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ios_button(
                         ui,
-                        "Kết nối",
+                        s.btn_connect,
                         None,
                         IosButtonStyle::Primary,
                         Some(92.0),

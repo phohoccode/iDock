@@ -91,7 +91,8 @@ impl OrderedInputDispatcher {
     }
 
     pub(crate) fn send(&self, cmd: InputCommand) {
-        let epoch = self.telemetry.snapshot().session_epoch;
+        // Lock-free atomic epoch read (never acquire TelemetryTracker Mutex on 120-1000 Hz UI mouse moves!)
+        let epoch = self.telemetry.session_epoch();
         let _ = self.tx.send(OrderedInputEnvelope {
             epoch,
             enqueued_at: Instant::now(),
@@ -108,7 +109,7 @@ async fn run_ordered_input_worker(
 ) {
     let mut active_touch_down = false;
     let mut last_touch_pt = Point::new(0.0, 0.0);
-    let mut last_seen_epoch = telemetry.snapshot().session_epoch;
+    let mut last_seen_epoch = telemetry.session_epoch();
     let mut peeked: Option<OrderedInputEnvelope> = None;
 
     loop {
@@ -135,7 +136,7 @@ async fn run_ordered_input_worker(
             break;
         }
 
-        let live_epoch = telemetry.snapshot().session_epoch;
+        let live_epoch = telemetry.session_epoch();
         if live_epoch > last_seen_epoch {
             if active_touch_down {
                 let _ = tokio::time::timeout(INPUT_RELEASE_TIMEOUT, input.touch_up(last_touch_pt))

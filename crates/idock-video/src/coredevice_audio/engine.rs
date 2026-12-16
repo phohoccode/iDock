@@ -29,6 +29,7 @@ pub(super) fn open_wasapi_for_state(
         max_buffer_ms: policy.max_buffer_ms,
         preroll_ms: policy.preroll_ms,
         target_buffer_ms: Some(policy.target_buffer_ms),
+        strict_full_reprime: policy.is_wifi,
     })
     .map_err(|e| format!("Không mở được thiết bị âm thanh Windows (WASAPI): {e}"))?;
     out.set_volume(state.volume.clamp(0.0, 1.0));
@@ -106,27 +107,37 @@ pub fn spawn_coredevice_audio_engine_for_transport(
         let mut last_seq: Option<u16> = None;
         let mut missing_ffmpeg_warned = false;
         let mut restart_count: u32 = 0;
+        let mut last_restart_at: Option<Instant> = None;
         let rtp_in = AtomicU64::new(0);
         let pt101 = AtomicU64::new(0);
         let active_au = AtomicU64::new(0);
         let silence_4b = AtomicU64::new(0);
         let seq_gaps = AtomicU64::new(0);
 
-        let sync_counters = |m: &CoreDeviceAudioMetricsHandle, restarts: u32| {
-            let r_in = rtp_in.load(Ordering::Relaxed);
-            let p101 = pt101.load(Ordering::Relaxed);
-            let act = active_au.load(Ordering::Relaxed);
-            let sil = silence_4b.load(Ordering::Relaxed);
-            let gaps = seq_gaps.load(Ordering::Relaxed);
-            m.update(|st| {
-                st.rtp_packets_in = r_in;
-                st.rtp_pt101_packets = p101;
-                st.rtp_active_packets = act;
-                st.rtp_silence_4b_packets = sil;
-                st.rtp_seq_gaps = gaps;
-                st.restarts = restarts;
-            });
-        };
+        let sync_counters =
+            |m: &CoreDeviceAudioMetricsHandle, restarts: u32, jb: &AudioRtpJitterBuffer| {
+                let r_in = rtp_in.load(Ordering::Relaxed);
+                let p101 = pt101.load(Ordering::Relaxed);
+                let act = active_au.load(Ordering::Relaxed);
+                let sil = silence_4b.load(Ordering::Relaxed);
+                let _raw_gaps = seq_gaps.load(Ordering::Relaxed);
+                let reordered = jb.reordered_count();
+                let dups = jb.duplicates_dropped();
+                let missing = jb.missing_emitted();
+                m.update(|st| {
+                    st.rtp_packets_in = r_in;
+                    st.rtp_pt101_packets = p101;
+                    st.rtp_active_packets = act;
+                    st.rtp_silence_4b_packets = sil;
+                    // Report post-reorder net missing slots as `rtp_seq_gaps` so harmless Wi-Fi swaps
+                    // are counted in `reordered_packets` instead of false packet loss.
+                    st.rtp_seq_gaps = missing;
+                    st.reordered_packets = reordered;
+                    st.duplicates_dropped = dups;
+                    st.missing_frames = missing;
+                    st.restarts = restarts;
+                });
+            };
 
         let pref = AudioDecoderBackendPreference::from_env();
         let start_if_enabled = |state: &AudioControlState,
@@ -233,7 +244,7 @@ pub fn spawn_coredevice_audio_engine_for_transport(
         let mut last_applied_target_x10 = adaptive_target_task.load(Ordering::Acquire);
         let mut last_applied_reorder_ms = adaptive_reorder_task.load(Ordering::Acquire);
         let mut jitter_events: Vec<AudioJitterEvent> = Vec::with_capacity(8);
-        let mut jitter_tick = tokio::time::interval(Duration::from_millis(10));
+        let mut jitter_tick = tokio::time::interval(Duration::from_millis(5));
         jitter_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut health_tick = tokio::time::interval(Duration::from_millis(500));
         health_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -292,6 +303,9 @@ pub fn spawn_coredevice_audio_engine_for_transport(
                                         debug!("CoreDevice audio RTP seq {expected_seq} missing after reorder window; concealing 10ms frame");
                                         pipe.push_missing_frame();
                                     }
+                                    AudioJitterEvent::ResetDiscontinuity => {
+                                        pipe.handle_discontinuity();
+                                    }
                                 }
                             }
                         }
@@ -303,6 +317,7 @@ pub fn spawn_coredevice_audio_engine_for_transport(
                             jitter_buf.reset();
                             if restart_count < 3 {
                                 restart_count += 1;
+                                last_restart_at = Some(Instant::now());
                                 tokio::time::sleep(Duration::from_millis(150)).await;
                                 while audio_rx.try_recv().is_ok() {}
                                 active = start_if_enabled(&ctrl_state, &mut missing_ffmpeg_warned, &metrics_task);
@@ -311,6 +326,14 @@ pub fn spawn_coredevice_audio_engine_for_transport(
                     }
                 }
                 _ = health_tick.tick(), if ctrl_state.enabled && active.is_some() => {
+                    // Reset restart counter after 60s of continuous healthy playback
+                    if restart_count > 0
+                        && last_restart_at
+                            .map(|t| t.elapsed() >= Duration::from_secs(60))
+                            .unwrap_or(false)
+                    {
+                        restart_count = 0;
+                    }
                     let desired_target_x10 = adaptive_target_task.load(Ordering::Acquire);
                     if desired_target_x10 != last_applied_target_x10 {
                         last_applied_target_x10 = desired_target_x10;
@@ -350,7 +373,7 @@ pub fn spawn_coredevice_audio_engine_for_transport(
                     last_seq = Some(pkt.sequence_number);
 
                     if n_in.is_multiple_of(50) {
-                        sync_counters(&metrics_task, restart_count);
+                        sync_counters(&metrics_task, restart_count, &jitter_buf);
                     }
 
                     if !ctrl_state.enabled {
@@ -372,6 +395,9 @@ pub fn spawn_coredevice_audio_engine_for_transport(
                                 AudioJitterEvent::MissingFrame { .. } => {
                                     pipe.push_missing_frame();
                                 }
+                                AudioJitterEvent::ResetDiscontinuity => {
+                                    pipe.handle_discontinuity();
+                                }
                             }
                         }
                     }
@@ -383,6 +409,7 @@ pub fn spawn_coredevice_audio_engine_for_transport(
                         jitter_buf.reset();
                         if restart_count < 3 {
                             restart_count += 1;
+                            last_restart_at = Some(Instant::now());
                             tokio::time::sleep(Duration::from_millis(150)).await;
                             while audio_rx.try_recv().is_ok() {}
                             active = start_if_enabled(&ctrl_state, &mut missing_ffmpeg_warned, &metrics_task);
@@ -401,7 +428,7 @@ pub fn spawn_coredevice_audio_engine_for_transport(
         if let Some(old) = active.take() {
             tokio::task::spawn_blocking(move || old.stop()).await.ok();
         }
-        sync_counters(&metrics_task, restart_count);
+        sync_counters(&metrics_task, restart_count, &jitter_buf);
     });
 
     CoreDeviceAudioEngineHandle {

@@ -136,6 +136,8 @@ pub fn paint_ios_battery(ui: &mut Ui, percent: u8, pal: IosPalette) {
 pub(crate) fn is_transient_backend(backend: &str) -> bool {
     backend.starts_with("Reconnecting")
         || backend.starts_with("Switching")
+        || backend.starts_with("Retrying")
+        || backend.starts_with("Signal lost")
         || backend.starts_with("Đang chuyển")
         || backend.starts_with("Đang kết nối lại")
         || backend.starts_with("Đang thử lại")

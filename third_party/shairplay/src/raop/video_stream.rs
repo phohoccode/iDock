@@ -73,6 +73,7 @@ pub(crate) async fn run(
             return;
         }
     };
+    let _ = stream.set_nodelay(true);
     info!(%addr, "Video stream client connected");
     process(stream, cipher, session).await;
 }
@@ -83,6 +84,7 @@ async fn process(
     mut session: Box<dyn VideoSession>,
 ) {
     let mut header = [0u8; VIDEO_HEADER_LEN];
+    let mut read_buf = BytesMut::with_capacity(256 * 1024);
 
     loop {
         if !read_with_timeout(&mut stream, &mut header, "header").await {
@@ -100,7 +102,9 @@ async fn process(
             break;
         }
 
-        let mut payload = BytesMut::zeroed(metadata.payload_len);
+        read_buf.clear();
+        read_buf.resize(metadata.payload_len, 0);
+        let mut payload = read_buf.split_to(metadata.payload_len);
         if !read_with_timeout(&mut stream, &mut payload, "payload").await {
             break;
         }

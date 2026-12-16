@@ -164,12 +164,34 @@ impl HevcAuFlags {
 }
 
 /// Inspects an HEVC Annex-B byte buffer for VPS(32), SPS(33), PPS(34), and IRAP keyframes (16..=21).
-/// Pure, zero-allocation scanner safe for untrusted/truncated network buffers.
+/// Pure, zero-allocation SWAR-accelerated scanner safe for untrusted/truncated network buffers.
 pub fn inspect_hevc_annex_b(data: &[u8]) -> HevcAuFlags {
     let mut flags = HevcAuFlags::default();
     let len = data.len();
-    let mut i = 0;
+    let mut i = 0usize;
     while i + 3 < len {
+        // SWAR fast-skip: jump 8 bytes at a time whenever none of the 8 bytes is `0x00`.
+        while i + 11 < len {
+            let word = u64::from_ne_bytes([
+                data[i],
+                data[i + 1],
+                data[i + 2],
+                data[i + 3],
+                data[i + 4],
+                data[i + 5],
+                data[i + 6],
+                data[i + 7],
+            ]);
+            // Standard SWAR zero-byte test: non-zero iff any byte in `word` is 0x00
+            let has_zero = word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080;
+            if has_zero != 0 {
+                break;
+            }
+            i += 8;
+        }
+        if i + 3 >= len {
+            break;
+        }
         let sc_len = if data[i] == 0 && data[i + 1] == 0 {
             if data[i + 2] == 1 {
                 3
