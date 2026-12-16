@@ -34,6 +34,7 @@ export type GlassTabsProps<T extends string> = {
   size?: 'sm' | 'md' | 'lg'
   /** Classes of the selected (resting) pill; its background colour is the lens colour. */
   highlightClassName?: string
+  tone?: 'auto' | 'dark' | 'light'
   className?: string
 }
 
@@ -57,12 +58,35 @@ export function GlassTabs<T extends string>({
   orientation = 'horizontal',
   name,
   size = 'md',
-  highlightClassName = 'bg-white dark:bg-neutral-700',
+  highlightClassName,
+  tone = 'auto',
   className = '',
   ...aria
 }: GlassTabsProps<T>) {
   const vertical = orientation === 'vertical'
   const corners = /(^|\s)!?rounded-/.test(className) ? '' : vertical ? stacked[size] : 'rounded-full'
+  const trackTone =
+    tone === 'dark'
+      ? 'bg-white/[0.08]'
+      : tone === 'light'
+        ? 'bg-black/[0.05]'
+        : 'bg-black/[0.05] dark:bg-white/[0.08]'
+  const highlight =
+    highlightClassName ??
+    (tone === 'dark' ? 'bg-neutral-700' : tone === 'light' ? 'bg-white' : 'bg-white dark:bg-neutral-700')
+  const selectedText =
+    tone === 'dark'
+      ? 'text-white [[data-glass-traveling]_&]:text-neutral-400'
+      : tone === 'light'
+        ? 'text-neutral-900 [[data-glass-traveling]_&]:text-neutral-500'
+        : 'text-neutral-900 dark:text-white [[data-glass-traveling]_&]:text-neutral-500 dark:[[data-glass-traveling]_&]:text-neutral-400'
+  const unselectedText =
+    tone === 'dark'
+      ? 'text-neutral-400 hover:text-white'
+      : tone === 'light'
+        ? 'text-neutral-500 hover:text-neutral-900'
+        : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+
   return (
     <SegmentedControl<T>
       aria-label={aria['aria-label']}
@@ -73,7 +97,7 @@ export function GlassTabs<T extends string>({
       orientation={orientation}
       name={name}
       data-glass-host=""
-      className={`relative isolate inline-flex ${vertical ? 'flex-col items-stretch' : 'items-center'} gap-1 ${corners} bg-black/[0.05] p-1 dark:bg-white/[0.08] ${className}`}
+      className={`relative isolate inline-flex ${vertical ? 'flex-col items-stretch' : 'items-center'} gap-1 ${corners} ${trackTone} p-1 ${className}`}
     >
       <GlassLens value={value} orientation={orientation} />
       {options.map((o) => {
@@ -84,16 +108,14 @@ export function GlassTabs<T extends string>({
             value={o.value}
             aria-label={o['aria-label']}
             className={`relative inline-flex cursor-pointer items-center justify-center rounded-full font-semibold whitespace-nowrap transition-colors duration-200 outline-none [[data-glass-moving]_&]:transition-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] [&_svg]:shrink-0 ${sizes[size]} ${
-              selected
-                ? 'text-neutral-900 dark:text-white [[data-glass-traveling]_&]:text-neutral-500 dark:[[data-glass-traveling]_&]:text-neutral-400'
-                : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+              selected ? selectedText : unselectedText
             }`}
           >
             {selected && (
               <span
                 aria-hidden
                 data-glass-highlight=""
-                className={`absolute inset-0 rounded-full [[data-glass-moving]_&]:opacity-0 ${highlightClassName}`}
+                className={`absolute inset-0 rounded-full [[data-glass-moving]_&]:opacity-0 ${highlight}`}
               />
             )}
             {o.icon && <span className="relative z-20 flex">{o.icon}</span>}

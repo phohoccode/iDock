@@ -39,7 +39,6 @@ export interface Dictionary {
     subtitle: string;
     primaryCta: string;
     secondaryCta: string;
-    tertiaryCta: string;
     laptopCaption: string;
     simNotice: string;
     simResetBtn: string;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Folder, Images, LayoutGrid, Maximize2, MonitorSmartphone, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { GlassLayer } from '@/components/liquid-glass/glass-layer';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 import { showcasePreviewWidth, type ProductShowcaseData } from '@/lib/product-showcase';
 
 type Feature = ProductShowcaseData['features'][number];
@@ -31,7 +32,6 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
   const [frames, setFrames] = useState<{ visible: number; outgoing: number | null }>({ visible: captureIndex, outgoing: null });
   const [failedIndex, setFailedIndex] = useState<number | null>(null);
   const [enlargedIndex, setEnlargedIndex] = useState<number | null>(null);
-  const [vertical, setVertical] = useState(false);
   const desiredIndex = useRef(captureIndex);
   const requestedImage = useRef<HTMLImageElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
@@ -43,14 +43,6 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
   const loading = captureIndex !== frames.visible && !failed;
   const renderedFrames = [...new Set([frames.outgoing, frames.visible, captureIndex])].filter((index) => index !== null);
   const originalPath = (feature: Feature) => `${basePath}screenshots/${feature.image}.png`;
-
-  useEffect(() => {
-    const desktop = window.matchMedia('(min-width: 1024px)');
-    const update = () => setVertical(desktop.matches);
-    update();
-    desktop.addEventListener('change', update);
-    return () => desktop.removeEventListener('change', update);
-  }, []);
 
   useEffect(() => {
     desiredIndex.current = captureIndex;
@@ -145,12 +137,28 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
       </div>
 
       <div className="min-w-0 lg:col-span-5 lg:row-start-2">
+        <div className="thin-scrollbar overflow-x-auto overscroll-x-contain pb-1 lg:hidden">
+          <GlassTabs<string>
+            aria-label={data.listLabel}
+            value={String(captureIndex)}
+            onValueChange={(next) => select(Number(next))}
+            size="md"
+            options={data.features.map((feature, index) => {
+              const Icon = icons[feature.icon];
+              return {
+                value: String(index),
+                label: feature.title,
+                icon: <Icon className="size-4" aria-hidden="true" />,
+              };
+            })}
+          />
+        </div>
         <div
           ref={tabs}
           role="tablist"
           aria-label={data.listLabel}
-          aria-orientation={vertical ? 'vertical' : 'horizontal'}
-          className="flex gap-2 overflow-x-auto overscroll-x-contain p-1 lg:block lg:divide-y lg:divide-[var(--divider)] lg:overflow-visible lg:border-y lg:border-[var(--divider)] lg:p-0"
+          aria-orientation="vertical"
+          className="hidden lg:block lg:divide-y lg:divide-[var(--divider)] lg:border-y lg:border-[var(--divider)]"
         >
           {data.features.map((feature, index) => {
             const selected = index === captureIndex;
@@ -167,13 +175,13 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
                 tabIndex={selected ? 0 : -1}
                 onClick={() => select(index)}
                 onKeyDown={(event) => navigate(event, index)}
-                className="group relative flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text)] focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)] aria-selected:bg-[var(--accent-soft)] aria-selected:text-[var(--text)] lg:min-h-0 lg:w-full lg:items-start lg:gap-3 lg:rounded-none lg:px-4 lg:py-4"
+                className="group relative flex w-full cursor-pointer items-start gap-3 px-4 py-4 text-left text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text)] focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)] aria-selected:bg-[var(--accent-soft)] aria-selected:text-[var(--text)]"
               >
-                <span aria-hidden="true" className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-[var(--accent)] opacity-0 transition-opacity group-aria-selected:opacity-100 lg:inset-y-0 lg:left-0 lg:h-auto lg:w-0.5" />
-                <Icon aria-hidden="true" className="size-4 shrink-0 group-aria-selected:text-[var(--accent-text)] lg:mt-0.5 lg:size-5" />
+                <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 rounded-full bg-[var(--accent)] opacity-0 transition-opacity group-aria-selected:opacity-100" />
+                <Icon aria-hidden="true" className="mt-0.5 size-5 shrink-0 group-aria-selected:text-[var(--accent-text)]" />
                 <span>
-                  <span className="block text-xs font-semibold lg:text-sm">{feature.title}</span>
-                  <span className="mt-1 hidden text-sm leading-relaxed text-[var(--text-secondary)] lg:block">{feature.description}</span>
+                  <span className="block text-sm font-semibold">{feature.title}</span>
+                  <span className="mt-1 block text-sm leading-relaxed text-[var(--text-secondary)]">{feature.description}</span>
                 </span>
               </button>
             );

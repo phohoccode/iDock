@@ -1,5 +1,7 @@
 import React, { type ComponentProps } from 'react';
 import { Folder, Keyboard, Music, RotateCw, Smartphone, SlidersHorizontal } from 'lucide-react';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 import ControlHubWindow from './ControlHubWindow';
 import FloatingPhoneWindow from './FloatingPhoneWindow';
 import type { HeroSimCopy, PhoneApp, TransportChannel } from './types';
@@ -116,41 +118,28 @@ export default function MobileShowcaseStage({
           </span>
         </div>
 
-        {/* Row 2: Centered Full-Width Segmented Mode Toggle */}
-        <div
-          role="tablist"
+        {/* Row 2: Centered Full-Width Liquid Glass Segmented Mode Toggle */}
+        <GlassTabs<'phone' | 'hub'>
           aria-label={isVi ? 'Chọn màn hình trải nghiệm' : 'Choose showcase view'}
-          className="grid w-full grid-cols-2 gap-1 rounded-2xl border border-white/10 bg-[#121929] p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobilePane === 'phone'}
-            onClick={() => onSetMobilePane('phone')}
-            className="flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors"
-            style={{
-              backgroundColor: mobilePane === 'phone' ? '#0a84ff' : 'transparent',
-              color: mobilePane === 'phone' ? '#ffffff' : '#9aa6bc',
-            }}
-          >
-            <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{copy.mobileSwitchPhone}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobilePane === 'hub'}
-            onClick={() => onSetMobilePane('hub')}
-            className="flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors"
-            style={{
-              backgroundColor: mobilePane === 'hub' ? '#0a84ff' : 'transparent',
-              color: mobilePane === 'hub' ? '#ffffff' : '#9aa6bc',
-            }}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{copy.mobileSwitchHub}</span>
-          </button>
-        </div>
+          value={mobilePane}
+          onValueChange={onSetMobilePane}
+          size="lg"
+          tone="dark"
+          highlightClassName="bg-[#0a84ff]"
+          className="w-full rounded-2xl border border-white/10 bg-[#121929] p-1 [&_button]:flex-1 [&_button]:rounded-xl [&_button[aria-checked=true]]:text-white"
+          options={[
+            {
+              value: 'phone',
+              label: <span className="truncate">{copy.mobileSwitchPhone}</span>,
+              icon: <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+            },
+            {
+              value: 'hub',
+              label: <span className="truncate">{copy.mobileSwitchHub}</span>,
+              icon: <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+            },
+          ]}
+        />
 
         {/* Direct Interactive Surface (Full-Size Touch Ready, Crisp Pixel Rendering) */}
         <div
@@ -174,20 +163,22 @@ export default function MobileShowcaseStage({
           {quickPresets.map((item) => {
             const Icon = item.icon;
             return (
-              <button
+              <GlassButton
                 key={item.id}
-                type="button"
+                material={item.active ? 'tinted' : 'clear'}
+                size="md"
+                pull={false}
                 onClick={() => triggerQuickPreset(item.id)}
-                className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-all active:scale-[0.97]"
-                style={{
-                  borderColor: item.active ? 'rgba(10, 132, 255, 0.7)' : 'rgba(255, 255, 255, 0.12)',
-                  backgroundColor: item.active ? 'rgba(10, 132, 255, 0.2)' : 'rgba(255, 255, 255, 0.04)',
-                  color: item.active ? '#ffffff' : '#cbd5e1',
-                }}
+                icon={<Icon className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />}
+                iconPosition="start"
+                className={`h-11 w-full rounded-xl px-3 text-xs ${
+                  item.active
+                    ? 'border border-[#0a84ff]/70 bg-[#0a84ff]/25 text-white'
+                    : 'border-white/12 bg-white/5 text-slate-200'
+                }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
                 <span className="truncate">{item.label}</span>
-              </button>
+              </GlassButton>
             );
           })}
         </div>

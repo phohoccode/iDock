@@ -34,8 +34,7 @@ export const vi: Dictionary = {
     subtitle:
       'Hiển thị và điều khiển iPhone, gõ tiếng Việt, nghe âm thanh, chuyển ảnh và trao đổi tệp ngay trên Windows.',
     primaryCta: 'Tải cho Windows',
-    secondaryCta: 'Xem thử bên dưới',
-    tertiaryCta: 'GitHub',
+    secondaryCta: 'GitHub',
     laptopCaption: 'Control Hub và cửa sổ iPhone nổi trên Windows',
     simNotice: 'Mô phỏng tương tác — không truy cập iPhone thật',
     simResetBtn: 'Đặt lại',

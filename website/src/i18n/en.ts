@@ -34,8 +34,7 @@ export const en: Dictionary = {
     subtitle:
       'Mirror and control your iPhone, type naturally, hear audio, export photos, and exchange files right on Windows.',
     primaryCta: 'Download for Windows',
-    secondaryCta: 'Try live preview',
-    tertiaryCta: 'GitHub',
+    secondaryCta: 'GitHub',
     laptopCaption: 'Control Hub and floating iPhone window on Windows',
     simNotice: 'Interactive simulation — does not access your real iPhone',
     simResetBtn: 'Reset',

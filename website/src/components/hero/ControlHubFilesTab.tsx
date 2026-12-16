@@ -1,5 +1,4 @@
 import {
-  Check,
   Download,
   FileText,
   Film,
@@ -12,6 +11,7 @@ import {
   Usb,
   Wifi,
 } from 'lucide-react';
+import { GlassButton, GlassCheckbox, GlassTabs } from '@/components/liquid-glass';
 import type {
   FileTransportPref,
   FilesSubTab,
@@ -92,6 +92,7 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
   const allFilteredSelected =
     filteredMedia.length > 0 && filteredMedia.every((item) => selectedMediaIds.includes(item.id));
   const selectedCount = selectedMediaIds.length;
+  const hubTone = hubDark ? 'dark' : 'light';
 
   return (
     <div className="space-y-2">
@@ -115,43 +116,32 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
         </div>
 
         <div className="flex items-center gap-1">
-          <div
-            className="flex items-center rounded-full p-[2px]"
-            style={{ backgroundColor: pal.tile, border: `1px solid ${pal.cardBorder}` }}
-          >
-            {(
-              [
-                ['auto', copy.files.auto],
-                ['usb', 'USB'],
-                ['wifi', 'Wi-Fi'],
-              ] as const
-            ).map(([id, label]) => {
-              const active = fileTransport === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => props.onSetFileTransport(id)}
-                  className="cursor-pointer rounded-full px-1.5 py-0.5 text-[8px] font-semibold transition-colors"
-                  style={{
-                    backgroundColor: active ? (hubDark ? pal.card : '#ffffff') : 'transparent',
-                    color: active ? pal.text : pal.textSec,
-                  }}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-          <button
-            type="button"
+          <GlassTabs<FileTransportPref>
+            aria-label={copy.files.header}
+            value={fileTransport}
+            onValueChange={props.onSetFileTransport}
+            size="sm"
+            tone={hubTone}
+            highlightClassName={hubDark ? 'bg-[#151822]' : 'bg-white shadow-xs'}
+            className="p-[2px] [&_button]:h-4 [&_button]:px-1.5 [&_button]:text-[8px]"
+            options={[
+              { value: 'auto', label: copy.files.auto },
+              { value: 'usb', label: 'USB' },
+              { value: 'wifi', label: 'Wi-Fi' },
+            ]}
+          />
+          <GlassButton
+            material="clear"
+            size="sm"
+            pull={false}
             onClick={props.onRefreshFiles}
             title={copy.files.refresh}
-            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border transition-colors hover:brightness-110"
+            aria-label={copy.files.refresh}
+            className="h-5 w-5 rounded-full border px-0 [&_svg]:size-2.5"
             style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.textSec }}
           >
             <RefreshCw className="h-2.5 w-2.5" />
-          </button>
+          </GlassButton>
         </div>
       </div>
 
@@ -208,124 +198,91 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
       </div>
 
       {/* Sub-Tabs: Ảnh & Video | Thư mục iDock */}
-      <div
-        className="grid grid-cols-2 gap-1 rounded-[10px] p-0.5"
-        style={{ backgroundColor: pal.tile, border: `1px solid ${pal.cardBorder}` }}
-      >
-        {(
-          [
-            ['media', `${copy.files.mediaTab} (${mediaItems.length})`],
-            ['folder', copy.files.folderTab],
-          ] as const
-        ).map(([id, label]) => {
-          const active = filesSubTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => props.onSetFilesSubTab(id)}
-              className="cursor-pointer rounded-[8px] py-1 text-[9.5px] font-semibold transition-colors"
-              style={{
-                backgroundColor: active ? (hubDark ? pal.card : '#ffffff') : 'transparent',
-                color: active ? pal.text : pal.textSec,
-                boxShadow: active ? '0 1px 2px rgba(0,0,0,0.16)' : undefined,
-              }}
-            >
-              {label}
-            </button>
-          );
-        })}
-      </div>
+      <GlassTabs<FilesSubTab>
+        aria-label={copy.files.header}
+        value={filesSubTab}
+        onValueChange={props.onSetFilesSubTab}
+        size="sm"
+        tone={hubTone}
+        highlightClassName={hubDark ? 'bg-[#151822]' : 'bg-white shadow-xs'}
+        className="w-full rounded-[10px] p-0.5 [&_button]:h-6 [&_button]:flex-1 [&_button]:rounded-[8px] [&_button]:text-[9.5px]"
+        options={[
+          { value: 'media', label: `${copy.files.mediaTab} (${mediaItems.length})` },
+          { value: 'folder', label: copy.files.folderTab },
+        ]}
+      />
 
       {filesSubTab === 'media' ? (
         <div className="space-y-1.5">
           {/* Media Filter Segmented Bar */}
-          <div
-            className="grid grid-cols-3 rounded-[9px] p-0.5"
-            style={{ backgroundColor: pal.tile }}
-          >
-            {(
-              [
-                ['all', copy.files.filterAll],
-                ['photo', copy.files.filterPhoto],
-                ['video', copy.files.filterVideo],
-              ] as const
-            ).map(([id, label]) => {
-              const active = mediaFilter === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => props.onSetMediaFilter(id)}
-                  className="cursor-pointer rounded-[7px] py-0.5 text-[8.5px] font-semibold transition-colors"
-                  style={{
-                    backgroundColor: active ? (hubDark ? pal.card : '#ffffff') : 'transparent',
-                    color: active ? pal.text : pal.textSec,
-                  }}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          <GlassTabs<MediaFilter>
+            aria-label={copy.files.mediaTab}
+            value={mediaFilter}
+            onValueChange={props.onSetMediaFilter}
+            size="sm"
+            tone={hubTone}
+            highlightClassName={hubDark ? 'bg-[#151822]' : 'bg-white shadow-xs'}
+            className="w-full rounded-[9px] p-0.5 [&_button]:h-5 [&_button]:flex-1 [&_button]:rounded-[7px] [&_button]:text-[8.5px]"
+            options={[
+              { value: 'all', label: copy.files.filterAll },
+              { value: 'photo', label: copy.files.filterPhoto },
+              { value: 'video', label: copy.files.filterVideo },
+            ]}
+          />
 
           {/* Action Toolbar: Select All, Grid/List, Download Selected, Backup New */}
           <div className="flex flex-wrap items-center justify-between gap-1">
             <div className="flex items-center gap-1">
-              <button
-                type="button"
+              <GlassButton
+                material="clear"
+                size="sm"
+                pull={false}
                 onClick={props.onToggleSelectAllMedia}
-                className="cursor-pointer rounded-full border px-2 py-0.5 text-[8px] font-medium transition-colors"
+                className="h-5 rounded-full border px-2 text-[8px] font-medium"
                 style={{ backgroundColor: pal.card, borderColor: pal.cardBorder, color: pal.textSec }}
               >
                 {allFilteredSelected ? copy.files.clearSel : copy.files.selectAll}
-              </button>
-              <div
-                className="flex rounded-full p-[2px]"
-                style={{ backgroundColor: pal.tile }}
-              >
-                {(
-                  [
-                    ['grid', copy.files.viewGrid],
-                    ['list', copy.files.viewList],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => props.onSetMediaViewMode(mode)}
-                    className="cursor-pointer rounded-full px-1.5 py-0.5 text-[8px] font-semibold"
-                    style={{
-                      backgroundColor: mediaViewMode === mode ? (hubDark ? pal.card : '#ffffff') : 'transparent',
-                      color: mediaViewMode === mode ? pal.text : pal.textSec,
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              </GlassButton>
+              <GlassTabs<MediaViewMode>
+                aria-label={copy.files.viewGrid}
+                value={mediaViewMode}
+                onValueChange={props.onSetMediaViewMode}
+                size="sm"
+                tone={hubTone}
+                highlightClassName={hubDark ? 'bg-[#151822]' : 'bg-white shadow-xs'}
+                className="p-[2px] [&_button]:h-4 [&_button]:px-1.5 [&_button]:text-[8px]"
+                options={[
+                  { value: 'grid', label: copy.files.viewGrid },
+                  { value: 'list', label: copy.files.viewList },
+                ]}
+              />
             </div>
 
             <div className="flex items-center gap-1">
               {selectedCount > 0 && (
-                <button
-                  type="button"
+                <GlassButton
+                  material="clear"
+                  size="sm"
+                  pull={false}
                   onClick={props.onDownloadSelectedMedia}
-                  className="cursor-pointer rounded-full border px-2 py-0.5 text-[8px] font-semibold transition-colors"
+                  className="h-5 rounded-full border px-2 text-[8px] font-semibold"
                   style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.text }}
                 >
                   {copy.files.downloadSel} ({selectedCount})
-                </button>
+                </GlassButton>
               )}
-              <button
-                type="button"
+              <GlassButton
+                material="tinted"
+                size="sm"
+                pull={false}
                 onClick={props.onBackupNewMedia}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[8px] font-semibold text-white transition-transform active:scale-95"
+                icon={<Download className="h-2.5 w-2.5" />}
+                iconPosition="start"
+                className="h-5 gap-1 rounded-full px-2 text-[8px] font-semibold text-white [&_svg]:size-2.5"
                 style={{ backgroundColor: pal.accent }}
               >
-                <Download className="h-2.5 w-2.5" />
-                <span>{copy.files.backupNew}</span>
-              </button>
+                {copy.files.backupNew}
+              </GlassButton>
             </div>
           </div>
 
@@ -338,11 +295,9 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
               {filteredMedia.map((item) => {
                 const selected = selectedMediaIds.includes(item.id);
                 return (
-                  <button
+                  <label
                     key={item.id}
-                    type="button"
-                    onClick={() => props.onToggleMediaSelect(item.id)}
-                    className="group relative aspect-square cursor-pointer overflow-hidden rounded-[8px] text-left transition-transform active:scale-95"
+                    className="group relative block aspect-square cursor-pointer overflow-hidden rounded-[8px] text-left transition-transform active:scale-95"
                     style={{
                       background: item.gradient,
                       boxShadow: selected ? `0 0 0 2px ${pal.accent}` : undefined,
@@ -361,16 +316,17 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
                       <path d="M0 64 Q30 48 58 62 T80 58 L80 80 L0 80 Z" fill="rgba(10,14,24,0.75)" />
                     </svg>
 
-                    {/* Top-left selection circle */}
-                    <span
-                      className="absolute top-1 left-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border text-white transition-colors"
-                      style={{
-                        backgroundColor: selected ? pal.accent : 'rgba(15,23,42,0.45)',
-                        borderColor: selected ? '#ffffff' : 'rgba(255,255,255,0.75)',
-                      }}
-                    >
-                      {selected && <Check className="h-2 w-2 stroke-[3]" />}
-                    </span>
+                    {/* Top-left Liquid Glass selection checkbox */}
+                    <GlassCheckbox
+                      shape="circle"
+                      size="xs"
+                      glass={false}
+                      tone="dark"
+                      checked={selected}
+                      onCheckedChange={() => props.onToggleMediaSelect(item.id)}
+                      aria-label={item.name}
+                      className="absolute top-1 left-1 z-10"
+                    />
 
                     {/* Top-right backed-up green dot */}
                     {item.backedUp && (
@@ -385,7 +341,7 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
                       <span>{item.kind === 'video' ? <Film className="h-2 w-2" /> : ''}</span>
                       <span>{item.size}</span>
                     </span>
-                  </button>
+                  </label>
                 );
               })}
             </div>
@@ -397,23 +353,21 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
               {filteredMedia.map((item) => {
                 const selected = selectedMediaIds.includes(item.id);
                 return (
-                  <button
+                  <label
                     key={item.id}
-                    type="button"
-                    onClick={() => props.onToggleMediaSelect(item.id)}
                     className="flex w-full cursor-pointer items-center justify-between gap-2 py-1.5 text-left text-[9px]"
                     style={{ borderColor: pal.hairline }}
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border text-white"
-                        style={{
-                          backgroundColor: selected ? pal.accent : 'transparent',
-                          borderColor: selected ? pal.accent : pal.textTer,
-                        }}
-                      >
-                        {selected && <Check className="h-2 w-2 stroke-[3]" />}
-                      </span>
+                      <GlassCheckbox
+                        shape="circle"
+                        size="xs"
+                        glass={false}
+                        tone={hubTone}
+                        checked={selected}
+                        onCheckedChange={() => props.onToggleMediaSelect(item.id)}
+                        aria-label={item.name}
+                      />
                       <span className="h-4 w-4 shrink-0 rounded" style={{ background: item.gradient }} />
                       <span className="truncate font-medium" style={{ color: pal.text }}>{item.name}</span>
                     </div>
@@ -421,7 +375,7 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
                       {item.backedUp && <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: pal.green }} />}
                       <span>{item.size}</span>
                     </div>
-                  </button>
+                  </label>
                 );
               })}
             </div>
@@ -453,24 +407,30 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
               iDock
             </span>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
+              <GlassButton
+                material="clear"
+                size="sm"
+                pull={false}
                 onClick={props.onCreateFolder}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[8.5px] font-medium transition-colors"
+                icon={<FolderPlus className="h-2.5 w-2.5" />}
+                iconPosition="start"
+                className="h-5 gap-1 rounded-full border px-2 text-[8.5px] font-medium [&_svg]:size-2.5"
                 style={{ backgroundColor: pal.card, borderColor: pal.cardBorder, color: pal.text }}
               >
-                <FolderPlus className="h-2.5 w-2.5" />
-                <span>{copy.files.newFolder}</span>
-              </button>
-              <button
-                type="button"
+                {copy.files.newFolder}
+              </GlassButton>
+              <GlassButton
+                material="tinted"
+                size="sm"
+                pull={false}
                 onClick={props.onSendSampleFile}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[8.5px] font-semibold text-white transition-transform active:scale-95"
+                icon={<Upload className="h-2.5 w-2.5" />}
+                iconPosition="start"
+                className="h-5 gap-1 rounded-full px-2.5 text-[8.5px] font-semibold text-white [&_svg]:size-2.5"
                 style={{ backgroundColor: pal.accent }}
               >
-                <Upload className="h-2.5 w-2.5" />
-                <span>{copy.files.sendFile}</span>
-              </button>
+                {copy.files.sendFile}
+              </GlassButton>
             </div>
           </div>
 

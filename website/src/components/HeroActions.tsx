@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ArrowDown, Download } from 'lucide-react';
+import { ArrowUpRight, Download } from 'lucide-react';
 import { GlassActionButton } from '@/components/liquid-glass/glass-action-button';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { createDownloadSweep } from '@/lib/liquid-sweep';
@@ -8,7 +8,6 @@ interface Props {
   locale: 'en' | 'vi';
   primaryCta: string;
   secondaryCta: string;
-  tertiaryCta: string;
   repoUrl: string;
 }
 
@@ -16,7 +15,6 @@ export default function HeroActions({
   locale,
   primaryCta,
   secondaryCta,
-  tertiaryCta,
   repoUrl,
 }: Props) {
   const labels = useMemo(
@@ -46,7 +44,7 @@ export default function HeroActions({
         material="tinted"
         size="lg"
         aria-label={primaryCta}
-        className="bg-[var(--accent)] text-white"
+        className="w-full justify-center bg-[var(--accent)] text-white sm:w-auto"
         icon={<Download className="h-4 w-4" aria-hidden="true" />}
         pendingLabel={labels.pending}
         successLabel={labels.success}
@@ -61,25 +59,19 @@ export default function HeroActions({
         asChild
         material="clear"
         size="lg"
-        icon={<ArrowDown className="h-4 w-4" aria-hidden="true" />}
+        icon={<ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
         iconPosition="end"
         className="w-full sm:w-auto"
       >
-        <a href="#hero-product-stage" aria-label={secondaryCta}>
+        <a
+          href={repoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={secondaryCta}
+        >
           {secondaryCta}
         </a>
       </GlassButton>
-
-      <a
-        href={repoUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="link-underline inline-flex h-12 items-center justify-center gap-1.5 px-3 text-sm font-medium transition-colors hover:text-[var(--text)]"
-        style={{ color: 'var(--text-secondary)' }}
-      >
-        <span>{tertiaryCta}</span>
-        <span aria-hidden="true">↗</span>
-      </a>
     </div>
   );
 }

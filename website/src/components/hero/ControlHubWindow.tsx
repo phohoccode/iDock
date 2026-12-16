@@ -23,6 +23,13 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import {
+  GlassButton,
+  GlassSelect,
+  GlassSlider,
+  GlassSwitch,
+  GlassTabs,
+} from '@/components/liquid-glass';
 import { useRelease } from '@/lib/release-client';
 import type { HubPalette } from './ControlHubFilesTab';
 
@@ -203,6 +210,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
 
   const effectiveVol = pcAudioEnabled && !pcMuted ? pcVolume : 0;
   const warnCount = checks.filter((c) => c.status === 'warn').length;
+  const hubTone = hubDark ? 'dark' : 'light';
 
   return (
     <div
@@ -216,15 +224,19 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
     >
       {/* Top Bar + Dynamic Island */}
       <div className="relative flex shrink-0 items-center justify-between px-3 pt-2.5 pb-1.5">
-        <button
-          type="button"
+        <GlassButton
+          key={`rescan-${hubTone}`}
+          material="tinted"
+          size="sm"
+          pull={false}
           onClick={props.onRescanDoctor}
           title={copy.rescan}
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border transition-colors hover:brightness-110"
+          aria-label={copy.rescan}
+          className="h-6 w-6 rounded-full border px-0 [&_svg]:size-3"
           style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.text }}
         >
           <RefreshCw className={`h-3 w-3 ${doctorRunning ? 'animate-spin' : ''}`} />
-        </button>
+        </GlassButton>
 
         {/* Centered Dynamic Island (v0.6.0 exact styling) */}
         <div
@@ -249,15 +261,19 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
           >
             <Minus className="h-2.5 w-2.5" />
           </span>
-          <button
-            type="button"
+          <GlassButton
+            key={`close-${hubTone}`}
+            material="tinted"
+            size="sm"
+            pull={false}
             onClick={props.onToggleConnect}
             title={connected ? copy.disconnect : copy.connect}
-            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border transition-colors hover:bg-[#ff453a] hover:text-white"
+            aria-label={connected ? copy.disconnect : copy.connect}
+            className="h-5 w-5 rounded-full border px-0 hover:bg-[#ff453a] hover:text-white [&_svg]:size-2.5"
             style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.textSec }}
           >
             <X className="h-2.5 w-2.5" />
-          </button>
+          </GlassButton>
         </div>
       </div>
 
@@ -308,10 +324,13 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                 </div>
               </div>
 
-              <button
-                type="button"
+              <GlassButton
+                key={`connect-${hubTone}`}
+                material="tinted"
+                size="sm"
+                pull={false}
                 onClick={props.onToggleConnect}
-                className="shrink-0 cursor-pointer rounded-full px-3 py-1 text-[10.5px] font-semibold transition-all active:scale-95"
+                className="h-6 shrink-0 rounded-full px-3 text-[10.5px] font-semibold"
                 style={
                   connected
                     ? {
@@ -327,7 +346,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                 }
               >
                 {connected ? copy.disconnect : copy.connect}
-              </button>
+              </GlassButton>
             </div>
 
             {/* ĐIỀU KHIỂN NHANH 4x2 Tile Grid (v0.6.0 exact label & tiles) */}
@@ -339,20 +358,24 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                 {tiles.map((tile) => {
                   const Icon = tile.icon;
                   return (
-                    <button
-                      key={tile.id}
-                      type="button"
+                    <GlassButton
+                      key={`${tile.id}-${hubTone}`}
+                      material={tile.active ? 'tinted' : 'clear'}
+                      size="sm"
+                      pull={false}
                       onClick={tile.onClick}
-                      className="flex h-[48px] cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] border text-[9px] font-medium transition-all hover:brightness-110 active:scale-95"
+                      className="h-[48px] w-full rounded-[12px] border px-1 text-[9px] font-medium"
                       style={{
                         backgroundColor: tile.active ? pal.accent : pal.tile,
                         borderColor: tile.active ? '#60a5fa' : pal.cardBorder,
                         color: tile.active ? '#ffffff' : pal.text,
                       }}
                     >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span className="truncate max-w-full px-1">{tile.label}</span>
-                    </button>
+                      <span className="flex w-full flex-col items-center justify-center gap-1">
+                        <Icon className="h-3.5 w-3.5" />
+                        <span className="max-w-full truncate px-0.5">{tile.label}</span>
+                      </span>
+                    </GlassButton>
                   );
                 })}
               </div>
@@ -373,47 +396,40 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                   <span>{copy.audioLabel}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
+                  <GlassButton
+                    key={`mute-dev-${hubTone}`}
+                    material="tinted"
+                    size="sm"
+                    pull={false}
                     onClick={props.onToggleMute}
-                    className="cursor-pointer rounded-full px-2 py-0.5 text-[9.5px] font-medium transition-colors"
+                    className="h-5 rounded-full px-2 text-[9.5px] font-medium"
                     style={{
                       backgroundColor: pcMuted ? `${pal.amber}24` : pal.tile,
                       color: pcMuted ? pal.amber : pal.textSec,
                     }}
                   >
                     {pcMuted ? copy.muted : copy.mute}
-                  </button>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={pcAudioEnabled}
+                  </GlassButton>
+                  <GlassSwitch
+                    size="xs"
+                    tone={hubTone}
+                    checked={pcAudioEnabled}
+                    onCheckedChange={() => props.onTogglePcAudio()}
                     aria-label={copy.audioLabel}
-                    onClick={props.onTogglePcAudio}
-                    className="relative h-5 w-9 cursor-pointer rounded-full transition-colors"
-                    style={{ backgroundColor: pcAudioEnabled ? pal.green : pal.tileHover }}
-                  >
-                    <span
-                      className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all"
-                      style={{ left: pcAudioEnabled ? '18px' : '2px' }}
-                    />
-                  </button>
+                  />
                 </div>
               </div>
 
               <div className="mt-2.5 flex items-center gap-2">
-                <input
-                  type="range"
+                <GlassSlider
+                  size="xs"
+                  tone={hubTone}
                   min={0}
                   max={100}
                   value={effectiveVol}
-                  onChange={(e) => props.onVolumeChange(Number(e.target.value))}
+                  onValueChange={props.onVolumeChange}
                   aria-label={copy.audioLabel}
-                  className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full"
-                  style={{
-                    background: `linear-gradient(90deg, ${pal.accent} ${effectiveVol}%, ${pal.tileHover} ${effectiveVol}%)`,
-                    accentColor: pal.accent,
-                  }}
+                  className="flex-1"
                 />
                 <span className="w-7 text-right font-mono text-[10px] font-semibold tabular-nums" style={{ color: pal.accent }}>
                   {effectiveVol}%
@@ -423,36 +439,46 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
 
             {/* Compact Transport Bar (Switch USB/Wi-Fi & AirPlay cleanly without clutter) */}
             <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
+              <GlassButton
+                key={`transport-${hubTone}`}
+                material="clear"
+                size="sm"
+                pull={false}
                 onClick={props.onSwitchTransport}
-                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border py-1.5 text-[9.5px] font-semibold transition-colors hover:brightness-110 active:scale-95"
+                icon={
+                  channel === 'usb' ? (
+                    <Wifi className="h-3 w-3" style={{ color: pal.green }} />
+                  ) : (
+                    <Usb className="h-3 w-3" style={{ color: pal.accent }} />
+                  )
+                }
+                iconPosition="start"
+                className="h-8 w-full rounded-[11px] border px-2 text-[9.5px] font-semibold"
                 style={{
                   backgroundColor: pal.card,
                   borderColor: pal.cardBorder,
                   color: pal.text,
                 }}
               >
-                {channel === 'usb' ? (
-                  <Wifi className="h-3 w-3" style={{ color: pal.green }} />
-                ) : (
-                  <Usb className="h-3 w-3" style={{ color: pal.accent }} />
-                )}
-                <span>{channel === 'usb' ? copy.switchWifi : copy.switchUsb}</span>
-              </button>
-              <button
-                type="button"
+                {channel === 'usb' ? copy.switchWifi : copy.switchUsb}
+              </GlassButton>
+              <GlassButton
+                key={`airplay-${hubTone}`}
+                material={channel === 'airplay' ? 'tinted' : 'clear'}
+                size="sm"
+                pull={false}
                 onClick={props.onToggleAirPlay}
-                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border py-1.5 text-[9.5px] font-semibold transition-colors hover:brightness-110 active:scale-95"
+                icon={<Airplay className="h-3 w-3" style={{ color: pal.accent }} />}
+                iconPosition="start"
+                className="h-8 w-full rounded-[11px] border px-2 text-[9.5px] font-semibold"
                 style={{
                   backgroundColor: channel === 'airplay' ? `${pal.accent}22` : pal.card,
                   borderColor: channel === 'airplay' ? pal.accent : pal.cardBorder,
                   color: channel === 'airplay' ? pal.accent : pal.text,
                 }}
               >
-                <Airplay className="h-3 w-3" style={{ color: pal.accent }} />
-                <span>{channel === 'airplay' ? copy.airplayActive : copy.airplayOpen}</span>
-              </button>
+                {channel === 'airplay' ? copy.airplayActive : copy.airplayOpen}
+              </GlassButton>
             </div>
           </>
         )}
@@ -496,16 +522,20 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
               <span className="text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
                 {copy.doctorTitle}
               </span>
-              <button
-                type="button"
+              <GlassButton
+                key={`doc-rescan-${hubTone}`}
+                material="clear"
+                size="sm"
+                pull={false}
                 onClick={props.onRescanDoctor}
                 disabled={doctorRunning}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-[9.5px] font-semibold disabled:opacity-60"
+                icon={<RefreshCw className={`h-2.5 w-2.5 ${doctorRunning ? 'animate-spin' : ''}`} />}
+                iconPosition="start"
+                className="h-6 rounded-full border px-2.5 text-[9.5px] font-semibold"
                 style={{ backgroundColor: pal.card, borderColor: pal.cardBorder, color: pal.text }}
               >
-                <RefreshCw className={`h-2.5 w-2.5 ${doctorRunning ? 'animate-spin' : ''}`} />
-                <span>{copy.rescan}</span>
-              </button>
+                {copy.rescan}
+              </GlassButton>
             </div>
 
             {/* v0.6.0 Top Summary Card */}
@@ -550,14 +580,17 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                       <span className="truncate text-[10.5px] font-semibold">{c.title}</span>
                     </div>
                     {c.status === 'warn' && c.fixable && (
-                      <button
-                        type="button"
+                      <GlassButton
+                        key={`fix-${c.id}-${hubTone}`}
+                        material="tinted"
+                        size="sm"
+                        pull={false}
                         onClick={() => props.onFixDoctor(c.id)}
-                        className="shrink-0 cursor-pointer rounded-full px-2.5 py-0.5 text-[9px] font-semibold text-white"
+                        className="h-5 shrink-0 rounded-full px-2.5 text-[9px] font-semibold text-white"
                         style={{ backgroundColor: pal.accent }}
                       >
                         {copy.fixNow}
-                      </button>
+                      </GlassButton>
                     )}
                   </div>
                   <p className="mt-1 text-[9.5px] leading-snug" style={{ color: pal.textSec }}>
@@ -587,33 +620,25 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-medium">{copy.settings.pcAudio}</span>
-                <button
-                  type="button"
-                  onClick={props.onTogglePcAudio}
-                  className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
-                  style={{ backgroundColor: pcAudioEnabled ? pal.green : pal.tileHover }}
-                >
-                  <span
-                    className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all"
-                    style={{ left: pcAudioEnabled ? '18px' : '2px' }}
-                  />
-                </button>
+                <GlassSwitch
+                  size="xs"
+                  tone={hubTone}
+                  checked={pcAudioEnabled}
+                  onCheckedChange={() => props.onTogglePcAudio()}
+                  aria-label={copy.settings.pcAudio}
+                />
               </div>
               <div className="h-px" style={{ backgroundColor: pal.hairline }} />
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10.5px] font-medium">{copy.settings.autoMute}</span>
-                  <button
-                    type="button"
-                    onClick={props.onToggleAutoMutePhone}
-                    className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
-                    style={{ backgroundColor: autoMutePhone ? pal.green : pal.tileHover }}
-                  >
-                    <span
-                      className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all"
-                      style={{ left: autoMutePhone ? '18px' : '2px' }}
-                    />
-                  </button>
+                  <GlassSwitch
+                    size="xs"
+                    tone={hubTone}
+                    checked={autoMutePhone}
+                    onCheckedChange={() => props.onToggleAutoMutePhone()}
+                    aria-label={copy.settings.autoMute}
+                  />
                 </div>
                 <p className="mt-1 text-[9px] leading-snug" style={{ color: pal.textTer }}>
                   {copy.settings.autoMuteHint}
@@ -627,28 +652,28 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                     <span className="font-mono font-semibold tabular-nums" style={{ color: pal.accent }}>
                       {effectiveVol}%
                     </span>
-                    <button
-                      type="button"
+                    <GlassButton
+                      key={`mute-set-${hubTone}`}
+                      material="tinted"
+                      size="sm"
+                      pull={false}
                       onClick={props.onToggleMute}
-                      className="cursor-pointer rounded-full px-2 py-0.5 text-[9px] font-medium"
+                      className="h-5 rounded-full px-2 text-[9px] font-medium"
                       style={{ backgroundColor: pal.tile, color: pal.textSec }}
                     >
                       {pcMuted ? copy.muted : copy.mute}
-                    </button>
+                    </GlassButton>
                   </div>
                 </div>
-                <input
-                  type="range"
+                <GlassSlider
+                  size="xs"
+                  tone={hubTone}
                   min={0}
                   max={100}
                   value={effectiveVol}
-                  onChange={(e) => props.onVolumeChange(Number(e.target.value))}
+                  onValueChange={props.onVolumeChange}
                   aria-label={copy.settings.volumeLabel}
-                  className="mt-1.5 h-1.5 w-full cursor-pointer appearance-none rounded-full"
-                  style={{
-                    background: `linear-gradient(90deg, ${pal.accent} ${effectiveVol}%, ${pal.tileHover} ${effectiveVol}%)`,
-                    accentColor: pal.accent,
-                  }}
+                  className="mt-1.5"
                 />
               </div>
               <div className="h-px" style={{ backgroundColor: pal.hairline }} />
@@ -657,23 +682,14 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                   <span className="font-medium">{copy.settings.speakerLabel}</span>
                   <span className="text-[8.5px]" style={{ color: pal.textTer }}>{copy.settings.refreshLabel}</span>
                 </div>
-                <select
+                <GlassSelect<string>
+                  size="xs"
+                  tone={hubTone}
                   value={speakerName}
-                  onChange={(e) => props.onSpeakerChange(e.target.value)}
+                  onValueChange={props.onSpeakerChange}
+                  options={speakers}
                   aria-label={copy.settings.speakerLabel}
-                  className="w-full cursor-pointer rounded-lg border px-2 py-1 text-[10px] font-medium outline-none"
-                  style={{
-                    backgroundColor: pal.tile,
-                    borderColor: pal.cardBorder,
-                    color: pal.text,
-                  }}
-                >
-                  {speakers.map((s) => (
-                    <option key={s} value={s} style={{ backgroundColor: pal.card, color: pal.text }}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
             </div>
 
@@ -687,67 +703,45 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
             >
               <div>
                 <div className="mb-1 text-[10px] font-medium">{copy.settings.themeLabel}</div>
-                <div
-                  className="grid grid-cols-2 rounded-lg p-0.5"
-                  style={{ backgroundColor: pal.tile, border: `1px solid ${pal.cardBorder}` }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => props.onThemeChange(true)}
-                    className="cursor-pointer rounded-md py-1 text-[9.5px] font-semibold transition-colors"
-                    style={{
-                      backgroundColor: hubDark ? pal.dockPill : 'transparent',
-                      color: hubDark ? pal.text : pal.textSec,
-                    }}
-                  >
-                    {copy.settings.darkMode}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => props.onThemeChange(false)}
-                    className="cursor-pointer rounded-md py-1 text-[9.5px] font-semibold transition-colors"
-                    style={{
-                      backgroundColor: !hubDark ? '#ffffff' : 'transparent',
-                      color: !hubDark ? pal.text : pal.textSec,
-                    }}
-                  >
-                    {copy.settings.lightMode}
-                  </button>
-                </div>
+                <GlassTabs<'dark' | 'light'>
+                  aria-label={copy.settings.themeLabel}
+                  value={hubDark ? 'dark' : 'light'}
+                  onValueChange={(next) => props.onThemeChange(next === 'dark')}
+                  size="sm"
+                  tone={hubTone}
+                  highlightClassName={hubDark ? 'bg-[#252b3b]' : 'bg-[#007aff]'}
+                  className="w-full rounded-lg p-0.5 [&_button]:h-6 [&_button]:flex-1 [&_button]:rounded-md [&_button]:text-[9.5px] [&_button[aria-checked=true]]:text-white"
+                  options={[
+                    { value: 'dark', label: copy.settings.darkMode },
+                    { value: 'light', label: copy.settings.lightMode },
+                  ]}
+                />
               </div>
 
               <div className="h-px" style={{ backgroundColor: pal.hairline }} />
 
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-medium">{copy.settings.pinTop}</span>
-                <button
-                  type="button"
-                  onClick={props.onTogglePin}
-                  className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
-                  style={{ backgroundColor: pinned ? pal.green : pal.tileHover }}
-                >
-                  <span
-                    className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all"
-                    style={{ left: pinned ? '18px' : '2px' }}
-                  />
-                </button>
+                <GlassSwitch
+                  size="xs"
+                  tone={hubTone}
+                  checked={pinned}
+                  onCheckedChange={() => props.onTogglePin()}
+                  aria-label={copy.settings.pinTop}
+                />
               </div>
 
               <div className="h-px" style={{ backgroundColor: pal.hairline }} />
 
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-medium">{copy.settings.clipboardSync}</span>
-                <button
-                  type="button"
-                  onClick={props.onToggleClipboardSync}
-                  className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
-                  style={{ backgroundColor: clipboardSync ? pal.green : pal.tileHover }}
-                >
-                  <span
-                    className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all"
-                    style={{ left: clipboardSync ? '18px' : '2px' }}
-                  />
-                </button>
+                <GlassSwitch
+                  size="xs"
+                  tone={hubTone}
+                  checked={clipboardSync}
+                  onCheckedChange={() => props.onToggleClipboardSync()}
+                  aria-label={copy.settings.clipboardSync}
+                />
               </div>
 
               <div className="h-px" style={{ backgroundColor: pal.hairline }} />
@@ -759,19 +753,16 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                     {windowHeightPx} px
                   </span>
                 </div>
-                <input
-                  type="range"
+                <GlassSlider
+                  size="xs"
+                  tone={hubTone}
                   min={640}
                   max={1020}
                   step={20}
                   value={windowHeightPx}
-                  onChange={(e) => props.onWindowHeightChange(Number(e.target.value))}
+                  onValueChange={props.onWindowHeightChange}
                   aria-label={copy.settings.windowSize}
-                  className="mt-1.5 h-1.5 w-full cursor-pointer appearance-none rounded-full"
-                  style={{
-                    background: `linear-gradient(90deg, ${pal.accent} ${((windowHeightPx - 640) / 380) * 100}%, ${pal.tileHover} ${((windowHeightPx - 640) / 380) * 100}%)`,
-                    accentColor: pal.accent,
-                  }}
+                  className="mt-1.5"
                 />
               </div>
 
@@ -779,65 +770,48 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
 
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-medium">{copy.settings.typingMode}</span>
-                <div className="flex rounded-lg p-0.5" style={{ backgroundColor: pal.tile }}>
-                  {(['vni', 'telex'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => props.onTypingModeChange(m)}
-                      className="cursor-pointer rounded-md px-2 py-0.5 text-[9px] font-semibold uppercase"
-                      style={{
-                        backgroundColor: typingMode === m ? pal.accent : 'transparent',
-                        color: typingMode === m ? '#ffffff' : pal.textSec,
-                      }}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
+                <GlassTabs<'vni' | 'telex'>
+                  aria-label={copy.settings.typingMode}
+                  value={typingMode}
+                  onValueChange={props.onTypingModeChange}
+                  size="sm"
+                  tone={hubTone}
+                  highlightClassName="bg-[#007aff]"
+                  className="rounded-lg p-0.5 [&_button]:h-5 [&_button]:rounded-md [&_button]:px-2 [&_button]:text-[9px] [&_button]:uppercase [&_button[aria-checked=true]]:text-white"
+                  options={[
+                    { value: 'vni', label: 'vni' },
+                    { value: 'telex', label: 'telex' },
+                  ]}
+                />
               </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* Bottom Floating 4-Tab Pill Dock (v0.6.0 exact design) */}
+      {/* Bottom Floating 4-Tab Pill Dock (v0.6.0 exact design with Liquid Glass Lens) */}
       <div className="shrink-0 px-3 pt-1 pb-2">
-        <div
-          className="mx-auto flex items-center justify-between gap-0.5 rounded-full p-1"
-          style={{
-            backgroundColor: pal.dock,
-            border: `1px solid ${pal.cardBorder}`,
-            boxShadow: '0 2px 10px rgba(0,0,0,0.22)',
-          }}
-        >
-          {(
+        <GlassTabs<HubTab>
+          aria-label="Control Hub navigation"
+          value={hubTab}
+          onValueChange={props.onSetHubTab}
+          size="sm"
+          tone={hubTone}
+          highlightClassName={hubDark ? 'bg-[#252b3b]' : 'bg-[#e6f2ff]'}
+          className="w-full border p-1 [&_button]:h-6 [&_button]:min-w-0 [&_button]:flex-1 [&_button]:gap-1 [&_button]:px-1 [&_button]:text-[9.5px] [&_button_svg]:size-3"
+          options={(
             [
               ['devices', Smartphone, copy.tabs.devices],
               ['files', Folder, copy.tabs.files],
               ['doctor', ShieldCheck, copy.tabs.doctor],
               ['settings', SlidersHorizontal, copy.tabs.settings],
             ] as const
-          ).map(([id, Icon, label]) => {
-            const active = hubTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => props.onSetHubTab(id)}
-                className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-full py-1 text-[9.5px] font-semibold transition-colors"
-                style={{
-                  backgroundColor: active ? pal.dockPill : 'transparent',
-                  border: active && hubDark ? `1px solid ${pal.cardBorder}` : '1px solid transparent',
-                  color: active ? (hubDark ? '#ffffff' : pal.accent) : pal.textSec,
-                }}
-              >
-                <Icon className="h-3 w-3 shrink-0" style={{ color: active ? pal.accent : pal.textSec }} />
-                <span className="truncate">{label}</span>
-              </button>
-            );
-          })}
-        </div>
+          ).map(([id, Icon, label]) => ({
+            value: id,
+            label: <span className="truncate">{label}</span>,
+            icon: <Icon className="h-3 w-3 shrink-0" style={{ color: hubTab === id ? pal.accent : pal.textSec }} />,
+          }))}
+        />
         <div className="mt-1 flex items-center justify-center gap-1 font-mono text-[8.5px]" style={{ color: pal.textTer }}>
           <span>iDock{release?.tag ? ` ${release.tag}` : ''}</span>
           <span>·</span>
