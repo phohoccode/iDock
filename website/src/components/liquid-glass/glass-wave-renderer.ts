@@ -60,7 +60,7 @@ void main() {
   float r = ceil(uSigma * 3.0);
   vec4 acc = vec4(0.0);
   float wsum = 0.0;
-  for (float i = -48.0; i <= 48.0; i += 1.0) {
+  for (float i = -18.0; i <= 18.0; i += 1.0) {
     if (abs(i) > r) continue;
     float w = exp(-0.5 * i * i / (uSigma * uSigma));
     acc += texture(uTex, vUv + uStep * i) * w;
@@ -864,8 +864,8 @@ export class WaveRenderer {
     f[18] = front.hairClearRadius
     gl.uniform1fv(m.loc('uF'), f)
     const acting = energy > 0
-    gl.uniform1i(m.loc('uContent'), front.hasCleared ? 0 : 1)
-    gl.uniform1i(m.loc('uRevealed'), front.launched ? 1 : 0)
+    gl.uniform1i(m.loc('uContent'), content && !front.hasCleared ? 1 : 0)
+    gl.uniform1i(m.loc('uRevealed'), content && front.launched ? 1 : 0)
     gl.uniform1i(m.loc('uLens'), acting || gravity > 0 ? 1 : 0)
     gl.uniform1i(m.loc('uSame'), options.same || revealed === content ? 1 : 0)
     gl.uniform1i(m.loc('uRound'), options.round ? 1 : 0)

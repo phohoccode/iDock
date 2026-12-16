@@ -157,6 +157,8 @@ export type SweepWave = Partial<Omit<WaveStyle, 'type' | 'palette' | 'cornerRadi
 
 export const SWEEP = {
   look: 'wave' as SweepLook,
+  /** When false, skips synchronous `drawDom` snapshots and renders only the WebGL2 luminous wave, rim, and particles over Chrome's native View Transitions (< 2 ms click latency). */
+  capture: true,
   wave: {} as SweepWave,
   letGo: 240,
   from: 'top' as SweepFrom,
@@ -731,11 +733,17 @@ function turnBehindWave({ point, keep, under, span, above, work, change, S, from
   const src: Rect = { x: css.x / k, y: css.y / k, w: css.w / k, h: css.h / k }
 
   // The pictures the lens reads: the viewport, as the page is in it now.
-  const bs = Math.min(1.35, devicePixelRatio || 1, Math.sqrt(MOST / (W * H)))
+  const maxDpr = W < 768 ? 1.1 : 1.35
+  const bs = Math.min(maxDpr, devicePixelRatio || 1, Math.sqrt(MOST / (W * H)))
   const PW = Math.max(1, Math.round(W * bs))
   const PH = Math.max(1, Math.round(H * bs))
   const skip = (el: Element) => el.hasAttribute('data-glass-skip') || el === keep
+  if (!S.capture) {
+    renderer.clearScreen('content')
+    renderer.clearScreen('revealed')
+  }
   const take = (which: 0 | 1, slot: 'content' | 'revealed') => {
+    if (!S.capture) return false
     const picture = pictures[which]
     if (!picture.isConnected) document.body.appendChild(picture)
     if (picture.width !== PW || picture.height !== PH) {
@@ -760,9 +768,10 @@ function turnBehindWave({ point, keep, under, span, above, work, change, S, from
   canvas.style.transform = flipX || flipY ? `scale(${flipX ? -1 : 1}, ${flipY ? -1 : 1})` : ''
   renderer.clear()
 
-  /** What is still ahead of the wave, as a polygon of the screen (moved by dx, dy for a layer that is not at its corner): the screen, with a hole a little behind the front. */
+  /** What is still ahead of the wave, as a polygon of the screen (moved by dx, dy for a layer that is not at its corner): the screen, with a hole behind the front (centred under the brightest crest in Zero-drawDom mode). */
+  const seamOffset = S.capture ? COVER_ZONE : 6
   const ahead = (dx = 0, dy = 0) => {
-    const l = front.radius - COVER_ZONE
+    const l = front.radius - seamOffset
     if (l <= 0) return 'none'
     const points: string[] = []
     const add = (x: number, y: number) => points.push(`${(x - dx).toFixed(1)}px ${(y - dy).toFixed(1)}px`)
@@ -1571,19 +1580,20 @@ export function sweepFrom(control: Element, from: SweepFrom = SWEEP.from): Pick<
  * One step per idle period, so a press is never kept waiting for more than one. Returns what
  * stops it. `pullPage` calls it, `SWEEP.warm` ms after it is called itself (0: never).
  */
-export function warmSweep(control?: Element, from: SweepFrom = SWEEP.from): () => void {
+export function warmSweep(control?: Element, from: SweepFrom = SWEEP.from, options?: { lean?: boolean }): () => void {
   if (typeof window === 'undefined') return () => {}
   let timer = 0
   let idle = 0
   let stopped = false
-  const steps: (() => void)[] = [
-    () => {
+  const steps: (() => void)[] = []
+  if (options?.lean !== false) {
+    steps.push(() => {
       if (!control?.isConnected) return
       const { at, keep, span, above } = sweepFrom(control, from)
       warmLean(at, { span: span ?? Math.min(innerWidth, innerHeight), keep, soft: roomOf(keep), above, skip: keep && ((element) => element === keep) })
-    },
-    () => void (SWEEP.look === 'wave' && waveOf() ? null : bandOf()),
-  ]
+    })
+  }
+  steps.push(() => void (SWEEP.look === 'wave' && waveOf() ? null : bandOf()))
   const next = () => {
     if (stopped) return
     // (Not under a sweep, a lean or a hidden page: those have, or need, what this would make.)

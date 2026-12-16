@@ -59,20 +59,19 @@ type SweepModule = typeof import('./glass-sweep')
 let sweepPromise: Promise<SweepModule> | null = null
 let sweepLoaded: SweepModule | null = null
 let sweepWarmed = false
-function loadSweep(host?: Element | null): Promise<SweepModule> {
+async function loadSweep(host?: Element | null): Promise<SweepModule> {
   if (!sweepPromise) {
     sweepPromise = import('./glass-sweep').then((mod) => {
       sweepLoaded = mod
       return mod
     })
   }
-  return sweepPromise.then((mod) => {
-    if (!sweepWarmed && typeof window !== 'undefined') {
-      sweepWarmed = true
-      mod.warmSweep(host ?? undefined, 'center')
-    }
-    return mod
-  })
+  const mod = await sweepPromise
+  if (!sweepWarmed && typeof window !== 'undefined') {
+    sweepWarmed = true
+    mod.warmSweep(host ?? undefined, 'center', { lean: false })
+  }
+  return mod
 }
 
 export type GlassActionState = 'idle' | 'pending' | 'success'

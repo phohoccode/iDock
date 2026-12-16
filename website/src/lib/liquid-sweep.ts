@@ -15,67 +15,79 @@ const prefetchedUrls = new Map<string, Promise<void>>();
 export const IDOCK_SWEEP_DARK = ['#004ea8', '#006cd9', '#4da3ff', '#34d366'] as const;
 export const IDOCK_SWEEP_LIGHT = ['#0052a3', '#0066cc', '#38bdf8', '#22c55e'] as const;
 
-/** Snappy iOS-paced WebGL2 wave presets (cuts default 4.18s wave down to ~520–720ms). */
-const THEME_WAVE: SweepWave = {
-  anticipation: 0,
-  travel: 0.95,
-  linger: 0.14,
-  rimFade: 0.32,
-  hairlineLinger: 0.12,
-  hairlineFade: 0.18,
-  particleCount: 36,
-  particleLife: 0.62,
-  blur: 7.5,
-  blurAhead: 36,
-  blurBehind: 88,
-};
+function isCompactViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 768;
+}
 
-const LOCALE_WAVE: SweepWave = {
-  anticipation: 0,
-  travel: 0.72,
-  linger: 0.12,
-  rimFade: 0.28,
-  hairlineLinger: 0.1,
-  hairlineFade: 0.15,
-  particleCount: 32,
-  particleLife: 0.52,
-  blur: 7,
-  blurAhead: 32,
-  blurBehind: 80,
-};
+/** Apple-subtle, snappy Zero-drawDom WebGL2 wave presets (~520–720 ms, adaptive mobile particles). */
+function getThemeWave(): SweepWave {
+  return {
+    anticipation: 0,
+    travel: 0.95,
+    linger: 0.14,
+    rimFade: 0.3,
+    hairlineLinger: 0.1,
+    hairlineFade: 0.16,
+    strength: 0.82,
+    rimStrength: 0.44,
+    lead: 72,
+    tail: 155,
+    particleCount: isCompactViewport() ? 18 : 34,
+    particleLife: 0.6,
+  };
+}
 
-const DOWNLOAD_WAVE: SweepWave = {
-  anticipation: 0.04,
-  travel: 1.05,
-  linger: 0.16,
-  rimFade: 0.36,
-  hairlineLinger: 0.14,
-  hairlineFade: 0.18,
-  particleCount: 42,
-  particleLife: 0.68,
-  blur: 8,
-  blurAhead: 40,
-  blurBehind: 96,
-};
+function getLocaleWave(): SweepWave {
+  return {
+    anticipation: 0,
+    travel: 0.72,
+    linger: 0.12,
+    rimFade: 0.26,
+    hairlineLinger: 0.08,
+    hairlineFade: 0.14,
+    strength: 0.8,
+    rimStrength: 0.42,
+    lead: 68,
+    tail: 145,
+    particleCount: isCompactViewport() ? 16 : 30,
+    particleLife: 0.5,
+  };
+}
+
+function getDownloadWave(): SweepWave {
+  return {
+    anticipation: 0.04,
+    travel: 1.05,
+    linger: 0.16,
+    rimFade: 0.34,
+    hairlineLinger: 0.12,
+    hairlineFade: 0.18,
+    strength: 0.84,
+    rimStrength: 0.48,
+    lead: 76,
+    tail: 165,
+    particleCount: isCompactViewport() ? 18 : 38,
+    particleLife: 0.66,
+  };
+}
 
 /**
- * Lazily loads the WebGL2 Sweep engine on demand and pre-warms its WebGL2 context/shaders
- * during idle time so the very first click never stalls on GLSL shader compilation.
+ * Lazily loads the WebGL2 Sweep engine on demand and pre-warms its WebGL2 wave shaders
+ * during idle time (without touching `drawDom`) so the very first click has < 2 ms latency.
  */
-export function preloadSweep(triggerEl?: Element | null, from: SweepFrom = 'center'): Promise<SweepModule> {
+export async function preloadSweep(triggerEl?: Element | null, from: SweepFrom = 'center'): Promise<SweepModule> {
   if (!sweepModulePromise) {
     sweepModulePromise = import('@/components/liquid-glass/glass-sweep').then((mod) => {
       loadedSweepModule = mod;
       return mod;
     });
   }
-  return sweepModulePromise.then((mod) => {
-    if (!sweepWarmed && typeof window !== 'undefined') {
-      sweepWarmed = true;
-      mod.warmSweep(triggerEl ?? undefined, from);
-    }
-    return mod;
-  });
+  const mod = await sweepModulePromise;
+  if (!sweepWarmed && typeof window !== 'undefined') {
+    sweepWarmed = true;
+    mod.warmSweep(triggerEl ?? undefined, from, { lean: false });
+  }
+  return mod;
 }
 
 /**
@@ -139,8 +151,8 @@ export function applySiteTheme(next: SiteTheme): void {
 }
 
 /**
- * Switches Dark <-> Light theme behind a snappy (~620ms) WebGL2 refractive Distortion Wave expanding
- * immediately from the clicked toggle button (zero pre-wave lean delay).
+ * Switches Dark <-> Light theme behind a Zero-drawDom (~600 ms) WebGL2 luminous wave expanding
+ * directly over Chrome's native View Transition snapshots (< 2 ms click latency, 60 FPS).
  */
 export function triggerThemeSweep(triggerEl: Element | null, next: SiteTheme): void {
   const apply = () => applySiteTheme(next);
@@ -158,13 +170,14 @@ export function triggerThemeSweep(triggerEl: Element | null, next: SiteTheme): v
         work: Promise.resolve(),
         change: apply,
         tune: {
+          capture: false,
           gather: 0,
           hold: 0,
           strike: 0,
           snap: 0,
           letGo: 0,
           run: 580,
-          wave: THEME_WAVE,
+          wave: getThemeWave(),
         },
       }),
     apply,
@@ -172,8 +185,8 @@ export function triggerThemeSweep(triggerEl: Element | null, next: SiteTheme): v
 }
 
 /**
- * Plays a crisp (~280ms pre-nav) brand-coloured refractive wave when switching between English (/)
- * and Vietnamese (/vi/), leveraging hover-prefetched HTML so locale switching feels instantaneous.
+ * Plays a crisp Zero-drawDom (~280 ms pre-nav) brand-coloured luminous wave when switching between
+ * English (/) and Vietnamese (/vi/), using hover-prefetched HTML so navigation feels instant.
  */
 export function triggerLocaleSweep(triggerEl: Element | null, href: string): void {
   const navigate = () => {
@@ -198,13 +211,14 @@ export function triggerLocaleSweep(triggerEl: Element | null, href: string): voi
           window.setTimeout(navigate, 280);
         },
         tune: {
+          capture: false,
           gather: 0,
           hold: 0,
           strike: 0,
           snap: 0,
           letGo: 0,
           run: 480,
-          wave: LOCALE_WAVE,
+          wave: getLocaleWave(),
         },
       }),
     navigate,
@@ -212,7 +226,7 @@ export function triggerLocaleSweep(triggerEl: Element | null, href: string): voi
 }
 
 /**
- * Reusable snappy (~650ms) `sweep` prop config for `GlassActionButton` download CTAs.
+ * Reusable snappy Zero-drawDom (~660 ms) `sweep` prop config for `GlassActionButton` download CTAs.
  */
 export function createDownloadSweep(
   change: () => unknown,
@@ -223,13 +237,14 @@ export function createDownloadSweep(
     colors: getIdockSweepColors(),
     change,
     tune: {
+      capture: false,
       gather: 0,
       hold: 0,
       strike: 0,
       snap: 0,
       letGo: 140,
       run: 650,
-      wave: DOWNLOAD_WAVE,
+      wave: getDownloadWave(),
     },
   };
 }
