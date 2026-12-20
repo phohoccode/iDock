@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Folder, Images, LayoutGrid, Maximize2, MonitorSmartphone, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
-import { GlassButton } from '@/components/liquid-glass/glass-button';
-import { GlassLayer } from '@/components/liquid-glass/glass-layer';
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
+import { UiButton, UiTabs } from '@/components/ui';
 import { showcasePreviewWidth, type ProductShowcaseData } from '@/lib/product-showcase';
 
 type Feature = ProductShowcaseData['features'][number];
@@ -138,7 +136,7 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
 
       <div className="min-w-0 lg:col-span-5 lg:row-start-2">
         <div className="thin-scrollbar overflow-x-auto overscroll-x-contain pb-1 lg:hidden">
-          <GlassTabs<string>
+          <UiTabs<string>
             aria-label={data.listLabel}
             value={String(captureIndex)}
             onValueChange={(next) => select(Number(next))}
@@ -240,11 +238,9 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
           })}
 
           <span
-            data-glass-host=""
             aria-hidden="true"
             className="absolute right-3 bottom-3 z-10 grid size-10 place-items-center rounded-xl border border-black/10 bg-[#e8eef7] text-slate-900 shadow-sm transition-colors group-hover:text-[var(--accent-text)] sm:right-4 sm:bottom-4 dark:border-white/15 dark:bg-[#171e2c] dark:text-slate-100"
           >
-            <GlassLayer material="tinted" pull={false} />
             <Maximize2 className="size-4" />
           </span>
         </button>
@@ -267,7 +263,7 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
         onClick={(event) => {
           if (event.target === event.currentTarget) event.currentTarget.close();
         }}
-        className="modal-panel-enter m-auto w-[calc(100%-1.5rem)] max-w-4xl overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-window)] backdrop:bg-black/65 backdrop:backdrop-blur-sm"
+        className="modal-panel-enter m-auto w-[calc(100%-1.5rem)] max-w-4xl overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-window)] backdrop:bg-black/65"
       >
         <div className="grid max-h-[calc(100dvh-1.5rem)] grid-rows-[auto_minmax(0,1fr)]">
           <header className="flex items-center justify-between gap-3 border-b border-[var(--divider)] px-4 py-3 sm:px-6">
@@ -279,16 +275,14 @@ export default function ProductShowcase({ data, captureIndex, onCaptureSelect, b
                 </a>
               )}
             </div>
-            <GlassButton
-              material="clear"
+            <UiButton
               size="sm"
-              pull={false}
               aria-label={data.closeImage}
               onClick={() => dialog.current?.close()}
               className="h-10 w-10 shrink-0 rounded-xl px-0"
             >
               <X className="size-4" aria-hidden="true" />
-            </GlassButton>
+            </UiButton>
           </header>
           {enlargedIndex !== null && (
             <div className="flex min-h-0 items-center justify-center p-3 sm:p-5">

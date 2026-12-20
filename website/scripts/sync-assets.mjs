@@ -5,7 +5,7 @@ import sharp from 'sharp';
 const sourceDir = path.resolve(process.cwd(), '..', 'docs', 'screenshots');
 const targetDir = path.resolve(process.cwd(), 'public', 'screenshots');
 
-if (fs.existsSync(sourceDir)) {
+async function syncScreenshots(sourceDir, targetDir) {
   fs.mkdirSync(targetDir, { recursive: true });
   for (const file of fs.readdirSync(sourceDir)) {
     if (!file.toLowerCase().endsWith('.png')) continue;
@@ -21,6 +21,11 @@ if (fs.existsSync(sourceDir)) {
         .webp({ quality: 84, effort: 5 }).toFile(path.join(targetDir, `${name}-360.webp`)),
     ]);
   }
+}
+
+if (fs.existsSync(sourceDir)) {
+  await syncScreenshots(sourceDir, targetDir);
+  await syncScreenshots(path.join(sourceDir, 'en'), path.join(targetDir, 'en'));
   console.log('[sync-assets] Synchronized PNG + optimized HiDPI WebP screenshots');
 } else {
   console.warn('[sync-assets] Source docs/screenshots/ not found; using existing public/screenshots/');

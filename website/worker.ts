@@ -53,6 +53,7 @@ export default {
       .on('#idock-release-snapshot', {
         element: el => {
           el.setAttribute('data-source', 'worker');
+          if (!el.getAttribute('data-endpoint')) el.setAttribute('data-endpoint', '/api/release/');
           el.setInnerContent(toScriptJson(state), { html: true });
         },
       })

@@ -35,7 +35,7 @@ export function initializeRelease() {
     if (request) return;
     const endpoint = bootstrap.dataset.endpoint;
     if (!endpoint) {
-      publish({ status: 'unavailable', release: null });
+      if (!current.release) publish({ status: 'unavailable', release: null });
       return;
     }
     request = (async () => {

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Download,
   FileText,
@@ -11,7 +12,7 @@ import {
   Usb,
   Wifi,
 } from 'lucide-react';
-import { GlassButton, GlassCheckbox, GlassTabs } from '@/components/liquid-glass';
+import { UiButton, UiCheckbox, UiTabs } from '@/components/ui';
 import type {
   FileTransportPref,
   FilesSubTab,
@@ -61,7 +62,7 @@ interface ControlHubFilesTabProps {
   onSetMediaViewMode: (mode: MediaViewMode) => void;
   onToggleMediaSelect: (id: string) => void;
   onToggleSelectAllMedia: () => void;
-  onDownloadSelectedMedia: () => void;
+  onDownloadSelectedMedia: (id?: string) => void;
   onBackupNewMedia: () => void;
   onCreateFolder: () => void;
   onSendSampleFile: () => void;
@@ -87,6 +88,8 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
     filesBanner,
   } = props;
 
+  // Only accept dragged items from this demo. No system files or paths are read.
+  const [dragged, setDragged] = useState<string | null>(null);
   const activeLink = fileTransport === 'auto' ? (channel === 'usb' ? 'usb' : 'wifi') : fileTransport;
   const filteredMedia = mediaItems.filter((item) => mediaFilter === 'all' || item.kind === mediaFilter);
   const allFilteredSelected =
@@ -116,7 +119,7 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
         </div>
 
         <div className="flex items-center gap-1">
-          <GlassTabs<FileTransportPref>
+          <UiTabs<FileTransportPref>
             aria-label={copy.files.header}
             value={fileTransport}
             onValueChange={props.onSetFileTransport}
@@ -130,10 +133,8 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
               { value: 'wifi', label: 'Wi-Fi' },
             ]}
           />
-          <GlassButton
-            material="clear"
+          <UiButton
             size="sm"
-            pull={false}
             onClick={props.onRefreshFiles}
             title={copy.files.refresh}
             aria-label={copy.files.refresh}
@@ -141,7 +142,7 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
             style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.textSec }}
           >
             <RefreshCw className="h-2.5 w-2.5" />
-          </GlassButton>
+          </UiButton>
         </div>
       </div>
 
@@ -198,14 +199,14 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
       </div>
 
       {/* Sub-Tabs: Ảnh & Video | Thư mục iDock */}
-      <GlassTabs<FilesSubTab>
+      <UiTabs<FilesSubTab>
         aria-label={copy.files.header}
         value={filesSubTab}
         onValueChange={props.onSetFilesSubTab}
         size="sm"
         tone={hubTone}
         highlightClassName={hubDark ? 'bg-[#151822]' : 'bg-white shadow-xs'}
-        className="w-full rounded-[10px] p-0.5 [&_button]:h-6 [&_button]:flex-1 [&_button]:rounded-[8px] [&_button]:text-[9.5px]"
+        className="w-full rounded-[10px] p-0.5 [&_button]:h-6 [&_button]:min-w-0 [&_button]:flex-1 [&_button]:px-1 [&_button]:rounded-[8px] [&_button]:text-[9.5px]"
         options={[
           { value: 'media', label: `${copy.files.mediaTab} (${mediaItems.length})` },
           { value: 'folder', label: copy.files.folderTab },
@@ -215,14 +216,14 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
       {filesSubTab === 'media' ? (
         <div className="space-y-1.5">
           {/* Media Filter Segmented Bar */}
-          <GlassTabs<MediaFilter>
+          <UiTabs<MediaFilter>
             aria-label={copy.files.mediaTab}
             value={mediaFilter}
             onValueChange={props.onSetMediaFilter}
             size="sm"
             tone={hubTone}
             highlightClassName={hubDark ? 'bg-[#151822]' : 'bg-white shadow-xs'}
-            className="w-full rounded-[9px] p-0.5 [&_button]:h-5 [&_button]:flex-1 [&_button]:rounded-[7px] [&_button]:text-[8.5px]"
+            className="w-full rounded-[9px] p-0.5 [&_button]:h-5 [&_button]:min-w-0 [&_button]:flex-1 [&_button]:px-1 [&_button]:rounded-[7px] [&_button]:text-[8.5px]"
             options={[
               { value: 'all', label: copy.files.filterAll },
               { value: 'photo', label: copy.files.filterPhoto },
@@ -233,17 +234,15 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
           {/* Action Toolbar: Select All, Grid/List, Download Selected, Backup New */}
           <div className="flex flex-wrap items-center justify-between gap-1">
             <div className="flex items-center gap-1">
-              <GlassButton
-                material="clear"
+              <UiButton
                 size="sm"
-                pull={false}
                 onClick={props.onToggleSelectAllMedia}
-                className="h-5 rounded-full border px-2 text-[8px] font-medium"
+                className="!h-6 rounded-full border !px-2 !text-[9px] font-medium"
                 style={{ backgroundColor: pal.card, borderColor: pal.cardBorder, color: pal.textSec }}
               >
                 {allFilteredSelected ? copy.files.clearSel : copy.files.selectAll}
-              </GlassButton>
-              <GlassTabs<MediaViewMode>
+              </UiButton>
+              <UiTabs<MediaViewMode>
                 aria-label={copy.files.viewGrid}
                 value={mediaViewMode}
                 onValueChange={props.onSetMediaViewMode}
@@ -260,32 +259,44 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
 
             <div className="flex items-center gap-1">
               {selectedCount > 0 && (
-                <GlassButton
-                  material="clear"
+                <UiButton
                   size="sm"
-                  pull={false}
-                  onClick={props.onDownloadSelectedMedia}
-                  className="h-5 rounded-full border px-2 text-[8px] font-semibold"
+                  onClick={() => props.onDownloadSelectedMedia()}
+                  className="!h-6 rounded-full border !px-2 !text-[9px] font-semibold"
                   style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.text }}
                 >
                   {copy.files.downloadSel} ({selectedCount})
-                </GlassButton>
+                </UiButton>
               )}
-              <GlassButton
-                material="tinted"
+              <UiButton
+                variant="solid"
                 size="sm"
-                pull={false}
                 onClick={props.onBackupNewMedia}
                 icon={<Download className="h-2.5 w-2.5" />}
-                iconPosition="start"
-                className="h-5 gap-1 rounded-full px-2 text-[8px] font-semibold text-white [&_svg]:size-2.5"
+                className="!h-6 gap-1 rounded-full !px-2 !text-[9px] font-semibold text-white [&_svg]:size-2.5"
                 style={{ backgroundColor: pal.accent }}
               >
                 {copy.files.backupNew}
-              </GlassButton>
+              </UiButton>
             </div>
           </div>
 
+          {mediaViewMode === 'grid' && (
+            <div
+              className="hidden rounded-lg border border-dashed py-1 text-center text-[10px] [@media(pointer:fine)]:block"
+              style={{ borderColor: dragged ? pal.accent : pal.cardBorder, color: dragged ? pal.accent : pal.textSec }}
+              onDragOver={(event) => { if (dragged) event.preventDefault(); }}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (dragged && filteredMedia.some((item) => item.id === dragged)) {
+                  props.onDownloadSelectedMedia(dragged);
+                }
+                setDragged(null);
+              }}
+            >
+              {copy.files.dropMedia}
+            </div>
+          )}
           {/* 4-Column Apple Photos-Style Grid OR List View */}
           {mediaViewMode === 'grid' ? (
             <div
@@ -302,6 +313,12 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
                       background: item.gradient,
                       boxShadow: selected ? `0 0 0 2px ${pal.accent}` : undefined,
                     }}
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData('application/x-idock-sample', item.id);
+                      setDragged(item.id);
+                    }}
+                    onDragEnd={() => setDragged(null)}
                     title={item.name}
                   >
                     {/* Subtle stylized landscape hill silhouette matching real v0.6.0 mock tiles */}
@@ -316,11 +333,9 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
                       <path d="M0 64 Q30 48 58 62 T80 58 L80 80 L0 80 Z" fill="rgba(10,14,24,0.75)" />
                     </svg>
 
-                    {/* Top-left Liquid Glass selection checkbox */}
-                    <GlassCheckbox
+                    <UiCheckbox
                       shape="circle"
                       size="xs"
-                      glass={false}
                       tone="dark"
                       checked={selected}
                       onCheckedChange={() => props.onToggleMediaSelect(item.id)}
@@ -337,7 +352,7 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
                     )}
 
                     {/* Bottom size + video pill */}
-                    <span className="absolute right-1 bottom-1 left-1 flex items-center justify-between rounded-[4px] bg-black/60 px-1 py-[1px] font-mono text-[6.5px] text-white backdrop-blur-[2px]">
+                    <span className="absolute right-1 bottom-1 left-1 flex items-center justify-between rounded-[4px] bg-black/60 px-1 py-[1px] font-mono text-[6.5px] text-white">
                       <span>{item.kind === 'video' ? <Film className="h-2 w-2" /> : ''}</span>
                       <span>{item.size}</span>
                     </span>
@@ -359,10 +374,9 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
                     style={{ borderColor: pal.hairline }}
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <GlassCheckbox
+                      <UiCheckbox
                         shape="circle"
                         size="xs"
-                        glass={false}
                         tone={hubTone}
                         checked={selected}
                         onCheckedChange={() => props.onToggleMediaSelect(item.id)}
@@ -407,36 +421,49 @@ export default function ControlHubFilesTab(props: ControlHubFilesTabProps) {
               iDock
             </span>
             <div className="flex items-center gap-1.5">
-              <GlassButton
-                material="clear"
+              <UiButton
                 size="sm"
-                pull={false}
                 onClick={props.onCreateFolder}
                 icon={<FolderPlus className="h-2.5 w-2.5" />}
-                iconPosition="start"
-                className="h-5 gap-1 rounded-full border px-2 text-[8.5px] font-medium [&_svg]:size-2.5"
+                className="!h-6 gap-1 rounded-full border !px-2 !text-[9px] font-medium [&_svg]:size-2.5"
                 style={{ backgroundColor: pal.card, borderColor: pal.cardBorder, color: pal.text }}
               >
                 {copy.files.newFolder}
-              </GlassButton>
-              <GlassButton
-                material="tinted"
+              </UiButton>
+              <UiButton
+                variant="solid"
                 size="sm"
-                pull={false}
                 onClick={props.onSendSampleFile}
                 icon={<Upload className="h-2.5 w-2.5" />}
-                iconPosition="start"
-                className="h-5 gap-1 rounded-full px-2.5 text-[8.5px] font-semibold text-white [&_svg]:size-2.5"
+                className="!h-6 gap-1 rounded-full !px-2 !text-[9px] font-semibold text-white [&_svg]:size-2.5"
                 style={{ backgroundColor: pal.accent }}
               >
                 {copy.files.sendFile}
-              </GlassButton>
+              </UiButton>
             </div>
           </div>
 
           <div
+            draggable
+            onDragStart={(event) => {
+              event.dataTransfer.setData('application/x-idock-sample', 'file');
+              setDragged('file');
+            }}
+            onDragEnd={() => setDragged(null)}
+            className="hidden w-full cursor-grab select-none items-center justify-center gap-2 rounded-lg border border-dashed py-1 text-[10px] active:cursor-grabbing [@media(pointer:fine)]:flex"
+            style={{ borderColor: pal.cardBorder, color: pal.textSec }}
+          >
+            <FileText className="size-3" /> {copy.files.dragFile}
+          </div>
+          <div
+            onDragOver={(event) => { if (dragged === 'file') event.preventDefault(); }}
+            onDrop={(event) => {
+              event.preventDefault();
+              if (dragged === 'file') props.onSendSampleFile();
+              setDragged(null);
+            }}
             className="divide-y rounded-[12px] px-2.5 py-1"
-            style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
+            style={{ backgroundColor: pal.card, border: `1px solid ${dragged === 'file' ? pal.accent : pal.cardBorder}` }}
           >
             {folderItems.map((item) => (
               <div

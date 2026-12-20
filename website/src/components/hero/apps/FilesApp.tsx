@@ -76,7 +76,7 @@ export default function FilesApp({ locale, folderItems, onGoHome, onTapItem }: F
       </div>
 
       <div className="border-t border-white/8 bg-white/[0.02] px-3 py-1.5 text-center text-[7.5px] text-slate-400">
-        {isVi ? 'Thử bấm “Gửi tệp” ở Control Hub bên trái' : 'Try clicking “Send file” in Control Hub'}
+        {isVi ? 'Chọn “Gửi tệp” trong bảng điều khiển' : 'Choose “Send file” in the control panel'}
       </div>
     </div>
   );

@@ -51,7 +51,7 @@ export default function DesktopLaptopStage({
 
             {/* Subtle Blurred Background App Window (PC Workspace Context) */}
             <div
-              className="pointer-events-none absolute top-[6%] left-[3%] hidden h-[76%] w-[44%] overflow-hidden rounded-xl border border-white/10 bg-slate-900/50 shadow-2xl backdrop-blur-md lg:block"
+              className="pointer-events-none absolute top-[6%] left-[3%] hidden h-[76%] w-[44%] overflow-hidden rounded-xl border border-white/10 bg-slate-900/50 shadow-2xl lg:block"
               aria-hidden="true"
             >
               <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-3 py-2">
@@ -94,7 +94,7 @@ export default function DesktopLaptopStage({
                   style={{ background: 'linear-gradient(180deg, transparent, rgba(255,255,255,0.24), transparent)' }}
                 />
                 <span
-                  className="inline-flex items-center gap-1.5 rounded-full border bg-slate-950/80 px-2.5 py-1 font-mono text-[10px] font-medium backdrop-blur-sm"
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-slate-950/80 px-2.5 py-1 font-mono text-[10px] font-medium"
                   style={{
                     borderColor: connected ? 'rgba(52, 211, 102, 0.35)' : 'rgba(255, 255, 255, 0.14)',
                     color: connected ? '#34d366' : '#94a3b8',
@@ -123,7 +123,7 @@ export default function DesktopLaptopStage({
 
             {/* Windows 11 Frosted Taskbar */}
             <div
-              className="relative z-10 flex h-9 shrink-0 items-center justify-between border-t border-white/10 bg-slate-950/80 px-5 text-[10px] text-slate-300 backdrop-blur-md"
+              className="relative z-10 flex h-9 shrink-0 items-center justify-between border-t border-white/10 bg-slate-950/80 px-5 text-[10px] text-slate-300"
               aria-hidden="true"
             >
               <div className="flex items-center gap-1.5 font-mono text-[9px] text-slate-400">

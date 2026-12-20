@@ -26,7 +26,7 @@ const dict = getDictionary(locale);
 const repo = loadRepoMetadata();
 const basePath = getBasePath();
 const releaseEndpoint = import.meta.env.PUBLIC_RELEASE_API_URL ||
-  (import.meta.env.DEV || basePath === '/' ? basePath + 'api/release/' : '');
+  (import.meta.env.DEV ? basePath + 'api/release/' : '');
 const compatibility = getCompatibility(locale);
 const staticFallback = fallbackRelease
   ? JSON.stringify({ status: 'cached', release: fallbackRelease }).replace(/</g, '\\u003c')
@@ -41,7 +41,7 @@ const staticFallback = fallbackRelease
   </script>
   <Navbar dict={dict} repo={repo} />
   <main id="main-content">
-    <Hero dict={dict} repo={repo} />
+    <Hero dict={dict} />
     <CoreFeatures dict={dict.features} />
     <div data-reveal-group>
       <ModesShowcase

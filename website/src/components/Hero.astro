@@ -1,16 +1,14 @@
 ---
 import type { Dictionary } from '@/i18n/types';
-import type { RepoMetadata } from '@/lib/repo-meta';
 import { withBase } from '@/lib/paths';
 import HeroLaptopStage from './hero/HeroLaptopStage';
-import HeroActions from './HeroActions';
+import { Download, Play } from 'lucide-react';
 
 interface Props {
   dict: Dictionary;
-  repo: RepoMetadata;
 }
 
-const { dict, repo } = Astro.props;
+const { dict } = Astro.props;
 ---
 
 <section class="hero-ambient relative overflow-hidden border-b pt-12 pb-16 sm:pt-18 sm:pb-22" style="border-color: var(--divider);">
@@ -18,17 +16,17 @@ const { dict, repo } = Astro.props;
     <!-- Open Editorial Header (no badge clutter, pure typographic authority) -->
     <div class="mx-auto max-w-3xl text-center">
       <p
-        class="hero-enter mb-5 inline-flex items-center gap-2 text-xs font-medium tracking-wide"
+        class="hero-enter mb-5 inline-flex items-center gap-2 text-[11px] font-medium tracking-wide sm:text-xs"
         style="--hero-delay: 0ms; color: var(--text-muted);"
       >
         <span class="h-1.5 w-1.5 rounded-full animate-pulse-soft" style="background-color: var(--emerald);"></span>
         <span>{dict.hero.badge}</span>
-        <span class="opacity-40">/</span>
-        <span class="font-mono" style="color: var(--text-secondary);"><span data-release-tag></span></span>
+        <span class="hidden opacity-40 min-[430px]:inline">/</span>
+        <span class="hidden font-mono min-[430px]:inline" style="color: var(--text-secondary);"><span data-release-tag></span></span>
       </p>
 
       <h1
-        class="hero-enter text-4xl font-semibold tracking-[-0.04em] sm:text-6xl lg:text-[72px] lg:leading-[1.03]"
+        class="hero-enter text-[clamp(1.625rem,8vw,2.25rem)] font-semibold tracking-[-0.04em] sm:text-6xl lg:text-[72px] lg:leading-[1.03]"
         style="--hero-delay: 50ms; color: var(--text);"
       >
         <span class="block">{dict.hero.titleLine1}</span>
@@ -42,14 +40,14 @@ const { dict, repo } = Astro.props;
         {dict.hero.subtitle}
       </p>
 
-      <!-- Uniform Primary Action Row (Liquid Glass CTA + Sweep) -->
-      <HeroActions
-        client:load
-        locale={dict.locale}
-        primaryCta={dict.hero.primaryCta}
-        secondaryCta={dict.hero.secondaryCta}
-        repoUrl={repo.repoUrl}
-      />
+      <div class="hero-enter mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row" style="--hero-delay: 150ms;">
+        <a href="#download" class="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-6 text-[15px] font-semibold text-white hover:bg-[var(--accent-hover)] sm:w-auto">
+          <Download size={17} aria-hidden="true" /> {dict.hero.primaryCta}
+        </a>
+        <a href="#hero-product-stage" class="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-6 text-[15px] font-semibold hover:border-[var(--accent)] sm:w-auto">
+          <Play size={16} aria-hidden="true" /> {dict.hero.secondaryCta}
+        </a>
+      </div>
     </div>
 
     <!-- Open Hero Product Stage: Parallax host stays outside React island to guarantee clean hydration -->

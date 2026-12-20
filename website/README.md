@@ -13,6 +13,14 @@ Built with **Astro 5 + React Islands + TypeScript + Tailwind CSS**, configured f
 - **Interactive Product Showcase**: Scroll-driven storytelling paired with a browser-runnable Windows 11 + Control Hub + 3D Titanium iPhone Pro simulation.
 - **Live GitHub Releases Download Center**: Cloudflare Workers reads the public latest release from `phohoccode/iDock` and serves one snapshot for the full page. Static assets remain on the existing Workers deployment.
 
+## UI controls and demo assets
+
+Interactive controls use UI SDK React primitives and local CSS in `src/components/ui/`. Navigation and download links use plain HTML anchors.
+
+The simulated Control Hub uses the page language for **Auto**. The language picker only changes the simulated app. Drag and drop works with sample items and never reads local files.
+
+To refresh the gallery, run the native `capture_readme_screenshots` test from the repository root once per language with `IDOCK_LANG=vi` and `IDOCK_LANG=en`. Set `IDOCK_SCREENSHOT_DIR` to separate temporary directories. Copy the reviewed `control-hub-*.png` files to `docs/screenshots/` for Vietnamese and `docs/screenshots/en/` for English. Both galleries share the floating phone image. Run `npm run build` in `website/` to generate previews, then run `npm test`.
+
 ## Local Development
 
 ```powershell

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from 'react';
 import { Monitor, Terminal } from 'lucide-react';
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
+import { UiTabs } from '@/components/ui';
 import type { Dictionary } from '@/i18n/types';
 import type { ProductShowcaseData } from '@/lib/product-showcase';
 import { useRelease } from '@/lib/release-client';
@@ -68,7 +68,8 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
             style={{ '--reveal-delay': '75ms' } as CSSProperties}
             className="w-full max-w-[390px] lg:w-auto"
           >
-            <GlassTabs<ModeTab>
+            <UiTabs<ModeTab>
+              className="w-full [&_button]:flex-1 max-sm:[&_button]:gap-1.5 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs"
               aria-label={dict.label}
               value={activeTab}
               onValueChange={setActiveTab}
@@ -86,7 +87,7 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
           style={{ '--reveal-delay': '130ms' } as CSSProperties}
           className="mt-10 border-t border-[var(--divider)] pt-10"
         >
-          <div id="app-mode-panel-gui" role="tabpanel" aria-labelledby="app-mode-gui" hidden={activeTab !== 'gui'}>
+          <div id="app-mode-panel-gui" role="tabpanel" aria-label={dict.tabs.gui.label} hidden={activeTab !== 'gui'}>
             {activeTab === 'gui' && (
               <ProductShowcase
                 data={product}
@@ -96,7 +97,7 @@ export default function ModesShowcase({ dict, product, basePath, sourceBuildUrl 
               />
             )}
           </div>
-          <div id="app-mode-panel-cli" role="tabpanel" aria-labelledby="app-mode-cli" hidden={activeTab !== 'cli'}>
+          <div id="app-mode-panel-cli" role="tabpanel" aria-label={dict.tabs.cli.label} hidden={activeTab !== 'cli'}>
             {activeTab === 'cli' && (
               <Suspense fallback={null}>
                 <PowerShellShowcase

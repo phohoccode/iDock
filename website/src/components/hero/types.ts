@@ -110,6 +110,8 @@ export interface HeroSimCopy {
     changeHost: string;
     newFolder: string;
     sendFile: string;
+    dropMedia: string;
+    dragFile: string;
     defaultBadge: string;
     downloadItem: string;
     deleteItem: string;
@@ -130,8 +132,9 @@ export interface HeroSimCopy {
     autoMuteHint: string;
     volumeLabel: string;
     speakerLabel: string;
-    refreshLabel: string;
     windowSection: string;
+    language: string;
+    autoLanguage: string;
     themeLabel: string;
     darkMode: string;
     lightMode: string;

@@ -119,10 +119,10 @@ export function PhotosApp({
   const isVi = locale === 'vi';
   const [selected, setSelected] = useState<number | null>(null);
   const items = [
-    { src: `${screenshotsBase}control-hub-devices-360.webp`, label: isVi ? 'Bảng điều khiển' : 'Control Panel' },
+    { src: `${screenshotsBase}${isVi ? '' : 'en/'}control-hub-devices-360.webp`, label: isVi ? 'Bảng điều khiển' : 'Control Panel' },
     { src: `${screenshotsBase}iphone-pro-floating-360.webp`, label: 'iPhone Pro' },
-    { src: `${screenshotsBase}control-hub-diagnostics-360.webp`, label: isVi ? 'Kiểm tra lỗi' : 'Diagnostics' },
-    { src: `${screenshotsBase}control-hub-settings-360.webp`, label: isVi ? 'Cài đặt' : 'Settings' },
+    { src: `${screenshotsBase}${isVi ? '' : 'en/'}control-hub-diagnostics-360.webp`, label: isVi ? 'Kiểm tra lỗi' : 'Connection checks' },
+    { src: `${screenshotsBase}${isVi ? '' : 'en/'}control-hub-settings-360.webp`, label: isVi ? 'Cài đặt' : 'Settings' },
   ];
 
   return (
@@ -203,7 +203,7 @@ export function CameraApp({
         <button
           type="button"
           onClick={() => setZoom((z) => (z === '1x' ? '2x' : '1x'))}
-          className="absolute bottom-2 left-1/2 -translate-x-1/2 cursor-pointer rounded-full bg-black/65 px-2 py-0.5 font-mono text-[8.5px] font-semibold text-amber-300 backdrop-blur-sm"
+          className="absolute bottom-2 left-1/2 -translate-x-1/2 cursor-pointer rounded-full bg-black/65 px-2 py-0.5 font-mono text-[8.5px] font-semibold text-amber-300"
         >
           {zoom}
         </button>

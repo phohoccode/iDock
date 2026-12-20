@@ -1,17 +1,12 @@
-'use client'
-
 import { Checkbox, CheckboxIndicator, type CheckedState } from '@ui-sdk/react/checkbox'
 import { Check, Minus } from 'lucide-react'
 
-import { GlassLayer } from './glass-layer'
-
-export type GlassCheckboxProps = {
+export type UiCheckboxProps = {
   checked?: CheckedState
   defaultChecked?: CheckedState
   onCheckedChange?: (checked: CheckedState) => void
   shape?: 'rounded' | 'circle'
   size?: 'xs' | 'sm' | 'md'
-  glass?: boolean
   tone?: 'auto' | 'dark' | 'light'
   disabled?: boolean
   readOnly?: boolean
@@ -27,16 +22,12 @@ const sizes = {
   md: 'size-5 [&_svg]:size-3',
 }
 
-/**
- * GlassCheckbox — Liquid Glass checkbox supporting rounded-square and circular Apple-Photos selection states.
- */
-export function GlassCheckbox({
+export function UiCheckbox({
   checked,
   defaultChecked,
   onCheckedChange,
   shape = 'rounded',
   size = 'sm',
-  glass = true,
   tone = 'auto',
   disabled = false,
   readOnly = false,
@@ -44,7 +35,7 @@ export function GlassCheckbox({
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
   className = '',
-}: GlassCheckboxProps) {
+}: UiCheckboxProps) {
   const radius = shape === 'circle' ? 'rounded-full' : 'rounded-md'
   const uncheckedTone =
     tone === 'dark'
@@ -63,10 +54,8 @@ export function GlassCheckbox({
       name={name}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
-      data-glass-host={glass ? '' : undefined}
-      className={`relative inline-flex shrink-0 cursor-pointer items-center justify-center border backdrop-blur-md transition-colors duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] disabled:cursor-not-allowed disabled:opacity-45 data-[checked]:border-[#007aff] data-[checked]:bg-[#007aff] data-[indeterminate]:border-[#007aff] data-[indeterminate]:bg-[#007aff] ${radius} ${sizes[size]} ${uncheckedTone} ${className}`}
+      className={`relative inline-flex shrink-0 cursor-pointer items-center justify-center border transition-colors duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] disabled:cursor-not-allowed disabled:opacity-45 data-[checked]:border-[#007aff] data-[checked]:bg-[#007aff] data-[indeterminate]:border-[#007aff] data-[indeterminate]:bg-[#007aff] ${radius} ${sizes[size]} ${uncheckedTone} ${className}`}
     >
-      {glass && <GlassLayer material="tinted" pull={false} />}
       <CheckboxIndicator className="relative z-10 flex items-center justify-center text-white">
         {(state) =>
           state.indeterminate ? (
@@ -79,5 +68,3 @@ export function GlassCheckbox({
     </Checkbox>
   )
 }
-
-export default GlassCheckbox

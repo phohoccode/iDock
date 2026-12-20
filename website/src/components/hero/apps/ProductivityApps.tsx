@@ -175,7 +175,7 @@ export function MessagesApp({
   return (
     <div className="flex h-full w-full flex-col bg-[#000000] pt-8 pb-5 text-white">
       {/* iMessage Header */}
-      <div className="flex shrink-0 items-center justify-center gap-2 border-b border-white/10 bg-[#161618]/90 px-3 pb-1.5 backdrop-blur-md">
+      <div className="flex shrink-0 items-center justify-center gap-2 border-b border-white/10 bg-[#161618]/90 px-3 pb-1.5">
         <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-[9px] font-bold">
           M
         </span>
@@ -275,7 +275,7 @@ export function CalendarApp({ locale, landscape }: { locale: 'en' | 'vi'; landsc
           </div>
           {!landscape && (
             <div className="rounded-xl border-l-2 border-sky-400 bg-white/6 px-2.5 py-1.5">
-              <div className="text-[9px] font-semibold text-sky-300">{isVi ? 'Hình siêu nét, Wi-Fi mượt' : 'Sharp Screen & Steady Wi-Fi'}</div>
+              <div className="text-[9px] font-semibold text-sky-300">{isVi ? 'Xem iPhone qua Wi-Fi' : 'View your iPhone over Wi-Fi'}</div>
               <div className="text-[8px] text-zinc-400">{isVi ? 'Chuyển nhanh USB ↔ Wi-Fi' : 'Quick USB ↔ Wi-Fi Switch'}</div>
             </div>
           )}

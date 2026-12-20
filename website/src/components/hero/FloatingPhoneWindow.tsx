@@ -225,7 +225,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
           <button
             type="button"
             onClick={props.onToggleHud}
-            title={isVi ? 'Bật/tắt bảng thông số HUD (Ctrl+Shift+F)' : 'Toggle live HUD overlay (Ctrl+Shift+F)'}
+            title={isVi ? 'Xem hoặc ẩn thông số mẫu (Ctrl+Shift+F)' : 'Show or hide sample readings (Ctrl+Shift+F)'}
             aria-pressed={hudVisible}
             className={`absolute -top-2 -left-1.5 z-40 inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border px-1.5 font-mono text-[8px] font-semibold shadow-md transition-all ${
               hudVisible
@@ -236,7 +236,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
             }`}
           >
             <Activity className="h-2.5 w-2.5" />
-            <span>HUD</span>
+            <span>{isVi ? 'Thông số' : 'Stats'}</span>
           </button>
         )}
 
@@ -258,7 +258,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
             <button
               type="button"
               onClick={() => props.onToggleSideButton('silent')}
-              title={isVi ? 'Nút Tắt chuông / Action' : 'Silent / Action Switch'}
+              title={isVi ? 'Nút tắt chuông' : 'Silent / Action Switch'}
               className="group absolute top-[54px] -left-[10px] flex h-6 w-4 cursor-pointer items-center justify-end pr-[6px]"
             >
               <span className="h-4 w-[3px] rounded-l bg-slate-300/80 transition-all group-hover:bg-white group-active:translate-x-[1px]" />
@@ -301,7 +301,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
             <button
               type="button"
               onClick={() => props.onToggleSideButton('silent')}
-              title={isVi ? 'Nút Tắt chuông / Action' : 'Silent / Action Switch'}
+              title={isVi ? 'Nút tắt chuông' : 'Silent / Action Switch'}
               className="group absolute -bottom-[10px] left-[52px] flex h-4 w-6 cursor-pointer items-start justify-center pt-[6px]"
             >
               <span className="h-[3px] w-4 rounded-b bg-slate-300/80 transition-all group-hover:bg-white group-active:-translate-y-[1px]" />
@@ -369,7 +369,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
 
           {/* Left iOS Volume HUD Pill */}
           {volumeHudVisible && connected && (
-            <div className="pointer-events-none absolute top-14 left-2 z-40 flex h-24 w-2 flex-col justify-end overflow-hidden rounded-full bg-white/25 p-[1px] backdrop-blur-md">
+            <div className="pointer-events-none absolute top-14 left-2 z-40 flex h-24 w-2 flex-col justify-end overflow-hidden rounded-full bg-white/25 p-[1px]">
               <div className="w-full rounded-full bg-white transition-all duration-150" style={{ height: `${phoneRingerLevel}%` }} />
             </div>
           )}
@@ -377,23 +377,23 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
           {/* v0.6.0 Live Performance HUD Overlay (Ctrl+Shift+F) */}
           {hudVisible && connected && (
             <div
-              className="pointer-events-none absolute top-8 right-2 left-2 z-40 rounded-lg border border-emerald-400/35 bg-black/80 px-2 py-1 font-mono text-[7.5px] leading-snug text-slate-100 backdrop-blur-md"
+              className="pointer-events-none absolute top-8 right-2 left-2 z-40 rounded-lg border border-emerald-400/35 bg-black/80 px-2 py-1 font-mono text-[7.5px] leading-snug text-slate-100"
               aria-hidden="true"
             >
               <div className="flex items-center justify-between font-semibold text-emerald-400">
                 <span>{channel === 'airplay' ? 'AirPlay' : channel === 'usb' ? 'USB · 60 FPS' : 'Wi-Fi · 60 FPS'}</span>
-                <span>0 drops</span>
+                <span>{isVi ? 'Mẫu · 0 khung mất' : 'Sample · 0 drops'}</span>
               </div>
               <div className="mt-0.5 flex items-center justify-between text-slate-300">
-                <span>Dec: 8.9 ms</span>
-                <span>Audio: {soundActive ? '48 kHz' : 'Muted'}</span>
+                <span>{isVi ? 'Giải mã' : 'Decode'}: 8.9 ms</span>
+                <span>{isVi ? 'Âm thanh' : 'Audio'}: {soundActive ? '48 kHz' : isVi ? 'Tắt' : 'Muted'}</span>
               </div>
             </div>
           )}
 
           {/* HUD Toast below Dynamic Island */}
           {hudToast && (
-            <div className="pointer-events-none absolute top-9 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/15 bg-black/85 px-2.5 py-0.5 text-[9px] font-medium text-white backdrop-blur-md">
+            <div className="pointer-events-none absolute top-9 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/15 bg-black/85 px-2.5 py-0.5 text-[9px] font-medium text-white">
               {hudToast}
             </div>
           )}
@@ -401,14 +401,23 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
           {/* Floating Status Bar & Dynamic Island (always pinned over full-screen apps!) */}
           <div className={`pointer-events-none absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 text-[9px] font-semibold ${landscape ? 'pt-1.5' : 'pt-2.5'}`}>
             <span className="tabular-nums drop-shadow">13:04</span>
-            <div className="flex h-[17px] min-w-[66px] items-center justify-between gap-1.5 rounded-full bg-black px-2 shadow-sm">
+            <button
+              type="button"
+              disabled={!connected || locked || isAirPlay}
+              aria-label={`Dynamic Island · ${copy.phoneApps.music}`}
+              onClick={() => handleTileTap('music')}
+              className="pointer-events-auto flex h-[17px] min-w-[66px] items-center justify-between gap-1.5 rounded-full bg-black px-2 shadow-sm after:absolute after:inset-x-0 after:-inset-y-1.5 relative enabled:cursor-pointer enabled:hover:ring-1 enabled:hover:ring-white/50 focus-visible:outline-2 focus-visible:outline-white"
+            >
               <span className="h-1.5 w-1.5 rounded-full bg-slate-800 ring-1 ring-white/10" />
+              {connected && !locked && !isAirPlay && (
+                <Music className={musicPlaying ? 'size-3 text-rose-400' : 'size-2.5 text-white/75'} />
+              )}
               {connected && (
                 <span className="flex items-center gap-1 font-mono text-[8px] text-slate-200">
                   {silent ? <BellOff className="h-2.5 w-2.5 text-rose-400" /> : <span className="h-1.5 w-1.5 rounded-full bg-[#30d158]" />}
                 </span>
               )}
-            </div>
+            </button>
             <div className="flex items-center gap-1 font-mono text-[8px] drop-shadow">
               <Wifi className="h-2.5 w-2.5" />
               <span className="rounded bg-[#30d158] px-1 text-[7.5px] font-bold text-black">96</span>
@@ -439,7 +448,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
                 <div className={`font-semibold tracking-tight tabular-nums ${landscape ? 'text-2xl' : 'text-4xl'}`}>13:04</div>
               </div>
               <div className="space-y-1.5">
-                <div className="rounded-xl border border-white/15 bg-black/35 px-3 py-1.5 text-[9.5px] text-slate-200 backdrop-blur-md">
+                <div className="rounded-xl border border-white/15 bg-black/35 px-3 py-1.5 text-[9.5px] text-slate-200">
                   {copy.phoneLockedTitle}
                 </div>
                 <div className="text-[9px] text-slate-300/80">{copy.phoneLockedSub}</div>
@@ -496,7 +505,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
               </div>
 
               {!landscape && (
-                <div className="mt-1 rounded-xl border border-white/15 bg-black/30 p-2 backdrop-blur-md">
+                <div className="mt-1 rounded-xl border border-white/15 bg-black/30 p-2">
                   <div className="flex items-center justify-between text-[8.5px]">
                     <span className="font-semibold text-sky-300">
                       {isVi ? 'Chạm icon để mở app' : 'Tap any icon to open'}
@@ -504,15 +513,14 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
                     <span className="font-mono text-[8px] uppercase text-emerald-300">{typingMode}</span>
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[8px] text-slate-300">
-                    <span>{soundActive ? (isVi ? `Loa PC: ${pcVolume}%` : `PC Audio: ${pcVolume}%`) : copy.muted}</span>
-                    <span>{autoMutePhone ? (isVi ? 'Loa iPhone đã hạ' : 'Phone silenced') : isVi ? 'Loa iPhone bật' : 'Phone ring'}</span>
+                    <span>{soundActive ? (isVi ? `Loa máy: ${pcVolume}%` : `PC Audio: ${pcVolume}%`) : copy.muted}</span>
+                    <span>{autoMutePhone ? (isVi ? 'Loa iPhone tắt' : 'Phone silenced') : isVi ? 'Loa iPhone bật' : 'Phone sound on'}</span>
                   </div>
                 </div>
               )}
 
-              {/* Bottom Glass Dock */}
               <div className="mt-auto">
-                <div className={`mx-auto flex items-center justify-around rounded-[14px] border border-white/15 bg-white/12 px-2 backdrop-blur-md ${landscape ? 'max-w-[180px] py-1' : 'py-1.5'}`}>
+                <div className={`mx-auto flex items-center justify-around rounded-[14px] border border-white/15 bg-white/12 px-2 ${landscape ? 'max-w-[180px] py-1' : 'py-1.5'}`}>
                   <button type="button" onClick={() => handleTileTap('messages')} className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[7px] bg-emerald-500 text-white sm:h-7 sm:w-7" aria-label={copy.phoneApps.messages}>
                     <MessageCircle className="h-3.5 w-3.5" />
                   </button>
@@ -529,7 +537,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
                 <button
                   type="button"
                   onClick={props.onOpenSwitcher}
-                  title={isVi ? 'Bấm để mở Đa nhiệm (App Switcher)' : 'Tap for App Switcher'}
+                  title={isVi ? 'Xem các ứng dụng đang mở' : 'Tap for App Switcher'}
                   aria-label={copy.tiles.switcher}
                   className="mx-auto mt-0.5 flex h-5 w-24 touch-none cursor-pointer items-center justify-center"
                 >
@@ -542,7 +550,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
             <>
               {/* Blurred Home Wallpaper revealed when shrinking app */}
               <div
-                className="pointer-events-none absolute inset-0 bg-black/35 backdrop-blur-md transition-opacity"
+                className="pointer-events-none absolute inset-0 bg-black/35 transition-opacity"
                 style={{ opacity: dragProgress > 0.05 ? 1 : 0 }}
                 aria-hidden="true"
               />
@@ -629,7 +637,7 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
                   onPointerMove={moveAppDrag}
                   onPointerUp={endAppDrag}
                   onPointerCancel={endAppDrag}
-                  title={isVi ? 'Bấm hoặc kéo thanh Home để thoát app' : 'Click or drag Home bar to exit app'}
+                  title={isVi ? 'Bấm hoặc kéo thanh dưới cùng để về màn hình chính' : 'Click or drag the bottom bar to go home'}
                   className="absolute bottom-0 inset-x-0 z-30 flex h-7 touch-none cursor-grab items-end justify-center pb-1.5 active:cursor-grabbing"
                 >
                   <span className="h-1 w-16 rounded-full bg-white/80 shadow-sm transition-transform hover:scale-x-110" />

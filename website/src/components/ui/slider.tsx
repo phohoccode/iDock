@@ -1,10 +1,6 @@
-'use client'
-
 import { Slider, SliderControl, SliderIndicator, SliderThumb, SliderTrack } from '@ui-sdk/react/slider'
 
-import { GlassLayer } from './glass-layer'
-
-export type GlassSliderProps = {
+export type UiSliderProps = {
   value?: number
   defaultValue?: number
   onValueChange?: (value: number) => void
@@ -15,7 +11,6 @@ export type GlassSliderProps = {
   disabled?: boolean
   name?: string
   size?: 'xs' | 'sm' | 'md'
-  glass?: boolean
   tone?: 'auto' | 'dark' | 'light'
   'aria-label'?: string
   'aria-labelledby'?: string
@@ -28,10 +23,7 @@ const sizes = {
   md: { control: 'h-6', track: 'h-2.5', thumb: 'h-5 w-7' },
 }
 
-/**
- * GlassSlider — continuous range slider with an accented glass track and clear Liquid Glass thumb droplet.
- */
-export function GlassSlider({
+export function UiSlider({
   value,
   defaultValue,
   onValueChange,
@@ -42,12 +34,11 @@ export function GlassSlider({
   disabled = false,
   name,
   size = 'sm',
-  glass = true,
   tone = 'auto',
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
   className = '',
-}: GlassSliderProps) {
+}: UiSliderProps) {
   const s = sizes[size]
   const trackTone =
     tone === 'dark'
@@ -86,16 +77,10 @@ export function GlassSlider({
           <SliderThumb
             aria-label={ariaLabel}
             aria-labelledby={ariaLabelledBy}
-            data-glass-host={glass ? '' : undefined}
-            data-glass-slide="disc"
-            className={`rounded-full border backdrop-blur-md outline-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#3291FF] ${s.thumb} ${thumbFallback}`}
-          >
-            {glass && <GlassLayer material="clear" tint={0.35} pull={false} />}
-          </SliderThumb>
+            className={`rounded-full border outline-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#3291FF] ${s.thumb} ${thumbFallback}`}
+          />
         </SliderTrack>
       </SliderControl>
     </Slider>
   )
 }
-
-export default GlassSlider

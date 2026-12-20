@@ -41,18 +41,18 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
     muted: 'Đã tắt tiếng',
     quickSetup: 'THIẾT LẬP NHANH',
     devModeTitle: 'Chế độ nhà phát triển',
-    devModeSub: 'Đã bật — sẵn sàng chuột & bàn phím PC',
+    devModeSub: 'Đã bật để dùng chuột và bàn phím',
     devModeBadge: 'Đã bật',
     airplayTitle: 'Chỉ xem màn hình (AirPlay)',
-    airplaySub: 'Chiếu hình + âm thanh không cần cấu hình',
+    airplaySub: 'Xem và nghe trên máy tính',
     airplayOpen: 'Chỉ xem AirPlay',
     airplayActive: 'Đang AirPlay',
-    ddiTitle: 'Kết nối iPhone nâng cao',
-    ddiSub: 'Đã sẵn sàng điều khiển mượt 60 hình/giây',
+    ddiTitle: 'Điều khiển iPhone',
+    ddiSub: 'Sẵn sàng nhận thao tác',
     ddiBadge: 'Sẵn sàng',
-    wirelessTitle: 'Chuyển nhanh USB ↔ Wi-Fi',
-    wirelessSubWifi: 'Đang kết nối & điều khiển qua Wi-Fi',
-    wirelessSubUsb: 'Đang kết nối trực tiếp qua cáp USB',
+    wirelessTitle: 'Dùng cáp hoặc Wi-Fi',
+    wirelessSubWifi: 'Đang dùng Wi-Fi',
+    wirelessSubUsb: 'Đang dùng cáp USB',
     switchUsb: 'Chuyển qua USB',
     switchWifi: 'Chuyển qua Wi-Fi',
     tabs: {
@@ -62,7 +62,7 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       settings: 'Cài đặt',
     },
     files: {
-      header: 'TỆP TIN & ẢNH',
+      header: 'ẢNH VÀ TỆP',
       auto: 'Tự động',
       refresh: 'Làm mới',
       storageSummary: '162.0 GB / 256.0 GB · Trống 94.0 GB',
@@ -78,49 +78,52 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       clearSel: 'Bỏ chọn',
       viewGrid: 'Lưới',
       viewList: 'Danh sách',
-      downloadSel: 'Tải chọn',
+      downloadSel: 'Lưu',
       backupNew: 'Sao lưu mới',
       folderTitle: 'Thư mục iDock trên iPhone',
       folderPath: 'Mở trên iPhone: Tệp › Trên iPhone › iDock',
       changeHost: 'Đổi nơi chứa',
       newFolder: 'Thư mục mới',
       sendFile: 'Gửi tệp',
+      dropMedia: 'Kéo ảnh vào đây để thử lưu về máy',
+      dragFile: 'Kéo tệp mẫu vào thư mục bên dưới',
       defaultBadge: 'Mặc định',
       downloadItem: 'Tải',
       deleteItem: 'Xóa',
       doneBadge: 'Hoàn tất',
       dismiss: 'Đóng',
     },
-    doctorTitle: 'KIỂM TRA HỆ THỐNG',
-    doctorSummaryWarn: 'Hệ thống cơ bản sẵn sàng, có vài điểm nhỏ nên kiểm tra.',
-    doctorSummaryOk: 'Tất cả tầng kết nối đã sẵn sàng — mượt mà qua USB & Wi-Fi.',
+    doctorTitle: 'KIỂM TRA KẾT NỐI',
+    doctorSummaryWarn: 'Có một mục cần kiểm tra.',
+    doctorSummaryOk: 'Đã sẵn sàng kết nối.',
     rescan: 'Quét lại',
     fixNow: 'Sửa ngay',
     badgeOk: 'Tốt',
     badgeWarn: 'Lưu ý',
     settings: {
       audioSection: 'ÂM THANH',
-      pcAudio: 'Phát âm thanh iPhone ra loa máy tính',
+      pcAudio: 'Nghe qua loa máy tính',
       autoMute: 'Tự tắt loa iPhone khi kết nối',
       autoMuteHint: 'Tránh vọng tiếng khi nghe âm thanh qua loa máy tính.',
       volumeLabel: 'Âm lượng',
-      speakerLabel: 'Loa đầu ra',
-      refreshLabel: 'Làm mới',
+      speakerLabel: 'Chọn loa',
       windowSection: 'GIAO DIỆN & CỬA SỔ',
+      language: 'Ngôn ngữ',
+      autoLanguage: 'Tự động',
       themeLabel: 'Giao diện',
       darkMode: 'Tối',
       lightMode: 'Sáng',
       pinTop: 'Ghim iPhone luôn nổi trên cùng',
-      clipboardSync: 'Sao chép & dán hai chiều (Ctrl+C / V)',
+      clipboardSync: 'Sao chép và dán hai chiều',
       windowSize: 'Kích thước cửa sổ mặc định',
       inputSection: 'BÀN PHÍM',
       typingMode: 'Kiểu gõ tiếng Việt',
     },
-    mobileSwitchHub: 'Bảng điều khiển',
-    mobileSwitchPhone: 'Màn hình iPhone',
+    mobileSwitchHub: 'Điều khiển',
+    mobileSwitchPhone: 'iPhone',
     phoneDisconnectedTitle: 'Chưa kết nối iPhone',
-    phoneDisconnectedSub: 'Bấm Kết nối ở Bảng điều khiển để bắt đầu.',
-    phoneAirplayBanner: 'AirPlay Chỉ xem · Hỗ trợ hình + âm thanh trên PC',
+    phoneDisconnectedSub: 'Chọn Kết nối trong bảng điều khiển.',
+    phoneAirplayBanner: 'AirPlay chỉ cho phép xem và nghe',
     phoneLockedTitle: 'Đã khóa màn hình iPhone',
     phoneLockedSub: 'Chạm để mở khóa',
     phoneLockDate: 'Thứ Ba, 15 tháng 12',
@@ -154,20 +157,20 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       rotated: 'Đã xoay khung iPhone 90°',
       zoomed: 'Đã đổi tỉ lệ cửa sổ',
       disconnected: 'Đã ngắt kết nối',
-      connected: 'Đã kết nối lại mượt mà',
+      connected: 'Đã kết nối lại',
       airplayOn: 'Đang chạy AirPlay (Chỉ xem)',
       airplayOff: 'Đã quay lại điều khiển đầy đủ',
-      airplayBlocked: 'AirPlay chỉ xem — chuyển USB/Wi-Fi để chạm',
-      hotswapWifi: 'Đã chuyển sang Wi-Fi mượt mà',
-      hotswapUsb: 'Đã chuyển sang cáp USB siêu nét',
+      airplayBlocked: 'Dùng cáp hoặc Wi-Fi để điều khiển',
+      hotswapWifi: 'Đã chuyển sang Wi-Fi',
+      hotswapUsb: 'Đã chuyển sang cáp USB',
       fixed: 'Đã mở quyền tường lửa Windows',
-      rescanned: 'Đã quét xong hệ thống',
+      rescanned: 'Đã kiểm tra xong',
       pasted: 'Đã dán nội dung từ máy tính',
       silentOn: 'Đã bật chế độ Im lặng',
       silentOff: 'Đã bật chuông iPhone',
       switcherCleared: 'Đã đóng các ứng dụng đang mở',
-      hudOn: 'Đã bật HUD thông số (60 FPS)',
-      hudOff: 'Đã ẩn HUD thông số',
+      hudOn: 'Đã hiện thông số mẫu',
+      hudOff: 'Đã ẩn thông số',
       backedUp: 'Đã sao lưu ảnh gốc 100%',
       fileSent: 'Đã gửi tệp sang Thư mục iDock',
       folderCreated: 'Đã tạo thư mục con mới',
@@ -196,18 +199,18 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
     muted: 'Muted',
     quickSetup: 'QUICK SETUP',
     devModeTitle: 'Developer Mode',
-    devModeSub: 'Enabled — mouse & keyboard ready',
+    devModeSub: 'Ready for mouse and keyboard control',
     devModeBadge: 'Active',
     airplayTitle: 'View-Only Screen (AirPlay)',
-    airplaySub: 'Video + audio without phone setup',
+    airplaySub: 'Watch and listen on your computer',
     airplayOpen: 'AirPlay View',
     airplayActive: 'AirPlay On',
-    ddiTitle: 'iPhone Direct Link',
-    ddiSub: 'Ready for smooth 60fps control',
+    ddiTitle: 'Control your iPhone',
+    ddiSub: 'Ready for your input',
     ddiBadge: 'Ready',
-    wirelessTitle: 'Switch USB ↔ Wi-Fi',
-    wirelessSubWifi: 'Connected & controlling over Wi-Fi',
-    wirelessSubUsb: 'Streaming live over USB cable',
+    wirelessTitle: 'Use USB or Wi-Fi',
+    wirelessSubWifi: 'Connected over Wi-Fi',
+    wirelessSubUsb: 'Connected by USB',
     switchUsb: 'Switch to USB',
     switchWifi: 'Switch to Wi-Fi',
     tabs: {
@@ -217,7 +220,7 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       settings: 'Settings',
     },
     files: {
-      header: 'FILES & PHOTOS',
+      header: 'PHOTOS AND FILES',
       auto: 'Auto',
       refresh: 'Refresh',
       storageSummary: '162.0 GB / 256.0 GB · 94.0 GB free',
@@ -240,42 +243,45 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       changeHost: 'Change location',
       newFolder: 'New folder',
       sendFile: 'Send file',
+      dropMedia: 'Drop a photo here to try saving it to your PC',
+      dragFile: 'Drag a sample file to the folder below',
       defaultBadge: 'Default',
       downloadItem: 'Save',
       deleteItem: 'Delete',
       doneBadge: 'Done',
       dismiss: 'Close',
     },
-    doctorTitle: 'SYSTEM DIAGNOSTICS',
-    doctorSummaryWarn: 'System is mostly ready, with 1 minor item worth checking.',
-    doctorSummaryOk: 'All checks passed — ready for smooth USB & Wi-Fi sessions.',
+    doctorTitle: 'CONNECTION CHECKS',
+    doctorSummaryWarn: 'One item needs your attention.',
+    doctorSummaryOk: 'Ready to connect.',
     rescan: 'Rescan',
     fixNow: 'Fix Now',
     badgeOk: 'Good',
     badgeWarn: 'Check',
     settings: {
       audioSection: 'AUDIO',
-      pcAudio: 'Play iPhone audio on PC speakers',
+      pcAudio: 'Play sound on computer',
       autoMute: 'Auto-mute iPhone speaker on connect',
       autoMuteHint: 'Prevents echo while listening on your Windows speakers.',
       volumeLabel: 'Volume',
-      speakerLabel: 'Output Speaker',
-      refreshLabel: 'Refresh',
+      speakerLabel: 'Output device',
       windowSection: 'APPEARANCE & WINDOW',
+      language: 'Language',
+      autoLanguage: 'Auto',
       themeLabel: 'Theme',
       darkMode: 'Dark',
       lightMode: 'Light',
       pinTop: 'Keep iPhone window always on top',
-      clipboardSync: 'Two-way copy & paste (Ctrl+C / V)',
+      clipboardSync: 'Copy and paste both ways',
       windowSize: 'Default window height',
       inputSection: 'KEYBOARD',
-      typingMode: 'Vietnamese typing mode',
+      typingMode: 'Vietnamese typing',
     },
-    mobileSwitchHub: 'Control Hub',
-    mobileSwitchPhone: 'iPhone Screen',
+    mobileSwitchHub: 'Controls',
+    mobileSwitchPhone: 'iPhone',
     phoneDisconnectedTitle: 'iPhone Disconnected',
-    phoneDisconnectedSub: 'Click Connect in Control Hub to start.',
-    phoneAirplayBanner: 'AirPlay View-Only · PC video + audio active',
+    phoneDisconnectedSub: 'Select Connect in the control panel.',
+    phoneAirplayBanner: 'AirPlay lets you watch and listen only',
     phoneLockedTitle: 'iPhone Locked',
     phoneLockedSub: 'Tap to unlock',
     phoneLockDate: 'Tuesday, Dec 15',
@@ -309,20 +315,20 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       rotated: 'Rotated window 90°',
       zoomed: 'Updated window scale',
       disconnected: 'Session disconnected',
-      connected: 'Reconnected smoothly',
+      connected: 'Reconnected',
       airplayOn: 'Switched to AirPlay',
       airplayOff: 'Returned to Full Control',
-      airplayBlocked: 'AirPlay is view-only — use USB/Wi-Fi to tap',
-      hotswapWifi: 'Switched to smooth Wi-Fi',
-      hotswapUsb: 'Switched to crisp USB cable',
+      airplayBlocked: 'Use USB or Wi-Fi for control',
+      hotswapWifi: 'Switched to Wi-Fi',
+      hotswapUsb: 'Switched to USB',
       fixed: 'Added Windows Firewall rule',
-      rescanned: 'System check completed',
+      rescanned: 'Checks complete',
       pasted: 'Pasted from your PC',
       silentOn: 'Silent mode enabled',
       silentOff: 'Ringer enabled',
       switcherCleared: 'Closed open apps',
-      hudOn: 'Live HUD enabled (60 FPS)',
-      hudOff: 'Live HUD hidden',
+      hudOn: 'Showing sample readings',
+      hudOff: 'Readings hidden',
       backedUp: 'Backed up original photos',
       fileSent: 'Sent file to iDock folder',
       folderCreated: 'Created new subfolder',
@@ -337,8 +343,8 @@ function initialChecks(locale: 'en' | 'vi'): DoctorCheckItem[] {
   return [
     {
       id: 'amds',
-      title: isVi ? 'Dịch vụ kết nối Apple' : 'Apple Devices Service',
-      summary: isVi ? 'Ứng dụng hỗ trợ kết nối iPhone của Apple đang chạy bình thường.' : 'Apple USB connection service is running normally.',
+      title: isVi ? 'Kết nối qua cáp' : 'USB connection',
+      summary: isVi ? 'Ứng dụng hỗ trợ kết nối iPhone của Apple đang chạy bình thường.' : 'Apple Devices is ready to connect your iPhone.',
       status: 'pass',
     },
     {
@@ -355,16 +361,16 @@ function initialChecks(locale: 'en' | 'vi'): DoctorCheckItem[] {
     },
     {
       id: 'firewall',
-      title: isVi ? 'Tường lửa & tìm iPhone' : 'Firewall & Discovery',
-      summary: isVi ? 'Tường lửa Windows có thể đang chặn kết nối Wi-Fi hoặc AirPlay.' : 'Windows Firewall may block wireless Wi-Fi or AirPlay discovery.',
+      title: isVi ? 'Tìm iPhone qua Wi-Fi' : 'Find iPhone over Wi-Fi',
+      summary: isVi ? 'Tường lửa Windows có thể đang chặn kết nối Wi-Fi hoặc AirPlay.' : 'Windows Firewall may be blocking Wi-Fi or AirPlay.',
       hint: isVi ? 'Bấm Sửa ngay để tự động mở quyền cho iDock.' : 'Click Fix Now to allow iDock in Windows Firewall.',
       status: 'warn',
       fixable: true,
     },
     {
       id: 'gpu',
-      title: isVi ? 'Card đồ họa hiển thị' : 'Graphics Hardware Decode',
-      summary: isVi ? 'Card đồ họa hỗ trợ tăng tốc hiển thị mượt mà.' : 'GPU hardware video acceleration is ready.',
+      title: isVi ? 'Hiển thị hình ảnh' : 'Video playback',
+      summary: isVi ? 'Máy tính có thể hiển thị video từ iPhone.' : 'Your computer can display video from your iPhone.',
       status: 'pass',
     },
   ];
@@ -405,8 +411,11 @@ export function useHeroStage({
   locale: 'en' | 'vi';
   screenshotsBase?: string;
 }) {
-  const copy = HERO_SIM_COPY[locale];
-  const isVi = locale === 'vi';
+  // In the simulation the page locale stands in for the Windows language.
+  const [language, setLanguage] = useState<'auto' | 'vi' | 'en'>('auto');
+  const hubLocale = language === 'auto' ? locale : language;
+  const copy = HERO_SIM_COPY[hubLocale];
+  const isVi = hubLocale === 'vi';
   const speakers = isVi
     ? ['Mặc định hệ thống', 'Loa Realtek Audio', 'Tai nghe USB']
     : ['System Default', 'Realtek Speakers', 'USB Headset'];
@@ -434,7 +443,7 @@ export function useHeroStage({
   const [clipboardSync, setClipboardSync] = useState(true);
   const [windowHeightPx, setWindowHeightPx] = useState(820);
   const [typingMode, setTypingMode] = useState<'vni' | 'telex'>('vni');
-  const [speakerName, setSpeakerName] = useState(speakers[0]);
+  const [speakerIndex, setSpeakerIndex] = useState(0);
 
   // v0.6.0 Files Tab State
   const [fileTransport, setFileTransport] = useState<FileTransportPref>('auto');
@@ -460,7 +469,15 @@ export function useHeroStage({
   const [phoneRingerLevel, setPhoneRingerLevel] = useState(70);
 
   const [doctorRunning, setDoctorRunning] = useState(false);
-  const [checks, setChecks] = useState<DoctorCheckItem[]>(() => initialChecks(locale));
+  const [firewallFixed, setFirewallFixed] = useState(false);
+  const checks = initialChecks(hubLocale);
+  const firewall = checks.find((item) => item.id === 'firewall');
+  if (firewallFixed && firewall) {
+    firewall.status = 'pass';
+    firewall.fixable = false;
+    firewall.hint = undefined;
+    firewall.summary = isVi ? 'Đã cho phép iDock qua tường lửa Windows.' : 'Allowed iDock through Windows Firewall.';
+  }
 
   const toastTimerRef = useRef<number | null>(null);
   const phoneToastTimerRef = useRef<number | null>(null);
@@ -484,6 +501,7 @@ export function useHeroStage({
       setConnected(true);
       setLocked(false);
       setAppSwitcher(false);
+      setFilesBanner(null);
 
       if (preset === 'display') {
         setHubTab('devices');
@@ -506,14 +524,14 @@ export function useHeroStage({
         setActiveApp('music');
         setRecentApps((prev) => ['music', ...prev.filter((item) => item !== 'music')]);
         setLandscape(true);
-        flashToast(isVi ? `Âm thanh PC: ${pcVolume}%` : `PC Audio: ${pcVolume}%`);
+        flashToast(isVi ? `Âm lượng: ${pcVolume}%` : `Volume: ${pcVolume}%`);
       } else if (preset === 'photos') {
         setLandscape(false);
         setHubTab('files');
         setFilesSubTab('media');
         setMediaViewMode('grid');
         setMobilePane('hub');
-        flashToast(isVi ? 'Lưới ảnh 4 cột · Xuất ảnh gốc' : '4-Column Photo Grid');
+        flashToast(isVi ? 'Chọn ảnh để lưu bản gốc' : 'Choose photos to save');
       } else if (preset === 'files') {
         setLandscape(false);
         setHubTab('files');
@@ -521,7 +539,7 @@ export function useHeroStage({
         setActiveApp('files');
         setRecentApps((prev) => ['files', ...prev.filter((item) => item !== 'files')]);
         setMobilePane('hub');
-        flashToast(isVi ? 'Thư mục iDock đồng bộ hai chiều' : 'Two-way iDock Folder');
+        flashToast(isVi ? 'Thử kéo tệp vào thư mục iDock' : 'Try dragging a file into iDock');
       } else if (preset === 'handoff') {
         setHubTab('devices');
         setLandscape(false);
@@ -719,19 +737,7 @@ export function useHeroStage({
 
   const handleFixDoctor = (id: string) => {
     setHasInteracted(true);
-    setChecks((prev) =>
-      prev.map((c) =>
-        c.id === id
-          ? {
-              ...c,
-              status: 'pass',
-              summary: isVi
-                ? 'Đã mở quyền tường lửa Windows cho Wi-Fi & AirPlay.'
-                : 'Allowed iDock through Windows Firewall for Wi-Fi & AirPlay.',
-            }
-          : c
-      )
-    );
+    if (id === 'firewall') setFirewallFixed(true);
     flashToast(copy.toasts.fixed);
   };
 
@@ -750,16 +756,17 @@ export function useHeroStage({
     setSelectedMediaIds(allSelected ? [] : visibleIds);
   };
 
-  const handleDownloadSelectedMedia = () => {
+  const handleDownloadSelectedMedia = (id?: string) => {
+    const ids = id ? [id] : selectedMediaIds;
+    if (!ids.length) return;
     setHasInteracted(true);
-    if (selectedMediaIds.length === 0) return;
-    const count = selectedMediaIds.length;
+    const count = ids.length;
     setMediaItems((prev) =>
-      prev.map((item) => (selectedMediaIds.includes(item.id) ? { ...item, backedUp: true } : item))
+      prev.map((item) => (ids.includes(item.id) ? { ...item, backedUp: true } : item))
     );
-    setSelectedMediaIds([]);
+    setSelectedMediaIds((prev) => prev.filter((item) => !ids.includes(item)));
     setFilesBanner(
-      isVi ? `Đã xuất ${count} mục gốc → ...\\Pictures\\iDock` : `Exported ${count} original items → ...\\Pictures\\iDock`
+      isVi ? `Đã lưu ${count} bản gốc vào thư mục iDock trên máy tính` : `Saved ${count} ${count === 1 ? 'original' : 'originals'} to the iDock folder on your computer`
     );
     flashToast(copy.toasts.backedUp);
   };
@@ -836,7 +843,14 @@ export function useHeroStage({
 
   const controlHubProps: ComponentProps<typeof ControlHubWindow> = {
     copy,
-    locale,
+    locale: hubLocale,
+    language,
+    onLanguageChange: (next) => {
+      setLanguage(next);
+      setFilesBanner(null);
+      setHubToast(null);
+      setHasInteracted(true);
+    },
     channel,
     connected,
     hubTab,
@@ -851,7 +865,7 @@ export function useHeroStage({
     clipboardSync,
     windowHeightPx,
     typingMode,
-    speakerName,
+    speakerName: speakers[speakerIndex],
     speakers,
     toast: hubToast,
     doctorRunning,
@@ -905,7 +919,7 @@ export function useHeroStage({
     },
     onSpeakerChange: (s) => {
       setHasInteracted(true);
-      setSpeakerName(s);
+      setSpeakerIndex(speakers.indexOf(s));
       flashToast(s);
     },
     onTypingModeChange: (m) => {
@@ -950,7 +964,7 @@ export function useHeroStage({
   };
 
   const phoneWindowProps: ComponentProps<typeof FloatingPhoneWindow> = {
-    copy,
+    copy: HERO_SIM_COPY[locale],
     locale,
     screenshotsBase,
     channel,
@@ -1031,7 +1045,7 @@ export function useHeroStage({
     onNoteChange: (val) => setNoteText(val),
     onInsertQuickNote: (chip) => setNoteText((prev) => (prev.trim() ? `${prev.trim()} ${chip}` : chip)),
     onPasteNote: () => {
-      const clip = isVi ? ' [Đã dán từ PC]' : ' [Pasted from PC]';
+      const clip = isVi ? ' [Đã dán từ máy tính]' : ' [Pasted from PC]';
       setNoteText((prev) => prev + clip);
       flashToast(copy.toasts.pasted);
       flashPhoneToast(copy.toasts.pasted);
@@ -1070,7 +1084,10 @@ export function useHeroStage({
     setClipboardSync(true);
     setWindowHeightPx(820);
     setTypingMode('vni');
-    setSpeakerName(speakers[0]);
+    setSpeakerIndex(0);
+    setLanguage('auto');
+    sendCounterRef.current = 0;
+    folderCounterRef.current = 1;
     setFileTransport('auto');
     setFilesSubTab('media');
     setMediaFilter('all');
@@ -1079,7 +1096,7 @@ export function useHeroStage({
     setSelectedMediaIds(['m1', 'm3']);
     setFolderItems(initialFolderItems());
     setFilesBanner(null);
-    setNoteText(copy.notesInitial);
+    setNoteText(HERO_SIM_COPY[locale].notesInitial);
     setMusicPlaying(true);
     setTrackIndex(0);
     setFlash(false);
@@ -1088,12 +1105,12 @@ export function useHeroStage({
     setVolumeHudVisible(false);
     setPhoneRingerLevel(70);
     setDoctorRunning(false);
-    setChecks(initialChecks(locale));
+    setFirewallFixed(false);
     setHasInteracted(false);
-  }, [copy.notesInitial, locale, speakers]);
+  }, [locale]);
 
   return {
-    copy,
+    copy: HERO_SIM_COPY[locale],
     channel,
     connected,
     landscape,

@@ -26,15 +26,15 @@ const viHome = getLocalePath('vi');
   <main id="main-content" class="flex min-h-[65vh] items-center justify-center px-4 py-24">
     <div class="mx-auto max-w-lg text-center">
       <div class="font-mono text-xs font-semibold uppercase tracking-[0.16em]" style="color: var(--accent-text);">
-        404 · Not Found
+        404
       </div>
       <h1 class="mt-3 text-3xl font-semibold tracking-tight sm:text-5xl" style="color: var(--text);">
-        Page not found.
+        Page not found. <span lang="vi" class="mt-2 block">Không tìm thấy trang.</span>
       </h1>
       <p class="mt-4 text-sm leading-relaxed sm:text-base" style="color: var(--text-secondary);">
-        We couldn’t find the page you were looking for. Head back home to explore or download iDock.
-        <span class="mt-1 block" style="color: var(--text-muted);">
-          Trang bạn tìm không tồn tại hoặc đã được chuyển đi. Quay về trang chủ để xem tính năng hoặc tải iDock.
+        Return home to explore iDock or download the app.
+        <span lang="vi" class="mt-1 block" style="color: var(--text-muted);">
+          Về trang chủ để xem tính năng hoặc tải iDock.
         </span>
       </p>
 
@@ -44,14 +44,14 @@ const viHome = getLocalePath('vi');
           class="btn-press inline-flex h-11 items-center rounded-xl px-5 text-sm font-semibold text-white"
           style="background-color: var(--accent);"
         >
-          Back to Home (EN)
+          Home in English
         </a>
         <a
-          href={viHome}
+          lang="vi" href={viHome}
           class="btn-press inline-flex h-11 items-center rounded-xl border px-5 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
           style="border-color: var(--border-strong); color: var(--text);"
         >
-          Về trang chủ (VI)
+          Trang chủ tiếng Việt
         </a>
       </div>
     </div>

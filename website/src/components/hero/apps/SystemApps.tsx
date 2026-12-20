@@ -46,15 +46,15 @@ export function SafariApp({ locale, landscape }: { locale: 'en' | 'vi'; landscap
             <p className="mt-1 text-[8.5px] leading-relaxed text-slate-300">
               {site === 'idock'
                 ? isVi
-                  ? 'Màn hình siêu nét, nghe loa máy tính, gõ tiếng Việt và chuyển nhanh USB / Wi-Fi.'
-                  : 'Crisp screen mirroring, PC speaker audio, Vietnamese typing & quick USB/Wi-Fi switch.'
+                  ? 'Xem màn hình iPhone, nghe qua loa máy tính và gõ tiếng Việt.'
+                  : 'View your iPhone screen, listen on your computer and type in Vietnamese.'
                 : site === 'github'
                 ? isVi
-                  ? 'Chạy 100% trên máy bạn · Nhẹ máy · Không gửi dữ liệu ra ngoài.'
-                  : '100% private on your PC · Lightweight · Zero cloud.'
+                  ? 'iPhone và máy tính trao đổi dữ liệu trực tiếp qua cáp hoặc Wi-Fi.'
+                  : 'Your iPhone and computer share data directly over USB or Wi-Fi.'
                 : isVi
-                ? 'Dùng cho iOS 17 trở lên, không cần bẻ khóa hay cài app phức tạp.'
-                : 'Works on iOS 17+, no jailbreak or extra phone apps needed.'}
+                ? 'Từ iOS 17, bạn không cần cài thêm ứng dụng trên iPhone.'
+                : 'On iOS 17 or later, you need no extra apps on your iPhone.'}
             </p>
           </div>
 
@@ -71,7 +71,7 @@ export function SafariApp({ locale, landscape }: { locale: 'en' | 'vi'; landscap
                   color: site === tab ? '#e0f2fe' : '#cbd5e1',
                 }}
               >
-                {tab === 'idock' ? 'Home' : tab === 'github' ? 'GitHub' : 'Docs'}
+                {tab === 'idock' ? (isVi ? 'Trang chủ' : 'Home') : tab === 'github' ? 'GitHub' : isVi ? 'Hướng dẫn' : 'Docs'}
               </button>
             ))}
           </div>
@@ -80,7 +80,7 @@ export function SafariApp({ locale, landscape }: { locale: 'en' | 'vi'; landscap
 
       {/* iOS Bottom Safari URL Bar */}
       <div className="shrink-0 px-2.5 pt-1">
-        <div className="flex h-7 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-black/55 px-2.5 text-[9px] text-slate-200 backdrop-blur-md">
+        <div className="flex h-7 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-black/55 px-2.5 text-[9px] text-slate-200">
           <Lock className="h-2.5 w-2.5 text-emerald-400" />
           <span className="truncate font-mono">{urls[site]}</span>
         </div>
@@ -162,10 +162,10 @@ export function IosSettingsApp({
               <span className="flex h-4.5 w-4.5 items-center justify-center rounded bg-emerald-500">
                 <Volume2 className="h-2.5 w-2.5 text-white" />
               </span>
-              <span>{isVi ? 'Loa máy iPhone' : 'Phone Speaker'}</span>
+              <span>{isVi ? 'Loa iPhone' : 'Phone Speaker'}</span>
             </span>
             <span className="text-[8.5px] text-zinc-400">
-              {pcAudioEnabled && autoMutePhone ? (isVi ? 'Đã hạ (0%)' : 'Auto-muted') : isVi ? 'Đang bật' : 'Active'}
+              {pcAudioEnabled && autoMutePhone ? (isVi ? 'Đã tắt tiếng' : 'Auto-muted') : isVi ? 'Đang bật' : 'Active'}
             </span>
           </div>
         </div>

@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from 'react';
 import { Check, ChevronDown, Info, Minus, X } from 'lucide-react';
-import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { UiButton } from '@/components/ui';
 import type { Compatibility } from '@/lib/compatibility';
 import { useRelease } from '@/lib/release-client';
 
@@ -30,7 +30,7 @@ export default function CompatibilityDialog({ compatibility, dialogRef, autoOpen
       id="compatibility-dialog"
       aria-labelledby="compatibility-title"
       aria-describedby="compatibility-description"
-      className="modal-panel-enter m-auto w-[calc(100%-1.5rem)] max-w-5xl overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-window)] backdrop:bg-black/65 backdrop:backdrop-blur-sm sm:w-[calc(100%-3rem)] sm:rounded-3xl"
+      className="modal-panel-enter m-auto w-[calc(100%-1.5rem)] max-w-5xl overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-window)] backdrop:bg-black/65 sm:w-[calc(100%-3rem)] sm:rounded-3xl"
       onClick={(event) => {
         if (event.target === event.currentTarget) event.currentTarget.close();
       }}
@@ -45,16 +45,14 @@ export default function CompatibilityDialog({ compatibility, dialogRef, autoOpen
               {compatibility.subtitle}
             </p>
           </div>
-          <GlassButton
-            material="clear"
+          <UiButton
             size="sm"
-            pull={false}
             aria-label={compatibility.close}
             onClick={() => dialogRef.current?.close()}
             className="h-10 w-10 shrink-0 rounded-xl px-0"
           >
             <X className="size-4.5" aria-hidden="true" />
-          </GlassButton>
+          </UiButton>
         </header>
 
         <div className="thin-scrollbar min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-7 sm:py-5">

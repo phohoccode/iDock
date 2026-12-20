@@ -20,7 +20,7 @@ const canonicalPath = getLocalePath(dict.locale);
 const canonicalUrl = `${siteOrigin}${canonicalPath}`;
 const enUrl = `${siteOrigin}${getLocalePath('en')}`;
 const viUrl = `${siteOrigin}${getLocalePath('vi')}`;
-const ogImageUrl = `${siteOrigin}${withBase('og-image.png')}`;
+const ogImageUrl = `${siteOrigin}${withBase(dict.locale === 'vi' ? 'og-image-vi.png' : 'og-image.png')}`;
 const manifestUrl = withBase(dict.locale === 'vi' ? 'manifest.vi.webmanifest' : 'manifest.webmanifest');
 const swUrl = withBase('sw.js');
 const baseScope = getBasePath();
@@ -81,6 +81,7 @@ const softwareLdJson = {
     <meta property="og:description" content={dict.meta.ogDescription} />
     <meta property="og:url" content={canonicalUrl} />
     <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:alt" content={dict.meta.ogTitle} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content={dict.locale === 'vi' ? 'vi_VN' : 'en_US'} />
@@ -91,6 +92,7 @@ const softwareLdJson = {
     <meta name="twitter:title" content={dict.meta.ogTitle} />
     <meta name="twitter:description" content={dict.meta.ogDescription} />
     <meta name="twitter:image" content={ogImageUrl} />
+    <meta name="twitter:image:alt" content={dict.meta.ogTitle} />
 
     <!-- Self-hosted Variable Font Preloads -->
     <link rel="preload" as="font" type="font/woff2" href={spaceGroteskLatinWoff2} crossorigin="anonymous" />
@@ -165,7 +167,6 @@ const softwareLdJson = {
           });
         });
 
-        // 2. Mobile Menu Toggle is managed directly by NavbarActions (Liquid Glass React island).
 
         // 3. Shared IntersectionObserver for Selective Reveals, SVG Drawing & Real Counters
         function animateCounter(el) {

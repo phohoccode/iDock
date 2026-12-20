@@ -8,8 +8,7 @@ import {
   Table2,
   Volume2,
 } from 'lucide-react';
-import { GlassButton } from '@/components/liquid-glass/glass-button';
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
+import { UiButton, UiTabs } from '@/components/ui';
 import type { Dictionary } from '@/i18n/types';
 import type { Compatibility } from '@/lib/compatibility';
 
@@ -69,19 +68,17 @@ export default function GettingStarted({ dict, compatibility }: Props) {
           </div>
 
           <div data-reveal-react="slide" style={{ '--reveal-delay': '45ms' } as CSSProperties} className="shrink-0 self-start md:self-auto">
-            <GlassButton
-              material="clear"
+            <UiButton
               size="md"
               aria-label={compatibility.compare}
               icon={<Table2 className="h-4 w-4 text-[var(--accent-text)]" aria-hidden="true" />}
-              iconPosition="start"
               aria-haspopup="dialog"
               aria-controls={dialogMounted ? 'compatibility-dialog' : undefined}
               onClick={openCompatibilityDialog}
               className="rounded-xl text-xs"
             >
               {compatibility.compare}
-            </GlassButton>
+            </UiButton>
           </div>
         </div>
 
@@ -118,10 +115,10 @@ export default function GettingStarted({ dict, compatibility }: Props) {
           </div>
         </div>
 
-        {/* Interactive Tabbed 3-Step Setup (Choose Your Path — Liquid Glass Travelling Lens) */}
         <div className="mt-10 border-t pt-8" style={{ borderColor: 'var(--divider)' }}>
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <GlassTabs<'coredevice' | 'airplay'>
+            <UiTabs<'coredevice' | 'airplay'>
+              className="max-w-full max-sm:[&_button]:h-auto max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-0 max-sm:[&_button]:flex-1 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs max-sm:[&_button]:whitespace-normal"
               aria-label={dict.setupTabsLabel}
               value={selectedGuideId}
               onValueChange={setSelectedGuideId}
@@ -136,7 +133,7 @@ export default function GettingStarted({ dict, compatibility }: Props) {
           <div
             id={`setup-panel-${activeGuide.id}`}
             role="tabpanel"
-            aria-labelledby={`setup-tab-${activeGuide.id}`}
+            aria-label={activeGuide.badge}
             className="mt-7"
           >
             <ol className="grid grid-cols-1 gap-6 md:grid-cols-3 md:gap-8">

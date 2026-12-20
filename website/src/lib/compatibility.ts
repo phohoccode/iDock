@@ -18,7 +18,7 @@ const cells = {
   autoMute: ['yes', 'no', 'no', 'no'],
   developer: ['required', 'notNeeded', 'wdaDeveloper', 'notNeeded'],
   setup: ['appleAndHevc', 'videoDecoder', 'signedRunner', 'notNeeded'],
-  phone: ['required', 'required', 'required', 'notNeeded'],
+  phone: ['phoneNeeded', 'phoneNeeded', 'phoneNeeded', 'notNeeded'],
 } as const;
 
 type Mode = (typeof modeIds)[number];
@@ -63,29 +63,29 @@ interface Copy {
 
 const copy: Record<Locale, Copy> = {
   vi: {
-    title: 'Chọn cách kết nối phù hợp với bạn',
-    subtitle: 'So sánh nhanh 4 chế độ để chọn cách bắt đầu đơn giản nhất cho iPhone và máy tính của bạn.',
+    title: 'Thiết bị của tôi có dùng được không?',
+    subtitle: 'So sánh các cách dùng iDock và xem cách xử lý khi gặp sự cố.',
     close: 'Đóng bảng so sánh',
     compare: 'So sánh các chế độ',
-    feature: 'Tính năng & điều kiện',
+    feature: 'Tính năng và yêu cầu',
     recommended: 'Khuyên dùng cho iOS 17+',
     scrollHint: 'Vuốt ngang để xem đủ bốn chế độ.',
-    detailsTitle: 'Yêu cầu hệ thống, xử lý sự cố & câu hỏi thường gặp',
+    detailsTitle: 'Xem cách xử lý sự cố',
     downloadLink: 'Xem cần chuẩn bị gì trước khi tải',
     releaseLabel: 'Phiên bản mới nhất',
     status: { yes: 'Có sẵn', no: 'Không hỗ trợ', limited: 'Có điều kiện' },
     modes: {
       coredevice: {
         title: 'Điều khiển đầy đủ',
-        detail: 'Xem sắc nét, điều khiển chuột phím, nghe loa PC và truyền ảnh, tệp hai chiều.',
+        detail: 'Dùng chuột và bàn phím, nghe qua loa máy tính và chuyển ảnh, tệp.',
       },
       airplay: {
-        title: 'AirPlay — Chỉ xem',
-        detail: 'Chiếu màn hình và âm thanh qua Wi-Fi ngay lập tức, không cần cài gì trên iPhone.',
+        title: 'AirPlay',
+        detail: 'Xem màn hình và nghe âm thanh qua Wi-Fi. Bạn vẫn thao tác trên iPhone.',
       },
       wda: {
         title: 'Hỗ trợ iOS 15–16',
-        detail: 'Dành cho iPhone đời cũ hơn thông qua ứng dụng hỗ trợ đi kèm.',
+        detail: 'Cần ứng dụng hỗ trợ trên iPhone. Không phát âm thanh qua máy tính.',
       },
       demo: {
         title: 'Dùng thử không cần iPhone',
@@ -98,11 +98,11 @@ const copy: Record<Locale, Copy> = {
       wifi: 'Kết nối không dây Wi-Fi',
       screen: 'Xem màn hình iPhone',
       mouse: 'Điều khiển bằng chuột',
-      keyboard: 'Gõ chữ bằng bàn phím PC',
+      keyboard: 'Gõ bằng bàn phím máy tính',
       pinch: 'Thu phóng hai ngón',
-      clipboard: 'Sao chép & dán hai chiều',
-      files: 'Chuyển ảnh gốc & tệp hai chiều',
-      audio: 'Nghe âm thanh qua loa PC',
+      clipboard: 'Sao chép và dán hai chiều',
+      files: 'Lưu ảnh gốc và chuyển tệp hai chiều',
+      audio: 'Nghe qua máy tính',
       autoMute: 'Tự giảm loa iPhone tránh vọng',
       developer: 'Chế độ nhà phát triển',
       setup: 'Cần chuẩn bị',
@@ -111,7 +111,8 @@ const copy: Record<Locale, Copy> = {
     values: {
       ios17: 'iOS 17 trở lên',
       airplayIos: 'iOS 17 trở lên',
-      ios15: 'iOS 15 trở lên',
+      ios15: 'iOS 15 và 16',
+      phoneNeeded: 'Cần iPhone',
       notNeeded: 'Không cần',
       pairedUsb: 'Ghép đôi USB một lần',
       configured: 'Cần cài sẵn trên iPhone',
@@ -119,123 +120,145 @@ const copy: Record<Locale, Copy> = {
       simulated: 'Mô phỏng',
       vietnameseTyping: 'Gõ tiếng Việt tự nhiên & phím tắt',
       unicodeTyping: 'Gõ tiếng Việt có dấu',
-      required: 'Bật công tắc trong Cài đặt iPhone',
+      required: 'Cần bật để điều khiển',
       wdaDeveloper: 'Từ iOS 16 trở lên',
-      appleAndHevc: 'Ứng dụng Apple Devices (miễn phí)',
-      videoDecoder: 'Có sẵn trên Windows',
+      appleAndHevc: 'Apple Devices để kết nối qua cáp',
+      videoDecoder: 'Có thể cần thêm tiện ích phát video',
       signedRunner: 'Ứng dụng hỗ trợ trên iPhone',
     },
     requirements: [
       {
         badge: 'Máy tính',
-        title: 'Windows 10/11 (x64)',
-        detail: 'Cần GPU DX12/Vulkan. Bản Windows N cần Media Feature Pack; một số máy cần HEVC.',
+        title: 'Windows 10 hoặc 11, 64 bit (x64)',
+        detail: 'Máy cần hỗ trợ đồ họa DirectX 12 hoặc Vulkan. Windows N cần Media Feature Pack để phát hình và tiếng.',
       },
       {
         badge: 'iPhone',
         title: 'iOS 17 trở lên',
-        detail: 'Hỗ trợ đủ tính năng. iOS 15–16 dùng Chế độ tương thích (không âm thanh PC).',
+        detail: 'Điều khiển cần Chế độ nhà phát triển. iOS 15–16 cần ứng dụng hỗ trợ và không phát tiếng trên máy tính.',
       },
       {
-        badge: 'Kết nối & Quyền',
-        title: 'Apple Devices & Dev Mode',
-        detail: 'Cài Apple Devices từ Store cho USB. Chỉ bật Dev Mode khi điều khiển (AirPlay & Tệp USB không cần).',
+        badge: 'Kết nối',
+        title: 'Cáp USB hoặc Wi-Fi',
+        detail: 'Apple Devices giúp máy tính nhận iPhone qua cáp. Chép tệp qua cáp và dùng AirPlay không cần bật Chế độ nhà phát triển.',
       },
       {
-        badge: 'Âm thanh',
-        title: 'Tích hợp sẵn bên trong',
-        detail: 'Bản tải chính thức trên GitHub đã nhúng sẵn bộ giải mã âm thanh iPhone.',
+        badge: 'Hình và tiếng',
+        title: 'Loa hoặc tai nghe',
+        detail: 'Chọn loa trong Cài đặt. Một số máy cần thêm HEVC Video Extensions để phát video từ iPhone.',
       },
     ],
     guides: {
       airplay: {
-        badge: 'AirPlay · Chỉ xem 10 giây',
+        badge: 'AirPlay để xem và nghe',
         steps: [
-          { title: 'Mở AirPlay trong iDock', detail: 'Chọn chế độ Chỉ xem (AirPlay) trên Windows.' },
-          { title: 'Bật Phản chiếu màn hình', detail: 'Mở Trung tâm điều khiển trên iPhone → Phản chiếu màn hình.' },
-          { title: 'Chọn iDock Desktop', detail: 'Chạm iDock Desktop trên cùng Wi-Fi để xem hình + nghe tiếng.' },
+          { title: 'Mở AirPlay trong iDock', detail: 'Cho hai thiết bị dùng chung Wi-Fi. Mở iDock và chọn AirPlay, không cần cắm cáp.' },
+          { title: 'Mở Phản chiếu màn hình', detail: 'Trên iPhone, mở Trung tâm điều khiển rồi chạm Phản chiếu màn hình.' },
+          { title: 'Chọn iDock Desktop', detail: 'Chạm iDock Desktop để xem và nghe trên máy tính. Bạn vẫn điều khiển trực tiếp trên iPhone.' },
         ],
       },
       coredevice: {
-        badge: 'Điều khiển đầy đủ · USB & Wi-Fi',
+        badge: 'Điều khiển qua USB hoặc Wi-Fi',
         steps: [
-          { title: 'Cắm USB & bấm Tin cậy', detail: 'Cài Apple Devices từ Microsoft Store, cắm cáp rồi bấm Tin cậy trên iPhone.' },
-          { title: 'Bật Chế độ nhà phát triển', detail: 'Vào Cài đặt → Quyền riêng tư & Bảo mật trên iPhone (dùng nút Hiện mục bị ẩn nếu cần).' },
-          { title: 'Kết nối hoặc ghép Wi-Fi', detail: 'Bấm Kết nối ngay, hoặc ghép Wi-Fi 1 lần để rút cáp dùng không dây.' },
+          { title: 'Chuẩn bị máy tính', detail: 'Cài iDock trên Windows và tải Apple Devices từ Microsoft Store để máy tính nhận iPhone.' },
+          { title: 'Kết nối iPhone', detail: 'Cắm cáp, mở khóa iPhone và chọn Tin cậy nếu đây là máy tính của bạn.' },
+          { title: 'Chọn iPhone trong iDock', detail: 'Để điều khiển, bật Chế độ nhà phát triển theo hướng dẫn. Muốn dùng Wi-Fi, hãy ghép đôi trước khi rút cáp.' },
         ],
       },
     },
     highlights: {
-      display: 'Chữ sắc nét, màu đen sâu đúng chuẩn màn hình iPhone. Tự giữ độ mượt khi bạn xem phim, chơi game hay xoay ngang 90°.',
-      input: 'Bấm, vuốt, thu phóng bằng chuột; gõ tiếng Việt tự nhiên (VNI/Telex) và sao chép dán Ctrl+C/V qua lại giữa hai máy.',
-      audio: 'Nghe trực tiếp qua loa hoặc tai nghe Windows. Loa iPhone tự nhỏ lại để khỏi vọng tiếng và tự có tiếng lại khi bạn đổi tai nghe.',
-      handoff: 'Chuyển nhanh giữa USB và Wi-Fi; xem lưới ảnh 4 cột, lưu ảnh gốc 100% không giảm chất lượng và kéo thả tệp vào Thư mục iDock.',
-      usb: 'Kết nối qua cáp cho hình ảnh sắc nét nhất, điều khiển tức thì, âm thanh đồng bộ và sao lưu ảnh tốc độ cao.',
-      wifi: 'Dùng không dây gọn gàng qua Wi-Fi cho cả điều khiển màn hình lẫn truyền ảnh, tệp sau một lần ghép đôi qua cáp.',
+      display: 'Xem màn hình iPhone theo chiều ngang hoặc dọc.',
+      input: 'Dùng chuột để chạm, vuốt và thu phóng. Gõ tiếng Việt bằng Telex hoặc VNI.',
+      audio: 'Nghe qua loa hoặc tai nghe. Khi chọn Mặc định hệ thống, iDock đổi theo đầu ra âm thanh của Windows.',
+      handoff: 'Chuyển giữa cáp và Wi-Fi sau khi ghép đôi.',
+      usb: 'Dùng cáp để điều khiển iPhone, lưu ảnh hoặc chuyển tài liệu.',
+      wifi: 'Ghép đôi bằng cáp trước khi kết nối không dây.',
     },
     details: [
       {
-        title: 'Máy tính Windows cần chuẩn bị gì?',
-        detail: 'iDock hoạt động mượt mà trên hầu hết laptop và máy bàn Windows 10 & 11 (64-bit). Nếu lần đầu mở lên mà khung chiếu bị đen hoặc Windows báo thiếu tiện ích phát video, bạn chỉ cần cài miễn phí HEVC Video Extensions (hoặc Media Feature Pack đối với bản Windows N) trên Microsoft Store rồi mở lại máy.',
+        title: 'Máy tính không nhận iPhone',
+        detail: 'Dùng cáp truyền dữ liệu và mở khóa iPhone. Cài Apple Devices để Windows nhận iPhone, rồi chọn Tin cậy trên iPhone nếu bạn tin tưởng máy tính này.',
         links: [
           {
-            label: 'Tải Media Feature Pack · Microsoft',
-            href: 'https://support.microsoft.com/en-au/windows/experience/platform-variants/media-feature-pack-for-windows-10-11-n-february-2023',
-          },
-        ],
+            label: 'Tải Apple Devices từ Microsoft Store',
+            href: 'https://apps.microsoft.com/detail/9np83lwlpz9k'
+          }
+        ]
       },
       {
-        title: 'Thiết lập nhanh trên Windows và iPhone',
-        detail: 'Hãy cài ứng dụng Apple Devices (miễn phí, chính chủ Apple trên Microsoft Store) để Windows nhận iPhone ổn định. Khi muốn điều khiển bằng chuột phím trên iOS 17 trở lên, bạn bấm Tin cậy trên iPhone và bật công tắc Chế độ nhà phát triển trong phần Cài đặt — đây là công tắc có sẵn của Apple cho phép máy tính tương tác với màn hình, hoàn toàn không cần tài khoản lập trình. Nếu bạn chỉ cần chiếu qua AirPlay hoặc chép tệp qua cáp USB thì không bắt buộc bật mục này. Để dùng Wi-Fi không dây, chỉ cần ghép đôi một lần khi đang cắm cáp trên cùng mạng Wi-Fi.',
+        title: 'Không thấy iPhone qua Wi-Fi',
+        detail: 'Kết nối hai thiết bị vào cùng mạng Wi-Fi. Cắm cáp để ghép đôi lần đầu rồi mở mục Kiểm tra trong iDock.'
+      },
+      {
+        title: 'Màn hình đen trên Windows N',
+        detail: 'Bản Windows N thiếu một số tính năng phát hình và tiếng. Thêm Media Feature Pack trong phần Tính năng tùy chọn của Windows rồi khởi động lại máy.',
         links: [
           {
-            label: 'Hướng dẫn bật Chế độ nhà phát triển · Apple',
-            href: 'https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/',
-          },
-        ],
+            label: 'Xem cách cài Media Feature Pack',
+            href: 'https://support.microsoft.com/en-au/windows/experience/platform-variants/media-feature-pack-for-windows-10-11-n-february-2023'
+          }
+        ]
       },
       {
-        title: 'Điểm khác biệt nổi bật của iDock',
-        detail: 'Khác với các công cụ chỉ chiếu màn hình hoặc bắt cài thêm bộ giải mã rời, iDock tích hợp sẵn âm thanh bên trong, tự thích nghi theo chất lượng mạng để hạn chế đứng hình, và đi kèm sẵn Tab Tệp tin giúp xem lưới ảnh 4 cột, xuất ảnh/video gốc 100% không nén cùng Thư mục iDock kéo thả hai chiều qua cả USB lẫn Wi-Fi. Trong lúc dùng, bạn có thể nhấn Ctrl+Shift+F bất kỳ lúc nào để xem tốc độ hiển thị thực tế.',
+        title: 'Windows báo thiếu tiện ích phát video',
+        detail: 'Mở mục Kiểm tra trong iDock. Nếu thiếu HEVC Video Extensions, hãy tìm tiện ích này trên Microsoft Store để Windows đọc được video từ iPhone.',
+        links: [
+          {
+            label: 'Xem HEVC Video Extensions',
+            href: 'https://apps.microsoft.com/detail/9nmzlz57r3t7'
+          }
+        ]
       },
       {
-        title: 'Hỗ trợ iOS 15–16 và chế độ xem thử',
-        detail: 'Với iPhone đang dùng iOS 15–16, chế độ tương thích hỗ trợ xem màn hình, điều khiển, gõ tiếng Việt và sao chép dán qua ứng dụng đi kèm trên iPhone (chưa hỗ trợ âm thanh PC). Nếu muốn trải nghiệm thử giao diện trước khi cắm iPhone, bạn chỉ cần mở PowerShell và gõ idock demo.',
+        title: 'Không nghe thấy tiếng',
+        detail: 'Bật âm thanh trong iDock, kiểm tra âm lượng và chọn đúng loa trong Cài đặt. Chế độ tương thích cho iOS 15 và 16 không phát âm thanh qua máy tính.'
       },
       {
-        title: 'Xử lý nhanh 3 tình huống thường gặp',
-        detail: '1) Máy chưa nhận iPhone qua USB: đổi sang cáp có truyền dữ liệu, mở khóa iPhone, bấm Tin cậy và đảm bảo đã cài Apple Devices. 2) Có hình nhưng chưa có tiếng: kiểm tra công tắc âm thanh trong Tab Cài đặt và chọn đúng loa đang dùng trên Windows. 3) Chưa kết nối được Wi-Fi: cắm lại cáp USB, mở khóa iPhone và bấm Ghép lại khi hai máy dùng chung mạng Wi-Fi. Bạn cũng có thể mở Tab Kiểm tra trong iDock để tự quét và sửa nhanh lỗi tường lửa chỉ bằng một cú bấm.',
+        title: 'Không điều khiển được bằng chuột',
+        detail: 'AirPlay chỉ cho phép xem và nghe. Trên iOS 17 trở lên, chọn điều khiển qua cáp hoặc Wi-Fi và bật Chế độ nhà phát triển trong Cài đặt trên iPhone.',
+        links: [
+          {
+            label: 'Xem hướng dẫn của Apple',
+            href: 'https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/'
+          }
+        ]
       },
       {
-        title: 'Chi phí, quyền riêng tư và cảnh báo xanh Windows',
-        detail: 'iDock miễn phí trọn đời, mã nguồn mở, không quảng cáo và không yêu cầu tạo tài khoản. Mọi hình ảnh, âm thanh, thao tác và tệp tin chỉ truyền trực tiếp giữa iPhone và máy tính của bạn, không bao giờ gửi lên máy chủ bên ngoài. Vì là phần mềm miễn phí độc lập, lần đầu mở Windows có thể hiện bảng xanh "Windows protected your PC" — bạn chỉ cần bấm Thông tin khác (More info) → Vẫn chạy (Run anyway), và luôn tải trực tiếp từ trang GitHub chính thức của iDock.',
-      },
+        title: 'Windows cảnh báo khi mở iDock',
+        detail: 'Windows SmartScreen cảnh báo về ứng dụng lạ. Kiểm tra nguồn tải và tệp đã tải. Nếu chưa chắc chắn, đừng mở tệp hoặc tắt tính năng bảo vệ.',
+        links: [
+          {
+            label: 'Xem bản tải chính thức',
+            href: 'https://github.com/phohoccode/iDock/releases/latest'
+          }
+        ]
+      }
     ],
   },
   en: {
-    title: 'Choose the right way to connect',
-    subtitle: 'Compare all four modes at a glance and pick the easiest setup for your iPhone and Windows PC.',
+    title: 'Will iDock work with my devices?',
+    subtitle: 'Compare ways to use iDock and find help with common problems.',
     close: 'Close comparison',
-    compare: 'Compare modes',
-    feature: 'Features & setup',
+    compare: 'Compare options',
+    feature: 'Features and requirements',
     recommended: 'Recommended for iOS 17+',
     scrollHint: 'Scroll sideways to compare all four modes.',
-    detailsTitle: 'System requirements, troubleshooting & FAQ',
+    detailsTitle: 'Troubleshooting',
     downloadLink: 'See what you need before downloading',
     releaseLabel: 'Latest release',
     status: { yes: 'Included', no: 'Not available', limited: 'With setup' },
     modes: {
       coredevice: {
         title: 'Full Control',
-        detail: 'Sharp screen, mouse & keyboard control, PC audio, and two-way photos & files.',
+        detail: 'Use your mouse and keyboard, hear audio on your computer and transfer photos and files.',
       },
       airplay: {
-        title: 'AirPlay — View Only',
-        detail: 'Instant wireless screen & sound over Wi-Fi with zero setup on your iPhone.',
+        title: 'AirPlay',
+        detail: 'Watch and listen over Wi-Fi. Use your iPhone to control what is playing.',
       },
       wda: {
         title: 'For iOS 15–16',
-        detail: 'Supports older iPhones through a companion app installed on your phone.',
+        detail: 'Requires a companion app on your iPhone. Sound stays on your phone.',
       },
       demo: {
         title: 'Try Without iPhone',
@@ -250,9 +273,9 @@ const copy: Record<Locale, Copy> = {
       mouse: 'Mouse control',
       keyboard: 'PC keyboard typing',
       pinch: 'Two-finger zoom',
-      clipboard: 'Two-way copy & paste',
-      files: 'Original photos & files',
-      audio: 'Play audio on PC speakers',
+      clipboard: 'Copy and paste both ways',
+      files: 'Save original photos and transfer files both ways',
+      audio: 'Play sound on your computer',
       autoMute: 'Auto-lower iPhone speaker',
       developer: 'Developer Mode',
       setup: 'What you need',
@@ -261,7 +284,8 @@ const copy: Record<Locale, Copy> = {
     values: {
       ios17: 'iOS 17 or later',
       airplayIos: 'iOS 17 or later',
-      ios15: 'iOS 15 or later',
+      ios15: 'iOS 15 and 16',
+      phoneNeeded: 'Required',
       notNeeded: 'Not needed',
       pairedUsb: 'Pair once over USB',
       configured: 'Requires phone setup',
@@ -269,97 +293,119 @@ const copy: Record<Locale, Copy> = {
       simulated: 'Simulated',
       vietnameseTyping: 'Natural typing & shortcuts',
       unicodeTyping: 'International & accented text',
-      required: 'Simple switch in iPhone Settings',
+      required: 'Required for control',
       wdaDeveloper: 'From iOS 16 onward',
-      appleAndHevc: 'Free Apple Devices app',
-      videoDecoder: 'Built into Windows',
+      appleAndHevc: 'Apple Devices for USB',
+      videoDecoder: 'May require a video extension',
       signedRunner: 'Companion app on iPhone',
     },
     requirements: [
       {
         badge: 'PC',
-        title: 'Windows 10/11 (x64)',
-        detail: 'Needs DX12/Vulkan GPU. Windows N needs Media Feature Pack; some PCs need HEVC.',
+        title: '64-bit Windows 10 or 11 (x64)',
+        detail: 'Your computer needs DirectX 12 or Vulkan graphics. Windows N needs Media Feature Pack for video and sound.',
       },
       {
         badge: 'iPhone',
         title: 'iOS 17 or later',
-        detail: 'Full feature support. iOS 15–16 uses Compatibility Mode (no PC audio).',
+        detail: 'Turn on Developer Mode for control. On iOS 15 and 16, you need a companion app and sound stays on the phone.',
       },
       {
-        badge: 'Setup',
-        title: 'Apple Devices & Dev Mode',
-        detail: 'Install Apple Devices from Store for USB. Dev Mode is only for control (not AirPlay or USB files).',
+        badge: 'Connection',
+        title: 'USB cable or Wi-Fi',
+        detail: 'Apple Devices lets Windows recognise your iPhone over USB. USB file transfers and AirPlay work without Developer Mode.',
       },
       {
-        badge: 'Audio',
-        title: 'Built-in decoder',
-        detail: 'Official GitHub releases bundle the iPhone audio decoder out of the box.',
+        badge: 'Picture and sound',
+        title: 'Speakers or headphones',
+        detail: 'Choose speakers in Settings. Some computers need HEVC Video Extensions to play video from your iPhone.',
       },
     ],
     guides: {
       airplay: {
-        badge: 'AirPlay · 10-Second View',
+        badge: 'AirPlay for viewing',
         steps: [
-          { title: 'Open AirPlay in iDock', detail: 'Pick View-Only (AirPlay) inside iDock on Windows.' },
-          { title: 'Tap Screen Mirroring', detail: 'Open iPhone Control Center → Screen Mirroring.' },
-          { title: 'Pick iDock Desktop', detail: 'Select iDock Desktop on the same Wi-Fi for instant screen + sound.' },
+          { title: 'Open AirPlay in iDock', detail: 'Connect both devices to the same Wi-Fi network. Open iDock and choose AirPlay. No cable needed.' },
+          { title: 'Open Screen Mirroring', detail: 'Open Control Center on your iPhone and tap Screen Mirroring.' },
+          { title: 'Pick iDock Desktop', detail: 'Tap iDock Desktop to watch and listen on your computer. Keep using your iPhone to control it.' },
         ],
       },
       coredevice: {
-        badge: 'Full Control · USB & Wi-Fi',
+        badge: 'USB or Wi-Fi control',
         steps: [
-          { title: 'Plug USB & tap Trust', detail: 'Install Apple Devices from Microsoft Store, connect USB, and tap Trust.' },
-          { title: 'Enable Developer Mode', detail: 'Settings → Privacy & Security on iPhone (use Reveal hidden toggle if needed).' },
-          { title: 'Connect or pair Wi-Fi', detail: 'Click Connect right away, or pair once to go completely wireless.' },
+          { title: 'Prepare your computer', detail: 'Install iDock on Windows and get Apple Devices from Microsoft Store so your computer can recognise your iPhone.' },
+          { title: 'Connect your iPhone', detail: 'Connect the cable, unlock your iPhone and tap Trust if this is your computer.' },
+          { title: 'Select your iPhone in iDock', detail: 'For control, follow the prompts to enable Developer Mode. For Wi-Fi, pair before unplugging the cable.' },
         ],
       },
     },
     highlights: {
-      display: 'Crisp text and deep true blacks just like your iPhone screen. Adapts smoothly for movies, games, and 90° rotation.',
-      input: 'Click, swipe, and zoom with your mouse; type naturally in Vietnamese or English and copy-paste Ctrl+C/V both ways.',
-      audio: 'Listen directly on your PC speakers or headphones. Your iPhone speaker lowers automatically to stop echo and resumes if you swap headsets.',
-      handoff: 'Switch freely between USB and Wi-Fi — browse a 4-column photo grid, save 100% original photos uncompressed, and drop files into your iDock folder.',
-      usb: 'Wired connection with the sharpest picture, instant control, synced PC sound, and fast photo backups.',
-      wifi: 'Clutter-free wireless control and photo/file transfers over Wi-Fi after one quick USB pairing.',
+      display: 'View your iPhone in portrait or landscape.',
+      input: 'Click, swipe and zoom with your mouse. Type Vietnamese with Telex or VNI.',
+      audio: 'Listen on speakers or headphones. Select System Default to follow the output device chosen in Windows.',
+      handoff: 'Switch between a cable and Wi-Fi after pairing.',
+      usb: 'Use a cable to control your iPhone, save photos or move documents.',
+      wifi: 'Pair with a cable before connecting wirelessly.',
     },
     details: [
       {
-        title: 'What Windows PC do you need?',
-        detail: 'iDock runs smoothly on almost any modern Windows 10 or Windows 11 (64-bit) laptop or desktop. If the mirror screen appears black on first launch or Windows mentions a missing video add-on, install the free HEVC Video Extensions (or Media Feature Pack on Windows N editions) from the Microsoft Store and restart.',
+        title: 'Computer cannot find your iPhone',
+        detail: 'Unlock your iPhone and use a data cable. Install Apple Devices so Windows can recognise your phone. On your iPhone, tap Trust only for a computer you trust.',
         links: [
           {
-            label: 'Media Feature Pack · Microsoft',
-            href: 'https://support.microsoft.com/en-au/windows/experience/platform-variants/media-feature-pack-for-windows-10-11-n-february-2023',
-          },
-        ],
+            label: 'Get Apple Devices from Microsoft Store',
+            href: 'https://apps.microsoft.com/detail/9np83lwlpz9k'
+          }
+        ]
       },
       {
-        title: 'Quick setup on Windows and iPhone',
-        detail: 'Install Apple Devices (Apple’s free official app on Microsoft Store) so Windows recognizes your iPhone reliably. For mouse and keyboard control on iOS 17 or later, tap Trust on your iPhone and enable Developer Mode in Settings — it is simply Apple’s built-in toggle allowing PC interaction, with no developer account required. AirPlay View-Only and USB file transfer work without turning it on. To go wireless, pair once while plugged in over USB on the same Wi-Fi network.',
+        title: 'iPhone missing over Wi-Fi',
+        detail: 'Connect both devices to the same Wi-Fi network. Pair them by cable the first time, then open Checks in iDock.'
+      },
+      {
+        title: 'Black screen on Windows N',
+        detail: 'Windows N lacks some audio and video features. Add Media Feature Pack under Optional features in Windows and restart the computer.',
         links: [
           {
-            label: 'Enabling Developer Mode · Apple',
-            href: 'https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/',
-          },
-        ],
+            label: 'Install Media Feature Pack',
+            href: 'https://support.microsoft.com/en-au/windows/experience/platform-variants/media-feature-pack-for-windows-10-11-n-february-2023'
+          }
+        ]
       },
       {
-        title: 'What makes iDock different',
-        detail: 'Unlike view-only tools or apps that make you install extra audio add-ons, iDock includes PC sound out of the box, adapts automatically to keep Wi-Fi smooth, and ships with a built-in Files tab featuring a 4-column photo grid, 100% original uncompressed exports, and a dedicated iDock folder for two-way drag-and-drop over USB or Wi-Fi. Press Ctrl+Shift+F anytime while mirroring to check live speed.',
+        title: 'Windows reports a missing video extension',
+        detail: 'Open Checks in iDock. If HEVC Video Extensions is missing, get it from Microsoft Store so Windows can play that video format.',
+        links: [
+          {
+            label: 'View HEVC Video Extensions',
+            href: 'https://apps.microsoft.com/detail/9nmzlz57r3t7'
+          }
+        ]
       },
       {
-        title: 'iOS 15–16 support and offline preview',
-        detail: 'For iPhones running iOS 15–16, Compatibility Mode provides screen viewing, mouse control, accented typing, and two-way copy-paste through a companion app on your phone (without PC audio). Want to preview the interface before plugging in an iPhone? Open PowerShell and run idock demo.',
+        title: 'No sound',
+        detail: 'Enable audio, check the volume and choose your speakers in Settings. The compatibility mode for iOS 15 and 16 does not play audio on your computer.'
       },
       {
-        title: 'Quick fixes for 3 common hiccups',
-        detail: '1) iPhone not showing over USB: try a data-capable cable, unlock your phone, tap Trust, and make sure Apple Devices is installed. 2) Video works but no sound: check the audio switch in Settings and pick your active Windows speaker. 3) Wi-Fi won’t connect: plug in USB, unlock your phone, and click Re-pair on the same Wi-Fi network. You can also open the Diagnostics tab inside iDock to scan and fix firewall issues in one click.',
+        title: 'Mouse controls are unavailable',
+        detail: 'AirPlay only supports watching and listening. On iOS 17 or later, choose USB or Wi-Fi control and turn on Developer Mode in iPhone Settings.',
+        links: [
+          {
+            label: 'See the Apple guide',
+            href: 'https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/'
+          }
+        ]
       },
       {
-        title: 'Pricing, privacy & the Windows blue notice',
-        detail: 'iDock is free forever and open source — no ads, no accounts, and no subscriptions. Your screen, sound, clicks, and files travel strictly between your iPhone and your PC, never through external servers. Because iDock is an independent free app, Windows may show a blue "Windows protected your PC" prompt on first launch — simply click More info → Run anyway, and always download from iDock’s official GitHub Releases page.',
-      },
+        title: 'Windows shows a warning',
+        detail: 'Windows SmartScreen warns about unfamiliar apps. Check the source and verify your download. If you are unsure, leave protection on and keep the file closed.',
+        links: [
+          {
+            label: 'Check the official download',
+            href: 'https://github.com/phohoccode/iDock/releases/latest'
+          }
+        ]
+      }
     ],
   },
 };

@@ -227,7 +227,7 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
           </div>
           <div className="space-y-1 my-auto">
             <div className="ml-auto w-[80%] rounded-lg rounded-br-none bg-sky-500 px-1.5 py-1 text-[7px] text-white">
-              {isVi ? 'Gõ tiếng Việt từ laptop!' : 'Typing straight from PC!'}
+              {isVi ? 'Gõ tiếng Việt từ máy tính!' : 'Typing from my computer!'}
             </div>
             <div className="w-[75%] rounded-lg rounded-bl-none bg-white/12 px-1.5 py-1 text-[7px] text-slate-200">
               {isVi ? 'Nhìn mượt như cầm máy!' : 'Looks super smooth!'}
@@ -245,7 +245,7 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
         <div className="flex h-full flex-col justify-between bg-[#0b1220] p-2.5 text-left">
           <div className="rounded-lg bg-gradient-to-br from-sky-500/30 to-indigo-600/30 p-2 border border-sky-400/25">
             <div className="text-[8px] font-bold text-sky-200">iDock</div>
-            <div className="mt-0.5 text-[6.5px] text-slate-300">{isVi ? 'Mượt mà · USB & Wi-Fi' : 'Smooth · USB & Wi-Fi'}</div>
+            <div className="mt-0.5 text-[6.5px] text-slate-300">{isVi ? 'Dùng cáp hoặc Wi-Fi' : 'Use USB or Wi-Fi'}</div>
           </div>
           <div className="space-y-1">
             <div className="h-1.5 w-4/5 rounded bg-white/15" />
@@ -268,7 +268,7 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
             {PHOTO_THUMBS.map((name) => (
               <img
                 key={name}
-                src={`${screenshotsBase}${name}`}
+                src={`${screenshotsBase}${locale === 'en' && name.startsWith('control-hub-') ? 'en/' : ''}${name}`}
                 alt={name}
                 className="h-full w-full object-cover rounded-[3px]"
                 loading="lazy"
@@ -322,11 +322,11 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
           <div className="space-y-1 rounded-lg bg-white/6 p-1.5 text-[7px] text-slate-200">
             <div className="flex justify-between">
               <span>{channel === 'usb' ? 'USB' : 'Wi-Fi'}</span>
-              <span className="text-emerald-400">ON</span>
+              <span className="text-emerald-400">{isVi ? 'Bật' : 'On'}</span>
             </div>
             <div className="flex justify-between border-t border-white/10 pt-1">
-              <span>Developer</span>
-              <span className="text-emerald-400">ON</span>
+              <span>{copy.devModeTitle}</span>
+              <span className="text-emerald-400">{isVi ? 'Bật' : 'On'}</span>
             </div>
           </div>
         </div>
@@ -344,7 +344,7 @@ export default function AppSwitcherOverlay(props: AppSwitcherOverlayProps) {
 
   return (
     <div
-      className={`relative flex h-full w-full flex-col justify-between bg-slate-950/65 backdrop-blur-md ${
+      className={`relative flex h-full w-full flex-col justify-between bg-slate-950/65 ${
         landscape ? 'pt-5 pb-1' : 'pt-8 pb-2'
       }`}
     >

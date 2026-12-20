@@ -31,7 +31,6 @@
     --bg-elevated: #0e121a;
     --bg-surface: #121722;
     --bg-subtle: rgba(255, 255, 255, 0.045);
-    --bg-glass: rgba(8, 10, 15, 0.82);
     --border: rgba(255, 255, 255, 0.08);
     --border-strong: rgba(255, 255, 255, 0.16);
     --divider: rgba(255, 255, 255, 0.075);
@@ -65,7 +64,6 @@
     --bg-elevated: #ffffff;
     --bg-surface: #f2f5fa;
     --bg-subtle: rgba(15, 23, 42, 0.04);
-    --bg-glass: rgba(250, 251, 253, 0.86);
     --border: rgba(15, 23, 42, 0.09);
     --border-strong: rgba(15, 23, 42, 0.17);
     --divider: rgba(15, 23, 42, 0.08);
@@ -301,112 +299,46 @@
   }
 }
 
-/* Liquid Glass shared runtime CSS (loaded once globally instead of duplicating per Astro island) */
-[data-glass-tempo="quick"] {
-  --glass-swap-time: 0.25s;
-  --glass-swap-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --glass-letter-time: 0.25s;
-  --glass-letter-ease: cubic-bezier(0.23, 1, 0.32, 1);
-}
-[data-glass-tempo="default"] {
-  --glass-swap-time: 0.38s;
-  --glass-swap-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --glass-letter-time: 0.4s;
-  --glass-letter-ease: ease-out;
-}
 @layer components {
-  :where([data-glass-host]) {
-    position: relative;
-    isolation: isolate;
+  .ui-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    gap: .5rem;
+    padding-inline: 1.25rem;
+    height: 2.5rem;
+    border-radius: .75rem;
+    white-space: nowrap;
+    font-size: .875rem;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
   }
-}
-[data-glass-host],
-[data-glass-anchor] {
-  -webkit-tap-highlight-color: transparent;
-}
-[data-glass-host][data-glass-ready] {
-  background: transparent !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-@keyframes glass-marquee {
-  to {
-    transform: translateX(-50%);
+  .ui-button[data-size="sm"] {
+    height: 2rem;
+    gap: .375rem;
+    padding-inline: 1rem;
+    font-size: .8125rem;
   }
-}
-[data-glass-marquee] {
-  animation: glass-marquee var(--glass-marquee-duration, 5s) linear infinite;
-}
-@keyframes glass-in {
-  from {
-    opacity: 0;
-    filter: blur(3px);
-    transform: translateY(4px);
+  .ui-button[data-size="lg"] {
+    height: 3rem;
+    padding-inline: 1.5rem;
+    font-size: .9375rem;
   }
-}
-[data-glass-in] {
-  animation: glass-in var(--glass-swap-time, 0.38s) var(--glass-swap-ease, cubic-bezier(0.2, 0.8, 0.2, 1)) both;
-}
-@keyframes glass-letter {
-  from {
-    opacity: 0;
-    filter: blur(10px) brightness(0);
+  .ui-button[data-variant="outline"] {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    color: inherit;
   }
-}
-[data-glass-letter] {
-  animation: glass-letter var(--glass-letter-time, 0.4s) var(--glass-letter-ease, ease-out) both;
-  animation-delay: calc(var(--glass-c, 0) * 0.01s);
-}
-@keyframes glass-draw {
-  from {
-    stroke-dashoffset: 25;
-  }
-}
-[data-glass-draw] {
-  stroke-dasharray: 25;
-  animation: glass-draw 0.42s cubic-bezier(0.65, 0, 0.35, 1) 0.12s both;
-}
-@keyframes glass-spin {
-  to {
-    transform: rotate(1turn);
-  }
-}
-[data-glass-spin] {
-  animation: glass-spin 0.8s linear infinite;
-}
-[data-glass-ready] [data-glass-fallback] {
-  visibility: hidden;
-}
-[data-glass-ready] [data-glass-fallback] [data-glass-marquee] {
-  animation: none;
-}
-@keyframes glass-fade {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes glass-breathe {
-  50% {
-    opacity: 0.35;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-glass-marquee],
-  [data-glass-draw] {
-    animation: none;
-  }
-  [data-glass-in],
-  [data-glass-letter] {
-    animation: glass-fade 0.15s ease-out both;
-  }
-  [data-glass-spin] {
-    animation: glass-breathe 1.6s ease-in-out infinite;
-  }
+  .ui-button > svg { flex-shrink: 0; }
+  .ui-button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  .ui-button:disabled, .ui-button[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+  .ui-button:enabled:hover { opacity: .87; }
+  .ui-button:enabled:active { opacity: .7; }
 }
 
-/* Defer layout/paint work on heavy static below-the-fold sections (excluding WebGL glass islands) */
+/* Defer painting static sections below the fold. */
 #use-cases,
 #performance,
 #faq,

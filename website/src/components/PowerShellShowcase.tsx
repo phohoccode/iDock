@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useReducer, useRef, useState, type KeyboardEvent } from 'react';
 import { Check, Copy, LoaderCircle } from 'lucide-react';
-import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { UiButton } from '@/components/ui';
 import type { Dictionary } from '@/i18n/types';
 
 type CliDictionary = Dictionary['modes']['tabs']['cli'];
@@ -213,10 +213,8 @@ export default function PowerShellShowcase({ dict, initialCommandIndex, onComman
               <span aria-hidden="true" className="text-slate-600">/</span>
               <span className="text-slate-400">{dict.previewLabel}</span>
             </div>
-            <GlassButton
-              material="clear"
+            <UiButton
               size="sm"
-              pull={false}
               aria-label={copiedCommand === command.command ? dict.copiedBtn : dict.copyBtn}
               onClick={copyCommand}
               icon={
@@ -226,11 +224,10 @@ export default function PowerShellShowcase({ dict, initialCommandIndex, onComman
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                 )
               }
-              iconPosition="start"
               className="h-8 rounded-lg px-2.5 font-mono text-[11px] text-slate-200"
             >
               {copiedCommand === command.command ? dict.copiedBtn : dict.copyBtn}
-            </GlassButton>
+            </UiButton>
           </div>
 
           <div

@@ -1,5 +1,5 @@
 import { RotateCcw } from 'lucide-react';
-import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { UiButton } from '@/components/ui';
 import DesktopLaptopStage from './DesktopLaptopStage';
 import MobileShowcaseStage from './MobileShowcaseStage';
 import { useHeroStage } from './useHeroStage';
@@ -76,18 +76,15 @@ export default function HeroLaptopStage({
           <span className="hidden opacity-30 sm:inline" aria-hidden="true">·</span>
           <span style={{ color: 'var(--text-muted)' }}>{simNotice}</span>
           {hasInteracted && (
-            <GlassButton
-              material="clear"
+            <UiButton
               size="sm"
-              pull={false}
               aria-label={simResetBtn}
               onClick={resetDemo}
               icon={<RotateCcw className="h-3 w-3" aria-hidden="true" />}
-              iconPosition="start"
               className="h-7 rounded-lg px-2.5 text-[11px]"
             >
               {simResetBtn}
-            </GlassButton>
+            </UiButton>
           )}
         </figcaption>
       </figure>

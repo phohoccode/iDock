@@ -22,8 +22,8 @@ function buildManifest(locale: 'en' | 'vi', base: string) {
       : 'iDock — Use Your iPhone Right on Windows',
     short_name: 'iDock',
     description: isVi
-      ? 'Xem màn hình iPhone sắc nét, điều khiển chuột phím, nghe loa máy tính và truyền ảnh gốc, tệp hai chiều — miễn phí và riêng tư.'
-      : 'View your iPhone clearly, control with mouse & keyboard, listen on PC speakers, and transfer original photos & files both ways — free and private.',
+      ? 'Xem màn hình iPhone trên Windows, điều khiển bằng chuột và bàn phím, nghe âm thanh và chuyển tệp.'
+      : 'View your iPhone on Windows, use your mouse and keyboard, play audio and move files.',
     lang: locale,
     dir: 'ltr',
     start_url: startUrl,
@@ -55,7 +55,7 @@ function buildManifest(locale: 'en' | 'vi', base: string) {
     ],
     shortcuts: [
       {
-        name: isVi ? 'Dùng thử tương tác' : 'Try Interactive Demo',
+        name: isVi ? 'Dùng thử iDock' : 'Try iDock',
         short_name: isVi ? 'Dùng thử' : 'Demo',
         url: `${startUrl}#hero-product-stage`,
         icons: [{ src: `${base}pwa-192x192.png`, sizes: '192x192', type: 'image/png' }],
@@ -92,7 +92,8 @@ function shouldPrecache(relPath: string): boolean {
     return relPath.endsWith('.css') || relPath.endsWith('.woff2');
   }
   const heroScreenshot = `screenshots/${showcaseAssets.dashboard.image}`;
-  if (relPath === `${heroScreenshot}.webp` || relPath === `${heroScreenshot}-${showcasePreviewWidth}.webp`) {
+  const screenshotPath = relPath.replace(/^screenshots\/en\//, 'screenshots/');
+  if (screenshotPath === `${heroScreenshot}.webp` || screenshotPath === `${heroScreenshot}-${showcasePreviewWidth}.webp`) {
     return true;
   }
   if (

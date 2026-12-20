@@ -1,7 +1,6 @@
 import React, { type ComponentProps } from 'react';
 import { Folder, Keyboard, Music, RotateCw, Smartphone, SlidersHorizontal } from 'lucide-react';
-import { GlassButton } from '@/components/liquid-glass/glass-button';
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
+import { UiButton, UiTabs } from '@/components/ui';
 import ControlHubWindow from './ControlHubWindow';
 import FloatingPhoneWindow from './FloatingPhoneWindow';
 import type { HeroSimCopy, PhoneApp, TransportChannel } from './types';
@@ -93,7 +92,7 @@ export default function MobileShowcaseStage({
         {/* Row 1: Crisp Live Telemetry Strip */}
         <div className="flex items-center justify-between gap-2 pb-2.5">
           <span
-            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium"
+            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium whitespace-nowrap"
             style={{
               borderColor: connected ? 'rgba(52, 211, 102, 0.35)' : 'rgba(255, 255, 255, 0.14)',
               backgroundColor: 'rgba(15, 23, 42, 0.85)',
@@ -114,19 +113,18 @@ export default function MobileShowcaseStage({
             </span>
           </span>
           <span className="font-mono text-[10px] text-slate-400">
-            iPhone 16 Pro · iDock
+            iPhone 16 Pro
           </span>
         </div>
 
-        {/* Row 2: Centered Full-Width Liquid Glass Segmented Mode Toggle */}
-        <GlassTabs<'phone' | 'hub'>
+        <UiTabs<'phone' | 'hub'>
           aria-label={isVi ? 'Chọn màn hình trải nghiệm' : 'Choose showcase view'}
           value={mobilePane}
           onValueChange={onSetMobilePane}
           size="lg"
           tone="dark"
           highlightClassName="bg-[#0a84ff]"
-          className="w-full rounded-2xl border border-white/10 bg-[#121929] p-1 [&_button]:flex-1 [&_button]:rounded-xl [&_button[aria-checked=true]]:text-white"
+          className="w-full rounded-2xl border border-white/10 bg-[#121929] p-1 [&_button]:min-w-0 [&_button]:flex-1 [&_button]:gap-1 [&_button]:px-1 [&_button]:text-[11px] min-[400px]:[&_button]:text-xs [&_button]:rounded-xl [&_button[aria-checked=true]]:text-white"
           options={[
             {
               value: 'phone',
@@ -163,22 +161,20 @@ export default function MobileShowcaseStage({
           {quickPresets.map((item) => {
             const Icon = item.icon;
             return (
-              <GlassButton
+              <UiButton
                 key={item.id}
-                material={item.active ? 'tinted' : 'clear'}
+                variant={item.active ? 'solid' : 'outline'}
                 size="md"
-                pull={false}
                 onClick={() => triggerQuickPreset(item.id)}
                 icon={<Icon className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />}
-                iconPosition="start"
-                className={`h-11 w-full rounded-xl px-3 text-xs ${
+                className={`h-11 w-full rounded-xl !px-1 !text-[11px] ${
                   item.active
                     ? 'border border-[#0a84ff]/70 bg-[#0a84ff]/25 text-white'
                     : 'border-white/12 bg-white/5 text-slate-200'
                 }`}
               >
                 <span className="truncate">{item.label}</span>
-              </GlassButton>
+              </UiButton>
             );
           })}
         </div>
