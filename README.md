@@ -2,11 +2,11 @@
 
 > **Ứng dụng Desktop GUI / CLI / TUI mã nguồn mở thuần Rust (1 file `idock.exe` duy nhất)** cho phép **hiển thị màn hình, phát âm thanh hệ thống, điều khiển iPhone không jailbreak bằng chuột & bàn phím và truyền ảnh/tệp hai chiều trực tiếp giữa iPhone và Windows** — hỗ trợ cả **cáp USB lẫn Wi-Fi** (tự động chuyển nóng), giải mã phần cứng GPU độ trễ thấp, 60fps Retina, chạy 100% cục bộ (không cloud, không cần cài thêm app trên iPhone).
 >
-> Tác giả: **[phohoccode](https://github.com/phohoccode)** · Phiên bản hiện tại: **`v0.6.0`** · Giấy phép: **MIT / Apache-2.0**
+> Tác giả: **[phohoccode](https://github.com/phohoccode)** · Phiên bản hiện tại: **`v0.7.0`** · Giấy phép: **MIT / Apache-2.0**
 
 ---
 
-## Giao diện thực tế (`v0.6.0`)
+## Giao diện thực tế (`v0.7.0`)
 
 | Khung iPhone Pro nổi 60fps Retina | Control Hub (Tối · Thiết bị & Âm thanh) |
 | :---: | :---: |
@@ -26,9 +26,9 @@
 
 Tải phiên bản mới nhất tại **[GitHub Releases](https://github.com/phohoccode/iDock/releases/latest)** (có kèm `SHA256SUMS.txt` và `artifact-manifest.json` kiểm tra toàn vẹn):
 
-- **Windows Installer *(Khuyên dùng)***: **`iDock-v0.6.0-windows-x64-setup.exe`** — cài đặt theo người dùng (không cần quyền Admin), tự tạo shortcut Desktop/Start Menu và tùy chọn thêm lệnh `idock` vào `PATH`.
-- **Portable ZIP**: **`iDock-v0.6.0-windows-x64-portable.zip`** — giải nén và bấm đúp **`idock.exe`** để chạy ngay.
-- **File chạy thẳng**: **`idock-v0.6.0-windows-x64.exe`** — 1 file thực thi duy nhất (đã nhúng sẵn bộ giải mã âm thanh iPhone), mở thẳng **iDock Control Hub** không hiện cửa sổ dòng lệnh đen.
+- **Windows Installer *(Khuyên dùng)***: **`iDock-v0.7.0-windows-x64-setup.exe`** — cài đặt theo người dùng (không cần quyền Admin), tự tạo shortcut Desktop/Start Menu và tùy chọn thêm lệnh `idock` vào `PATH`.
+- **Portable ZIP**: **`iDock-v0.7.0-windows-x64-portable.zip`** — giải nén và bấm đúp **`idock.exe`** để chạy ngay.
+- **File chạy thẳng**: **`idock-v0.7.0-windows-x64.exe`** — 1 file thực thi duy nhất (đã nhúng sẵn bộ giải mã âm thanh iPhone), mở thẳng **iDock Control Hub** không hiện cửa sổ dòng lệnh đen.
 
 ### 3 cách dùng nhanh ngay sau khi mở iDock
 
@@ -42,7 +42,7 @@ Tải phiên bản mới nhất tại **[GitHub Releases](https://github.com/pho
 
 ---
 
-## iDock `v0.6.0` làm được gì?
+## iDock `v0.7.0` làm được gì?
 
 **iDock** kết hợp khả năng điều khiển màn hình iPhone mượt mà trên Windows (tương tự `scrcpy` cho Android) với **truyền ảnh & tệp trực tiếp hai chiều** không qua iTunes, iCloud hay ứng dụng trung gian:
 
@@ -127,7 +127,7 @@ idock --version | Out-Host
 
 ## Sử dụng qua dòng lệnh (CLI & TUI)
 
-Các ví dụ dùng iDock `0.6.0` từ `PATH` (khi dùng bộ cài Windows, bật tùy chọn **Add iDock CLI (idock.exe) to current user PATH** rồi mở PowerShell mới):
+Các ví dụ dùng iDock `0.7.0` từ `PATH` (khi dùng bộ cài Windows, bật tùy chọn **Add iDock CLI (idock.exe) to current user PATH** rồi mở PowerShell mới):
 
 ```powershell
 # Kiểm tra phiên bản
@@ -165,16 +165,15 @@ idock probe-stream --seconds 10 --prod-audio
 idock probe-stream --wifi --seconds 15 --prod-audio --audio-volume 0.8
 ```
 
-### Kiểm chứng tự động iDock `0.6.0` trên Windows
+### Kiểm chứng tự động iDock `0.7.0` trên Windows
 
 | Kiểm tra | Kết quả |
 | --- | --- |
-| `idock --version` | Trả về `idock 0.6.0`. |
-| `cargo test --locked --workspace --lib` | Đạt `107/107` unit test (bỏ qua 2 test phần cứng thủ công; `108` khi bật `experimental-libavcodec-static`). |
-| `cargo test --locked --bin idock` | Đạt `8/8` unit test (`hotswap`, `auto_silence`, `session_recovery`, `session_plan`). |
-| `.\scripts\test-native-media.ps1 -Codecs h264,hevc` | Giải mã phần cứng WMF DXVA NV12 thành công cho cả **H.264** và **HEVC**. |
+| `idock --version` | Trả về `idock 0.7.0`. |
+| `cargo test --locked --workspace` | Toàn bộ unit & integration tests đạt chuẩn CI (`0 failed`), bao gồm bộ test song ngữ `i18n`, `resampler`, `ring_buffer`, `touch_worker` và `adaptive`. |
+| `.\scripts\test-native-media.ps1 -Codecs h264,hevc` | Giải mã phần cứng WMF DXVA NV12 thành công cho cả **H.264** và **HEVC** (kèm test hồi quy `pooled_cpu_h264_survives_output_buffer_reuse`). |
 | `cargo fmt --all -- --check` & `cargo clippy --locked --workspace --all-targets` | Đạt chuẩn CI (`exit 0`). |
-| `.\scripts\release.ps1` (PE Import Contract + SBOM + SHA-256) | Đạt chuẩn đóng gói (`ProductVersion: 0.6.0`, `0` static import `mfplat.dll` / `avcodec`, 428 crate SBOM). |
+| `.\scripts\release.ps1` (PE Import Contract + SBOM + SHA-256) | Đạt chuẩn đóng gói (`ProductVersion: 0.7.0`, `0` static import `mfplat.dll` / `avcodec`). |
 
 ---
 
@@ -213,10 +212,10 @@ iDock/
 │   ├── release.yml              # CI/CD thủ công build, kiểm định PE/SBOM, đóng gói Installer/ZIP & phát hành GitHub Releases
 │   └── pages.yml                # Triển khai landing page Astro lên GitHub Pages (thủ công)
 ├── docs/
-│   ├── release-notes/           # Ghi chú phát hành song ngữ Anh / Việt theo từng phiên bản (v0.5.0, v0.6.0, ...)
+│   ├── release-notes/           # Ghi chú phát hành song ngữ Anh / Việt theo từng phiên bản (v0.6.0, v0.7.0, ...)
 │   ├── RESEARCH.md              # Báo cáo nghiên cứu giao thức iOS & giới hạn Windows
 │   ├── ARCHITECTURE.md          # Đặc tả kiến trúc hệ thống & lộ trình phát triển
-│   └── screenshots/             # Bộ 6 ảnh chụp HiDPI 2× giao diện thực tế v0.6.0
+│   └── screenshots/             # Bộ ảnh chụp HiDPI 2× song ngữ (Việt / Anh) giao diện thực tế
 ├── packaging/windows/
 │   └── idock.iss                # Script Inno Setup tạo bộ cài đặt Windows x64 không cần Admin
 ├── scripts/
@@ -240,7 +239,7 @@ iDock/
 
 ## Tài liệu & Lịch sử phiên bản
 
-- [Lịch sử thay đổi (CHANGELOG.md)](CHANGELOG.md) · [Ghi chú phát hành v0.6.0](docs/release-notes/v0.6.0.md)
+- [Lịch sử thay đổi (CHANGELOG.md)](CHANGELOG.md) · [Ghi chú phát hành v0.7.0](docs/release-notes/v0.7.0.md)
 - [Báo cáo tương thích nền tảng (COMPATIBILITY.md)](COMPATIBILITY.md)
 - [Báo cáo nghiên cứu kỹ thuật (RESEARCH.md)](docs/RESEARCH.md)
 - [Đặc tả kiến trúc phần mềm (ARCHITECTURE.md)](docs/ARCHITECTURE.md)

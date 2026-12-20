@@ -1,7 +1,7 @@
 # AGENTS.md — iDock Project Context
 
 ## 1. Project Overview
-- **iDock** (`v0.6.0`, `MIT OR Apache-2.0`) is a Windows-first, open-source Rust workspace for mirroring, controlling, and transferring photos/files with non-jailbroken iPhones on Windows 10 & 11 (x64) over **USB**, **Wi-Fi**, or **AirPlay** — including Adaptive Streaming, mouse/touch input, Vietnamese (`VNI`/`Telex`) typing, two-way clipboard sync, low-latency PC audio, and Native File & Media Bridge (4-column Photo Grid & dedicated `iDock` folder).
+- **iDock** (`v0.7.0`, `MIT OR Apache-2.0`) is a Windows-first, open-source Rust workspace for mirroring, controlling, and transferring photos/files with non-jailbroken iPhones on Windows 10 & 11 (x64) over **USB**, **Wi-Fi**, or **AirPlay** — including Adaptive Streaming, bilingual Vietnamese/English UI, mouse/touch input, Vietnamese (`VNI`/`Telex`) typing, two-way clipboard sync, low-latency PC audio, and Native File & Media Bridge (4-column Photo Grid & dedicated `iDock` folder).
 - **Rust Toolchain & Target (`rust-toolchain.toml`, `Cargo.toml`):**
   - Pinned channel: `1.100.1-x86_64-pc-windows-gnu` (MSRV `1.94`, edition `2021`, `cargo` target `x86_64-pc-windows-gnu`).
   - Release profile: `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`.

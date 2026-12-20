@@ -2,6 +2,21 @@
 
 Tất cả các thay đổi quan trọng của **iDock** đều được ghi nhận tại đây.
 
+## [v0.7.0] - 2026-12-20
+
+### Tính năng mới
+- **Giao diện ứng dụng song ngữ (Tiếng Việt & Tiếng Anh)**: Tự động nhận diện ngôn ngữ hệ thống Windows khi mở lần đầu và cho phép chuyển đổi nhanh giữa **Tiếng Việt** và **English** trong **Control Hub → Cài đặt**, đồng bộ toàn bộ giao diện, trạng thái kết nối và thông báo lỗi hướng dẫn.
+
+### Cải thiện hiệu suất & Trải nghiệm
+- **Tối ưu FPS & đường truyền video Wi-Fi**: Chế độ trình chiếu không chặn cho Control Hub, lưu đệm HUD, telemetry không khóa, quét HEVC kiểu SWAR, rút gọn đọc khung hình WMF còn 1 lần readback, tăng bộ đệm socket đường hầm Wi-Fi lên `2 MiB`, tách luồng RTCP outbound không chặn và tăng tốc khôi phục khung khóa (`250 ms` FIR) kèm phản hồi nghẽn mạng.
+- **Âm thanh PC ổn định & tự chuyển tai nghe/loa**: Ưu tiên thời gian thực WASAPI MMCSS, **tự động chuyển theo thiết bị âm thanh mặc định** khi cắm/rút tai nghe hoặc loa, resampler không click kèm bộ lọc thông thấp 2-pole, ring buffer SPSC căn chỉnh theo khung, đệm chống giật burst trên Wi-Fi (`60 / 85 / 140 ms`), reprime đầy đủ cho Wi-Fi/AirPlay và crossfade `2 ms` sau PLC.
+- **Tăng tốc truyền ảnh & tệp (USB & Wi-Fi)**: Kết nối `usbmuxd` nhanh (`TCP_NODELAY` + bộ đệm `4 MiB`), truyền AFC đường ống trượt không sao chép thừa (`afc_fast`), worker song song cho DCIM/upload, lưu đệm phiên House Arrest và giải mã ảnh thu nhỏ ở nền.
+- **Điều khiển qua Wi-Fi nhạy hơn**: Đọc epoch điều khiển không khóa, điều tiết TouchMove trên Wi-Fi ở `55 Hz` và **tự phục hồi kênh HID/Indigo RSD tại chỗ** mà không làm gián đoạn hình/tiếng.
+
+### Sửa lỗi
+- **Phân biệt chạm/giữ Dynamic Island & viền màn hình**: Tách bạch thao tác chạm/giữ ở Dynamic Island hoặc cạnh màn hình khỏi thao tác vuốt hệ thống từ cạnh.
+- **An toàn bộ đệm đầu ra WMF**: Trích xuất khung hình từ `reusable_out_sample` trước lần drain kế tiếp, ngăn lỗi mất/xóa khung hình trên đường giải mã CPU dùng pool.
+
 ## [v0.6.0] - 2026-12-14
 
 ### Tính năng mới
