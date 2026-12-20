@@ -748,13 +748,7 @@ impl WmfVideoDecoder {
             match self.mft()?.ProcessInput(0, &sample, 0) {
                 Ok(()) => {}
                 Err(e) if e.code() == MF_E_NOTACCEPTING => {
-                    let mut latest_sample: Option<IMFSample> = None;
-                    while let Some(s) = self.drain_one_output_sample()? {
-                        latest_sample = Some(s);
-                    }
-                    if let Some(s) = latest_sample {
-                        latest = Some(self.extract_sample_to_nv12(s)?);
-                    }
+                    latest = self.drain_latest_frame()?;
                     self.mft()?.ProcessInput(0, &sample, 0).map_err(|e2| {
                         DecoderError::DecodeFailed {
                             stage: DecoderStage::Decode,
@@ -772,16 +766,29 @@ impl WmfVideoDecoder {
                 }
             }
 
-            // Drain all ready WMF output samples first and only pay GPU->CPU staging readback
-            // once for the newest frame (skipping wasted 4.66 MiB readbacks on superseded frames).
-            let mut latest_sample: Option<IMFSample> = None;
-            while let Some(s) = self.drain_one_output_sample()? {
-                latest_sample = Some(s);
+            Ok(self.drain_latest_frame()?.or(latest))
+        }
+    }
+
+    unsafe fn drain_latest_frame(
+        &mut self,
+    ) -> std::result::Result<Option<DecodedNv12Frame>, DecoderError> {
+        let mut latest = None;
+        let mut pending = None;
+        while let Some(sample) = self.drain_one_output_sample()? {
+            if self.reusable_out_sample.is_some() {
+                // A COM clone shares the buffer. The next ProcessOutput attempt clears
+                // its length even when it returns MF_E_TRANSFORM_NEED_MORE_INPUT.
+                pending = None;
+                latest = Some(self.extract_sample_to_nv12(sample)?);
+            } else {
+                // Independent samples stay valid. Read back only the newest GPU surface.
+                pending = Some(sample);
             }
-            if let Some(s) = latest_sample {
-                latest = Some(self.extract_sample_to_nv12(s)?);
-            }
-            Ok(latest)
+        }
+        match pending {
+            Some(sample) => self.extract_sample_to_nv12(sample).map(Some),
+            None => Ok(latest),
         }
     }
 

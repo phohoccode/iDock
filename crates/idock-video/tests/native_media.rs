@@ -408,6 +408,38 @@ fn percentile_f64(sorted: &[f64], pct: f64) -> f64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
+#[test]
+#[ignore = "requires Windows Media Foundation H.264 decoder"]
+fn pooled_cpu_h264_survives_output_buffer_reuse() {
+    let codec = WmfCodec::H264;
+    let (entry, fixture) = load_and_verify_fixture(codec.as_str());
+    let units = split_annex_b_access_units(&fixture, codec);
+    let (mut decoder, _) = WmfVideoDecoder::new_codec_with_options(
+        codec,
+        entry.expected_width,
+        entry.expected_height,
+        idock_video::WmfDecoderOptions {
+            enable_d3d11_dxva: false,
+            enable_buffer_pool: true,
+            preserve_gpu_stride: false,
+        },
+    )
+    .expect("initialize H.264 without DXVA");
+    let mut frames = Vec::new();
+    for (i, unit) in units.iter().cycle().take(units.len() * 3).enumerate() {
+        if let Some(frame) = decoder
+            .decode_annex_b_typed(unit, (i as i64 + 1) * 166_667)
+            .expect("draining output must not clear a pending frame")
+        {
+            frames.push(frame);
+        }
+    }
+    assert!(frames.len() >= 2, "expected repeated H.264 output");
+    for frame in frames {
+        verify_nv12_pixels(&frame, &entry).expect("valid pixels after buffer reuse");
+    }
+}
+
 /// P03 / P07 Native A/B Benchmark: Compares WMF CPU-copy baseline against T06 D3D11/DXVA
 /// Hardware-Decode Reduced-Copy + Pooled Buffer Reuse on real H.264 and HEVC fixtures.
 #[test]
