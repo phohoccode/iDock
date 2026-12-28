@@ -91,13 +91,14 @@ pub async fn start_coredevice_mirror_session_with_mode(
             message: e.to_string(),
         })?;
     let rsd_port = cdp.tunnel_info().server_rsd_port;
-    let handle = cdp
+    let mut adapter = cdp
         .create_software_tunnel()
         .map_err(|e| IdockError::Protocol {
             stage: "coredevice::tunnel".into(),
             message: e.to_string(),
-        })?
-        .to_async_handle();
+        })?;
+    adapter.set_retransmit_counter(telemetry.tunnel_retransmits_counter());
+    let handle = adapter.to_async_handle();
 
     start_coredevice_mirror_over_tunnel_with_mode(
         handle,

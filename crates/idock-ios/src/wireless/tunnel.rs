@@ -464,6 +464,15 @@ async fn connect_single_wireless_candidate(
     let stream = cd_tunnel.into_inner();
     let mut adapter = idevice::tcp::adapter::Adapter::new(Box::new(stream), our_ip, their_ip);
     adapter.set_mss(mtu.saturating_sub(60));
+    // Wi-Fi CdTunnel runs over reliable outer TCP where iOS AWDL/Wi-Fi RF spikes routinely reach
+    // 200-350 ms; RFC 6298 adaptive RTO with a 400ms floor / 500ms initial prevents spurious
+    // TCP-over-TCP retransmission storms while preserving fast recovery on real stalls.
+    adapter.set_rto_bounds(
+        Duration::from_millis(500),
+        Duration::from_millis(400),
+        Duration::from_millis(6400),
+    );
+    adapter.set_retransmit_counter(telemetry.tunnel_retransmits_counter());
     let handle = adapter.to_async_handle();
 
     // Launch the exact same Zero-WDA HEVC 60fps + 120Hz Native HID engine over Wi-Fi!
@@ -674,6 +683,12 @@ async fn connect_via_unicast_lockdown(
         let stream = cd_tunnel.into_inner();
         let mut adapter = idevice::tcp::adapter::Adapter::new(Box::new(stream), our_ip, their_ip);
         adapter.set_mss(mtu.saturating_sub(60));
+        adapter.set_rto_bounds(
+            Duration::from_millis(500),
+            Duration::from_millis(400),
+            Duration::from_millis(6400),
+        );
+        adapter.set_retransmit_counter(telemetry.tunnel_retransmits_counter());
         let handle = adapter.to_async_handle();
         Box::pin(start_coredevice_mirror_over_tunnel(
             handle,
@@ -711,13 +726,19 @@ async fn connect_via_unicast_lockdown(
             message: format!("CoreDeviceProxy over Wi-Fi {ip}:62078 rejected: {e}"),
         })?;
     let rsd_port = cdp.tunnel_info().server_rsd_port;
-    let handle = cdp
+    let mut adapter = cdp
         .create_software_tunnel()
         .map_err(|e| IdockError::Protocol {
             stage: "wireless::unicast_cdp_tunnel".into(),
             message: e.to_string(),
-        })?
-        .to_async_handle();
+        })?;
+    adapter.set_rto_bounds(
+        Duration::from_millis(500),
+        Duration::from_millis(400),
+        Duration::from_millis(6400),
+    );
+    adapter.set_retransmit_counter(telemetry.tunnel_retransmits_counter());
+    let handle = adapter.to_async_handle();
     info!("Unicast Wi-Fi CoreDeviceProxy tunnel established on {ip}:62078 (RSD port {rsd_port})!");
     Box::pin(start_coredevice_mirror_over_tunnel(
         handle, rsd_port, None, telemetry,

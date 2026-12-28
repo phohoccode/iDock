@@ -75,3 +75,4 @@ strip = "symbols"
 
 [patch.crates-io]
 shairplay = { path = "third_party/shairplay" }
+jktcp = { path = "third_party/jktcp" }
