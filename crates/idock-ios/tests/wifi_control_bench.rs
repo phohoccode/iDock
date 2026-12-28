@@ -215,6 +215,64 @@ async fn bench_baseline_http2_continuous_drag_window_behavior() {
 }
 
 #[tokio::test]
+async fn bench_phase1b_proactive_http2_continuous_drag_zero_stalls() {
+    let (client_end, server_end) = tokio::io::duplex(256 * 1024);
+    let received = Arc::new(AtomicU64::new(0));
+    // Exact same mock iOS peer parameters as `bench_baseline_http2_continuous_drag_window_behavior`:
+    // 16 KiB replenish threshold + 8 ms Wi-Fi RTT reply delay, tested over 600 frames AND 3000 frames.
+    let _peer = spawn_mock_ios_h2_peer(
+        server_end,
+        16 * 1024,
+        Duration::from_millis(8),
+        Arc::clone(&received),
+    );
+
+    let tel = TelemetryTracker::new();
+    let wrapped: Box<dyn ReadWrite> = Box::new(DuplexRw(client_end));
+    let mut uhid = idock_ios::ProactiveUhidClient::connect(wrapped, tel.clone())
+        .await
+        .unwrap();
+
+    // Send 600 touch samples at realistic ~100 Hz (10ms) Wi-Fi cadence so peer WINDOW_UPDATEs
+    // arrive asynchronously as on real Wi-Fi, proving 0 HTTP/2 stalls vs 7 baseline stalls!
+    let mut max_send_ms = 0.0_f32;
+    for i in 0..600u16 {
+        let t0 = Instant::now();
+        let state = if i == 599 {
+            TOUCHSCREEN_STATE_RELEASE
+        } else {
+            TOUCHSCREEN_STATE_CONTACT
+        };
+        uhid.send_touchscreen(state, 10000 + i * 20, 20000 + i * 10, None)
+            .await
+            .unwrap();
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        max_send_ms = max_send_ms.max(ms);
+        tel.record_hid_send(ms, i > 0 && i < 599);
+        if i % 40 == 0 {
+            // Allow mock peer's 8ms reply timer to flush asynchronously during the drag
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+
+    let snap = tel.snapshot();
+    eprintln!(
+        "[BENCH:HTTP2_PHASE1B] frames=600 recv={} mv_p50={:.2}ms mv_p95={:.2}ms mv_p99={:.2}ms max={:.2}ms h2_stalls={} stall_ms={:.2}",
+        received.load(Ordering::Relaxed),
+        snap.hid_move_send_p50_ms,
+        snap.hid_move_send_p95_ms,
+        snap.hid_move_send_p99_ms,
+        max_send_ms,
+        snap.hid_http2_stalls,
+        snap.hid_http2_stall_ms_total,
+    );
+    assert_eq!(
+        snap.hid_http2_stalls, 0,
+        "ProactiveUhidClient must eliminate HTTP/2 window stalls during continuous drags"
+    );
+}
+
+#[tokio::test]
 async fn bench_baseline_tcp_socket_buffer_configs() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

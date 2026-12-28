@@ -1,8 +1,9 @@
+use super::hid_h2::{ProactiveIndigoClient, ProactiveUhidClient};
 use super::hid_input::CoreDeviceInputBackend;
 use super::{lock_hid, run_hid_op, HidChannelReconnector, LiveTouchCmd};
 use idevice::services::core_device::hid::{
-    DigitizerEdge, DigitizerEventType, DigitizerTarget, IndigoHidClient, UniversalHidServiceClient,
-    TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE,
+    DigitizerEdge, DigitizerEventType, DigitizerTarget, TOUCHSCREEN_STATE_CONTACT,
+    TOUCHSCREEN_STATE_RELEASE,
 };
 use idevice::ReadWrite;
 use idock_core::{Point, ScreenSize, TelemetryTracker};
@@ -76,8 +77,8 @@ pub(crate) fn compute_wifi_move_wait(
     target_interval.saturating_sub(now.saturating_duration_since(started_at))
 }
 
-type UhidSlot = Arc<Mutex<UniversalHidServiceClient<Box<dyn ReadWrite>>>>;
-type IndigoSlot = Arc<Mutex<Option<IndigoHidClient<Box<dyn ReadWrite>>>>>;
+type UhidSlot = Arc<Mutex<ProactiveUhidClient<Box<dyn ReadWrite>>>>;
+type IndigoSlot = Arc<Mutex<Option<ProactiveIndigoClient<Box<dyn ReadWrite>>>>>;
 
 #[derive(Debug, Clone, Copy)]
 struct PendingEdgeTouch {
@@ -165,17 +166,14 @@ async fn send_uhid_touch(
     let t_send = Instant::now();
     let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
     let ok = match lock_hid(uhid_w, hid_stop_rx, stage).await {
-        Ok(mut u) => {
-            let _scope = reconnector.uhid_probe().enter_send();
-            run_hid_op(
-                hid_stop_rx,
-                op_timeout,
-                stage,
-                u.send_touchscreen(state, x, y, None),
-            )
-            .await
-            .is_ok()
-        }
+        Ok(mut u) => run_hid_op(
+            hid_stop_rx,
+            op_timeout,
+            stage,
+            u.send_touchscreen(state, x, y, None),
+        )
+        .await
+        .is_ok(),
         Err(_) => false,
     };
     if ok {
@@ -188,7 +186,6 @@ async fn send_uhid_touch(
     if reconnector.reopen_uhid(uhid_w, hid_stop_rx).await {
         if let Some(r_stage) = retry_stage {
             if let Ok(mut u) = lock_hid(uhid_w, hid_stop_rx, r_stage).await {
-                let _scope = reconnector.uhid_probe().enter_send();
                 let retried = run_hid_op(
                     hid_stop_rx,
                     op_timeout,
@@ -224,7 +221,6 @@ async fn send_indigo_edge(
     let mut ok = false;
     if let Ok(mut guard) = lock_hid(indigo_w, hid_stop_rx, stage).await {
         if let Some(ind) = guard.as_mut() {
-            let _scope = reconnector.indigo_probe().enter_send();
             ok = run_hid_op(
                 hid_stop_rx,
                 op_timeout,

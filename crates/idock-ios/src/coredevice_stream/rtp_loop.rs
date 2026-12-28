@@ -48,9 +48,86 @@ const FIR_MIN_INTERVAL: Duration = Duration::from_millis(150);
 const RECOVERY_FIR_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_IN_WINDOW_REORDER_BEHIND: u16 = 16;
 
-enum OutboundUdp {
-    Video(u16, Vec<u8>),
-    Audio(u16, Vec<u8>),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutboundControlKind {
+    /// Video FIR+PLI keyframe recovery request (highest priority; newer `fir_seq` supersedes older unsent FIR).
+    VideoFir,
+    /// Video RTCP liveness / Receiver Report (cumulative; separate slot from audio RTCP).
+    VideoRtcp,
+    /// Audio RTCP liveness / Receiver Report (cumulative; separate slot from video RTCP).
+    AudioRtcp,
+    /// Per-frame video reference ACK (cumulative latest RTP timestamp; under normal flow 100% sent).
+    VideoFrameAck,
+    /// Periodic 50ms cumulative RCTL snapshot (`frames`, `clock_ms`, `highest_seq`).
+    VideoRctl,
+}
+
+#[derive(Debug, Default)]
+struct OutboundControlSlots {
+    video_fir: Option<(u16, Vec<u8>)>,
+    video_rtcp: Option<(u16, Vec<u8>)>,
+    audio_rtcp: Option<(u16, Vec<u8>)>,
+    video_frame_ack: Option<(u16, Vec<u8>)>,
+    video_rctl: Option<(u16, Vec<u8>)>,
+}
+
+/// Semantic-safe 5-slot priority-coalescing outbound UDP control queue.
+///
+/// Prevents transient Wi-Fi write backpressure from building a 48-packet FIFO backlog of obsolete
+/// `RCTL`/`FrameAck` datagrams ahead of HID inside `jktcp::AdapterHandle`, while guaranteeing:
+/// - `FIR` always preempts `RCTL` and `FrameAck` and is never dropped by lower-priority traffic.
+/// - Video RTCP and Audio RTCP stay in independent slots (never overwriting each other).
+/// - Under normal flow every packet drains immediately; under backpressure each cumulative slot
+///   retains the freshest protocol state.
+#[derive(Debug, Default)]
+pub(crate) struct OutboundControlQueue {
+    slots: std::sync::Mutex<OutboundControlSlots>,
+    notify: tokio::sync::Notify,
+}
+
+impl OutboundControlQueue {
+    pub(crate) fn push(&self, kind: OutboundControlKind, port: u16, data: Vec<u8>) {
+        if let Ok(mut s) = self.slots.lock() {
+            match kind {
+                OutboundControlKind::VideoFir => s.video_fir = Some((port, data)),
+                OutboundControlKind::VideoRtcp => s.video_rtcp = Some((port, data)),
+                OutboundControlKind::AudioRtcp => s.audio_rtcp = Some((port, data)),
+                OutboundControlKind::VideoFrameAck => s.video_frame_ack = Some((port, data)),
+                OutboundControlKind::VideoRctl => s.video_rctl = Some((port, data)),
+            }
+        }
+        self.notify.notify_one();
+    }
+
+    pub(crate) fn pop_highest_priority(&self) -> Option<(bool, u16, Vec<u8>)> {
+        let mut s = self.slots.lock().ok()?;
+        if let Some((p, d)) = s.video_fir.take() {
+            return Some((true, p, d));
+        }
+        if let Some((p, d)) = s.video_rtcp.take() {
+            return Some((true, p, d));
+        }
+        if let Some((p, d)) = s.audio_rtcp.take() {
+            return Some((false, p, d));
+        }
+        if let Some((p, d)) = s.video_frame_ack.take() {
+            return Some((true, p, d));
+        }
+        if let Some((p, d)) = s.video_rctl.take() {
+            return Some((true, p, d));
+        }
+        None
+    }
+
+    async fn recv_next(&self) -> (bool, u16, Vec<u8>) {
+        loop {
+            let notified = self.notify.notified();
+            if let Some(item) = self.pop_highest_priority() {
+                return item;
+            }
+            notified.await;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -78,13 +155,15 @@ pub(super) fn spawn_rtp_av_pump(
         let video_udp = Arc::new(video_udp);
         let audio_udp = Arc::new(audio_udp);
 
-        // Decouple outbound UDP control packets (FrameAck, RCTL, RTCP RR, FIR) onto a dedicated
-        // async sender task so Wi-Fi CdTunnel TCP write backpressure NEVER stalls inbound RTP recv!
-        let (outbound_tx, mut outbound_rx) = mpsc::channel::<OutboundUdp>(48);
+        // Decouple outbound UDP control packets onto a priority-coalescing sender task so
+        // Wi-Fi CdTunnel write backpressure NEVER stalls inbound RTP recv or queues 48 stale
+        // RCTL/FrameAck packets ahead of HID in `jktcp::AdapterHandle`.
+        let outbound_q = Arc::new(OutboundControlQueue::default());
         let outbound_dead = Arc::new(AtomicBool::new(false));
         let v_udp_tx = Arc::clone(&video_udp);
         let a_udp_tx = Arc::clone(&audio_udp);
         let dead_flag = Arc::clone(&outbound_dead);
+        let q_worker = Arc::clone(&outbound_q);
         let mut out_stop_rx = stop_rx.clone();
         tokio::spawn(async move {
             loop {
@@ -95,11 +174,11 @@ pub(super) fn spawn_rtp_av_pump(
                             break;
                         }
                     }
-                    maybe = outbound_rx.recv() => {
-                        let Some(msg) = maybe else { break };
-                        let res = match msg {
-                            OutboundUdp::Video(port, data) => v_udp_tx.send_to(port, data).await,
-                            OutboundUdp::Audio(port, data) => a_udp_tx.send_to(port, data).await,
+                    (is_video, port, data) = q_worker.recv_next() => {
+                        let res = if is_video {
+                            v_udp_tx.send_to(port, data).await
+                        } else {
+                            a_udp_tx.send_to(port, data).await
                         };
                         if res.is_err() {
                             dead_flag.store(true, Ordering::Release);
@@ -109,11 +188,8 @@ pub(super) fn spawn_rtp_av_pump(
                 }
             }
         });
-        let send_video_ctrl = |port: u16, data: Vec<u8>| {
-            let _ = outbound_tx.try_send(OutboundUdp::Video(port, data));
-        };
-        let send_audio_ctrl = |port: u16, data: Vec<u8>| {
-            let _ = outbound_tx.try_send(OutboundUdp::Audio(port, data));
+        let send_ctrl = |kind: OutboundControlKind, port: u16, data: Vec<u8>| {
+            outbound_q.push(kind, port, data);
         };
         let mut rctl_tick_count: u64 = 0;
 
@@ -188,7 +264,11 @@ pub(super) fn spawn_rtp_av_pump(
                                     lsr: sr.ntp_middle,
                                     dlsr: am.dlsr,
                                 }];
-                                send_audio_ctrl(ap, build_liveness(our_ssrc + 1, "idock", &blocks));
+                                send_ctrl(
+                                    OutboundControlKind::AudioRtcp,
+                                    ap,
+                                    build_liveness(our_ssrc + 1, "idock", &blocks),
+                                );
                             }
                         } else if let Some(apkt) = RtpPacket::parse(&dg.data) {
                             let rx_now = Instant::now();
@@ -285,16 +365,19 @@ pub(super) fn spawn_rtp_av_pump(
                                     lsr: sr.ntp_middle,
                                     dlsr: vm.dlsr,
                                 }];
-                                let reply = if !requested_initial_keyframe || !depacketizer.has_parameter_sets() {
+                                if !requested_initial_keyframe || !depacketizer.has_parameter_sets() {
                                     requested_initial_keyframe = true;
                                     let r = build_keyframe_request(our_ssrc, "idock", sr.ssrc, &blocks, fir_seq);
                                     fir_seq = fir_seq.wrapping_add(1);
                                     last_fir_at = rx_now;
-                                    r
+                                    send_ctrl(OutboundControlKind::VideoFir, pp, r);
                                 } else {
-                                    build_liveness(our_ssrc, "idock", &blocks)
-                                };
-                                send_video_ctrl(pp, reply);
+                                    send_ctrl(
+                                        OutboundControlKind::VideoRtcp,
+                                        pp,
+                                        build_liveness(our_ssrc, "idock", &blocks),
+                                    );
+                                }
                             }
                         }
                         continue;
@@ -347,7 +430,7 @@ pub(super) fn spawn_rtp_av_pump(
                                         let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
                                         fir_seq = fir_seq.wrapping_add(1);
                                         last_fir_at = Instant::now();
-                                        send_video_ctrl(pp, p);
+                                        send_ctrl(OutboundControlKind::VideoFir, pp, p);
                                     }
                                 }
                             }
@@ -426,7 +509,7 @@ pub(super) fn spawn_rtp_av_pump(
                                             let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
                                             fir_seq = fir_seq.wrapping_add(1);
                                             last_fir_at = Instant::now();
-                                            send_video_ctrl(pp, p);
+                                            send_ctrl(OutboundControlKind::VideoFir, pp, p);
                                         }
                                     }
                                 } else {
@@ -456,7 +539,7 @@ pub(super) fn spawn_rtp_av_pump(
                                                     let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &[], fir_seq);
                                                     fir_seq = fir_seq.wrapping_add(1);
                                                     last_fir_at = Instant::now();
-                                                    send_video_ctrl(pp, p);
+                                                    send_ctrl(OutboundControlKind::VideoFir, pp, p);
                                                 }
                                             }
                                         }
@@ -466,7 +549,7 @@ pub(super) fn spawn_rtp_av_pump(
                             if allow_frame_ack {
                                 if let Some(pp) = peer_port {
                                     let ack = build_frame_ack(our_ssrc, pkt.timestamp);
-                                    send_video_ctrl(pp, ack);
+                                    send_ctrl(OutboundControlKind::VideoFrameAck, pp, ack);
                                 }
                             }
                         }
@@ -485,7 +568,7 @@ pub(super) fn spawn_rtp_av_pump(
                             .map(|b| highest_seq_u16.wrapping_sub(b))
                             .unwrap_or(0);
                         let rctl = build_rctl(our_ssrc, clock_ms, frame_count, rel_seq);
-                        send_video_ctrl(pp, rctl);
+                        send_ctrl(OutboundControlKind::VideoRctl, pp, rctl);
 
                         let forced_fir = force_fir.swap(false, Ordering::AcqRel);
                         // Periodic 250ms FIR retry while HevcRecoveryGate is waiting for a clean IDR,
@@ -496,7 +579,7 @@ pub(super) fn spawn_rtp_av_pump(
                             && media_ssrc != 0
                         {
                             let now = Instant::now();
-                            let vm = video_net_stats.take_report_metrics(now);
+                            let vm = video_net_stats.peek_report_metrics(now);
                             let blocks = [ReportBlock {
                                 source_ssrc: media_ssrc,
                                 fraction_lost: vm.fraction_lost,
@@ -515,7 +598,7 @@ pub(super) fn spawn_rtp_av_pump(
                             );
                             fir_seq = fir_seq.wrapping_add(1);
                             last_fir_at = now;
-                            send_video_ctrl(pp, kf_req);
+                            send_ctrl(OutboundControlKind::VideoFir, pp, kf_req);
                         } else if rctl_tick_count.is_multiple_of(5)
                             && media_ssrc != 0
                             && (video_net_stats.jitter_ms() >= 35.0
@@ -535,7 +618,11 @@ pub(super) fn spawn_rtp_av_pump(
                                 lsr: last_lsr,
                                 dlsr: vm.dlsr,
                             }];
-                            send_video_ctrl(pp, build_liveness(our_ssrc, "idock", &blocks));
+                            send_ctrl(
+                                OutboundControlKind::VideoRtcp,
+                                pp,
+                                build_liveness(our_ssrc, "idock", &blocks),
+                            );
                         }
                     }
                 }
@@ -594,19 +681,22 @@ pub(super) fn spawn_rtp_av_pump(
                             || (frame_count == 0 && video_frame_silent >= Duration::from_secs(2))
                             || video_channel_silent >= Duration::from_secs(2))
                             && media_ssrc != 0;
-                        let pkt = if need_refresh {
+                        let (kind, pkt) = if need_refresh {
                             let p = build_keyframe_request(our_ssrc, "idock", media_ssrc, &blocks, fir_seq);
                             fir_seq = fir_seq.wrapping_add(1);
                             last_fir_at = Instant::now();
-                            p
+                            (OutboundControlKind::VideoFir, p)
                         } else {
-                            build_liveness(our_ssrc, "idock", &blocks)
+                            (
+                                OutboundControlKind::VideoRtcp,
+                                build_liveness(our_ssrc, "idock", &blocks),
+                            )
                         };
                         if outbound_dead.load(Ordering::Acquire) {
                             warn!("CoreDevice RTCP liveness send failed -> triggering auto-reconnect");
                             break;
                         }
-                        send_video_ctrl(pp, pkt);
+                        send_ctrl(kind, pp, pkt);
                     }
                 }
             }
@@ -654,5 +744,26 @@ mod tests {
             classify_rtp_sequence(Some(65_535), 2),
             RtpSeqOrder::ForwardGap { lost: 2 }
         );
+    }
+
+    #[test]
+    fn outbound_control_queue_prioritizes_fir_separates_audio_video_rtcp_and_coalesces_stale() {
+        let q = OutboundControlQueue::default();
+        // Push stale RCTL & FrameAck, then newer ones, plus both video & audio RTCP and a FIR
+        q.push(OutboundControlKind::VideoRctl, 5000, vec![1]);
+        q.push(OutboundControlKind::VideoRctl, 5000, vec![2]);
+        q.push(OutboundControlKind::VideoFrameAck, 5000, vec![10]);
+        q.push(OutboundControlKind::VideoFrameAck, 5000, vec![11]);
+        q.push(OutboundControlKind::AudioRtcp, 5001, vec![20]);
+        q.push(OutboundControlKind::VideoRtcp, 5000, vec![30]);
+        q.push(OutboundControlKind::VideoFir, 5000, vec![99]);
+
+        // Strict semantic priority order: FIR -> VideoRtcp -> AudioRtcp -> latest FrameAck -> latest RCTL
+        assert_eq!(q.pop_highest_priority(), Some((true, 5000, vec![99])));
+        assert_eq!(q.pop_highest_priority(), Some((true, 5000, vec![30])));
+        assert_eq!(q.pop_highest_priority(), Some((false, 5001, vec![20])));
+        assert_eq!(q.pop_highest_priority(), Some((true, 5000, vec![11])));
+        assert_eq!(q.pop_highest_priority(), Some((true, 5000, vec![2])));
+        assert_eq!(q.pop_highest_priority(), None);
     }
 }

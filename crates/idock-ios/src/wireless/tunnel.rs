@@ -1226,25 +1226,3 @@ pub(crate) async fn connect_interactive_wifi_tcp(
     let _ = stream.set_nodelay(true);
     Ok(stream)
 }
-
-/// Connects a bulk-transfer TCP socket with `TCP_NODELAY` and larger OS `SO_RCVBUF`/`SO_SNDBUF`
-/// buffers (used by File Bridge bulk AFC/HouseArrest transfers, NOT interactive Wi-Fi CdTunnel).
-pub(crate) async fn connect_tuned_tcp(
-    addr: SocketAddr,
-    timeout: Duration,
-    buf_bytes: u32,
-) -> std::io::Result<TcpStream> {
-    let socket = match addr {
-        SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
-        SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
-    };
-    let _ = socket.set_recv_buffer_size(buf_bytes);
-    let _ = socket.set_send_buffer_size(buf_bytes);
-    let stream = tokio::time::timeout(timeout, socket.connect(addr))
-        .await
-        .map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::TimedOut, "TCP connect timed out")
-        })??;
-    let _ = stream.set_nodelay(true);
-    Ok(stream)
-}

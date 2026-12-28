@@ -1,10 +1,12 @@
 mod clipboard;
+mod hid_h2;
 mod hid_input;
 mod offer;
 mod rtp_loop;
 mod rtp_session;
 mod touch_worker;
 
+pub use hid_h2::{ProactiveIndigoClient, ProactiveUhidClient};
 pub use hid_input::CoreDeviceInputBackend;
 pub use offer::{
     build_video_offer_for_mode, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference,
@@ -20,14 +22,11 @@ use idevice::provider::RsdProvider;
 use idevice::services::core_device::hid::{IndigoHidClient, UniversalHidServiceClient};
 use idevice::services::rsd::RsdHandshake;
 use idevice::tcp::handle::AdapterHandle;
-use idevice::{ReadWrite, RemoteXpcClient, RsdService};
+use idevice::{ReadWrite, RsdService};
 use idock_core::{IdockError, Point, Result, TelemetryTracker};
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{watch, Mutex};
 use tracing::{info, warn};
 
@@ -40,99 +39,6 @@ pub(super) enum LiveTouchCmd {
     Down(Point, Instant),
     Move(Point, Instant),
     Up(Point, Instant),
-}
-
-/// Shared probe state allowing `InstrumentedHidStream` to detect when a one-way HTTP/2 HID
-/// send stalls inside `Http2Client::pump()` waiting for a peer `WINDOW_UPDATE`.
-#[derive(Debug, Default)]
-pub(super) struct HidFlowProbe {
-    in_one_way_send: AtomicBool,
-}
-
-impl HidFlowProbe {
-    pub(super) fn enter_send(self: &Arc<Self>) -> HidSendScope {
-        self.in_one_way_send.store(true, Ordering::Release);
-        HidSendScope {
-            probe: Arc::clone(self),
-        }
-    }
-}
-
-pub(super) struct HidSendScope {
-    probe: Arc<HidFlowProbe>,
-}
-
-impl Drop for HidSendScope {
-    fn drop(&mut self) {
-        self.probe.in_one_way_send.store(false, Ordering::Release);
-    }
-}
-
-/// Transparent `ReadWrite` wrapper around HID RSD TCP streams that records HTTP/2 flow-control
-/// stalls whenever `Http2Client` blocks in `poll_read` during an active one-way HID send.
-/// Adds zero framing overhead and preserves exact byte-for-byte wire behavior.
-#[derive(Debug)]
-pub(super) struct InstrumentedHidStream<S> {
-    inner: S,
-    probe: Arc<HidFlowProbe>,
-    telemetry: TelemetryTracker,
-    active_stall_started_at: Option<Instant>,
-}
-
-impl<S> InstrumentedHidStream<S> {
-    pub(super) fn new(inner: S, probe: Arc<HidFlowProbe>, telemetry: TelemetryTracker) -> Self {
-        Self {
-            inner,
-            probe,
-            telemetry,
-            active_stall_started_at: None,
-        }
-    }
-}
-
-impl<S: AsyncRead + Unpin> AsyncRead for InstrumentedHidStream<S> {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        let this = self.get_mut();
-        let in_send = this.probe.in_one_way_send.load(Ordering::Acquire);
-        let res = Pin::new(&mut this.inner).poll_read(cx, buf);
-        match &res {
-            Poll::Pending if in_send => {
-                if this.active_stall_started_at.is_none() {
-                    this.active_stall_started_at = Some(Instant::now());
-                }
-            }
-            Poll::Ready(_) => {
-                if let Some(started) = this.active_stall_started_at.take() {
-                    this.telemetry
-                        .record_hid_http2_stall(started.elapsed().as_micros() as u64);
-                }
-            }
-            _ => {}
-        }
-        res
-    }
-}
-
-impl<S: AsyncWrite + Unpin> AsyncWrite for InstrumentedHidStream<S> {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
-    }
 }
 
 pub(super) const HID_LOCK_TIMEOUT: Duration = Duration::from_millis(800);
@@ -237,8 +143,6 @@ pub(super) struct HidChannelReconnector {
     stop_on_fatal: watch::Sender<bool>,
     reopen_failures: AtomicU32,
     telemetry: TelemetryTracker,
-    uhid_probe: Arc<HidFlowProbe>,
-    indigo_probe: Arc<HidFlowProbe>,
 }
 
 impl HidChannelReconnector {
@@ -248,8 +152,6 @@ impl HidChannelReconnector {
         is_wifi: bool,
         stop_on_fatal: watch::Sender<bool>,
         telemetry: TelemetryTracker,
-        uhid_probe: Arc<HidFlowProbe>,
-        indigo_probe: Arc<HidFlowProbe>,
     ) -> Self {
         Self {
             rsd: Arc::new(Mutex::new((handle, handshake))),
@@ -257,8 +159,6 @@ impl HidChannelReconnector {
             stop_on_fatal,
             reopen_failures: AtomicU32::new(0),
             telemetry,
-            uhid_probe,
-            indigo_probe,
         }
     }
 
@@ -266,17 +166,9 @@ impl HidChannelReconnector {
         self.is_wifi
     }
 
-    pub(super) fn uhid_probe(&self) -> &Arc<HidFlowProbe> {
-        &self.uhid_probe
-    }
-
-    pub(super) fn indigo_probe(&self) -> &Arc<HidFlowProbe> {
-        &self.indigo_probe
-    }
-
     pub(super) async fn reopen_uhid(
         &self,
-        uhid_slot: &Mutex<UniversalHidServiceClient<Box<dyn ReadWrite + 'static>>>,
+        uhid_slot: &Mutex<ProactiveUhidClient<Box<dyn ReadWrite + 'static>>>,
         stop_rx: &mut watch::Receiver<bool>,
     ) -> bool {
         if *stop_rx.borrow() {
@@ -286,7 +178,6 @@ impl HidChannelReconnector {
         warn!(
             "CoreDevice HID (`uhid`) timed out or errored; reopening HID channel in-place (video/audio uninterrupted)..."
         );
-        let probe = Arc::clone(&self.uhid_probe);
         let tel = self.telemetry.clone();
         let new_uhid = tokio::select! {
             biased;
@@ -301,33 +192,26 @@ impl HidChannelReconnector {
                     .get(service_name.as_ref())
                     .map(|s| s.port)
                     .ok_or_else(|| format!("RSD service {service_name} not found"))?;
-                let raw_stream = tokio::time::timeout(
+                let stream = tokio::time::timeout(
                     Duration::from_secs(3),
                     handle.connect_to_service_port(port),
                 )
                 .await
                 .map_err(|_| "connect timed out".to_string())?
                 .map_err(|e| e.to_string())?;
-                let stream: Box<dyn ReadWrite> =
-                    Box::new(InstrumentedHidStream::new(raw_stream, probe, tel));
-                let mut xpc = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    RemoteXpcClient::new(stream),
+                let mut fresh = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    ProactiveUhidClient::connect(stream, tel),
                 )
                 .await
-                .map_err(|_| "xpc init timed out".to_string())?
+                .map_err(|_| "xpc handshake timed out".to_string())?
                 .map_err(|e| e.to_string())?;
-                tokio::time::timeout(Duration::from_secs(2), xpc.do_handshake())
-                    .await
-                    .map_err(|_| "xpc handshake timed out".to_string())?
-                    .map_err(|e| e.to_string())?;
-                let mut fresh = UniversalHidServiceClient::new(xpc);
                 let _ = tokio::time::timeout(
                     Duration::from_millis(800),
                     fresh.list_connected_services(),
                 )
                 .await;
-                Ok::<UniversalHidServiceClient<Box<dyn ReadWrite>>, String>(fresh)
+                Ok::<ProactiveUhidClient<Box<dyn ReadWrite>>, String>(fresh)
             } => match res {
                 Ok(fresh) => Some(fresh),
                 Err(e) => {
@@ -358,7 +242,7 @@ impl HidChannelReconnector {
 
     pub(super) async fn reopen_indigo(
         &self,
-        indigo_slot: &Mutex<Option<IndigoHidClient<Box<dyn ReadWrite + 'static>>>>,
+        indigo_slot: &Mutex<Option<ProactiveIndigoClient<Box<dyn ReadWrite + 'static>>>>,
         stop_rx: &mut watch::Receiver<bool>,
     ) -> bool {
         if *stop_rx.borrow() {
@@ -368,7 +252,6 @@ impl HidChannelReconnector {
         warn!(
             "CoreDevice Indigo HID timed out or errored; reopening Indigo channel in-place (video/audio uninterrupted)..."
         );
-        let probe = Arc::clone(&self.indigo_probe);
         let tel = self.telemetry.clone();
         let new_indigo = tokio::select! {
             biased;
@@ -382,27 +265,21 @@ impl HidChannelReconnector {
                     .get(service_name.as_ref())
                     .map(|s| s.port)
                     .ok_or_else(|| format!("RSD service {service_name} not found"))?;
-                let raw_stream = tokio::time::timeout(
+                let stream = tokio::time::timeout(
                     Duration::from_secs(3),
                     handle.connect_to_service_port(port),
                 )
                 .await
                 .map_err(|_| "connect timed out".to_string())?
                 .map_err(|e| e.to_string())?;
-                let stream: Box<dyn ReadWrite> =
-                    Box::new(InstrumentedHidStream::new(raw_stream, probe, tel));
-                let mut xpc = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    RemoteXpcClient::new(stream),
+                let fresh = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    ProactiveIndigoClient::connect(stream, tel),
                 )
                 .await
-                .map_err(|_| "xpc init timed out".to_string())?
+                .map_err(|_| "xpc handshake timed out".to_string())?
                 .map_err(|e| e.to_string())?;
-                tokio::time::timeout(Duration::from_secs(2), xpc.do_handshake())
-                    .await
-                    .map_err(|_| "xpc handshake timed out".to_string())?
-                    .map_err(|e| e.to_string())?;
-                Ok::<IndigoHidClient<Box<dyn ReadWrite>>, String>(IndigoHidClient::new(xpc))
+                Ok::<ProactiveIndigoClient<Box<dyn ReadWrite>>, String>(fresh)
             } => match res {
                 Ok(fresh) => Some(fresh),
                 Err(e) => {

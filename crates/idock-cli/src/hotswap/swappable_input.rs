@@ -9,13 +9,25 @@ use tokio::sync::watch;
 
 const SWAP_INPUT_SINGLE_TIMEOUT: Duration = Duration::from_millis(1600);
 const SWAP_INPUT_GESTURE_TIMEOUT: Duration = Duration::from_millis(4500);
+const SWAP_TOUCH_RELEASE_TIMEOUT: Duration = Duration::from_millis(250);
+
+struct ActiveBackendSlot {
+    backend: Arc<dyn InputBackend>,
+    generation: u64,
+    recovering: bool,
+    active_touch_gen: Option<(u64, Point)>,
+    /// Set when `begin_recovery()` or `swap()` interrupted a live pressed gesture so trailing
+    /// `TouchMove`/`TouchUp` events from the old gesture never leak onto the new backend.
+    interrupted_gesture: bool,
+}
 
 /// Thread-safe hot-swappable `InputBackend` proxy so the open GPU mirror window can switch
 /// seamlessly between USB CoreDevice HID and Wi-Fi CoreDevice HID without restarting,
-/// while enforcing monotonic generation barriers and instant cancellation of in-flight
+/// while enforcing monotonic generation barriers, race-safe live-touch fast-path dispatch,
+/// stuck-touch release on mid-gesture swaps, and instant cancellation of in-flight
 /// requests when the underlying transport drops (Phase 2 / T02 / T04 / A14).
 pub struct SwappableInputBackend {
-    inner: RwLock<Arc<dyn InputBackend>>,
+    slot: RwLock<ActiveBackendSlot>,
     generation: AtomicU64,
     recovering: AtomicBool,
     vietnamese_mode: AtomicU8,
@@ -27,7 +39,13 @@ impl SwappableInputBackend {
         let initial_mode = initial.vietnamese_input_mode().to_u8();
         let (gen_tx, _rx) = watch::channel(1u64);
         Self {
-            inner: RwLock::new(initial),
+            slot: RwLock::new(ActiveBackendSlot {
+                backend: initial,
+                generation: 1,
+                recovering: false,
+                active_touch_gen: None,
+                interrupted_gesture: false,
+            }),
             generation: AtomicU64::new(1),
             recovering: AtomicBool::new(false),
             vietnamese_mode: AtomicU8::new(initial_mode),
@@ -42,35 +60,78 @@ impl SwappableInputBackend {
 
     /// Marks the transport as currently switching/recovering and bumps the cancellation
     /// generation so any in-flight HID call blocked on the dead transport aborts immediately.
+    /// If a live touch was pressed on the outgoing backend, triggers an asynchronous
+    /// best-effort `touch_up` release so the device never gets stuck pressed.
     pub fn begin_recovery(&self) -> u64 {
-        self.recovering.store(true, Ordering::Release);
-        let next_gen = self
-            .generation
-            .fetch_add(1, Ordering::AcqRel)
-            .saturating_add(1);
+        let mut stale_release: Option<(Arc<dyn InputBackend>, Point)> = None;
+        let next_gen = {
+            let mut guard = self
+                .slot
+                .write()
+                .expect("SwappableInputBackend lock poisoned");
+            guard.recovering = true;
+            let next = guard.generation.saturating_add(1);
+            guard.generation = next;
+            if let Some((_, pt)) = guard.active_touch_gen.take() {
+                guard.interrupted_gesture = true;
+                stale_release = Some((Arc::clone(&guard.backend), pt));
+            }
+            self.recovering.store(true, Ordering::Release);
+            self.generation.store(next, Ordering::Release);
+            next
+        };
         let _ = self.gen_tx.send(next_gen);
+        if let Some((old_backend, pt)) = stale_release {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    let _ =
+                        tokio::time::timeout(SWAP_TOUCH_RELEASE_TIMEOUT, old_backend.touch_up(pt))
+                            .await;
+                });
+            }
+        }
         next_gen
     }
 
     pub fn swap(&self, next: Arc<dyn InputBackend>) -> u64 {
         let mode = VietnameseInputMode::from_u8(self.vietnamese_mode.load(Ordering::Acquire));
         next.set_vietnamese_input_mode(mode);
-        if let Ok(mut guard) = self.inner.write() {
-            *guard = next;
-        }
-        self.recovering.store(false, Ordering::Release);
-        let next_gen = self
-            .generation
-            .fetch_add(1, Ordering::AcqRel)
-            .saturating_add(1);
+        let mut stale_release: Option<(Arc<dyn InputBackend>, Point)> = None;
+        let next_gen = {
+            let mut guard = self
+                .slot
+                .write()
+                .expect("SwappableInputBackend lock poisoned");
+            if let Some((_, pt)) = guard.active_touch_gen.take() {
+                guard.interrupted_gesture = true;
+                stale_release = Some((Arc::clone(&guard.backend), pt));
+            }
+            guard.backend = next;
+            guard.recovering = false;
+            let next_g = guard.generation.saturating_add(1);
+            guard.generation = next_g;
+            self.recovering.store(false, Ordering::Release);
+            self.generation.store(next_g, Ordering::Release);
+            next_g
+        };
         let _ = self.gen_tx.send(next_gen);
+        if let Some((old_backend, pt)) = stale_release {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    let _ =
+                        tokio::time::timeout(SWAP_TOUCH_RELEASE_TIMEOUT, old_backend.touch_up(pt))
+                            .await;
+                });
+            }
+        }
         next_gen
     }
 
     fn current(&self) -> Arc<dyn InputBackend> {
-        self.inner
+        self.slot
             .read()
             .expect("SwappableInputBackend lock poisoned")
+            .backend
             .clone()
     }
 
@@ -174,6 +235,34 @@ impl InputBackend for SwappableInputBackend {
     }
 
     async fn touch_down(&self, point: Point) -> Result<()> {
+        let (backend, live_fast) = {
+            let mut guard = self
+                .slot
+                .write()
+                .expect("SwappableInputBackend lock poisoned");
+            if guard.recovering {
+                return Err(idock_core::IdockError::Input(
+                    "HID touch_down skipped while switching USB/Wi-Fi transport".into(),
+                ));
+            }
+            let gen = guard.generation;
+            guard.active_touch_gen = Some((gen, point));
+            guard.interrupted_gesture = false;
+            let live = guard.backend.supports_live_touch();
+            (Arc::clone(&guard.backend), live)
+        };
+        if live_fast {
+            // Fast path for non-blocking live-touch queues (CoreDeviceInputBackend): avoids
+            // watch::subscribe + select! + timeout overhead on every pointer event while still
+            // enforcing generation ownership atomically under `slot`.
+            let res = backend.touch_down(point).await;
+            if res.is_err() {
+                if let Ok(mut guard) = self.slot.write() {
+                    guard.active_touch_gen = None;
+                }
+            }
+            return res;
+        }
         self.run_guarded(
             "touch_down",
             SWAP_INPUT_SINGLE_TIMEOUT,
@@ -183,6 +272,38 @@ impl InputBackend for SwappableInputBackend {
     }
 
     async fn touch_move(&self, point: Point) -> Result<()> {
+        let (backend, live_fast) = {
+            let mut guard = self
+                .slot
+                .write()
+                .expect("SwappableInputBackend lock poisoned");
+            if guard.recovering {
+                return Err(idock_core::IdockError::Input(
+                    "HID touch_move skipped while switching USB/Wi-Fi transport".into(),
+                ));
+            }
+            let cur_gen = guard.generation;
+            if guard.interrupted_gesture {
+                // Mid-gesture hot-swap interrupted this drag; ignore trailing moves until next Down.
+                return Ok(());
+            }
+            match guard.active_touch_gen {
+                Some((touch_gen, _)) if touch_gen == cur_gen => {
+                    guard.active_touch_gen = Some((cur_gen, point));
+                }
+                Some(_) => {
+                    // Hot-swap occurred mid-gesture: never inject an orphan TouchMove onto a
+                    // newly swapped backend that never received the matching TouchDown.
+                    return Ok(());
+                }
+                None => {}
+            }
+            let live = guard.backend.supports_live_touch();
+            (Arc::clone(&guard.backend), live)
+        };
+        if live_fast {
+            return backend.touch_move(point).await;
+        }
         self.run_guarded(
             "touch_move",
             SWAP_INPUT_SINGLE_TIMEOUT,
@@ -192,6 +313,35 @@ impl InputBackend for SwappableInputBackend {
     }
 
     async fn touch_up(&self, point: Point) -> Result<()> {
+        let (backend, live_fast, should_deliver) = {
+            let mut guard = self
+                .slot
+                .write()
+                .expect("SwappableInputBackend lock poisoned");
+            let cur_gen = guard.generation;
+            let prev = guard.active_touch_gen.take();
+            let was_interrupted = guard.interrupted_gesture;
+            guard.interrupted_gesture = false;
+            let deliver = match prev {
+                Some((touch_gen, _)) => touch_gen == cur_gen && !guard.recovering,
+                None => !was_interrupted && !guard.recovering,
+            };
+            let live = guard.backend.supports_live_touch();
+            (Arc::clone(&guard.backend), live, deliver)
+        };
+        if !should_deliver {
+            // Outgoing backend already received best-effort release in begin_recovery()/swap().
+            return Ok(());
+        }
+        if live_fast {
+            return tokio::time::timeout(SWAP_TOUCH_RELEASE_TIMEOUT, backend.touch_up(point))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(idock_core::IdockError::Input(
+                        "HID touch_up timed out on fast path".into(),
+                    ))
+                });
+        }
         self.run_guarded("touch_up", SWAP_INPUT_SINGLE_TIMEOUT, move |b| async move {
             b.touch_up(point).await
         })
@@ -363,5 +513,121 @@ mod tests {
         swappable.type_text("hello").await.unwrap();
         swappable.press_button(HardwareButton::Home).await.unwrap();
         swappable.press_button(HardwareButton::Lock).await.unwrap();
+    }
+
+    #[derive(Default)]
+    struct RecordingLiveBackend {
+        events: Mutex<Vec<String>>,
+    }
+
+    impl RecordingLiveBackend {
+        fn events(&self) -> Vec<String> {
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl InputBackend for RecordingLiveBackend {
+        fn backend_name(&self) -> &'static str {
+            "RecordingLiveTest"
+        }
+        fn supports_live_touch(&self) -> bool {
+            true
+        }
+        async fn connect(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn health_check(&self) -> Result<bool> {
+            Ok(true)
+        }
+        async fn screen_size(&self) -> Result<ScreenSize> {
+            Ok(ScreenSize::new(393, 852))
+        }
+        async fn tap(&self, _point: Point) -> Result<()> {
+            Ok(())
+        }
+        async fn touch_down(&self, point: Point) -> Result<()> {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("down:{},{}", point.x as i32, point.y as i32));
+            Ok(())
+        }
+        async fn touch_move(&self, point: Point) -> Result<()> {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("move:{},{}", point.x as i32, point.y as i32));
+            Ok(())
+        }
+        async fn touch_up(&self, point: Point) -> Result<()> {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("up:{},{}", point.x as i32, point.y as i32));
+            Ok(())
+        }
+        async fn drag(&self, _from: Point, _to: Point, _duration_ms: u64) -> Result<()> {
+            Ok(())
+        }
+        async fn pinch(&self, _center: Point, _scale: f64, _velocity: f64) -> Result<()> {
+            Ok(())
+        }
+        async fn type_text(&self, _text: &str) -> Result<()> {
+            Ok(())
+        }
+        async fn press_button(&self, _button: HardwareButton) -> Result<()> {
+            Ok(())
+        }
+        async fn get_clipboard(&self) -> Result<String> {
+            Ok(String::new())
+        }
+        async fn set_clipboard(&self, _text: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn mid_gesture_hotswap_releases_old_backend_and_prevents_orphan_moves_or_stuck_touch() {
+        let old_b = Arc::new(RecordingLiveBackend::default());
+        let new_b = Arc::new(RecordingLiveBackend::default());
+        let swappable = Arc::new(SwappableInputBackend::new(old_b.clone()));
+
+        // Start a gesture on old_b
+        swappable
+            .touch_down(Point::new(100.0, 200.0))
+            .await
+            .unwrap();
+        swappable
+            .touch_move(Point::new(110.0, 210.0))
+            .await
+            .unwrap();
+
+        // Hot-swap occurs MID-GESTURE (before TouchUp!)
+        swappable.begin_recovery();
+        // Moves during recovery fail fast
+        assert!(swappable
+            .touch_move(Point::new(120.0, 220.0))
+            .await
+            .is_err());
+        swappable.swap(new_b.clone());
+
+        // Let the spawned best-effort release on old_b execute
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // Trailing TouchUp from the interrupted gesture must NOT inject an orphan Up onto new_b,
+        // and old_b must have received its automatic release at the last known position (110, 210)!
+        swappable.touch_up(Point::new(130.0, 230.0)).await.unwrap();
+        assert_eq!(
+            old_b.events(),
+            vec!["down:100,200", "move:110,210", "up:110,210"],
+            "old backend must be released automatically on mid-gesture hot-swap"
+        );
+
+        // Next complete gesture on new_b works normally (Down -> Move -> Up)
+        swappable.touch_down(Point::new(50.0, 60.0)).await.unwrap();
+        swappable.touch_move(Point::new(55.0, 65.0)).await.unwrap();
+        swappable.touch_up(Point::new(60.0, 70.0)).await.unwrap();
+        assert_eq!(new_b.events(), vec!["down:50,60", "move:55,65", "up:60,70"]);
     }
 }
