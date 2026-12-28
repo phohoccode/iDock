@@ -2,6 +2,24 @@
 
 Tất cả các thay đổi quan trọng của **iDock** đều được ghi nhận tại đây.
 
+## [v0.7.1] - 2026-12-28
+
+### Cải thiện hiệu suất & Điều khiển Wi-Fi
+- **Tối ưu toàn diện độ trễ điều khiển qua Wi-Fi**:
+  - Sửa nhịp điều tiết `TouchMove` tính từ **thời điểm bắt đầu gửi** (`10 ms` ở mạng ổn định / `16 ms` khi nghẽn, bỏ độ trễ nhân tạo ngay sau `TouchDown` và giữ `0 ms` trên cáp USB), giúp phản hồi kéo thả trên Wi-Fi sát cảm giác cáp Type-C hơn rõ rệt.
+  - Bỏ ép cứng bộ đệm socket TCP `2 MiB` trên đường hầm Wi-Fi (khôi phục Windows TCP Receive Window Auto-Tuning cùng `SO_SNDBUF = 128 KiB` và `TCP_NODELAY`), giảm **3.76×** tồn đọng bufferbloat khi Wi-Fi giật cục; bỏ cấp phát đệm `4 MiB` thừa trên mỗi lượt quét `usbmuxd`.
+  - Nâng cấp kênh điều khiển HID sang trình điều khiển HTTP/2 chủ động (`ProactiveUhidClient` / `ProactiveIndigoClient`) có `write_outbox` an toàn khi hủy tác vụ và tự rút `SETTINGS`/`WINDOW_UPDATE`/`PING` không chặn, **xóa bỏ hoàn toàn hiện tượng khựng mỗi 64 KiB khi kéo liên tục 60–120 giây**.
+  - Thay hàng đợi điều khiển RTP FIFO bằng hàng đợi ưu tiên 5 slot giữ đúng ngữ nghĩa giao thức (`FIR` > `RTCP` > `FrameAck` > `RCTL`), không làm rơi tín hiệu điều khiển bắt buộc và nâng ngưỡng gửi RTCP RR nghẽn nhanh (`jitter >= 35 ms` hoặc `loss >= 2.0%`) mà không làm sai lệch số liệu báo cáo.
+- **Tối ưu tầng đường hầm người dùng `jktcp` (`third_party/jktcp`)**:
+  - Ưu tiên gói TCP/HID trước gói UDP điều khiển với cơ chế chia lượt chống starvation cho UDP, TCP ACK, vòng nhận RTP và tác vụ bảo trì RTO.
+  - Gộp outbox không chờ (`0 ms`, tối đa 16 KiB / 1 bản ghi TLS) an toàn với ghi từng phần (partial write) và hủy tác vụ; áp dụng **RFC 6298 Adaptive RTO** (`500 ms` khởi tạo / `400 ms` tối thiểu trên Wi-Fi) loại bỏ gửi lại giả TCP-over-TCP khi Wi-Fi có spike 200–350 ms.
+  - Giảm ~80% số lần cấp phát heap trên đường nhận gói RTP (`1.00` lần cấp phát/gói thay vì ~5+ lần/gói).
+- **Mở rộng HUD đo hiệu năng (`Ctrl+Shift+F`)**: Bổ sung chỉ số `HID P50/P95/P99`, hàng đợi worker, số lần stall HTTP/2, số lần reopen kênh HID, số lần retransmit đường hầm và ước lượng `input-to-photon`.
+
+### Sửa lỗi
+- **Phân biệt thao tác viền màn hình chính xác theo điểm ảnh (point)**: Chuẩn hóa vùng mép trên/dưới/trái theo kích thước điểm thực tế trên nhiều dòng iPhone (SE / Pro / Pro Max, cả màn hình dọc lẫn ngang), rút ngắn độ trễ giữ mép (`75 ms`) và giảm kích hoạt nhầm trên thanh điều hướng dưới.
+- **An toàn hot-swap USB ↔ Wi-Fi giữa thao tác chạm**: Siết chặt kiểm tra thế hệ backend (generation barrier) trên đường nhanh live-touch và tự động nhả `touch_up` lên backend cũ khi chuyển kết nối giữa chừng, ngăn lỗi dính cảm ứng (stuck touch) hoặc rò rỉ `TouchMove`/`TouchUp` lạc sang backend mới.
+
 ## [v0.7.0] - 2026-12-20
 
 ### Tính năng mới

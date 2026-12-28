@@ -3,89 +3,100 @@ import type { Release } from '../src/lib/release-data';
 // Auto-updated at build time by scripts/sync-release.mjs.
 // Used only as a cold-start fallback if all live GitHub endpoints fail.
 export const fallbackRelease: Release | null = {
-  "id": 482016100,
-  "tag": "v0.6.0",
-  "version": "0.6.0",
-  "url": "https://github.com/phohoccode/iDock/releases/tag/v0.6.0",
-  "date": "2026-12-14T17:17:11Z",
-  "name": "iDock v0.6.0 — Windows x64",
+  "id": 490027745,
+  "tag": "v0.7.0",
+  "version": "0.7.0",
+  "url": "https://github.com/phohoccode/iDock/releases/tag/v0.7.0",
+  "date": "2026-12-20T13:40:31Z",
+  "name": "iDock v0.7.0 — Windows x64",
   "packages": {
     "portable": {
-      "name": "iDock-v0.6.0-windows-x64-portable.zip",
-      "size": 11658188,
-      "url": "https://github.com/phohoccode/iDock/releases/download/v0.6.0/iDock-v0.6.0-windows-x64-portable.zip",
+      "name": "iDock-v0.7.0-windows-x64-portable.zip",
+      "size": 11868988,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.7.0/iDock-v0.7.0-windows-x64-portable.zip",
       "checksumConflict": false,
-      "sha256": "04814483d58ed7058e1180b243382af7630f85cd54410876eaf0d1424b6a995e"
+      "sha256": "1dee5a2a8a6861a2d7a712cbd45f3a6e7d81aee0e8330ae86e4accea8638ec6e"
     },
     "installer": {
-      "name": "iDock-v0.6.0-windows-x64-setup.exe",
-      "size": 9813310,
-      "url": "https://github.com/phohoccode/iDock/releases/download/v0.6.0/iDock-v0.6.0-windows-x64-setup.exe",
+      "name": "iDock-v0.7.0-windows-x64-setup.exe",
+      "size": 9944571,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.7.0/iDock-v0.7.0-windows-x64-setup.exe",
       "checksumConflict": false,
-      "sha256": "6b6eade4967b13e7e101ce2d2b3175dbda94fe80ef97b5385b908401e1b455ec"
+      "sha256": "2c301f4c08a0b20929278e92487db6ba95ed76144ce94d2a64b8cb47334eadf4"
     },
     "exe": {
-      "name": "idock-v0.6.0-windows-x64.exe",
-      "size": 24957440,
-      "url": "https://github.com/phohoccode/iDock/releases/download/v0.6.0/idock-v0.6.0-windows-x64.exe",
+      "name": "idock-v0.7.0-windows-x64.exe",
+      "size": 25510912,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.7.0/idock-v0.7.0-windows-x64.exe",
       "checksumConflict": false,
-      "sha256": "bb21f39aa40fbee42d4fd51437412d8636b419cb950d34ecb30aff91200abdd1"
+      "sha256": "f4266efb9d4751951b514a9bdedcf45d59bb7a9fe7557828ddad7a6ad18d3fbe"
     }
   },
   "documents": [
     {
       "name": "artifact-manifest.json",
       "size": 1040,
-      "url": "https://github.com/phohoccode/iDock/releases/download/v0.6.0/artifact-manifest.json",
-      "sha256": "e3a4f57be6e73cd5a04ffe194515fb3c53a5652818b3fd2408ce7171ca2d08b7",
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.7.0/artifact-manifest.json",
+      "sha256": "bd53808efd0274466d13679c86f4dbff9bdb6ebfcdd1be57c17e22479d6767a4",
       "checksumConflict": false
     },
     {
       "name": "compliance-report.json",
       "size": 612,
-      "url": "https://github.com/phohoccode/iDock/releases/download/v0.6.0/compliance-report.json",
-      "sha256": "86f68f2f97e4f2485dfc74b3bd13c27caf7e27e2e4d123baec3903b47e540fa3",
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.7.0/compliance-report.json",
+      "sha256": "e2258ffce162944d338e71394e32355eaab2dd231a494add635b4bf350f277e8",
       "checksumConflict": false
     },
     {
       "name": "sbom.cdx.json",
       "size": 154700,
-      "url": "https://github.com/phohoccode/iDock/releases/download/v0.6.0/sbom.cdx.json",
-      "sha256": "da0915d0abf2444fe9fef1f3496b144b3c0cb0ea877006fd3c1c88b078d69163",
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.7.0/sbom.cdx.json",
+      "sha256": "380344f80ef3d5baf7be325f49f83a3061c7d404982b4fc92e4c9d7bd04449b0",
       "checksumConflict": false
     },
     {
       "name": "SHA256SUMS.txt",
       "size": 300,
-      "url": "https://github.com/phohoccode/iDock/releases/download/v0.6.0/SHA256SUMS.txt",
-      "sha256": "87d71d1b27938c6ad5f7a956688cc2f11f84a4dc44fee3054f1c11e9aae6a1b1",
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.7.0/SHA256SUMS.txt",
+      "sha256": "a910bc1f9a59f889e85e0020b33e41755d2d6cd9aba3ab2a06ff7b8647c19465",
       "checksumConflict": false
     }
   ],
   "notes": {
     "en": {
       "features": [
-        "Adaptive Intelligence Streaming Engine: Continuously monitors network health (jitter, packet loss, congestion) and live workload context (gaming, video playback, typing) to dynamically tune video/audio buffers, pick the optimal GPU hardware decoder, and recover proactively from video stalls.",
-        "Native File & Media Bridge (USB & Wi-Fi): Export full-resolution, uncompressed original photos & videos from iPhone /DCIM to Windows (with incremental \"Backup new photos\" that skips already-exported files) over both USB and Wi-Fi, with a compact Auto · USB · Wi-Fi transport switcher.",
-        "Native File & Media Bridge (USB & Wi-Fi): Apple Photos-style 4-column Media Grid (default) with 1-click Grid / List toggle, inline fast JPEG/PNG preview, and external Windows Photos / Media Player open.",
-        "Native File & Media Bridge (USB & Wi-Fi): Full-window AirDrop-style drag-and-drop onto either Control Hub or the floating iPhone window, routing files directly into a clean auto-created iDock folder viewable right inside Apple's Files app on iPhone (with a subtle \"Change location\" picker when needed)."
+        "Bilingual App Interface (English & Vietnamese): Automatically detects your Windows display language on first launch and lets you switch anytime between English and Tiếng Việt in Control Hub → Settings.",
+        "Bilingual App Interface (English & Vietnamese): Translates Control Hub tabs (Devices, Files, Doctor, Settings), connection status, adaptive streaming alerts, and guided error messages cleanly in both languages."
       ],
       "performance": [
-        "Wi-Fi File Bridge Turbo & Large Library Scaling (10,000–50,000+ photos): Fast Wi-Fi library scan (~2–3s for 1,900+ items), 60-second warm session pooling for near-instant previews/browsing, and 1 MiB / 256 KiB transfer chunks.",
-        "Control Hub Liquid Glass Polish: Unified 540 × 700 frame with adaptive 60 FPS repaint pacing, plain jargon-free Vietnamese/English UI copy, and crisp Light Mode popups & disabled button contrast."
+        "Smoother FPS & Wi-Fi Video Pipeline: Non-blocking Control Hub present mode, HUD layout caching, and lock-free telemetry hot paths for lower CPU/GPU overhead.",
+        "Smoother FPS & Wi-Fi Video Pipeline: Faster SWAR HEVC bitstream scanning, single-readback Windows Media Foundation frame draining, 2 MiB CoreDevice Wi-Fi tunnel socket buffers, decoupled non-blocking RTCP outbound tasks, and faster 250 ms keyframe recovery (FIR) with congestion feedback.",
+        "Cleaner, More Resilient PC Audio: Real-time WASAPI audio priority (MMCSS) with automatic default audio device hot-switching when you plug/unplug headphones or speakers.",
+        "Cleaner, More Resilient PC Audio: Zero-click cubic resampler with 2-pole anti-aliasing filter, frame-aligned lock-free SPSC ring buffer, C shim padding/flush fixes, Wi-Fi burst cushions (60 / 85 / 140 ms), strict full reprime on Wi-Fi/AirPlay, and 2 ms post-PLC crossfade.",
+        "Faster USB & Wi-Fi File Transfer",
+        "More Responsive Wi-Fi Control: Lock-free input dispatch epoch reads, 55 Hz Wi-Fi touch-move pacing, and in-place HID/Indigo control channel self-healing without interrupting live video or audio."
+      ],
+      "fixes": [
+        "Dynamic Island & Screen-Edge Touch Disambiguation: Fixed false system edge-swipe triggers so tapping and holding on the Dynamic Island or near screen edges works reliably while keeping edge swipes smooth.",
+        "WMF Reusable Output Buffer Safety: Extracted reusable Windows Media Foundation output samples before draining the next frame to prevent blank/cleared frames on pooled CPU decode paths."
       ]
     },
     "vi": {
       "features": [
-        "Adaptive Intelligence Streaming Engine: Tự động theo dõi độ ổn định mạng (jitter, mất gói, nghẽn mạng) và ngữ cảnh sử dụng thực tế (chơi game, xem phim, nhập văn bản) để tự cân chỉnh bộ đệm hình/tiếng, chọn bộ giải mã GPU phù hợp và chủ động phục hồi khi phát hiện video bị đứng.",
-        "Truyền Ảnh & Tệp hai chiều (Native File & Media Bridge — USB & Wi-Fi): Xuất ảnh và video gốc 100% không nén từ iPhone về Windows (Sao lưu ảnh mới tự bỏ qua tệp đã có), hoạt động qua cả cáp USB lẫn Wi-Fi kèm thanh chuyển nhanh Tự động · USB · Wi-Fi.",
-        "Truyền Ảnh & Tệp hai chiều (Native File & Media Bridge — USB & Wi-Fi): Lưới ảnh 4 cột kiểu Apple Photos (mặc định) kèm nút chuyển nhanh 1 bấm Lưới · Danh sách, hỗ trợ xem trước ảnh trực tiếp và mở bằng ứng dụng Windows.",
-        "Truyền Ảnh & Tệp hai chiều (Native File & Media Bridge — USB & Wi-Fi): Kéo thả tệp hai chiều kiểu AirDrop vào toàn cửa sổ Control Hub hoặc cửa sổ iPhone nổi, gửi thẳng vào Thư mục iDock tự tạo sẵn (mở xem trực tiếp ngay trong ứng dụng Tệp trên iPhone, ẩn menu ứng dụng vào nút nhỏ Đổi nơi chứa)."
+        "Giao diện ứng dụng song ngữ (Tiếng Việt & Tiếng Anh): Tự động nhận diện ngôn ngữ hệ thống Windows khi mở lần đầu và cho phép chuyển đổi nhanh giữa Tiếng Việt và English trong Control Hub → Cài đặt.",
+        "Giao diện ứng dụng song ngữ (Tiếng Việt & Tiếng Anh): Đồng bộ toàn bộ các tab trong Control Hub (Thiết bị, Tệp tin, Kiểm tra, Cài đặt), trạng thái kết nối, cảnh báo adaptive streaming và thông báo lỗi hướng dẫn bằng cả hai ngôn ngữ."
       ],
       "performance": [
-        "Wi-Fi File Bridge Turbo & tối ưu thư viện siêu lớn (10.000 – 50.000+ ảnh): Quét nhanh thư viện qua Wi-Fi (~2–3 giây cho gần 2.000 ảnh), giữ phiên nóng 60 giây giúp xem trước & duyệt thư mục tức thì, tăng kích thước gói truyền lên 1 MiB (USB) / 256 KiB (Wi-Fi).",
-        "Wi-Fi File Bridge Turbo & tối ưu thư viện siêu lớn (10.000 – 50.000+ ảnh): Bộ nhớ đệm ảnh thu nhỏ kết hợp GPU LRU (tối đa 180 ảnh) + ổ cứng giới hạn 50 MB (tự dọn ảnh cũ nhất), tự hủy lô ảnh đã cuộn qua, chờ dừng cuộn 100 ms, bộ đếm chọn O(1) và quét nhanh song song USB cho thư viện trên 2.000 mục.",
-        "Làm mới Control Hub Liquid Glass: Thống nhất cửa sổ 540 × 700 mượt 60 FPS, câu chữ tiếng Việt ngắn gọn dễ hiểu cho người dùng phổ thông và sửa hoàn thiện chế độ Sáng (Light Mode)."
+        "Tối ưu FPS & đường truyền hình ảnh qua Wi-Fi: Bật chế độ trình chiếu không chặn (non-blocking) cho Control Hub, lưu đệm HUD và đọc telemetry không khóa giúp giảm tải CPU/GPU.",
+        "Tối ưu FPS & đường truyền hình ảnh qua Wi-Fi: Tăng tốc quét luồng HEVC (SWAR), rút gọn đọc khung hình Windows Media Foundation còn 1 lần readback, tăng bộ đệm socket đường hầm Wi-Fi lên 2 MiB, tách luồng gửi RTCP không chặn và tăng tốc khôi phục khung khóa (250 ms FIR) kèm phản hồi nghẽn mạng.",
+        "Âm thanh PC trong, ổn định & tự chuyển thiết bị phát: Bật ưu tiên thời gian thực cho âm thanh Windows (WASAPI MMCSS) và tự động chuyển theo thiết bị âm thanh mặc định khi bạn cắm hoặc rút tai nghe/loa.",
+        "Âm thanh PC trong, ổn định & tự chuyển thiết bị phát: Bộ chuyển mẫu không tiếng lách tách kèm bộ lọc thông thấp 2-pole, ring buffer SPSC căn chỉnh theo khung, sửa padding/flush trong bộ giải mã AAC-ELD, đệm chống giật cụm gói trên Wi-Fi (60 / 85 / 140 ms), reprime đầy đủ cho Wi-Fi/AirPlay và làm mượt 2 ms sau bù mất gói.",
+        "Truyền ảnh & tệp nhanh hơn trên cả USB lẫn Wi-Fi",
+        "Điều khiển qua Wi-Fi nhạy và bền bỉ hơn: Đọc trạng thái điều khiển không khóa, điều tiết nhịp kéo cảm ứng qua Wi-Fi ở 55 Hz và tự phục hồi kênh điều khiển tại chỗ mà không làm ngắt hình hay tiếng."
+      ],
+      "fixes": [
+        "Sửa chạm & giữ Dynamic Island và viền màn hình: Phân biệt rõ thao tác chạm/giữ vào Dynamic Island hoặc sát mép màn hình với thao tác vuốt hệ thống từ cạnh, tránh bị kích hoạt nhầm.",
+        "An toàn bộ đệm đầu ra WMF: Trích xuất khung hình từ bộ đệm tái sử dụng của Windows Media Foundation trước lần drain kế tiếp, tránh lỗi khung hình bị xóa trắng trên đường giải mã CPU dùng pool."
       ]
     }
   }
