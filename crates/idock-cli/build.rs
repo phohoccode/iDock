@@ -32,9 +32,25 @@ fn main() {
     println!("cargo:rerun-if-env-changed=IDOCK_EXPORT_ICO_PATH");
     println!("cargo:rerun-if-env-changed=IDOCK_WINDRES");
     println!("cargo:rerun-if-env-changed=IDOCK_RC");
+    println!("cargo:rerun-if-env-changed=IDOCK_USE_GNU_LD");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
+    }
+
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+
+    // For non-release GNU builds, prefer the `ld.lld.exe` bundled inside Rust's own sysroot
+    // (zero external tools required, falls back silently to GNU `ld` if absent, and never alters
+    // production `--release` linking). Set `IDOCK_USE_GNU_LD=1` to force GNU `ld`.
+    if target_env == "gnu"
+        && env::var("PROFILE").as_deref() != Ok("release")
+        && env::var_os("IDOCK_USE_GNU_LD").is_none()
+    {
+        if let Some(gcc_ld_dir) = find_bundled_gnu_lld_dir() {
+            println!("cargo:rustc-link-arg=-B{}", gcc_ld_dir.display());
+            println!("cargo:rustc-link-arg=-fuse-ld=lld");
+        }
     }
 
     let pkg_ver = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION must be set by Cargo");
@@ -46,9 +62,10 @@ fn main() {
     let ico_path = out_dir.join("idock.ico");
     let rc_path = out_dir.join("idock.rc");
 
-    // Generate crisp 32x32 + 64x64 + 128x128 32-bit RGBA BMP-encoded Windows ICO (zero external crates)
+    // Generate crisp 32x32 + 64x64 + 128x128 32-bit RGBA BMP-encoded Windows ICO (zero external crates).
+    // Only rewrite files & invoke windres/rc when generated content changed or output object is missing.
     let ico_bytes = build_windows_ico(&[32, 64, 128]);
-    fs::write(&ico_path, &ico_bytes).unwrap_or_else(|e| {
+    let ico_changed = write_if_changed(&ico_path, &ico_bytes).unwrap_or_else(|e| {
         panic!(
             "Failed to write Windows icon to {}: {e}",
             ico_path.display()
@@ -67,7 +84,7 @@ fn main() {
                     )
                 });
             }
-            fs::write(&p, &ico_bytes).unwrap_or_else(|e| {
+            let _ = write_if_changed(&p, &ico_bytes).unwrap_or_else(|e| {
                 panic!(
                     "Failed to export Windows icon to IDOCK_EXPORT_ICO_PATH ({}): {e}",
                     p.display()
@@ -108,33 +125,37 @@ BEGIN
 END
 "#
     );
-    fs::write(&rc_path, rc_content)
+    let rc_changed = write_if_changed(&rc_path, rc_content.as_bytes())
         .unwrap_or_else(|e| panic!("Failed to write RC script to {}: {e}", rc_path.display()));
 
-    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     match target_env.as_str() {
         "gnu" => {
             let windres = env::var_os("IDOCK_WINDRES")
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "windres".into());
             let res_obj = out_dir.join("idock_res.o");
-            let output = Command::new(&windres)
-                .current_dir(&out_dir)
-                .args(["idock.rc", "-O", "coff", "-o", "idock_res.o"])
-                .output()
-                .unwrap_or_else(|e| {
+            let needs_compile = ico_changed
+                || rc_changed
+                || fs::metadata(&res_obj).map(|m| m.len() == 0).unwrap_or(true);
+            if needs_compile {
+                let output = Command::new(&windres)
+                    .current_dir(&out_dir)
+                    .args(["idock.rc", "-O", "coff", "-o", "idock_res.o"])
+                    .output()
+                    .unwrap_or_else(|e| {
+                        panic!(
+                            "Failed to execute GNU resource compiler {:?} (set IDOCK_WINDRES or install MinGW binutils): {e}",
+                            windres
+                        )
+                    });
+                if !output.status.success() {
                     panic!(
-                        "Failed to execute GNU resource compiler {:?} (set IDOCK_WINDRES or install MinGW binutils): {e}",
-                        windres
-                    )
-                });
-            if !output.status.success() {
-                panic!(
-                    "GNU windres failed with status {}:\nstdout: {}\nstderr: {}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                );
+                        "GNU windres failed with status {}:\nstdout: {}\nstderr: {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                }
             }
             let meta = fs::metadata(&res_obj).unwrap_or_else(|e| {
                 panic!(
@@ -155,23 +176,30 @@ END
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "rc.exe".into());
             let res_file = out_dir.join("idock_res.res");
-            let output = Command::new(&rc_tool)
-                .current_dir(&out_dir)
-                .args(["/nologo", "/fo", "idock_res.res", "idock.rc"])
-                .output()
-                .unwrap_or_else(|e| {
+            let needs_compile = ico_changed
+                || rc_changed
+                || fs::metadata(&res_file)
+                    .map(|m| m.len() == 0)
+                    .unwrap_or(true);
+            if needs_compile {
+                let output = Command::new(&rc_tool)
+                    .current_dir(&out_dir)
+                    .args(["/nologo", "/fo", "idock_res.res", "idock.rc"])
+                    .output()
+                    .unwrap_or_else(|e| {
+                        panic!(
+                            "Failed to execute MSVC resource compiler {:?} (set IDOCK_RC or install Windows SDK): {e}",
+                            rc_tool
+                        )
+                    });
+                if !output.status.success() {
                     panic!(
-                        "Failed to execute MSVC resource compiler {:?} (set IDOCK_RC or install Windows SDK): {e}",
-                        rc_tool
-                    )
-                });
-            if !output.status.success() {
-                panic!(
-                    "MSVC rc.exe failed with status {}:\nstdout: {}\nstderr: {}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                );
+                        "MSVC rc.exe failed with status {}:\nstdout: {}\nstderr: {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                }
             }
             let meta = fs::metadata(&res_file).unwrap_or_else(|e| {
                 panic!(
@@ -351,4 +379,41 @@ fn smooth_mask(d: f32, aa: f32) -> f32 {
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+fn write_if_changed(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<bool> {
+    if let Ok(existing) = fs::read(path) {
+        if existing == bytes {
+            return Ok(false);
+        }
+    }
+    fs::write(path, bytes)?;
+    Ok(true)
+}
+
+fn find_bundled_gnu_lld_dir() -> Option<PathBuf> {
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let out = Command::new(rustc)
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let sysroot = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if sysroot.is_empty() {
+        return None;
+    }
+    let target = env::var("TARGET").unwrap_or_else(|_| "x86_64-pc-windows-gnu".to_string());
+    let gcc_ld_dir = PathBuf::from(sysroot)
+        .join("lib")
+        .join("rustlib")
+        .join(target)
+        .join("bin")
+        .join("gcc-ld");
+    if gcc_ld_dir.join("ld.lld.exe").is_file() || gcc_ld_dir.join("ld.lld").is_file() {
+        Some(gcc_ld_dir)
+    } else {
+        None
+    }
 }

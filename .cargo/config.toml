@@ -1,0 +1,16 @@
+# Portable Cargo developer workflow aliases (safe across Windows GNU/MSVC and CI).
+# Machine-specific paths (e.g. local sccache wrappers or custom target dirs) belong in
+# user-level ~/.cargo/config.toml or environment variables, never in this repo file.
+
+[alias]
+# Level 1 — Fast check (append `-p <crate>` for targeted crate checks)
+fc = "check --locked --target x86_64-pc-windows-gnu"
+# Level 2 — Targeted/workspace unit tests (portable lib suite)
+dev-test = "test --locked --workspace --lib --target x86_64-pc-windows-gnu -- --test-threads=2"
+# Level 3 — Fast dev run (uses optimized dev profile + bundled ld.lld on GNU)
+dev-run = "run --locked --bin idock --target x86_64-pc-windows-gnu --"
+# Level 4 — Full verification (CI lint & test parity)
+verify-lint = "clippy --locked --workspace --all-targets --target x86_64-pc-windows-gnu"
+verify-test = "test --locked --workspace --all-targets --target x86_64-pc-windows-gnu -- --test-threads=2"
+# Level 5 — Release binary verification
+build-rel = "build --locked --release --bin idock --target x86_64-pc-windows-gnu"

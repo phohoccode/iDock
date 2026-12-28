@@ -12,23 +12,21 @@ default = []
 experimental-libavcodec-static = []
 
 [dependencies]
-aes.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 cpal.workspace = true
-ctr.workspace = true
 futures-util.workspace = true
 idock-core.workspace = true
-mdns-sd.workspace = true
-plist.workspace = true
 reqwest.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 sha2.workspace = true
 shairplay.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 zune-jpeg.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows.workspace = true
