@@ -235,7 +235,7 @@ impl InputBackend for SwappableInputBackend {
     }
 
     async fn touch_down(&self, point: Point) -> Result<()> {
-        let (backend, live_fast) = {
+        let (backend, live_fast, start_gen) = {
             let mut guard = self
                 .slot
                 .write()
@@ -249,7 +249,7 @@ impl InputBackend for SwappableInputBackend {
             guard.active_touch_gen = Some((gen, point));
             guard.interrupted_gesture = false;
             let live = guard.backend.supports_live_touch();
-            (Arc::clone(&guard.backend), live)
+            (Arc::clone(&guard.backend), live, gen)
         };
         if live_fast {
             // Fast path for non-blocking live-touch queues (CoreDeviceInputBackend): avoids
@@ -258,8 +258,15 @@ impl InputBackend for SwappableInputBackend {
             let res = backend.touch_down(point).await;
             if res.is_err() {
                 if let Ok(mut guard) = self.slot.write() {
-                    guard.active_touch_gen = None;
+                    if guard.generation == start_gen {
+                        guard.active_touch_gen = None;
+                    }
                 }
+            } else if self.generation.load(Ordering::Acquire) != start_gen {
+                // A hot-swap raced between slot release and `backend.touch_down().await`:
+                // send an immediate release on the outgoing backend so it can never stay pressed.
+                let _ =
+                    tokio::time::timeout(SWAP_TOUCH_RELEASE_TIMEOUT, backend.touch_up(point)).await;
             }
             return res;
         }
@@ -629,5 +636,71 @@ mod tests {
         swappable.touch_move(Point::new(55.0, 65.0)).await.unwrap();
         swappable.touch_up(Point::new(60.0, 70.0)).await.unwrap();
         assert_eq!(new_b.events(), vec!["down:50,60", "move:55,65", "up:60,70"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_live_touch_and_hotswap_stress_never_leaves_stuck_touch() {
+        let initial = Arc::new(RecordingLiveBackend::default());
+        let swappable = Arc::new(SwappableInputBackend::new(initial.clone()));
+        let backends = Arc::new(Mutex::new(vec![initial]));
+
+        let s_touch = Arc::clone(&swappable);
+        let touch_task = tokio::spawn(async move {
+            for i in 0..200u32 {
+                let x = (50 + (i % 200)) as f64;
+                let y = (100 + (i % 300)) as f64;
+                let _ = s_touch.touch_down(Point::new(x, y)).await;
+                for step in 1..=4 {
+                    let _ = s_touch
+                        .touch_move(Point::new(x + step as f64 * 3.0, y + step as f64 * 2.0))
+                        .await;
+                    if step == 2 {
+                        tokio::task::yield_now().await;
+                    }
+                }
+                let _ = s_touch.touch_up(Point::new(x + 12.0, y + 8.0)).await;
+            }
+        });
+
+        let s_swap = Arc::clone(&swappable);
+        let b_swap = Arc::clone(&backends);
+        let swap_task = tokio::spawn(async move {
+            for _ in 0..40 {
+                s_swap.begin_recovery();
+                tokio::task::yield_now().await;
+                let next = Arc::new(RecordingLiveBackend::default());
+                b_swap.lock().unwrap().push(Arc::clone(&next));
+                s_swap.swap(next);
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        });
+
+        touch_task.await.unwrap();
+        swap_task.await.unwrap();
+        // Wait briefly for any spawned best-effort releases to finish.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let all = backends.lock().unwrap();
+        let mut total_downs = 0usize;
+        for (idx, b) in all.iter().enumerate() {
+            let evs = b.events();
+            let mut pressed = false;
+            for ev in &evs {
+                if ev.starts_with("down:") {
+                    pressed = true;
+                    total_downs += 1;
+                } else if ev.starts_with("up:") {
+                    pressed = false;
+                }
+            }
+            assert!(
+                !pressed,
+                "backend #{idx} was left stuck pressed after concurrent hot-swap stress: {evs:?}"
+            );
+        }
+        assert!(
+            total_downs > 0,
+            "stress test must exercise real touch gestures across swaps"
+        );
     }
 }

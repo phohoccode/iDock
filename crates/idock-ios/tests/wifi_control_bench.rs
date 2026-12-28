@@ -521,6 +521,7 @@ fn build_peer_ipv6_udp(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_peer_ipv6_tcp(
     peer_ip: Ipv6Addr,
     host_ip: Ipv6Addr,

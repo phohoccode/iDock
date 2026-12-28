@@ -31,8 +31,7 @@ use idevice::{IdeviceError, ReadWrite};
 use idock_core::TelemetryTracker;
 use std::collections::{HashMap, VecDeque};
 use std::pin::Pin;
-use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadBuf};
 use tracing::warn;
@@ -56,16 +55,6 @@ const UHID_FEATURE_ID: &str = "com.apple.coredevice.feature.remote.universalhids
 const INDIGO_BTN_FEATURE_ID: &str = "com.apple.coredevice.feature.remote.hid.button";
 const INDIGO_KBD_FEATURE_ID: &str = "com.apple.coredevice.feature.remote.hid.keyboard";
 const INDIGO_DIG_FEATURE_ID: &str = "com.apple.coredevice.feature.remote.hid.digitizer";
-
-struct NoopWaker;
-impl Wake for NoopWaker {
-    fn wake(self: Arc<Self>) {}
-    fn wake_by_ref(self: &Arc<Self>) {}
-}
-
-fn noop_waker() -> Waker {
-    Waker::from(Arc::new(NoopWaker))
-}
 
 #[derive(Debug)]
 enum ParsedH2Frame {
@@ -354,8 +343,7 @@ impl<R: ReadWrite> ProactiveHidXpcClient<R> {
     /// `SETTINGS`, `WINDOW_UPDATE`, `PING`, and keepalive `DATA` frames are applied immediately
     /// without ever awaiting on the network!
     pub fn drain_ready_inbound(&mut self) -> Result<usize, IdeviceError> {
-        let waker = noop_waker();
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(Waker::noop());
         let mut tmp = [0u8; 4096];
         let mut total_read = 0usize;
 
