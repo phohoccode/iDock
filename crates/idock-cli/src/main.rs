@@ -9,7 +9,9 @@ mod logging;
 mod session_plan;
 mod session_recovery;
 
-use crate::cmd_connect::{run_airplay, run_demo_session, run_device_mirror};
+use crate::cmd_connect::{
+    run_airplay, run_android_device_mirror, run_demo_session, run_device_mirror,
+};
 use crate::cmd_probe::{
     run_doctor, run_inspect, run_probe_audio_masks, run_probe_stream, run_probe_video_caps,
     ProbeStreamOptions,
@@ -41,6 +43,13 @@ struct Cli {
 
     #[command(subcommand)]
     command: Option<Commands>,
+}
+
+#[derive(Debug, Copy, Clone, ValueEnum, PartialEq, Eq)]
+enum PlatformArg {
+    Auto,
+    Ios,
+    Android,
 }
 
 #[derive(Debug, Copy, Clone, ValueEnum)]
@@ -213,10 +222,14 @@ enum Commands {
         capture_ms: u64,
     },
 
-    /// Connect to an iPhone over USB or Wi-Fi and open the GPU-accelerated control window
+    /// Connect to an iPhone or Android device over USB or Wi-Fi and open the GPU-accelerated control window
     #[command(alias = "mirror")]
     Connect {
-        /// Target specific device UDID
+        /// Target platform (`auto`, `ios`, or `android`)
+        #[arg(long, value_enum, default_value = "auto")]
+        platform: PlatformArg,
+
+        /// Target specific device UDID or Android ADB serial
         #[arg(long)]
         udid: Option<String>,
 
@@ -407,6 +420,7 @@ fn run_app() -> Result<()> {
         Commands::ProbeAudioMasks => run_probe_audio_masks(&rt, &config),
         Commands::ProbeVideoCaps { capture_ms } => run_probe_video_caps(&rt, &config, capture_ms),
         Commands::Connect {
+            platform,
             udid,
             wifi,
             wda_url,
@@ -425,15 +439,18 @@ fn run_app() -> Result<()> {
                 return run_demo_session(&rt, &cfg, fps);
             }
 
+            if platform == PlatformArg::Android {
+                return run_android_device_mirror(&rt, &cfg, udid, wifi);
+            }
+
             let selected_device = if wifi.is_none() && wda_url.is_none() {
                 let devices = rt.block_on(discover_all_devices(
                     &cfg.usbmuxd_addr,
                     Duration::from_millis(900),
                 ));
-                if let Some(target_udid) = udid {
-                    devices.into_iter().find(|d| d.udid == target_udid)
+                if let Some(ref target_udid) = udid {
+                    devices.into_iter().find(|d| &d.udid == target_udid)
                 } else {
-                    // Prefer USB if plugged in, otherwise fall back to Ready Wi-Fi device
                     devices
                         .iter()
                         .find(|d| d.connection == ConnectionType::Usb)
@@ -443,6 +460,13 @@ fn run_app() -> Result<()> {
             } else {
                 None
             };
+
+            if platform == PlatformArg::Auto && selected_device.is_none() && wda_url.is_none() {
+                let androids = rt.block_on(idock_android::discover_android_devices(&cfg));
+                if !androids.is_empty() {
+                    return run_android_device_mirror(&rt, &cfg, udid, wifi);
+                }
+            }
 
             run_device_mirror(
                 &rt,

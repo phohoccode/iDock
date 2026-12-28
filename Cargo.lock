@@ -2133,12 +2133,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "idock-android"
+version = "0.7.1"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "idock-core",
+ "idock-video",
+ "mdns-sd 0.13.11",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "idock-cli"
 version = "0.7.1"
 dependencies = [
  "anyhow",
  "async-trait",
  "clap",
+ "idock-android",
  "idock-core",
  "idock-diagnostics",
  "idock-input",
@@ -2169,6 +2188,7 @@ name = "idock-diagnostics"
 version = "0.7.1"
 dependencies = [
  "chrono",
+ "idock-android",
  "idock-core",
  "idock-ios",
  "idock-video",

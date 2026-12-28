@@ -1,9 +1,10 @@
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
 use crate::session_plan::ensure_host_preflight;
+use idock_android::{discover_android_devices, start_android_mirror_session};
 use idock_core::{
     ConnectionType, DevicePlatform, FileBridgeOverview, IdockConfig, IdockError, InputBackend,
-    LiveAudioController, MediaItem, Point, RemoteFileEntry, Result, ScreenSize, SessionId,
-    SessionMode, TelemetryTracker, TransferProgress, TransferSummary,
+    LiveAudioController, MediaItem, MultiDeviceResourceBudget, Point, RemoteFileEntry, Result,
+    ScreenSize, SessionId, SessionMode, TelemetryTracker, TransferProgress, TransferSummary,
 };
 use idock_diagnostics::{apply_fix, run_diagnostics_with_registry, CapabilityRegistry, FixAction};
 use idock_input::MockInputBackend;
@@ -123,8 +124,11 @@ impl HubBackendCallbacks for CliHubCallbacks {
                 }
             }
 
-            // 2. Wireless Zero-WDA CoreDevices via `_remotepairing._tcp.local.`
-            let rp_devs = discover_wireless_coredevices(Duration::from_millis(1200)).await;
+            // 2. Wireless Zero-WDA CoreDevices via `_remotepairing._tcp.local.` + Android ADB devices in parallel
+            let (rp_devs, android_devs) = tokio::join!(
+                discover_wireless_coredevices(Duration::from_millis(1200)),
+                discover_android_devices(config),
+            );
             for rp in rp_devs {
                 if let Some(meta) = rp.matched_meta {
                     entries.push(HubDeviceEntry {
@@ -146,6 +150,33 @@ impl HubBackendCallbacks for CliHubCallbacks {
                         android_unauthorized: false,
                     });
                 }
+            }
+            for and in android_devs {
+                let addr = and.ip_address.clone().unwrap_or_else(|| {
+                    if and.connection == ConnectionType::Wifi {
+                        and.transport_serial.clone()
+                    } else {
+                        "ADB USB".to_string()
+                    }
+                });
+                entries.push(HubDeviceEntry {
+                    udid: and.transport_serial.clone(),
+                    platform: DevicePlatform::Android,
+                    physical_id: and.physical_serial,
+                    transport_id: and.transport_serial,
+                    device_id: None,
+                    name: and.display_name,
+                    model: and.model,
+                    ios_version: and.android_version,
+                    battery_percent: and.battery_percent,
+                    connection: and.connection,
+                    address: addr,
+                    developer_mode: Some(!and.unauthorized),
+                    ddi_mounted: true,
+                    wifi_paired: and.connection == ConnectionType::Wifi,
+                    ready_zero_wda: !and.unauthorized,
+                    android_unauthorized: and.unauthorized,
+                });
             }
 
             entries
@@ -173,15 +204,24 @@ impl HubBackendCallbacks for CliHubCallbacks {
             HubMirrorRequest::Device {
                 udid,
                 platform,
-                physical_id: _,
-                transport_id: _,
+                physical_id,
+                transport_id,
                 connection,
                 ip,
             } => {
                 if platform == DevicePlatform::Android {
-                    return Err(IdockError::Other(
-                        "Android mirror backend will be enabled in Phase 2.".into(),
-                    ));
+                    let serial = transport_id.unwrap_or_else(|| udid.clone());
+                    let phys = if physical_id.is_empty() {
+                        udid.clone()
+                    } else {
+                        physical_id
+                    };
+                    return self.start_android_mirror(
+                        &serial,
+                        &phys,
+                        connection == ConnectionType::Wifi,
+                        config,
+                    );
                 }
                 match connection {
                     ConnectionType::Usb => {
@@ -752,6 +792,69 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: None,
             audio_ctrl: Some(audio_ctrl),
+            resource_lease: None,
+        })
+    }
+
+    fn start_android_mirror(
+        &self,
+        transport_serial: &str,
+        physical_serial: &str,
+        is_wifi: bool,
+        config: &IdockConfig,
+    ) -> Result<HubMirrorLaunch> {
+        let mode = if is_wifi {
+            SessionMode::AndroidWifi
+        } else {
+            SessionMode::AndroidUsb
+        };
+        ensure_host_preflight(&self.registry, mode)?;
+        let telemetry = TelemetryTracker::new();
+        let budget = MultiDeviceResourceBudget::compute_allocation(
+            1,
+            true,
+            config.target_fps,
+            config.android_bitrate_mbps,
+        );
+        let sess = self.rt_handle.block_on(start_android_mirror_session(
+            transport_serial,
+            physical_serial,
+            is_wifi,
+            config,
+            budget,
+            None,
+            telemetry.clone(),
+        ))?;
+
+        let conn_lbl = if is_wifi { "Wi-Fi" } else { "USB" };
+        let title = format!("iDock — {} [Android {conn_lbl}]", sess.device_name);
+        Ok(HubMirrorLaunch {
+            session_id: sess.session_id,
+            udid: transport_serial.to_string(),
+            physical_id: physical_serial.to_string(),
+            platform: DevicePlatform::Android,
+            options: MirrorWindowOptions {
+                session_id: sess.session_id,
+                udid: transport_serial.to_string(),
+                platform: DevicePlatform::Android,
+                touch_space: sess.input.touch_coordinate_space(),
+                title,
+                ios_logical_size: sess.screen_size,
+                right_click_action: config.right_click_action,
+                enable_clipboard_sync: config.enable_clipboard_sync,
+                default_height: config.default_phone_height,
+                always_on_top: config.default_always_on_top,
+                present_policy: PresentModePolicy::from_profile(config.streaming_profile),
+                streaming_profile: config.streaming_profile,
+                av_sync: None,
+                ..Default::default()
+            },
+            frame_rx: sess.frame_rx,
+            shutdown_tx: sess.shutdown_tx,
+            input: sess.input,
+            telemetry: sess.telemetry,
+            retry_wifi_notify: None,
+            audio_ctrl: sess.audio_ctrl,
             resource_lease: None,
         })
     }

@@ -1,0 +1,21 @@
+[package]
+name = "idock-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+idock-core.workspace = true
+idock-video.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+mdns-sd.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

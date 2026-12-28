@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/idock-core",
     "crates/idock-ios",
+    "crates/idock-android",
     "crates/idock-diagnostics",
     "crates/idock-input",
     "crates/idock-video",
@@ -61,6 +62,7 @@ zune-jpeg = "0.4"
 # Internal workspace crates
 idock-core = { path = "crates/idock-core" }
 idock-ios = { path = "crates/idock-ios" }
+idock-android = { path = "crates/idock-android" }
 idock-diagnostics = { path = "crates/idock-diagnostics" }
 idock-input = { path = "crates/idock-input" }
 idock-video = { path = "crates/idock-video" }

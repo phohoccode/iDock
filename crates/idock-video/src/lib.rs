@@ -1,4 +1,5 @@
 pub mod airplay;
+pub mod annex_b;
 pub mod audio;
 pub mod coredevice;
 pub mod coredevice_audio;
@@ -13,6 +14,7 @@ pub mod wmf;
 pub mod wmf_platform;
 
 pub use airplay::{avcc_to_annex_b, AirPlayConfig, AirPlayReceiver};
+pub use annex_b::{AnnexBVideoConfig, WmfAnnexBVideoSource};
 pub use audio::{list_audio_output_devices, AudioOutput, AudioOutputConfig, AudioStats};
 pub use coredevice::CoreDeviceHevcVideoSource;
 pub use coredevice_audio::{

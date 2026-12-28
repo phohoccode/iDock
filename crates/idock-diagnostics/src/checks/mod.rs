@@ -1,7 +1,9 @@
+mod android_adb;
 mod media;
 mod network;
 mod usb_ios;
 
+use android_adb::check_android_adb;
 use media::{project_gpu_check, project_media_foundation_check};
 use network::{check_local_network, check_mdns_and_firewall, check_wda_endpoint};
 use usb_ios::{
@@ -76,6 +78,10 @@ pub async fn run_diagnostics_with_registry(
     let host_snap = registry.get_host_snapshot(force_recheck);
     checks.push(project_gpu_check(&host_snap));
     checks.push(project_media_foundation_check(&host_snap));
+
+    // Optional Android ADB + scrcpy-server readiness (strictly Skipped/Optional when unused by iOS-only users)
+    let (android_check, android_adb_cap) = check_android_adb(config).await;
+    checks.push(android_check);
 
     // Combine host + live device/service capabilities into one unified CapabilitySnapshot
     let mut all_caps = host_snap.results;
@@ -172,6 +178,17 @@ pub async fn run_diagnostics_with_registry(
         },
         "lan_probe",
         if lan_ok { "LAN_OK" } else { "LAN_UNAVAILABLE" },
+    ));
+    all_caps.push(simple_cap(
+        gen,
+        CapabilityKey::host(CapabilityKind::AndroidAdb),
+        android_adb_cap,
+        "android_adb_probe",
+        match android_adb_cap {
+            CapabilityState::Available => "ADB_READY",
+            CapabilityState::RequiresSetup => "ADB_SETUP_REQUIRED",
+            _ => "ADB_OPTIONAL_ABSENT",
+        },
     ));
 
     let full_snapshot = CapabilitySnapshot::from_results(gen, all_caps);

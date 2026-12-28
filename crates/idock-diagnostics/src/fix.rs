@@ -47,6 +47,38 @@ pub fn build_firewall_netsh_preview(rtsp_port: u16) -> String {
 
 /// Executes a vetted, non-destructive FixAction after explicit user confirmation.
 pub fn apply_fix(action: &FixAction) -> FixExecutionResult {
+    if action.id == "install_scrcpy_server" {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                return FixExecutionResult {
+                    action_id: action.id.clone(),
+                    succeeded: false,
+                    message: format!("Runtime init failed: {e}"),
+                };
+            }
+        };
+        return match rt.block_on(idock_android::download_verified_scrcpy_server()) {
+            Ok(path) => FixExecutionResult {
+                action_id: action.id.clone(),
+                succeeded: true,
+                message: format!(
+                    "Đã tải và xác minh SHA-256 cho scrcpy-server v{} ({}).",
+                    idock_android::SCRCPY_SERVER_VERSION,
+                    path.display()
+                ),
+            },
+            Err(e) => FixExecutionResult {
+                action_id: action.id.clone(),
+                succeeded: false,
+                message: e.to_string(),
+            },
+        };
+    }
+
     if action.id == "start_amds" {
         #[cfg(target_os = "windows")]
         {

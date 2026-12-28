@@ -1,4 +1,5 @@
 use anyhow::Result;
+use idock_android::discover_android_devices;
 use idock_core::{ConnectionType, IdockConfig};
 use idock_ios::{
     discover_all_devices, discover_wireless_coredevices, forget_wireless_pairing, mount_ddi_auto,
@@ -11,28 +12,33 @@ pub(crate) fn run_devices(
     config: &IdockConfig,
     json: bool,
 ) -> Result<()> {
-    let devices = rt.block_on(discover_all_devices(
-        &config.usbmuxd_addr,
-        Duration::from_millis(600),
-    ));
+    let (mut devices, android_devs) = rt.block_on(async {
+        tokio::join!(
+            discover_all_devices(&config.usbmuxd_addr, Duration::from_millis(600)),
+            discover_android_devices(config),
+        )
+    });
+    devices.extend(android_devs.into_iter().map(|a| a.into_core_device_info()));
+
     if json {
         println!("{}", serde_json::to_string_pretty(&devices)?);
     } else if devices.is_empty() {
-        println!("No iOS devices found via USB (usbmuxd) or Wi-Fi (mDNS).");
-        println!("Tip: Run `idock doctor` to automatically diagnose USB/AMDS/Wi-Fi issues, or `idock demo` to test the GPU mirror window.");
+        println!("No iOS or Android devices found via USB or Wi-Fi.");
+        println!("Tip: Run `idock doctor` to diagnose USB/Wi-Fi/ADB readiness, or `idock demo` to test the GPU mirror window.");
     } else {
         println!(
-            "{:<22} {:<26} {:<8} {:<16} {:<12}",
-            "NAME", "UDID", "LINK", "ADDRESS", "STATE"
+            "{:<9} {:<22} {:<24} {:<8} {:<18} {:<12}",
+            "PLATFORM", "NAME", "ID", "LINK", "ADDRESS", "STATE"
         );
-        println!("{}", "-".repeat(88));
+        println!("{}", "-".repeat(98));
         for d in devices {
             println!(
-                "{:<22} {:<26} {:<8} {:<16} {:<12}",
+                "{:<9} {:<22} {:<24} {:<8} {:<18} {:<12}",
+                d.platform.label(),
                 d.name,
                 d.short_udid(),
                 d.connection.to_string(),
-                d.ip_address.unwrap_or_else(|| "127.0.0.1 (USB)".into()),
+                d.ip_address.unwrap_or_else(|| "USB".into()),
                 d.state.to_string()
             );
         }

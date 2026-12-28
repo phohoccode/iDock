@@ -19,6 +19,7 @@ experimental-libavcodec-static = ["idock-video/experimental-libavcodec-static"]
 anyhow.workspace = true
 async-trait.workspace = true
 clap.workspace = true
+idock-android.workspace = true
 idock-core.workspace = true
 idock-diagnostics.workspace = true
 idock-input.workspace = true
