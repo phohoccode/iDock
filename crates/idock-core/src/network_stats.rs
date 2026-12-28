@@ -167,6 +167,47 @@ impl RtpNetworkStats {
         self.last_packet_loss_pct
     }
 
+    /// Non-mutating snapshot of current RFC 3550 metrics without resetting the interval loss
+    /// baseline (`expected_prior` / `received_prior`). Safe for intermediate congestion checks
+    /// so the primary 1 Hz RTCP RR window remains accurate.
+    pub fn peek_report_metrics(&self, now: Instant) -> RtcpReportMetrics {
+        if !self.initialized {
+            return RtcpReportMetrics {
+                lsr: self.last_sr_ntp_middle,
+                dlsr: self.compute_dlsr(now),
+                ..Default::default()
+            };
+        }
+
+        let ext_max = self.extended_highest_seq();
+        let expected = (ext_max.saturating_sub(self.base_seq as u32) as u64).saturating_add(1);
+        let cumulative_lost_i64 = (expected as i64) - (self.received as i64);
+        let cumulative_lost = cumulative_lost_i64.clamp(-0x80_0000, 0x7F_FFFF) as i32;
+
+        let expected_interval = expected.saturating_sub(self.expected_prior);
+        let received_interval = self.received.saturating_sub(self.received_prior);
+        let lost_interval = expected_interval as i64 - received_interval as i64;
+        let (fraction_lost, packet_loss_pct) = if expected_interval == 0 || lost_interval <= 0 {
+            (0u8, 0.0f32)
+        } else {
+            let frac = ((lost_interval as u64).saturating_mul(256) / expected_interval).min(255);
+            let pct = ((lost_interval as f64 / expected_interval as f64) * 100.0).clamp(0.0, 100.0);
+            (frac as u8, pct as f32)
+        };
+
+        RtcpReportMetrics {
+            fraction_lost,
+            cumulative_lost,
+            extended_highest_seq: ext_max,
+            jitter_ticks: self.jitter_q4.max(0.0).round() as u32,
+            jitter_ms: self.jitter_ms(),
+            packet_loss_pct,
+            lsr: self.last_sr_ntp_middle,
+            dlsr: self.compute_dlsr(now),
+            total_received: self.received,
+        }
+    }
+
     /// Computes a full RFC 3550 `ReportBlock` metrics snapshot and advances the interval window.
     pub fn take_report_metrics(&mut self, now: Instant) -> RtcpReportMetrics {
         if !self.initialized {
@@ -310,6 +351,22 @@ mod tests {
         assert_eq!(
             classify_network_health(50.0, 10.0, 5),
             NetworkHealthClass::Critical
+        );
+    }
+
+    #[test]
+    fn peek_report_metrics_does_not_reset_loss_interval() {
+        let mut stats = RtpNetworkStats::new(24_000);
+        let t0 = Instant::now();
+        for seq in [10u16, 11, 13, 14] {
+            stats.on_rtp_packet(seq, (seq as u32) * 400, t0);
+        }
+        let peeked = stats.peek_report_metrics(t0 + Duration::from_millis(250));
+        assert!(peeked.packet_loss_pct >= 19.0);
+        let taken = stats.take_report_metrics(t0 + Duration::from_millis(1000));
+        assert!(
+            (taken.packet_loss_pct - peeked.packet_loss_pct).abs() < 0.01,
+            "peek must preserve interval loss for the primary 1 Hz take_report_metrics()"
         );
     }
 }

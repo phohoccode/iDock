@@ -415,7 +415,7 @@ async fn connect_single_wireless_candidate(
     );
 
     let tunnel_addr = SocketAddr::new(endpoint.ip, tunnel_port);
-    let tunnel_tcp = connect_tuned_tcp(tunnel_addr, Duration::from_secs(4), 2 * 1024 * 1024)
+    let tunnel_tcp = connect_interactive_wifi_tcp(tunnel_addr, Duration::from_secs(4))
         .await
         .map_err(|e| IdockError::Protocol {
             stage: "wireless::tunnel_tcp_connect".into(),
@@ -628,7 +628,7 @@ async fn connect_via_unicast_lockdown(
             "Unicast Wi-Fi Lockdown opened TLS-PSK CDTunnel listener on {ip}:{tunnel_port}!"
         );
         let tunnel_addr = SocketAddr::new(ip, tunnel_port);
-        let tunnel_tcp = connect_tuned_tcp(tunnel_addr, Duration::from_secs(4), 2 * 1024 * 1024)
+        let tunnel_tcp = connect_interactive_wifi_tcp(tunnel_addr, Duration::from_secs(4))
             .await
             .map_err(|e| IdockError::Protocol {
                 stage: "wireless::unicast_tunnel_connect".into(),
@@ -1197,8 +1197,38 @@ pub async fn open_direct_wifi_lockdown_link(
     }))
 }
 
-/// Connects a TCP socket with `TCP_NODELAY` and larger OS `SO_RCVBUF`/`SO_SNDBUF` buffers
-/// to absorb Wi-Fi jitter bursts and boost large-file throughput without adding new dependencies.
+/// Interactive send-buffer cap (`128 KiB`) for the Wi-Fi `CdTunnel` TCP socket.
+/// Enough for multiple 16 KiB MTU bursts while preventing kernel-side outbound bufferbloat
+/// (`2 MiB` pinned buffers previously disabled Windows TCP Receive Window Auto-Tuning and
+/// allowed >2.6 seconds of stale Mode-5 video/control queueing under Wi-Fi contention).
+pub(crate) const WIFI_CDTUNNEL_INTERACTIVE_SNDBUF: u32 = 128 * 1024;
+
+/// Connects a low-latency interactive Wi-Fi `CdTunnel` TCP socket:
+/// - Leaves `SO_RCVBUF` untouched so Windows TCP Receive Window Auto-Tuning adapts dynamically
+///   to actual Wi-Fi BDP without bufferbloat.
+/// - Caps `SO_SNDBUF` to `128 KiB` so outbound HID/control packets cannot queue behind megabytes
+///   of stale buffered data.
+/// - Enables `TCP_NODELAY`.
+pub(crate) async fn connect_interactive_wifi_tcp(
+    addr: SocketAddr,
+    timeout: Duration,
+) -> std::io::Result<TcpStream> {
+    let socket = match addr {
+        SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
+    };
+    let _ = socket.set_send_buffer_size(WIFI_CDTUNNEL_INTERACTIVE_SNDBUF);
+    let stream = tokio::time::timeout(timeout, socket.connect(addr))
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "TCP connect timed out")
+        })??;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
+}
+
+/// Connects a bulk-transfer TCP socket with `TCP_NODELAY` and larger OS `SO_RCVBUF`/`SO_SNDBUF`
+/// buffers (used by File Bridge bulk AFC/HouseArrest transfers, NOT interactive Wi-Fi CdTunnel).
 pub(crate) async fn connect_tuned_tcp(
     addr: SocketAddr,
     timeout: Duration,

@@ -518,13 +518,14 @@ pub(super) fn spawn_rtp_av_pump(
                             send_video_ctrl(pp, kf_req);
                         } else if rctl_tick_count.is_multiple_of(5)
                             && media_ssrc != 0
-                            && (video_net_stats.jitter_ms() >= 12.0
-                                || video_net_stats.last_packet_loss_pct() > 0.5)
+                            && (video_net_stats.jitter_ms() >= 35.0
+                                || video_net_stats.last_packet_loss_pct() >= 2.0)
                         {
-                            // Fast 250ms congestion RTCP RR feedback when Wi-Fi jitter/loss spikes
-                            // so iOS AVConference adapts bitrate down smoothly before stuttering.
+                            // Fast 250ms congestion RTCP RR feedback ONLY under genuine severe
+                            // Wi-Fi congestion (not normal 12-25ms TCP burst jitter) and using
+                            // non-mutating `peek_report_metrics` so the 1 Hz RR interval stays intact.
                             let now = Instant::now();
-                            let vm = video_net_stats.take_report_metrics(now);
+                            let vm = video_net_stats.peek_report_metrics(now);
                             let blocks = [ReportBlock {
                                 source_ssrc: media_ssrc,
                                 fraction_lost: vm.fraction_lost,

@@ -256,6 +256,64 @@ async fn bench_baseline_tcp_socket_buffer_configs() {
     drop(inter_stream);
     drop(pinned_stream);
     let _ = accept_task.await;
+
+    // Benchmark effective queued backlog (bufferbloat ceiling) under a 6 Mbps (750 KB/s)
+    // Mode-5 Wi-Fi receiver drain rate across candidate socket buffer sizes.
+    for &(label, rcv_opt, snd_opt) in &[
+        ("os_autotune_snd128k", None, Some(128 * 1024u32)),
+        ("os_autotune_snd256k", None, Some(256 * 1024u32)),
+        (
+            "pinned_2m_v070",
+            Some(2 * 1024 * 1024u32),
+            Some(2 * 1024 * 1024u32),
+        ),
+    ] {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a = l.local_addr().unwrap();
+        let rx_task = tokio::spawn(async move {
+            let (mut srv, _) = l.accept().await.unwrap();
+            // Pause briefly as if Wi-Fi AP stalled for 120ms, then drain
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut total = 0usize;
+            while let Ok(n) = srv.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                total += n;
+            }
+            total
+        });
+
+        let sock = tokio::net::TcpSocket::new_v4().unwrap();
+        if let Some(r) = rcv_opt {
+            let _ = sock.set_recv_buffer_size(r);
+        }
+        if let Some(s) = snd_opt {
+            let _ = sock.set_send_buffer_size(s);
+        }
+        let mut cli = sock.connect(a).await.unwrap();
+        let _ = cli.set_nodelay(true);
+
+        // Push up to 1 MiB non-blocking-bounded in 16 KiB chunks during the 120ms stall window
+        let chunk = vec![0x5Au8; 16 * 1024];
+        let mut accepted_before_backpressure = 0usize;
+        for _ in 0..64 {
+            match tokio::time::timeout(Duration::from_millis(2), cli.write_all(&chunk)).await {
+                Ok(Ok(())) => accepted_before_backpressure += chunk.len(),
+                _ => break,
+            }
+        }
+        drop(cli);
+        let _ = rx_task.await;
+        // At Mode 5 max 6 Mbps (750 KB/s), each accepted byte adds ~1.33 us of queue drain latency.
+        let est_mode5_bloat_ms = (accepted_before_backpressure as f64 / 750_000.0) * 1000.0;
+        eprintln!(
+            "[BENCH:TCP_BLOAT] cfg={label} accepted_during_stall={}KiB est_mode5_drain={:.1}ms",
+            accepted_before_backpressure / 1024,
+            est_mode5_bloat_ms
+        );
+    }
 }
 
 /// Wrapper implementing `idevice::ReadWrite` around `DuplexStream` for `Adapter` benchmarks.
