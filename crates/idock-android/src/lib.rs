@@ -11,6 +11,7 @@
 //!   ADB TCP/IP, and generation-guarded automatic reconnection.
 
 pub mod adb;
+pub mod audio;
 pub mod device;
 pub mod input;
 pub mod reconnect;
@@ -22,6 +23,9 @@ pub mod wireless;
 pub use adb::{
     discover_adb_binary, parse_devices_l, AdbClient, AdbDeviceEntry, AdbDeviceState,
     DEFAULT_ADB_ADDR,
+};
+pub use audio::{
+    pcm_i16le_to_f32_into, ANDROID_RAW_AUDIO_CHANNELS, ANDROID_RAW_AUDIO_SAMPLE_RATE_HZ,
 };
 pub use device::{discover_android_devices, query_device_wifi_ip, AndroidDeviceInfo};
 pub use input::AndroidScrcpyInputBackend;

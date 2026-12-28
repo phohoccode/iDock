@@ -214,8 +214,17 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                 let _ = idock_core::InputBackend::set_display_power(&*android_input, false).await;
             }
 
-            // Phase 4 hooks RAW PCM 48kHz audio here when `established.audio_stream` is Some.
-            let _unused_audio = (established.audio_stream, &audio_ctrl);
+            // Phase 4: Android 11+ RAW PCM 48 kHz stereo audio -> shared WASAPI AudioOutput
+            if let (Some(audio_stream), Some(ref actrl)) = (established.audio_stream, &audio_ctrl) {
+                crate::audio::spawn_android_raw_audio_task(
+                    audio_stream,
+                    actrl.clone(),
+                    telemetry.clone(),
+                    gen_stop_rx.clone(),
+                    session_id,
+                    current_is_wifi,
+                );
+            }
 
             let (au_tx, au_rx) =
                 mpsc::channel::<CompressedAccessUnit>(budget.compressed_queue_frames.clamp(3, 12));
@@ -301,7 +310,7 @@ pub(crate) fn build_launch_opts(
         max_fps: target_fps,
         bitrate_bps: bitrate_mbps * 1_000_000,
         max_size: config.android_max_size,
-        enable_audio: false,
+        enable_audio: config.android_enable_audio && config.enable_audio,
         turn_screen_off: config.android_turn_screen_off,
     }
 }
