@@ -1,6 +1,6 @@
-use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
-use crate::session_plan::ensure_host_preflight;
 use anyhow::Result;
+use idock_cli::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
+use idock_cli::session_plan::ensure_host_preflight;
 use idock_core::{
     ConnectionType, DeviceInfo, IdockConfig, InputBackend, LiveAudioController, Point, ScreenSize,
     SessionMode, SessionState, TelemetryTracker, VideoBackendPreference, VideoSource,

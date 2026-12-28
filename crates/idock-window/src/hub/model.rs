@@ -39,35 +39,35 @@ pub struct HubDeviceEntry {
 
 /// Deduplicated physical phone combining USB + Wi-Fi transports for the same physical device.
 #[derive(Debug, Clone)]
-pub(crate) struct MergedDevice {
-    pub(crate) udid: String,
-    pub(crate) platform: DevicePlatform,
-    pub(crate) physical_id: String,
-    pub(crate) usb_transport_id: Option<String>,
-    pub(crate) wifi_transport_id: Option<String>,
-    pub(crate) name: String,
-    pub(crate) model: String,
-    pub(crate) ios_version: String,
-    pub(crate) battery_percent: Option<u8>,
-    pub(crate) has_usb: bool,
-    pub(crate) has_wifi: bool,
-    pub(crate) wifi_ip: Option<String>,
-    pub(crate) developer_mode: Option<bool>,
-    pub(crate) ddi_mounted: bool,
-    pub(crate) wifi_paired: bool,
-    pub(crate) ready_zero_wda: bool,
-    pub(crate) android_unauthorized: bool,
+pub struct MergedDevice {
+    pub udid: String,
+    pub platform: DevicePlatform,
+    pub physical_id: String,
+    pub usb_transport_id: Option<String>,
+    pub wifi_transport_id: Option<String>,
+    pub name: String,
+    pub model: String,
+    pub ios_version: String,
+    pub battery_percent: Option<u8>,
+    pub has_usb: bool,
+    pub has_wifi: bool,
+    pub wifi_ip: Option<String>,
+    pub developer_mode: Option<bool>,
+    pub ddi_mounted: bool,
+    pub wifi_paired: bool,
+    pub ready_zero_wda: bool,
+    pub android_unauthorized: bool,
 }
 
 impl MergedDevice {
-    pub(crate) fn os_subtitle(&self) -> String {
+    pub fn os_subtitle(&self) -> String {
         match self.platform {
             DevicePlatform::Ios => format!("{} · iOS {}", self.model, self.ios_version),
             DevicePlatform::Android => format!("{} · Android {}", self.model, self.ios_version),
         }
     }
 
-    pub(crate) fn preferred_transport_id(&self, pref_conn: ConnectionType) -> String {
+    pub fn preferred_transport_id(&self, pref_conn: ConnectionType) -> String {
         match pref_conn {
             ConnectionType::Usb => self
                 .usb_transport_id
@@ -85,7 +85,7 @@ impl MergedDevice {
 
     /// Resolves `(transport_id, is_wifi)` for the `Tệp tin` tab while strictly honoring explicit
     /// `USB` and `Wi-Fi` transport choices (`Auto` prefers USB then falls back to Wi-Fi).
-    pub(crate) fn file_bridge_transport_id(
+    pub fn file_bridge_transport_id(
         &self,
         mode: FileBridgeTransportMode,
     ) -> std::result::Result<(String, bool), FileBridgeTransportMismatch> {
@@ -147,14 +147,14 @@ impl MergedDevice {
 
 /// Reason why a device cannot serve File Bridge under an explicit `USB` or `Wi-Fi` selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileBridgeTransportMismatch {
+pub enum FileBridgeTransportMismatch {
     NeedUsb,
     NeedWifi,
 }
 
 /// Adaptive gallery thumbnail batching policy: keeps full 16-item speed over USB, while
 /// gently throttling Wi-Fi (especially during active screen mirroring) to preserve video smoothness.
-pub(crate) fn thumbnail_batch_policy(is_wifi: bool, mirror_active: bool) -> (usize, Duration) {
+pub fn thumbnail_batch_policy(is_wifi: bool, mirror_active: bool) -> (usize, Duration) {
     if !is_wifi {
         (16, Duration::from_millis(100))
     } else if mirror_active {
@@ -164,7 +164,7 @@ pub(crate) fn thumbnail_batch_policy(is_wifi: bool, mirror_active: bool) -> (usi
     }
 }
 
-pub(super) fn merge_devices_by_udid(raw: &[HubDeviceEntry]) -> Vec<MergedDevice> {
+pub fn merge_devices_by_udid(raw: &[HubDeviceEntry]) -> Vec<MergedDevice> {
     let mut map: BTreeMap<(u8, String), MergedDevice> = BTreeMap::new();
     for d in raw {
         let canonical = if d.physical_id.trim().is_empty() {

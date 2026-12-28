@@ -1,0 +1,496 @@
+import type { ResolvedLanguage } from "./types";
+
+export interface UiStrings {
+  // Tabs
+  tabDevices: string;
+  tabFiles: string;
+  tabDoctor: string;
+  tabSettings: string;
+
+  // Header & Window
+  tooltipRescan: string;
+  tooltipMiniMode: string;
+  tooltipExpandMode: string;
+  tooltipMinimize: string;
+  tooltipClose: string;
+  islandReady: string;
+  islandScanning: string;
+  islandConnecting: string;
+  islandScreensActive: (n: number) => string;
+
+  // Devices View
+  sectionDevices: string;
+  emptyNoDeviceTitle: string;
+  emptyNoDeviceDesc: string;
+  btnRescan: string;
+  btnConnect: string;
+  btnConnecting: string;
+  btnDisconnect: string;
+  btnShowWindow: string;
+  btnEnableWifi: string;
+  btnPairWifi: string;
+  btnActivate: string;
+  btnShowOnIphone: string;
+  badgeUsb: string;
+  badgeWifi: string;
+  badgeMirroring: string;
+  badgeUnauthorized: string;
+  hintAndroidUnauthorized: string;
+  hintDeveloperModeOff: string;
+  hintDdiNeeded: string;
+
+  // Multi-session & Controls
+  sectionQuickControls: string;
+  activeSessionLabel: string;
+  ctrlBack: string;
+  ctrlHome: string;
+  ctrlApps: string;
+  ctrlRotate: string;
+  ctrlScreenOff: string;
+  ctrlScreenOn: string;
+  ctrlVolDown: string;
+  ctrlVolUp: string;
+  ctrlScreenshot: string;
+  ctrlPin: string;
+  ctrlPinned: string;
+  ctrlSmaller: string;
+  ctrlLarger: string;
+  ctrlLock: string;
+  ctrlNotif: string;
+  btnRetryWifi: string;
+
+  // Audio card
+  sectionAudio: string;
+  audioPcOutput: string;
+  audioMute: string;
+  audioUnmute: string;
+  audioAutoMutePhone: string;
+  audioDefaultDevice: string;
+  audioOutputDevice: string;
+
+  // AirPlay secondary
+  airplayTitle: string;
+  airplayDesc: string;
+  airplayBtn: string;
+
+  // Files View
+  sectionFiles: string;
+  transportAuto: string;
+  transportUsb: string;
+  transportWifi: string;
+  storageUsedOf: (used: string, total: string) => string;
+  storageFree: (free: string) => string;
+  exportFolderLabel: string;
+  btnChangeFolder: string;
+  btnOpenFolder: string;
+  subTabPhotos: string;
+  subTabIdockFolder: string;
+  filterAll: string;
+  filterPhotos: string;
+  filterVideos: string;
+  viewGrid: string;
+  viewList: string;
+  btnSelectAll: string;
+  btnClearSelect: string;
+  btnExportSelected: (n: number) => string;
+  btnExportNew: string;
+  skipExistingLabel: string;
+  badgeSaved: string;
+  loadingFiles: string;
+  emptyMedia: string;
+  emptyFolder: string;
+  btnUploadFiles: string;
+  btnNewFolder: string;
+  newFolderPlaceholder: string;
+  btnCreate: string;
+  btnCancel: string;
+  btnDelete: string;
+  confirmDeleteTitle: string;
+  btnDownload: string;
+  btnOpenExternal: string;
+  hostAppLabel: string;
+  transferringDownload: string;
+  transferringUpload: string;
+  transferCancel: string;
+  transferDone: (ok: number, skipped: number) => string;
+  transferCancelled: string;
+  airdropDropTitle: string;
+  airdropDropSubtitle: (device: string) => string;
+  previewVideoHint: string;
+
+  // Doctor View
+  sectionDoctor: string;
+  btnRunCheck: string;
+  checkingEnv: string;
+  doctorPass: string;
+  doctorWarn: string;
+  doctorFail: string;
+  btnAutoFix: string;
+  fixing: string;
+
+  // Settings View
+  settingsAudioTitle: string;
+  settingsAppearanceTitle: string;
+  settingsControlsTitle: string;
+  settingsAndroidTitle: string;
+  settingsAboutTitle: string;
+  themeLabel: string;
+  themeDark: string;
+  themeLight: string;
+  langLabel: string;
+  langAuto: string;
+  alwaysOnTopLabel: string;
+  clipboardSyncLabel: string;
+  defaultHeightLabel: string;
+  vnTypingLabel: string;
+  rightClickLabel: string;
+  rightClickBack: string;
+  rightClickHome: string;
+  rightClickNone: string;
+  streamingProfileLabel: string;
+  profileAuto: string;
+  profileLowLatency: string;
+  profileBalanced: string;
+  profileHighQuality: string;
+  profileUltraSmooth: string;
+  androidFpsLabel: string;
+  androidMaxSizeLabel: string;
+  androidNative: string;
+  androidBitrateLabel: string;
+  androidAudioLabel: string;
+  androidScreenOffLabel: string;
+  androidHevcLabel: string;
+  btnResetDefaults: string;
+  aboutDesc: string;
+  toastSaved: string;
+  toastScreenshotSaved: (name: string) => string;
+  toastResetDone: string;
+}
+
+const VI: UiStrings = {
+  tabDevices: "Thiết bị",
+  tabFiles: "Tệp tin",
+  tabDoctor: "Kiểm tra",
+  tabSettings: "Cài đặt",
+
+  tooltipRescan: "Quét lại thiết bị (F5)",
+  tooltipMiniMode: "Thu gọn thành thanh điều khiển nổi",
+  tooltipExpandMode: "Mở rộng cửa sổ đầy đủ",
+  tooltipMinimize: "Thu nhỏ",
+  tooltipClose: "Đóng iDock",
+  islandReady: "iDock · Sẵn sàng",
+  islandScanning: "Đang quét thiết bị…",
+  islandConnecting: "Đang kết nối màn hình…",
+  islandScreensActive: (n) => `${n} màn hình đang bật`,
+
+  sectionDevices: "THIẾT BỊ CỦA BẠN",
+  emptyNoDeviceTitle: "Chưa thấy điện thoại nào",
+  emptyNoDeviceDesc:
+    "Cắm cáp USB hoặc kết nối iPhone / Android cùng mạng Wi-Fi, rồi mở khóa màn hình để bắt đầu.",
+  btnRescan: "Quét lại",
+  btnConnect: "Chiếu màn hình",
+  btnConnecting: "Đang mở…",
+  btnDisconnect: "Ngắt",
+  btnShowWindow: "Hiện cửa sổ",
+  btnEnableWifi: "Bật Wi-Fi",
+  btnPairWifi: "Ghép Wi-Fi",
+  btnActivate: "Kích hoạt",
+  btnShowOnIphone: "Hiện trên iPhone",
+  badgeUsb: "USB",
+  badgeWifi: "Wi-Fi",
+  badgeMirroring: "Đang chiếu",
+  badgeUnauthorized: "Chưa cấp quyền",
+  hintAndroidUnauthorized: "Hãy bấm Cho phép Gỡ lỗi USB trên màn hình điện thoại Android.",
+  hintDeveloperModeOff: "Cần bật Chế độ nhà phát triển trong Cài đặt trên iPhone.",
+  hintDdiNeeded: "Cần kích hoạt kết nối một lần để điều khiển mượt bằng chuột & bàn phím.",
+
+  sectionQuickControls: "ĐIỀU KHIỂN NHANH",
+  activeSessionLabel: "Đang điều khiển",
+  ctrlBack: "Quay lại",
+  ctrlHome: "Màn hình chính",
+  ctrlApps: "Đa nhiệm",
+  ctrlRotate: "Xoay",
+  ctrlScreenOff: "Tắt màn hình",
+  ctrlScreenOn: "Bật màn hình",
+  ctrlVolDown: "Giảm âm",
+  ctrlVolUp: "Tăng âm",
+  ctrlScreenshot: "Chụp ảnh",
+  ctrlPin: "Ghim trên cùng",
+  ctrlPinned: "Đang ghim",
+  ctrlSmaller: "Thu nhỏ",
+  ctrlLarger: "Phóng to",
+  ctrlLock: "Khóa máy",
+  ctrlNotif: "Thông báo",
+  btnRetryWifi: "Thử lại Wi-Fi",
+
+  sectionAudio: "ÂM THANH MÁY TÍNH",
+  audioPcOutput: "Phát âm thanh sang loa PC",
+  audioMute: "Tắt tiếng",
+  audioUnmute: "Bật tiếng",
+  audioAutoMutePhone: "Tự động tắt loa điện thoại khi kết nối",
+  audioDefaultDevice: "Loa mặc định của Windows",
+  audioOutputDevice: "Thiết bị phát",
+
+  airplayTitle: "Chiếu nhanh qua AirPlay",
+  airplayDesc: "Không cần cáp hay thiết lập (chỉ xem màn hình & âm thanh)",
+  airplayBtn: "Mở AirPlay",
+
+  sectionFiles: "TỆP TIN & ẢNH",
+  transportAuto: "Tự động",
+  transportUsb: "USB",
+  transportWifi: "Wi-Fi",
+  storageUsedOf: (used, total) => `Đã dùng ${used} / ${total}`,
+  storageFree: (free) => `Còn trống ${free}`,
+  exportFolderLabel: "Lưu về",
+  btnChangeFolder: "Đổi",
+  btnOpenFolder: "Mở",
+  subTabPhotos: "Ảnh & Video",
+  subTabIdockFolder: "Thư mục iDock",
+  filterAll: "Tất cả",
+  filterPhotos: "Ảnh",
+  filterVideos: "Video",
+  viewGrid: "Lưới",
+  viewList: "Danh sách",
+  btnSelectAll: "Chọn tất cả",
+  btnClearSelect: "Bỏ chọn",
+  btnExportSelected: (n) => `Lưu ${n} mục về máy`,
+  btnExportNew: "Lưu ảnh mới",
+  skipExistingLabel: "Bỏ qua ảnh đã có",
+  badgeSaved: "Đã lưu",
+  loadingFiles: "Đang đọc thư viện ảnh và tệp trên điện thoại…",
+  emptyMedia: "Chưa thấy ảnh hoặc video nào trong thư mục Camera.",
+  emptyFolder: "Thư mục này đang trống. Kéo thả tệp vào đây hoặc bấm Gửi tệp.",
+  btnUploadFiles: "Gửi tệp",
+  btnNewFolder: "Thư mục mới",
+  newFolderPlaceholder: "Nhập tên thư mục…",
+  btnCreate: "Tạo",
+  btnCancel: "Hủy",
+  btnDelete: "Xóa",
+  confirmDeleteTitle: "Xác nhận xóa mục này trên điện thoại?",
+  btnDownload: "Tải về PC",
+  btnOpenExternal: "Mở bằng ứng dụng mặc định",
+  hostAppLabel: "Vị trí lưu",
+  transferringDownload: "Đang tải tệp về máy tính…",
+  transferringUpload: "Đang gửi tệp sang điện thoại…",
+  transferCancel: "Dừng",
+  transferDone: (ok, skipped) =>
+    skipped > 0
+      ? `Hoàn tất ${ok} tệp (bỏ qua ${skipped} tệp đã có)`
+      : `Hoàn tất chuyển ${ok} tệp`,
+  transferCancelled: "Đã hủy quá trình chuyển tệp.",
+  airdropDropTitle: "Thả tệp để gửi ngay sang điện thoại",
+  airdropDropSubtitle: (dev) => `Sẽ gửi vào thư mục iDock trên ${dev}`,
+  previewVideoHint: "Bấm Mở bằng ứng dụng mặc định để xem video đầy đủ",
+
+  sectionDoctor: "KIỂM TRA HỆ THỐNG",
+  btnRunCheck: "Kiểm tra lại",
+  checkingEnv: "Đang kiểm tra kết nối, driver và phần cứng…",
+  doctorPass: "Đạt",
+  doctorWarn: "Lưu ý",
+  doctorFail: "Cần sửa",
+  btnAutoFix: "Tự động sửa",
+  fixing: "Đang sửa…",
+
+  settingsAudioTitle: "Âm thanh",
+  settingsAppearanceTitle: "Giao diện & Cửa sổ",
+  settingsControlsTitle: "Gõ tiếng Việt & Điều khiển",
+  settingsAndroidTitle: "Tối ưu Android",
+  settingsAboutTitle: "Giới thiệu iDock",
+  themeLabel: "Chủ đề giao diện",
+  themeDark: "Tối (OLED)",
+  themeLight: "Sáng (Kính mờ)",
+  langLabel: "Ngôn ngữ",
+  langAuto: "Tự động",
+  alwaysOnTopLabel: "Luôn ghim cửa sổ điện thoại trên cùng",
+  clipboardSyncLabel: "Đồng bộ sao chép / dán hai chiều",
+  defaultHeightLabel: "Chiều cao cửa sổ mặc định",
+  vnTypingLabel: "Kiểu gõ tiếng Việt",
+  rightClickLabel: "Nhấn chuột phải trên màn hình",
+  rightClickBack: "Quay lại",
+  rightClickHome: "Màn hình chính",
+  rightClickNone: "Không làm gì",
+  streamingProfileLabel: "Chế độ hiển thị hình ảnh",
+  profileAuto: "Tự động",
+  profileLowLatency: "Siêu nhạy",
+  profileBalanced: "Cân bằng",
+  profileHighQuality: "Sắc nét",
+  profileUltraSmooth: "Siêu mượt",
+  androidFpsLabel: "Tần số quét Android",
+  androidMaxSizeLabel: "Độ phân giải tối đa",
+  androidNative: "Gốc",
+  androidBitrateLabel: "Độ nét luồng hình ảnh",
+  androidAudioLabel: "Phát âm thanh Android (Android 11+)",
+  androidScreenOffLabel: "Tự tắt màn hình Android khi chiếu",
+  androidHevcLabel: "Ưu tiên nén hình ảnh tiết kiệm băng thông",
+  btnResetDefaults: "Khôi phục mặc định",
+  aboutDesc: "Chiếu màn hình, điều khiển và chuyển ảnh/tệp mượt mà cho iPhone & Android trên Windows.",
+  toastSaved: "Đã lưu cài đặt",
+  toastScreenshotSaved: (name) => `Đã lưu ảnh chụp: ${name}`,
+  toastResetDone: "Đã khôi phục cài đặt mặc định",
+};
+
+const EN: UiStrings = {
+  tabDevices: "Devices",
+  tabFiles: "Files",
+  tabDoctor: "Diagnostics",
+  tabSettings: "Settings",
+
+  tooltipRescan: "Rescan devices (F5)",
+  tooltipMiniMode: "Switch to floating Mini Bar",
+  tooltipExpandMode: "Expand full Control Hub",
+  tooltipMinimize: "Minimize",
+  tooltipClose: "Close iDock",
+  islandReady: "iDock · Ready",
+  islandScanning: "Scanning devices…",
+  islandConnecting: "Connecting screen…",
+  islandScreensActive: (n) => `${n} active screens`,
+
+  sectionDevices: "YOUR DEVICES",
+  emptyNoDeviceTitle: "No Phone Detected Yet",
+  emptyNoDeviceDesc:
+    "Connect your iPhone or Android via USB or join the same Wi-Fi network, then unlock your phone.",
+  btnRescan: "Rescan",
+  btnConnect: "Mirror Screen",
+  btnConnecting: "Opening…",
+  btnDisconnect: "Stop",
+  btnShowWindow: "Focus Window",
+  btnEnableWifi: "Enable Wi-Fi",
+  btnPairWifi: "Pair Wi-Fi",
+  btnActivate: "Activate",
+  btnShowOnIphone: "Show on iPhone",
+  badgeUsb: "USB",
+  badgeWifi: "Wi-Fi",
+  badgeMirroring: "Live",
+  badgeUnauthorized: "Unauthorized",
+  hintAndroidUnauthorized: "Tap Allow on the USB Debugging prompt on your Android phone.",
+  hintDeveloperModeOff: "Turn on Developer Mode in iPhone Settings to enable full control.",
+  hintDdiNeeded: "One-time activation is required for smooth mouse & keyboard control.",
+
+  sectionQuickControls: "QUICK CONTROLS",
+  activeSessionLabel: "Controlling",
+  ctrlBack: "Back",
+  ctrlHome: "Home",
+  ctrlApps: "Apps",
+  ctrlRotate: "Rotate",
+  ctrlScreenOff: "Screen Off",
+  ctrlScreenOn: "Screen On",
+  ctrlVolDown: "Vol -",
+  ctrlVolUp: "Vol +",
+  ctrlScreenshot: "Capture",
+  ctrlPin: "Pin on Top",
+  ctrlPinned: "Pinned",
+  ctrlSmaller: "Smaller",
+  ctrlLarger: "Larger",
+  ctrlLock: "Lock",
+  ctrlNotif: "Alerts",
+  btnRetryWifi: "Retry Wi-Fi",
+
+  sectionAudio: "PC AUDIO",
+  audioPcOutput: "Play phone audio on PC speakers",
+  audioMute: "Mute",
+  audioUnmute: "Unmute",
+  audioAutoMutePhone: "Auto-mute phone speaker on connect",
+  audioDefaultDevice: "Windows Default Output",
+  audioOutputDevice: "Output Device",
+
+  airplayTitle: "Quick AirPlay Mirror",
+  airplayDesc: "Zero cable or setup required (view screen & audio only)",
+  airplayBtn: "Start AirPlay",
+
+  sectionFiles: "FILES & PHOTOS",
+  transportAuto: "Auto",
+  transportUsb: "USB",
+  transportWifi: "Wi-Fi",
+  storageUsedOf: (used, total) => `${used} of ${total} used`,
+  storageFree: (free) => `${free} free`,
+  exportFolderLabel: "Export to",
+  btnChangeFolder: "Change",
+  btnOpenFolder: "Open",
+  subTabPhotos: "Photos & Videos",
+  subTabIdockFolder: "iDock Folder",
+  filterAll: "All",
+  filterPhotos: "Photos",
+  filterVideos: "Videos",
+  viewGrid: "Grid",
+  viewList: "List",
+  btnSelectAll: "Select All",
+  btnClearSelect: "Clear",
+  btnExportSelected: (n) => `Save ${n} to PC`,
+  btnExportNew: "Save New Photos",
+  skipExistingLabel: "Skip already saved",
+  badgeSaved: "Saved",
+  loadingFiles: "Reading photo library and folders from phone…",
+  emptyMedia: "No photos or videos found in Camera Roll yet.",
+  emptyFolder: "This folder is empty. Drag & drop files here or click Send Files.",
+  btnUploadFiles: "Send Files",
+  btnNewFolder: "New Folder",
+  newFolderPlaceholder: "Folder name…",
+  btnCreate: "Create",
+  btnCancel: "Cancel",
+  btnDelete: "Delete",
+  confirmDeleteTitle: "Delete this item from the phone?",
+  btnDownload: "Save to PC",
+  btnOpenExternal: "Open in Default App",
+  hostAppLabel: "Location",
+  transferringDownload: "Saving files to PC…",
+  transferringUpload: "Sending files to phone…",
+  transferCancel: "Stop",
+  transferDone: (ok, skipped) =>
+    skipped > 0
+      ? `Completed ${ok} files (${skipped} skipped)`
+      : `Transferred ${ok} files`,
+  transferCancelled: "File transfer cancelled.",
+  airdropDropTitle: "Drop files to send instantly",
+  airdropDropSubtitle: (dev) => `Sending to iDock folder on ${dev}`,
+  previewVideoHint: "Click Open in Default App to play full video",
+
+  sectionDoctor: "SYSTEM DIAGNOSTICS",
+  btnRunCheck: "Re-run Checks",
+  checkingEnv: "Checking connection, drivers, and hardware acceleration…",
+  doctorPass: "Passed",
+  doctorWarn: "Warnings",
+  doctorFail: "Issues",
+  btnAutoFix: "Auto-Fix",
+  fixing: "Fixing…",
+
+  settingsAudioTitle: "Audio",
+  settingsAppearanceTitle: "Appearance & Window",
+  settingsControlsTitle: "Typing & Controls",
+  settingsAndroidTitle: "Android Tuning",
+  settingsAboutTitle: "About iDock",
+  themeLabel: "Theme",
+  themeDark: "Dark (OLED)",
+  themeLight: "Light (Glass)",
+  langLabel: "Language",
+  langAuto: "Auto",
+  alwaysOnTopLabel: "Keep phone window always on top",
+  clipboardSyncLabel: "Two-way clipboard sync",
+  defaultHeightLabel: "Default mirror window height",
+  vnTypingLabel: "Vietnamese Typing Mode",
+  rightClickLabel: "Right-click action",
+  rightClickBack: "Back",
+  rightClickHome: "Home",
+  rightClickNone: "None",
+  streamingProfileLabel: "Streaming Quality Profile",
+  profileAuto: "Auto",
+  profileLowLatency: "Fastest",
+  profileBalanced: "Balanced",
+  profileHighQuality: "Sharp",
+  profileUltraSmooth: "Ultra Smooth",
+  androidFpsLabel: "Android Frame Rate",
+  androidMaxSizeLabel: "Max Resolution",
+  androidNative: "Native",
+  androidBitrateLabel: "Video Clarity",
+  androidAudioLabel: "Stream Android Audio (Android 11+)",
+  androidScreenOffLabel: "Turn off Android screen while mirroring",
+  androidHevcLabel: "Prefer compact video compression",
+  btnResetDefaults: "Reset to Defaults",
+  aboutDesc: "Smooth screen mirroring, control, and file transfer for iPhone & Android on Windows.",
+  toastSaved: "Settings saved",
+  toastScreenshotSaved: (name) => `Saved screenshot: ${name}`,
+  toastResetDone: "Restored default settings",
+};
+
+export function getStrings(lang: ResolvedLanguage): UiStrings {
+  return lang === "en" ? EN : VI;
+}

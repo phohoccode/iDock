@@ -10,6 +10,7 @@ members = [
     "crates/idock-window",
     "crates/idock-tui",
     "crates/idock-cli",
+    "crates/idock-desktop",
 ]
 
 [workspace.package]
@@ -66,6 +67,9 @@ idock-input = { path = "crates/idock-input" }
 idock-video = { path = "crates/idock-video" }
 idock-window = { path = "crates/idock-window" }
 idock-tui = { path = "crates/idock-tui" }
+idock-cli = { path = "crates/idock-cli" }
+tauri = { version = "2", default-features = true }
+tauri-build = { version = "2", default-features = true }
 
 [profile.dev]
 opt-level = 0

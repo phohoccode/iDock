@@ -3,11 +3,6 @@
 mod cmd_connect;
 mod cmd_probe;
 mod cmd_setup;
-mod gui_backend;
-mod hotswap;
-mod logging;
-mod session_plan;
-mod session_recovery;
 
 use crate::cmd_connect::{
     run_airplay, run_android_device_mirror, run_demo_session, run_device_mirror,
@@ -20,10 +15,9 @@ use crate::cmd_setup::{
     run_android_wifi_pair, run_android_wireless_pair, run_ddi_mount, run_devices, run_wifi_forget,
     run_wifi_pair,
 };
-use crate::gui_backend::CliHubCallbacks;
-use crate::logging::{show_windows_startup_error_dialog, GuiLogMakeWriter};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
+use idock_cli::{show_windows_startup_error_dialog, CliHubCallbacks, GuiLogMakeWriter};
 use idock_core::{ConnectionType, IdockConfig, VideoBackendPreference};
 use idock_ios::{discover_all_devices, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference};
 use idock_tui::{run_tui_dashboard, TuiAction};

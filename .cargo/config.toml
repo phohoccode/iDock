@@ -9,8 +9,10 @@ fc = "check --locked --target x86_64-pc-windows-gnu"
 dev-test = "test --locked --workspace --lib --target x86_64-pc-windows-gnu -- --test-threads=2"
 # Level 3 — Fast dev run (uses optimized dev profile + bundled ld.lld on GNU)
 dev-run = "run --locked --bin idock --target x86_64-pc-windows-gnu --"
+desktop-run = "run --locked --bin idock-desktop --target x86_64-pc-windows-gnu"
 # Level 4 — Full verification (CI lint & test parity)
 verify-lint = "clippy --locked --workspace --all-targets --target x86_64-pc-windows-gnu"
 verify-test = "test --locked --workspace --all-targets --target x86_64-pc-windows-gnu -- --test-threads=2"
 # Level 5 — Release binary verification
 build-rel = "build --locked --release --bin idock --target x86_64-pc-windows-gnu"
+desktop-build-rel = "build --locked --release --bin idock-desktop --target x86_64-pc-windows-gnu"

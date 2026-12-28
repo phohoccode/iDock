@@ -5,6 +5,7 @@ pub mod icon;
 mod input_dispatch;
 mod ios_ui;
 mod layout;
+pub mod mirror_manager;
 mod phone_window;
 pub mod scheduler;
 #[cfg(test)]
@@ -23,9 +24,13 @@ use tokio::sync::watch;
 use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
 
 pub use hub::{
-    run_control_hub_app, HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary, HubMirrorLaunch,
-    HubMirrorRequest,
+    merge_devices_by_udid, open_file_with_default_app, open_folder_in_explorer, pick_files_dialog,
+    pick_folder_dialog, read_cached_thumb, run_control_hub_app, thumbnail_batch_policy,
+    write_cached_thumb, FileBridgeTransportMismatch, HubBackendCallbacks, HubDeviceEntry,
+    HubDoctorSummary, HubMirrorLaunch, HubMirrorRequest, MergedDevice,
 };
+pub use layout::PhoneOrientation;
+pub use mirror_manager::{MirrorWindowNotification, PhoneWindowManagerHandle};
 
 #[derive(Debug, Clone)]
 pub struct MirrorWindowOptions {
