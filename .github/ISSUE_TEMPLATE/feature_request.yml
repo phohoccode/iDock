@@ -1,0 +1,48 @@
+name: Feature Request
+description: Suggest a new feature, improvement, or platform capability for iDock
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What workflow or limitation would this feature solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, UI, or CLI interface you would like to see.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Mirroring & Video
+        - Control / Input / Vietnamese Typing
+        - Audio & A/V Sync
+        - USB / Wi-Fi Transport & Hot-Swap
+        - File & Media Bridge
+        - Android Support
+        - Multi-Device Management
+        - Diagnostics & CLI / TUI
+        - Documentation / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context (optional)
+      description: Include relevant device models, OS versions, or references without sharing sensitive data.

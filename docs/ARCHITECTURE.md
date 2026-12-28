@@ -1,152 +1,163 @@
-# iDock — Software Architecture Specification
+# iDock — Architecture Specification
 
-**iDock** is an open-source (MIT / Apache-2.0), pure-Rust, single-binary CLI/TUI + GPU-accelerated desktop mirroring and control tool for non-jailbroken iPhones, engineered Windows-first with clean cross-platform abstractions.
+**iDock** is an open-source (`MIT OR Apache-2.0`), Windows-first Rust workspace for local mobile screen mirroring, remote control, PC audio, and direct file transfer.
+
+This document describes the **active `v0.7.1` architecture on `main`** and clearly separates the **in-development Android & multi-device architecture** on branch `feat/android-multi-device`.
 
 ---
 
-## 1. High-Level System Architecture
+## 1. Active `v0.7.1` System Architecture (`main`)
 
 ```mermaid
 flowchart TB
-    subgraph UX["User Interfaces (idock-cli)"]
-        CLI["CLI Commands (clap)<br/>connect | mirror | devices | doctor | wda"]
-        TUI["TUI Dashboard (ratatui)<br/>Devices | Metrics | Diagnostics | Logs"]
-        WIN["Native GPU Window (winit + wgpu)<br/>60fps Frame Display + Mouse/Keyboard/IME/Clipboard"]
+    subgraph UX["Presentation Layer"]
+        HUB["Control Hub (egui + wgpu)<br/>idock-window::hub"]
+        WIN["Floating iPhone Window (winit + wgpu)<br/>BT.709 Shader + HUD (Ctrl+Shift+F)"]
+        TUI["Terminal Dashboard (ratatui)<br/>idock-tui"]
+        CLI["CLI Entrypoint (clap)<br/>idock-cli"]
     end
 
     subgraph CORE["Core Runtime & Orchestration (idock-core)"]
-        SM["Session Manager & Self-Healing State Machine"]
-        CFG["Config & Telemetry Bus (FPS, RTT, Bitrate, Drops)"]
-        DIAG["8-Layer Auto-Diagnostics Engine (idock-diagnostics)"]
+        CFG["IdockConfig & platform_paths<br/>(%LOCALAPPDATA%\\iDock)"]
+        ADAPT["Adaptive Streaming Engine<br/>(network_stats + adaptive)"]
+        TEL["TelemetryTracker<br/>(FPS, Decode, Present, HID, H2 Stalls, Retrans)"]
+        DIAG["8-Layer Diagnostics Engine<br/>(idock-diagnostics)"]
     end
 
-    subgraph PROTOCOL["iOS & Network Protocol Layer"]
-        DEV["idock-ios<br/>usbmuxd Client (127.0.0.1:27015)<br/>Lockdown / Pairing / CoreDeviceProxy (iOS 17+)"]
-        INP["idock-input (Pluggable InputBackend)<br/>Default: WdaInputBackend (HTTP keep-alive + W3C Actions)<br/>Future: HidBridgeInputBackend"]
-        VID["idock-video (Pluggable VideoSource + VideoDecoder)<br/>Tier 1: Local AirPlay Receiver (mDNS/RTSP/H.264+Audio)<br/>Tier 2: WDA MJPEG over usbmuxd/LAN (zune-jpeg)<br/>Tier 3: Mock Frame Generator"]
-        DEC["Hardware / Software Decode<br/>Win32 Media Foundation (D3D11VA) + openh264 / zune-jpeg"]
+    subgraph SWAP["Hot-Swap & Recovery (idock-cli)"]
+        SUP["Hot-Swap Supervisor<br/>(USB <-> Wi-Fi)"]
+        SWI["SwappableInputBackend<br/>(Atomic Generation Barrier)"]
     end
 
-    CLI --> SM
+    subgraph IOS["iOS Transport & Services (idock-ios & idock-input)"]
+        MUX["usbmuxd & mDNS Discovery"]
+        PAIR["Lockdown / RemotePairing / AMFI / DDI"]
+        TUN["CoreDevice TLS-PSK Tunnel<br/>(patched third_party/jktcp)"]
+        HID["Proactive HTTP/2 HID Client<br/>(hid_h2.rs + touch_worker.rs)"]
+        FB["File & Media Bridge<br/>(AFC + House Arrest + afc_fast)"]
+        WDA["Legacy WDA Backend<br/>(idock-input::wda, iOS 15+)"]
+    end
+
+    subgraph MEDIA["Media Pipeline (idock-video)"]
+        VDEC["Video Decode<br/>WMF D3D11VA / Software / zune-jpeg"]
+        ADEC["Audio Decode<br/>static libavcodec (opt.) / external FFmpeg"]
+        WAS["Audio Output<br/>cpal / Windows WASAPI + av_sync"]
+        AIR["AirPlay 2 Receiver<br/>(patched third_party/shairplay)"]
+    end
+
+    CLI --> SUP
+    HUB --> SUP
+    TUI --> SUP
     CLI --> DIAG
-    TUI --> SM
-    TUI --> DIAG
-    WIN <--> SM
-    SM --> DEV
-    SM --> INP
-    SM --> VID
-    VID --> DEC
-    DEC --> WIN
-    DIAG --> DEV
-    DIAG --> INP
-    DIAG --> VID
+    HUB --> DIAG
+    SUP --> MUX
+    SUP --> PAIR
+    SUP --> TUN
+    SUP --> SWI
+    TUN --> HID
+    TUN --> VDEC
+    TUN --> ADEC
+    MUX --> FB
+    MUX --> WDA
+    SWI --> HID
+    SWI --> WDA
+    AIR --> VDEC
+    AIR --> ADEC
+    ADEC --> WAS
+    VDEC --> WIN
+    WIN --> SWI
+    WIN --> TEL
+    HID --> TEL
+    TUN --> TEL
+    ADAPT --> TEL
+    CFG --> SUP
 ```
 
 ---
 
-## 2. Cargo Workspace Layout
-
-The project uses a clean multi-crate Cargo workspace so each subsystem is independently testable, loosely coupled, and pluggable:
+## 2. Cargo Workspace Layout (`main`, `v0.7.1`)
 
 ```text
-d:\Project\iDock\
-├── Cargo.toml                      # Workspace manifest (edition 2024 / 2021, LTO release profile)
-├── LICENSE-MIT
-├── LICENSE-APACHE
-├── README.md
-├── docs/
-│   ├── RESEARCH.md                 # Protocol & Windows feasibility research
-│   └── ARCHITECTURE.md             # This specification
-└── crates/
-    ├── idock-core/                 # Shared domain types, telemetry metrics, config, errors, traits
-    ├── idock-ios/                  # usbmuxd protocol client, device discovery, USB port-forwarding, iOS 17+ CoreDevice abstraction
-    ├── idock-diagnostics/          # 8-layer auto-diagnostics engine (AMDS, usbmuxd, pairing, WDA, firewall, mDNS, LAN, GPU/WMF) + --fix + JSON export
-    ├── idock-input/                # Pluggable InputBackend trait, WDA HTTP/W3C Actions client, coordinate mapper, clipboard & Vietnamese/Unicode helper
-    ├── idock-video/                # Pluggable VideoSource/VideoDecoder traits, WDA MJPEG streaming source + zune-jpeg SIMD decoder, AirPlay receiver skeleton (mDNS/RTSP), Windows Media Foundation probe, Mock source
-    ├── idock-window/               # Native GPU renderer (winit + wgpu RGBA/NV12 shader) + mouse/drag/scroll/pinch/keyboard/shortcut capture
-    ├── idock-tui/                  # Interactive ratatui dashboard (Devices, Live Telemetry, Diagnostics, Logs)
-    └── idock-cli/                  # Main binary (`idock.exe`): clap subcommands, orchestration, single-binary entrypoint
+Cargo.toml                  # 8-crate workspace + [patch.crates-io] for jktcp & shairplay
+crates/
+├── idock-core/             # Domain types, config, errors, i18n, Adaptive Engine, A/V sync, telemetry
+├── idock-ios/              # usbmuxd, mDNS, AMFI, DDI, CoreDevice USB/Wi-Fi, hid_h2, File Bridge
+├── idock-diagnostics/      # 8-layer checks (AMDS, usbmuxd, pairing, Dev Mode, DDI, WDA, firewall, GPU/WMF)
+├── idock-input/            # WDA HTTP/W3C Actions backend, CoordinateMapper, clipboard, VNI/Telex
+├── idock-video/            # WMF D3D11VA/SW H.264/HEVC, CoreDevice AAC-ELD, AirPlay 2, MJPEG, mock
+├── idock-window/           # Control Hub (egui + wgpu), floating iPhone window (winit + wgpu), HUD, thumb cache
+├── idock-tui/              # Interactive ratatui dashboard
+└── idock-cli/              # idock.exe binary (Zero-CMD Windows GUI, CLI subcommands, hot-swap supervisor)
+
+third_party/
+├── jktcp/                  # Patched userspace TCP/UDP stack (MIT)
+└── shairplay/              # Patched AirPlay 2 receiver crate (LGPL-3.0-or-later)
 ```
 
 ---
 
-## 3. Core Pluggable Interfaces (`idock-core`)
+## 3. Key Subsystems
 
-### 3.1 `InputBackend` Trait
-Decouples desktop input translation from the iOS transport:
-- `connect()` / `health_check()`
-- `screen_size() -> ScreenSize` (logical iOS points vs video pixels)
-- `tap(x, y)`
-- `drag(from, to, duration_ms)` / `swipe(...)`
-- `pinch(center, scale, velocity)` (triggered by `Ctrl + Mouse Drag` or `Ctrl + Scroll`)
-- `type_text(text)` (supports Unicode/Vietnamese via WDA keys or pasteboard fallback)
-- `press_button(HardwareButton)` (`Home`, `VolumeUp`, `VolumeDown`, `Lock`)
-- `get_clipboard()` / `set_clipboard(text)`
+### 3.1 CoreDevice Tunnel (`third_party/jktcp`)
+- Patched via `[patch.crates-io]` to eliminate contention between HID TCP writes, UDP control datagrams (`FrameAck`/`RCTL`/`RTCP`), inbound RTP video packets, and retransmission timers:
+  - **Fair 4-queue priority scheduler** (`MAX_HI_STREAK = 4` alternating UDP/RX yield, `MAX_RX_STREAK = 8`).
+  - **Zero-wait 16 KiB outbox batching** (cancel-safe & partial-write-safe).
+  - **RFC 6298 adaptive RTO** with Karn's algorithm (`500 ms` initial / `400 ms` min / `6400 ms` max on Wi-Fi) wired to `TelemetryTracker::tunnel_retransmits`.
+  - **Low-allocation inbound RTP framing** (`try_frame_v6`, `process_udp_slice`, `for_each_udp`, reusable scratch buffers, allocation-free TCP checksum).
 
-### 3.2 `VideoSource` & `VideoDecoder` Traits
-Decouples network transport from decoding and GPU upload:
-- `VideoFrame { width, height, format: PixelFormat::Rgba8 | Nv12, pts_us, data }`
-- `VideoSource` pushes latest decoded frames into a **lock-free / latest-frame ring slot (drop-oldest policy)** so render latency never accumulates into a multi-second queue if a frame stalls.
-- **Automatic Fallback Policy**: If AirPlay is unavailable or stalls, `SessionManager` gracefully falls back to `MjpegVideoSource` (via WDA over `usbmuxd` or LAN) and reports the transition in the TUI telemetry panel.
+### 3.2 Control Input & Proactive HTTP/2 HID (`idock-ios::coredevice_stream`)
+- `hid_h2.rs`: `ProactiveUhidClient` and `ProactiveIndigoClient` drain inbound `SETTINGS`, `WINDOW_UPDATE`, and `PING` frames non-blockingly before and after sends with a cancel-safe `write_outbox`, avoiding 64 KiB flow-control stalls during sustained drags.
+- `touch_worker.rs`: Send-start `TouchMove` pacing (`10 ms` fast / `16 ms` congested on Wi-Fi; `0 ms` on USB and first move after `TouchDown`), plus point-bounded edge gesture detection across device sizes and orientations.
+- `rtp_loop.rs`: Semantic-safe 5-slot `OutboundControlQueue` (`VideoFir` > `VideoRtcp` > `AudioRtcp` > `VideoFrameAck` > `VideoRctl`) and non-mutating `peek_report_metrics()` congestion checks.
 
----
+### 3.3 Video & Audio Pipeline (`idock-video` & `idock-window`)
+- **Video:** CoreDevice HEVC (USB Mode 9 / Mode 5 fallback, Wi-Fi Mode 5) and AirPlay H.264/HEVC decoded via Windows Media Foundation (`D3D11VA`/`DXVA` when supported, staging readback into `wgpu` textures with `BT.709` Limited `420v` / Full `420f` shader handling). Legacy WDA uses `zune-jpeg`.
+- **Audio:** CoreDevice `48 kHz` stereo `AAC-ELD` and AirPlay `AAC-ELD`/`ALAC` decoded via optional static minimal LGPL FFmpeg `n7.1.1` `libavcodec` (`--features experimental-libavcodec-static`) or external `ffmpeg.exe`, resampled and played through `cpal`/WASAPI Shared with MMCSS thread priority, automatic default-device switching, and RTCP-SR clock drift tracking.
 
-## 4. Input Coordinate Mapping & Desktop UX
-
-1. **Aspect-Preserving Letterbox Math**:
-   - The native `wgpu` window scales the iPhone frame proportionally (`fit-to-window`) while supporting dynamic rotation (Portrait ↔ Landscape).
-   - Every mouse coordinate `(win_x, win_y)` is mapped cleanly through the inverse viewport transform into normalized `[0.0, 1.0]` coordinates, then multiplied by the iPhone's **logical point dimensions** (`WdaScreenSize`, e.g., `393 × 852` on iPhone 15 Pro rather than physical pixels `1179 × 2556`).
-2. **Mouse Gesture Translation**:
-   - Left Click (< 180 ms, movement < 8 px) → `tap(x, y)`
-   - Left Press + Move + Release → `drag(start, end, elapsed_ms)`
-   - Mouse Wheel → vertical/horizontal `swipe` centered at cursor
-   - `Ctrl + Left Drag` or `Ctrl + Scroll` → symmetric 2-finger `pinch` (zoom in/out)
-   - Right Click → configurable (default: iOS edge-swipe Back or Home)
-3. **Keyboard & Shortcuts**:
-   - Printable text (including Vietnamese Unicode from Windows IME via `winit` `WindowEvent::KeyboardInput` logical `text`) → dispatched to `type_text`.
-   - Desktop shortcuts:
-     - `Ctrl+Shift+H` / `Middle Click`: Home
-     - `Ctrl+Shift+L`: Lock / Wake screen
-     - `Ctrl+Shift+Up/Down`: Volume Up / Down
-     - `Ctrl+C` / `Ctrl+V`: Sync clipboard between Windows (`arboard`) and iPhone (WDA pasteboard)
-     - `Ctrl+Shift+S`: Save PNG screenshot locally
-     - `Ctrl+Shift+D`: Trigger quick diagnostics overlay/log
-
----
-
-## 5. Runtime Self-Healing & Diagnostics Architecture
+### 3.4 USB ↔ Wi-Fi Hot-Swap State Machine (`idock-cli::hotswap`)
 
 ```mermaid
 stateDiagram-v2
     [*] --> Discovering
-    Discovering --> Probing : Device Selected (USB/Wi-Fi)
-    Probing --> Diagnosing : Probe Error
-    Diagnosing --> Recovering : Auto-Fix / Fallback Available
-    Diagnosing --> ErrorState : User Action Required (Trust / DevMode / Sign WDA)
-    Probing --> Streaming : Video + Input Ready
-    Streaming --> Recovering : Disconnect / Frame Timeout (>2.5s)
-    Recovering --> Streaming : Reconnected / Switched Fallback
-    Recovering --> ErrorState : Max Retries Exceeded
-    ErrorState --> Probing : User Retry ('r')
+    Discovering --> StreamingUsb : USB Ready
+    Discovering --> StreamingWifi : Paired Wi-Fi Ready
+    StreamingUsb --> Recovering : USB Unplugged / Error
+    StreamingWifi --> Recovering : Wi-Fi Drop / Timeout
+    Recovering --> StreamingWifi : Wi-Fi Reconnected (Auto Release Old Touch)
+    Recovering --> StreamingUsb : USB Reattached (Auto Release Old Touch)
+    Recovering --> ErrorState : Recovery Budget Exhausted
+    ErrorState --> Discovering : User Retry
 ```
 
-- **Redaction Guarantee**: When running `idock doctor --json`, UDIDs, device names, and private LAN IPs are deterministically hashed/masked by default (unless `--no-redact` is explicitly passed) so users can safely paste reports into GitHub issues.
+- `SwappableInputBackend` guards live-touch fast-path calls with an atomic `ActiveBackendSlot` (`generation`, `recovering`, `active_touch_gen`, `interrupted_gesture`) and a post-`touch_down` generation barrier. Any mid-gesture swap triggers a best-effort `touch_up` release on the outgoing backend so touches do not stay stuck or leak onto the new backend.
+
+### 3.5 Diagnostics & Privacy (`idock-diagnostics`)
+- 8-layer checks: Apple Devices/AMDS, `usbmuxd`, pairing, AMFI Developer Mode, CoreDevice/DDI, WDA health, Windows Firewall & mDNS (`UDP 5353`), LAN/NIC, and GPU/WMF decode.
+- `idock doctor --json` redacts UDIDs, device names, and private LAN IPs by default unless `--no-redact` is explicitly passed.
 
 ---
 
-## 6. Milestone Delivery Plan
+## 4. In-Development Architecture (`feat/android-multi-device` — Not in `v0.7.1`)
 
-- **Milestone 1 (Delivered Now — Working Rust MVP)**:
-  - Complete 8-crate Cargo workspace (`idock.exe`) compiling cleanly on Windows.
-  - Native `usbmuxd` binary/plist client (`127.0.0.1:27015`) for real USB/Wi-Fi device discovery and TCP port forwarding (zero external runtime dependencies).
-  - Full 8-layer `idock doctor` diagnostics engine (real Windows Service/AMDS check, `usbmuxd` socket check, device discovery, WDA health probe, Windows Firewall rule check, mDNS/Bonjour UDP 5353 check, LAN/NIC & RTT check, GPU/`wgpu` adapter + Media Foundation check) with `--json`, `--fix`, and unit tests.
-  - Complete `WdaInputBackend` (W3C Actions tap, drag/swipe, pinch-to-zoom, Unicode/Vietnamese typing, hardware buttons, clipboard sync) + `MjpegVideoSource` (`zune-jpeg` SIMD decoder) + `MockVideoSource` (live animated 60fps demo mode so everything can be tested immediately even without an iPhone connected).
-  - AirPlay local receiver module (`_airplay._tcp` / `_raop._tcp` mDNS advertiser + RTSP control server foundation) ready for Milestone 2 FairPlay/H.264/Audio completion.
-  - Full `winit` + `wgpu` GPU-accelerated native mirror window with letterbox coordinate mapping, mouse/drag/scroll/pinch/keyboard/clipboard handling, and FPS telemetry.
-  - Full `ratatui` TUI Dashboard (`idock` / `idock tui`) with tabbed Devices, Diagnostics, Live Metrics, and Logs views + keybindings to launch Mirror or Demo Window directly.
-- **Milestone 2 (AirPlay H.264/HEVC + Windows Media Foundation D3D11VA + Audio)**:
-  - Complete FairPlay/HAP SRP pairing & AES-128-CTR decryption in `idock-video::airplay`.
-  - Complete `IMFTransform` D3D11VA hardware H.264/HEVC decoder + NV12→RGBA `wgpu` shader + `cpal` ALAC/AAC audio output.
-  - Integrate `idevice` CoreDeviceProxy userspace tunnel + `testmanagerd` WDA auto-launcher for seamless one-click iOS 17–26+ startup.
-- **Milestone 3 (Packaging & Polish)**:
-  - GitHub Actions Windows x64/ARM64 release builds, Scoop & Winget manifests, multi-device TUI switcher, and optional ESP32 BLE HID hardware plugin.
+The unmerged `feat/android-multi-device` branch introduces planned support for Android devices and simultaneous multi-device mirroring:
+
+```mermaid
+flowchart LR
+    subgraph PLANNED["In Development (feat/android-multi-device)"]
+        MGR["N-Device Session Manager<br/>(idock-core::multi_device)"]
+        MW["Multi-Window Host<br/>(independent lifecycles)"]
+        ADB["idock-android<br/>Pure-Rust ADB Client (127.0.0.1:5037)"]
+        SCR["Pinned scrcpy-server v3.2<br/>(SHA-256 verified, /data/local/tmp)"]
+        ANNEX["WmfAnnexBVideoSource<br/>(idock-video::annex_b)"]
+        CHECK["Optional ADB Check<br/>(idock-diagnostics)"]
+    end
+
+    MGR --> MW
+    MGR --> ADB
+    ADB --> SCR
+    SCR --> ANNEX
+    ANNEX --> MW
+    CHECK --> ADB
+```
+
+This architecture is **not** part of the `v0.7.1` release and remains under active development (including wireless ADB and reconnect flows).

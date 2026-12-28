@@ -1,0 +1,107 @@
+name: Bug Report
+description: Report a defect, crash, lag, or compatibility issue in iDock
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue!
+        **Privacy warning:** Do **not** paste pairing records, credentials, access tokens, real device UDIDs, or unredacted private IP addresses. Use `idock doctor --json` (redacted by default).
+
+  - type: input
+    id: idock-version
+    attributes:
+      label: iDock version
+      description: Output of `idock --version` (or commit SHA if built from source)
+      placeholder: "e.g., 0.7.1"
+    validations:
+      required: true
+
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      description: Include edition and build (e.g., Windows 11 Pro 24H2, or Windows 11 N)
+      placeholder: "e.g., Windows 11 Pro 24H2 (26100)"
+    validations:
+      required: true
+
+  - type: input
+    id: device-model
+    attributes:
+      label: Device model
+      placeholder: "e.g., iPhone 15 Pro"
+    validations:
+      required: true
+
+  - type: input
+    id: mobile-os
+    attributes:
+      label: Mobile OS version
+      placeholder: "e.g., iOS 18.2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection-type
+    attributes:
+      label: Connection type
+      options:
+        - USB (CoreDevice Full Control)
+        - Wi-Fi (CoreDevice Full Control)
+        - USB <-> Wi-Fi Hot-Swap
+        - AirPlay 2 (View-Only)
+        - Compatibility Mode (WDA)
+        - File & Media Bridge (USB)
+        - File & Media Bridge (Wi-Fi)
+        - Offline Demo (`idock demo`)
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open iDock Control Hub...
+        2. Connect iPhone via...
+        3. Drag / switch / click...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: hud-metrics
+    attributes:
+      label: Performance HUD metrics (optional)
+      description: If related to lag, audio, or stuttering, press Ctrl+Shift+F and note FPS, decode/present ms, HID P50/P95/P99, h2_stalls, reopen, and retrans.
+      placeholder: "e.g., FPS 60/58, decode 2.1ms, HID p95 14ms, h2_stalls 0, retrans 0"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs / redacted `idock doctor --json`
+      description: Confirm no pairing records, tokens, unredacted UDIDs, or personal paths are included.
+      render: text
+
+  - type: checkboxes
+    id: privacy-confirm
+    attributes:
+      label: Safety checklist
+      options:
+        - label: I have redacted any UDIDs, private LAN IPs, pairing records, credentials, or sensitive personal paths.
+          required: true
