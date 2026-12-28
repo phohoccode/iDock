@@ -401,6 +401,7 @@ impl InputBackend for CoreDeviceInputBackend {
                 HardwareButton::VolumeDown => (0x0Cu64, 0xEAu64),
                 HardwareButton::Mute => (0x0Cu64, 0xE2u64),
                 HardwareButton::Lock => (0x0Cu64, 0x30u64),
+                HardwareButton::Back | HardwareButton::ToggleDisplayPower => return Ok(()),
             };
             run_hid_op(
                 &mut stop_rx,

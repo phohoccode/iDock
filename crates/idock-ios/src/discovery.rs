@@ -42,6 +42,8 @@ pub async fn discover_wifi_devices(scan_duration: Duration) -> Result<Vec<Device
                         key,
                         DeviceInfo {
                             udid: label.clone(),
+                            platform: idock_core::DevicePlatform::Ios,
+                            physical_id: Some(label.clone()),
                             device_id: None,
                             name: format!("iPhone Wi-Fi ({label})"),
                             product_type: None,
@@ -97,7 +99,9 @@ pub async fn discover_all_devices(usbmuxd_addr: &str, wifi_scan: Duration) -> Ve
         let ip_str = rp.ip.to_string();
         if let Some(meta) = rp.matched_meta {
             devices.push(DeviceInfo {
-                udid: meta.udid,
+                udid: meta.udid.clone(),
+                platform: idock_core::DevicePlatform::Ios,
+                physical_id: Some(meta.udid),
                 device_id: None,
                 name: format!("{} [Wi-Fi]", meta.device_name),
                 product_type: Some(meta.model),
@@ -109,6 +113,8 @@ pub async fn discover_all_devices(usbmuxd_addr: &str, wifi_scan: Duration) -> Ve
         } else {
             devices.push(DeviceInfo {
                 udid: rp.instance_name.clone(),
+                platform: idock_core::DevicePlatform::Ios,
+                physical_id: Some(rp.instance_name.clone()),
                 device_id: None,
                 name: format!("iPhone Wi-Fi ({})", rp.instance_name),
                 product_type: None,

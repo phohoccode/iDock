@@ -30,12 +30,25 @@ impl ScreenSize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HardwareButton {
+    Back,
     Home,
     AppSwitcher,
     VolumeUp,
     VolumeDown,
     Mute,
     Lock,
+    ToggleDisplayPower,
+}
+
+/// Coordinate space expected by an `InputBackend` for touch injection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchCoordinateSpace {
+    /// iOS CoreDevice HID: fixed physical portrait digitizer coordinates regardless of rotation.
+    #[default]
+    FixedPortraitSensor,
+    /// Android scrcpy: coordinates match the currently rendered upright video dimensions `(w, h)`.
+    OrientedScreen,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +102,31 @@ pub trait InputBackend: Send + Sync {
     /// Returns the active Vietnamese input transcoding mode for HID text entry.
     fn vietnamese_input_mode(&self) -> VietnameseInputMode {
         VietnameseInputMode::Vni
+    }
+
+    /// Returns the coordinate space used by touch coordinates (`FixedPortraitSensor` for iOS,
+    /// `OrientedScreen` for Android scrcpy).
+    fn touch_coordinate_space(&self) -> TouchCoordinateSpace {
+        TouchCoordinateSpace::FixedPortraitSensor
+    }
+
+    /// Updates the backend's knowledge of the currently rendered video frame dimensions
+    /// atomically (used by `OrientedScreen` backends like Android scrcpy to avoid rotation races).
+    fn update_video_dimensions(&self, _size: ScreenSize) {}
+
+    /// Returns true if this backend supports native scroll wheel injection (`scroll`).
+    fn supports_native_scroll(&self) -> bool {
+        false
+    }
+
+    /// Sends a native scroll event at `center` (Android `SC_CONTROL_MSG_TYPE_INJECT_SCROLL_EVENT`).
+    async fn scroll(&self, _center: Point, _h_scroll: f32, _v_scroll: f32) -> Result<()> {
+        Ok(())
+    }
+
+    /// Turns the physical device display on or off while keeping mirroring active (Android).
+    async fn set_display_power(&self, _on: bool) -> Result<()> {
+        Ok(())
     }
 
     /// Updates the Vietnamese input transcoding mode live during an active session.

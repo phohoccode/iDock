@@ -135,6 +135,34 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             notes: "WDA MJPEG fallback (intra-only pre-decode shedding; source knobs unverified pending P04)."
                 .to_string(),
         },
+        SessionMode::AndroidUsb => BackendStreamingCaps {
+            mode,
+            source_quality_control: SourceQualityControl::ReadOnly,
+            host_adaptation_supported: true,
+            verified_max_fps: 60,
+            high_refresh_proven: false,
+            audio_supported: true,
+            timestamp_provenance: TimestampProvenance::SourceTicks {
+                clock_hz: 1_000_000,
+            },
+            supports_live_touch: true,
+            notes: "Android USB via scrcpy-server v3.2 (H.264/HEVC WMF NV12, live multi-touch, Android 11+ 48kHz RAW PCM audio)."
+                .to_string(),
+        },
+        SessionMode::AndroidWifi => BackendStreamingCaps {
+            mode,
+            source_quality_control: SourceQualityControl::ReadOnly,
+            host_adaptation_supported: true,
+            verified_max_fps: 60,
+            high_refresh_proven: false,
+            audio_supported: true,
+            timestamp_provenance: TimestampProvenance::SourceTicks {
+                clock_hz: 1_000_000,
+            },
+            supports_live_touch: true,
+            notes: "Android Wi-Fi / Wireless Debugging via scrcpy-server v3.2 (H.264/HEVC WMF NV12, auto-reconnect, Android 11+ RAW PCM audio)."
+                .to_string(),
+        },
         SessionMode::MockDemo => BackendStreamingCaps {
             mode,
             source_quality_control: SourceQualityControl::ReadOnly,

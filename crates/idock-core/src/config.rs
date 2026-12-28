@@ -65,6 +65,32 @@ pub struct IdockConfig {
     /// Preferred UI language (`auto` detects from Windows locale, or explicit `vi` / `en`).
     #[serde(default)]
     pub language: AppLanguage,
+    /// Optional explicit path to `adb.exe` for Android devices (empty = auto-discover).
+    #[serde(default)]
+    pub adb_path: Option<String>,
+    /// Optional maximum long-edge resolution for Android video streams (`None` = native).
+    #[serde(default)]
+    pub android_max_size: Option<u32>,
+    /// Target Android video encoder bitrate in Mbps (default 8 Mbps).
+    #[serde(default = "default_android_bitrate_mbps")]
+    pub android_bitrate_mbps: u32,
+    /// Prefer HEVC/H.265 over H.264 for Android video streaming (default false for broadest HW decode).
+    #[serde(default)]
+    pub android_prefer_hevc: bool,
+    /// Automatically turn off the physical Android screen when connecting.
+    #[serde(default)]
+    pub android_turn_screen_off: bool,
+    /// Stream Android 11+ system audio (48 kHz RAW PCM -> WASAPI).
+    #[serde(default = "default_true")]
+    pub android_enable_audio: bool,
+}
+
+fn default_android_bitrate_mbps() -> u32 {
+    8
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -139,6 +165,12 @@ impl Default for IdockConfig {
             file_bridge_transport: FileBridgeTransportMode::Auto,
             file_bridge_media_view: MediaViewMode::Grid,
             language: AppLanguage::Auto,
+            adb_path: None,
+            android_max_size: None,
+            android_bitrate_mbps: 8,
+            android_prefer_hevc: false,
+            android_turn_screen_off: false,
+            android_enable_audio: true,
         }
     }
 }

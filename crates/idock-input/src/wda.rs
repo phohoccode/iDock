@@ -339,6 +339,21 @@ impl InputBackend for WdaInputBackend {
                     )
                     .await;
             }
+            HardwareButton::Back => {
+                let sz = self
+                    .screen_size()
+                    .await
+                    .unwrap_or(ScreenSize::new(390, 844));
+                self.drag(
+                    Point::new(4.0, sz.height as f64 * 0.5),
+                    Point::new(180.0, sz.height as f64 * 0.5),
+                    140,
+                )
+                .await?;
+            }
+            HardwareButton::ToggleDisplayPower => {
+                // iOS does not expose display-off-while-mirroring over WDA; no-op.
+            }
         }
         Ok(())
     }

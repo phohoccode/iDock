@@ -26,8 +26,11 @@ pub struct UsbmuxdDevice {
 impl UsbmuxdDevice {
     pub fn into_device_info(self, paired: bool) -> DeviceInfo {
         let name = format!("iPhone ({})", &self.udid[..self.udid.len().min(8)]);
+        let physical_id = Some(self.udid.clone());
         DeviceInfo {
             udid: self.udid,
+            platform: idock_core::DevicePlatform::Ios,
+            physical_id,
             device_id: Some(self.device_id),
             name,
             product_type: self.product_id.map(|id| format!("Apple-PID-0x{id:04X}")),
