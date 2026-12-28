@@ -3,9 +3,10 @@ use crate::hub::dialogs::{
     pick_folder_dialog,
 };
 use crate::hub::model::{
-    merge_devices_by_udid, DynamicToast, FileBridgeSubTab, FileBridgeTarget, FileBridgeUiState,
-    HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary, HubEvent, HubMirrorRequest, HubTab,
-    LiveSessionSummary, MediaPreviewState, MergedDevice, UiIntent,
+    merge_devices_by_udid, thumbnail_batch_policy, DynamicToast, FileBridgeSubTab,
+    FileBridgeTarget, FileBridgeTransportMismatch, FileBridgeUiState, HubBackendCallbacks,
+    HubDeviceEntry, HubDoctorSummary, HubEvent, HubMirrorRequest, HubTab, LiveSessionSummary,
+    MediaPreviewState, MergedDevice, UiIntent,
 };
 use crate::hub::surface::HubGpuSurface;
 use crate::hub::thumb_cache::{decode_square_thumb_rgba, read_cached_thumb, write_cached_thumb};
@@ -513,16 +514,13 @@ impl ControlHubApp {
         self.resolve_file_bridge_target_for(self.files_state.selected_device_key.as_deref())
     }
 
-    fn resolve_file_bridge_target_for(
-        &self,
-        explicit_phys: Option<&str>,
-    ) -> Option<FileBridgeTarget> {
+    fn choose_file_bridge_device(&self, explicit_phys: Option<&str>) -> Option<&MergedDevice> {
         let active_phys = self
             .active_session_id
             .and_then(|aid| self.phones.values().find(|s| s.session_id == aid))
             .map(|s| s.physical_id.as_str());
 
-        let chosen = explicit_phys
+        explicit_phys
             .and_then(|k| {
                 self.merged_devices
                     .iter()
@@ -536,29 +534,23 @@ impl ControlHubApp {
                 })
             })
             .or_else(|| self.merged_devices.iter().find(|d| !d.android_unauthorized))
-            .or_else(|| self.merged_devices.first())?;
+            .or_else(|| self.merged_devices.first())
+    }
 
-        let pref_conn = match self.config.file_bridge_transport {
-            idock_core::FileBridgeTransportMode::Usb => idock_core::ConnectionType::Usb,
-            idock_core::FileBridgeTransportMode::Wifi => idock_core::ConnectionType::Wifi,
-            idock_core::FileBridgeTransportMode::Auto => {
-                if chosen.has_usb {
-                    idock_core::ConnectionType::Usb
-                } else {
-                    idock_core::ConnectionType::Wifi
-                }
-            }
-        };
-        let transport_id = if chosen.platform == DevicePlatform::Android {
-            chosen.preferred_transport_id(pref_conn)
-        } else {
-            chosen.udid.clone()
-        };
+    fn resolve_file_bridge_target_for(
+        &self,
+        explicit_phys: Option<&str>,
+    ) -> Option<FileBridgeTarget> {
+        let chosen = self.choose_file_bridge_device(explicit_phys)?;
+        let (transport_id, is_wifi) = chosen
+            .file_bridge_transport_id(self.config.file_bridge_transport)
+            .ok()?;
         Some(FileBridgeTarget {
             platform: chosen.platform,
             physical_id: chosen.physical_id.clone(),
             transport_id,
             display_name: chosen.name.clone(),
+            is_wifi,
         })
     }
 
@@ -601,10 +593,21 @@ impl ControlHubApp {
             return;
         }
 
-        // 100ms scroll-settle debounce: avoids firing iPhone network requests for rows the user
-        // flicked past in 30ms when scrubbing through 10,000+ photos.
+        let target = self.resolve_file_bridge_target();
+        let is_wifi = target.as_ref().map(|t| t.is_wifi).unwrap_or(false)
+            || self
+                .files_state
+                .overview
+                .as_ref()
+                .map(|ov| ov.storage.transport == idock_core::FileBridgeTransport::Wifi)
+                .unwrap_or(false);
+        let mirror_active = !self.phones.is_empty();
+        let (batch_limit, scroll_debounce) = thumbnail_batch_policy(is_wifi, mirror_active);
+
+        // Adaptive scroll-settle debounce: avoids firing network requests for rows the user
+        // flicked past when scrubbing through large galleries, and yields gently over Wi-Fi.
         if let Some(last_scroll) = self.files_state.thumb_last_scroll_at {
-            if last_scroll.elapsed() < Duration::from_millis(100) {
+            if last_scroll.elapsed() < scroll_debounce {
                 return;
             }
         }
@@ -617,7 +620,7 @@ impl ControlHubApp {
                 !self.files_state.thumb_textures.contains_key(p)
                     && !self.files_state.thumb_in_flight.contains(p)
             })
-            .take(16)
+            .take(batch_limit)
             .collect();
         if batch.is_empty() {
             return;
@@ -631,7 +634,6 @@ impl ControlHubApp {
 
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let target = self.resolve_file_bridge_target();
         let (platform, udid, cache_dev_key) = match target {
             Some(t) => (t.platform, Some(t.transport_id), t.physical_id),
             None => (DevicePlatform::Ios, None, "default".to_string()),
@@ -711,20 +713,71 @@ impl ControlHubApp {
             return;
         }
         self.cancel_thumb_worker();
-        let Some(target) = self.resolve_file_bridge_target() else {
+        let lang = self.config.language.resolve();
+        let Some(chosen) = self
+            .choose_file_bridge_device(self.files_state.selected_device_key.as_deref())
+            .cloned()
+        else {
             self.files_state.loading = false;
+            self.files_state.overview = None;
             self.files_state.error = Some(
-                self.config
-                    .language
-                    .resolve()
-                    .pick(
-                        "Chưa phát hiện thiết bị iPhone hoặc Android nào. Hãy kết nối cáp USB hoặc Wi-Fi rồi bấm Làm mới.",
-                        "No iPhone or Android device detected. Connect via USB or Wi-Fi and click Refresh.",
-                    )
-                    .to_string(),
+                lang.pick(
+                    "Chưa phát hiện thiết bị iPhone hoặc Android nào. Hãy kết nối cáp USB hoặc Wi-Fi rồi bấm Làm mới.",
+                    "No iPhone or Android device detected. Connect via USB or Wi-Fi and click Refresh.",
+                )
+                .to_string(),
             );
             return;
         };
+        let (transport_id, is_wifi) = match chosen
+            .file_bridge_transport_id(self.config.file_bridge_transport)
+        {
+            Ok(v) => v,
+            Err(FileBridgeTransportMismatch::NeedUsb) => {
+                self.files_state.loading = false;
+                self.files_state.overview = None;
+                self.files_state.selected_device_key = Some(chosen.physical_id.clone());
+                self.files_state.active_platform = chosen.platform;
+                self.files_state.active_device_name = chosen.name.clone();
+                self.files_state.error = Some(match lang {
+                    idock_core::ResolvedLanguage::Vi => format!(
+                        "Thiết bị {} hiện chỉ có kết nối Wi-Fi. Hãy cắm cáp USB hoặc chuyển chế độ sang Tự động / Wi-Fi.",
+                        chosen.name
+                    ),
+                    idock_core::ResolvedLanguage::En => format!(
+                        "Device {} is currently connected over Wi-Fi only. Plug in a USB cable or switch mode to Auto / Wi-Fi.",
+                        chosen.name
+                    ),
+                });
+                return;
+            }
+            Err(FileBridgeTransportMismatch::NeedWifi) => {
+                self.files_state.loading = false;
+                self.files_state.overview = None;
+                self.files_state.selected_device_key = Some(chosen.physical_id.clone());
+                self.files_state.active_platform = chosen.platform;
+                self.files_state.active_device_name = chosen.name.clone();
+                self.files_state.error = Some(match lang {
+                    idock_core::ResolvedLanguage::Vi => format!(
+                        "Thiết bị {} hiện chỉ có kết nối USB. Hãy bật Wi-Fi / Wireless Debugging hoặc chuyển chế độ sang Tự động / USB.",
+                        chosen.name
+                    ),
+                    idock_core::ResolvedLanguage::En => format!(
+                        "Device {} is currently connected over USB only. Enable Wi-Fi / Wireless Debugging or switch mode to Auto / USB.",
+                        chosen.name
+                    ),
+                });
+                return;
+            }
+        };
+        let target = FileBridgeTarget {
+            platform: chosen.platform,
+            physical_id: chosen.physical_id,
+            transport_id,
+            display_name: chosen.name,
+            is_wifi,
+        };
+        let _ = target.is_wifi;
         let platform_changed = self.files_state.active_platform != target.platform;
         self.files_state.selected_device_key = Some(target.physical_id.clone());
         self.files_state.active_platform = target.platform;
@@ -1612,8 +1665,56 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
             }
             HubEvent::DevicesLoaded(list) => {
                 self.scanning = false;
+                let prev_ready_ids: HashSet<String> = self
+                    .merged_devices
+                    .iter()
+                    .filter(|d| !d.android_unauthorized)
+                    .map(|d| d.physical_id.clone())
+                    .collect();
                 self.merged_devices = merge_devices_by_udid(&list);
                 self.devices = list;
+
+                // Keep the `Tệp tin` tab synchronized with device hot-plug / disconnect events
+                // without interrupting active transfers or causing redundant rescans.
+                if self.tab == HubTab::Files && self.files_state.transfer_progress.is_none() {
+                    let selected_still_ready =
+                        self.files_state.selected_device_key.as_deref().map(|key| {
+                            self.merged_devices
+                                .iter()
+                                .any(|d| d.physical_id == key && !d.android_unauthorized)
+                        });
+                    if self.files_state.overview.is_some() && selected_still_ready == Some(false) {
+                        let lost_name = if self.files_state.active_device_name.is_empty() {
+                            "Thiết bị".to_string()
+                        } else {
+                            self.files_state.active_device_name.clone()
+                        };
+                        self.cancel_thumb_worker();
+                        self.files_state.overview = None;
+                        self.files_state.preview = None;
+                        self.files_state.selected_media.clear();
+                        self.files_state.app_entries.clear();
+                        self.files_state.app_dir_cache.clear();
+                        self.files_state.selected_device_key = None;
+                        let lang = self.config.language.resolve();
+                        self.files_state.error = Some(match lang {
+                            idock_core::ResolvedLanguage::Vi => format!(
+                                "Thiết bị {lost_name} đã ngắt kết nối. Kết nối lại USB/Wi-Fi hoặc chọn thiết bị khác rồi bấm Làm mới."
+                            ),
+                            idock_core::ResolvedLanguage::En => format!(
+                                "Device {lost_name} disconnected. Reconnect USB/Wi-Fi or select another device and click Refresh."
+                            ),
+                        });
+                    } else if self.files_state.overview.is_none() && !self.files_state.loading {
+                        let new_device_arrived = self.merged_devices.iter().any(|d| {
+                            !d.android_unauthorized && !prev_ready_ids.contains(&d.physical_id)
+                        });
+                        if new_device_arrived && self.resolve_file_bridge_target().is_some() {
+                            self.trigger_file_overview();
+                        }
+                    }
+                }
+
                 if let Some(hub) = &self.hub {
                     hub.window.request_redraw();
                 }

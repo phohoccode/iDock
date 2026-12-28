@@ -30,6 +30,8 @@ pub const ANDROID_DEFAULT_IDOCK_DIR: &str = "/sdcard/Download/iDock";
 
 const MAX_PREVIEW_BYTES: usize = 20 * 1024 * 1024;
 const MAX_THUMB_BYTES: usize = 14 * 1024 * 1024;
+const MAX_WIFI_THUMB_BYTES: usize = 10 * 1024 * 1024;
+const WIFI_THUMB_INTER_ITEM_DELAY: Duration = Duration::from_millis(35);
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
 
 /// Returns the standard Android shared-storage locations exposed in the `Tệp tin` tab.
@@ -229,8 +231,8 @@ async fn connect_adb(config: &IdockConfig) -> Result<AdbClient> {
     Ok(adb)
 }
 
-/// Loads Android storage capacity, `/sdcard/DCIM` + `/sdcard/Pictures` media items, and shared
-/// storage roots over pure-Rust ADB.
+/// Loads Android storage capacity, `/sdcard/DCIM` + `/sdcard/Pictures` + `/sdcard/Movies` media
+/// items, and shared storage roots over pure-Rust ADB.
 pub async fn load_android_file_bridge_overview(
     config: &IdockConfig,
     serial: &str,
@@ -243,7 +245,7 @@ pub async fn load_android_file_bridge_overview(
         adb.shell(serial, "df -k /sdcard"),
         adb.shell_with_timeout(
             serial,
-            "find /sdcard/DCIM /sdcard/Pictures -maxdepth 4 -type f ! -path '*/.*' -exec stat -c '%Y|%s|%n' {} + 2>/dev/null",
+            "find /sdcard/DCIM /sdcard/Pictures /sdcard/Movies -maxdepth 4 -type f ! -path '*/.*' -exec stat -c '%Y|%s|%n' {} + 2>/dev/null",
             Duration::from_secs(15),
         ),
     );
@@ -726,7 +728,11 @@ pub async fn delete_android_entry(
     // Never allow deleting top-level system media roots (`/sdcard/DCIM`, `/sdcard/Download`, etc.)
     if matches!(
         validated.as_str(),
-        "/sdcard/DCIM" | "/sdcard/Download" | "/sdcard/Documents" | "/sdcard/Pictures"
+        "/sdcard/DCIM"
+            | "/sdcard/Download"
+            | "/sdcard/Documents"
+            | "/sdcard/Pictures"
+            | "/sdcard/Movies"
     ) {
         return Err(IdockError::Other(
             "Không cho phép xóa thư mục hệ thống gốc trên Android".into(),
@@ -762,8 +768,9 @@ pub async fn fetch_android_media_preview_bytes(
 }
 
 /// Lazily fetches thumbnail bytes for visible Android gallery tiles via bounded `sync:RECV`.
-/// Photos (`<= 14 MiB`) are streamed directly into the parallel decode/disk-cache pipeline;
-/// videos yield `None` immediately so tiles render instantaneously without downloading huge MP4s.
+/// Photos (`<= 14 MiB` USB / `<= 10 MiB` Wi-Fi) are streamed directly into the parallel
+/// decode/disk-cache pipeline; over Wi-Fi a short inter-item yield keeps ADB TCP bandwidth
+/// responsive for concurrent screen mirroring. Videos yield `None` immediately.
 pub async fn fetch_android_media_thumbnails_batch<F>(
     config: &IdockConfig,
     serial: &str,
@@ -775,7 +782,13 @@ where
     F: Fn(String, Option<Vec<u8>>) + Send + Sync + 'static,
 {
     let adb = connect_adb(config).await?;
-    for path in remote_paths {
+    let is_wifi = is_wifi_serial(serial);
+    let max_bytes = if is_wifi {
+        MAX_WIFI_THUMB_BYTES
+    } else {
+        MAX_THUMB_BYTES
+    };
+    for (idx, path) in remote_paths.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
@@ -789,13 +802,16 @@ where
             continue;
         };
         let bytes_opt = adb
-            .sync_recv_bounded(serial, &validated, MAX_THUMB_BYTES, &cancel)
+            .sync_recv_bounded(serial, &validated, max_bytes, &cancel)
             .await
             .ok();
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         on_thumb(path.clone(), bytes_opt);
+        if is_wifi && idx + 1 < remote_paths.len() && !cancel.load(Ordering::Relaxed) {
+            tokio::time::sleep(WIFI_THUMB_INTER_ITEM_DELAY).await;
+        }
     }
     Ok(())
 }
@@ -865,15 +881,18 @@ Filesystem     1K-blocks     Used Available Use% Mounted on
         let scan_sample = "\
 1700000100|4200000|/sdcard/DCIM/Camera/IMG_20260101_100000.jpg
 1700000200|15800000|/sdcard/DCIM/Camera/VID_20260101_100100.mp4
+1700000250|22400000|/sdcard/Movies/ScreenRecording_01.mp4
 1700000300|1200|/sdcard/DCIM/.thumbnails/123.jpg
 1700000400|500|/sdcard/DCIM/Camera/note.txt
 ";
         let items = parse_android_media_scan(scan_sample);
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].name, "VID_20260101_100100.mp4");
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].name, "ScreenRecording_01.mp4");
         assert_eq!(items[0].kind, MediaKind::Video);
-        assert_eq!(items[1].name, "IMG_20260101_100000.jpg");
-        assert_eq!(items[1].kind, MediaKind::Photo);
+        assert_eq!(items[1].name, "VID_20260101_100100.mp4");
+        assert_eq!(items[1].kind, MediaKind::Video);
+        assert_eq!(items[2].name, "IMG_20260101_100000.jpg");
+        assert_eq!(items[2].kind, MediaKind::Photo);
     }
 
     #[test]

@@ -1,16 +1,16 @@
 use crate::MirrorWindowOptions;
 use idock_core::{
     AudioControlState, ClipboardLoopGuard, ConnectionType, DevicePlatform, FileBridgeOverview,
-    HardwareButton, IdockConfig, IdockError, InputBackend, MediaFilter, MediaItem, RemoteFileEntry,
-    ResourceLease, Result, SessionId, TelemetryTracker, TransferProgress, TransferSummary,
-    VideoFrame,
+    FileBridgeTransportMode, HardwareButton, IdockConfig, IdockError, InputBackend, MediaFilter,
+    MediaItem, RemoteFileEntry, ResourceLease, Result, SessionId, TelemetryTracker,
+    TransferProgress, TransferSummary, VideoFrame,
 };
 use idock_diagnostics::{DiagnosticReport, FixAction};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 /// Enriched device card discovered over USB or Wi-Fi (iOS or Android).
@@ -81,6 +81,86 @@ impl MergedDevice {
                 .unwrap_or_else(|| self.udid.clone()),
             ConnectionType::Mock => self.udid.clone(),
         }
+    }
+
+    /// Resolves `(transport_id, is_wifi)` for the `Tệp tin` tab while strictly honoring explicit
+    /// `USB` and `Wi-Fi` transport choices (`Auto` prefers USB then falls back to Wi-Fi).
+    pub(crate) fn file_bridge_transport_id(
+        &self,
+        mode: FileBridgeTransportMode,
+    ) -> std::result::Result<(String, bool), FileBridgeTransportMismatch> {
+        match mode {
+            FileBridgeTransportMode::Usb => {
+                if !self.has_usb {
+                    return Err(FileBridgeTransportMismatch::NeedUsb);
+                }
+                let id = if self.platform == DevicePlatform::Android {
+                    self.usb_transport_id
+                        .clone()
+                        .ok_or(FileBridgeTransportMismatch::NeedUsb)?
+                } else {
+                    self.udid.clone()
+                };
+                Ok((id, false))
+            }
+            FileBridgeTransportMode::Wifi => {
+                if self.platform == DevicePlatform::Android {
+                    if !self.has_wifi {
+                        return Err(FileBridgeTransportMismatch::NeedWifi);
+                    }
+                    let id = self
+                        .wifi_transport_id
+                        .clone()
+                        .ok_or(FileBridgeTransportMismatch::NeedWifi)?;
+                    Ok((id, true))
+                } else {
+                    // iOS backend validates saved Wi-Fi pairing / usbmuxd network reachability.
+                    Ok((self.udid.clone(), true))
+                }
+            }
+            FileBridgeTransportMode::Auto => {
+                if self.has_usb {
+                    let id = if self.platform == DevicePlatform::Android {
+                        self.usb_transport_id
+                            .clone()
+                            .unwrap_or_else(|| self.udid.clone())
+                    } else {
+                        self.udid.clone()
+                    };
+                    Ok((id, false))
+                } else if self.has_wifi {
+                    let id = if self.platform == DevicePlatform::Android {
+                        self.wifi_transport_id
+                            .clone()
+                            .unwrap_or_else(|| self.udid.clone())
+                    } else {
+                        self.udid.clone()
+                    };
+                    Ok((id, true))
+                } else {
+                    Ok((self.udid.clone(), false))
+                }
+            }
+        }
+    }
+}
+
+/// Reason why a device cannot serve File Bridge under an explicit `USB` or `Wi-Fi` selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileBridgeTransportMismatch {
+    NeedUsb,
+    NeedWifi,
+}
+
+/// Adaptive gallery thumbnail batching policy: keeps full 16-item speed over USB, while
+/// gently throttling Wi-Fi (especially during active screen mirroring) to preserve video smoothness.
+pub(crate) fn thumbnail_batch_policy(is_wifi: bool, mirror_active: bool) -> (usize, Duration) {
+    if !is_wifi {
+        (16, Duration::from_millis(100))
+    } else if mirror_active {
+        (3, Duration::from_millis(240))
+    } else {
+        (6, Duration::from_millis(160))
     }
 }
 
@@ -239,6 +319,7 @@ pub(crate) struct FileBridgeTarget {
     pub(crate) physical_id: String,
     pub(crate) transport_id: String,
     pub(crate) display_name: String,
+    pub(crate) is_wifi: bool,
 }
 
 /// Persistent UI state for the `Tệp tin` tab.
@@ -882,5 +963,79 @@ mod tests {
             Some("192.168.1.42:37219")
         );
         assert_eq!(pixel.os_subtitle(), "Pixel 9 Pro · Android 15");
+
+        // Strict transport selection on dual USB+Wi-Fi Android
+        assert_eq!(
+            pixel.file_bridge_transport_id(FileBridgeTransportMode::Auto),
+            Ok(("R58M123456A".into(), false))
+        );
+        assert_eq!(
+            pixel.file_bridge_transport_id(FileBridgeTransportMode::Usb),
+            Ok(("R58M123456A".into(), false))
+        );
+        assert_eq!(
+            pixel.file_bridge_transport_id(FileBridgeTransportMode::Wifi),
+            Ok(("192.168.1.42:37219".into(), true))
+        );
+
+        // USB-only Android must reject explicit Wi-Fi mode instead of silently using USB
+        let galaxy = merged
+            .iter()
+            .find(|d| d.physical_id == "RFCW999999B")
+            .unwrap();
+        assert_eq!(
+            galaxy.file_bridge_transport_id(FileBridgeTransportMode::Wifi),
+            Err(FileBridgeTransportMismatch::NeedWifi)
+        );
+        assert_eq!(
+            galaxy.file_bridge_transport_id(FileBridgeTransportMode::Auto),
+            Ok(("RFCW999999B".into(), false))
+        );
+
+        // Wi-Fi-only Android must reject explicit USB mode instead of silently using Wi-Fi
+        let wifi_only_android = merge_devices_by_udid(&[HubDeviceEntry {
+            udid: "192.168.2.194:34005".into(),
+            platform: DevicePlatform::Android,
+            physical_id: "MZ4D8TSGCQ6LKFLR".into(),
+            transport_id: "192.168.2.194:34005".into(),
+            device_id: None,
+            name: "OPPO CPH2251".into(),
+            model: "CPH2251".into(),
+            ios_version: "13".into(),
+            battery_percent: Some(90),
+            connection: ConnectionType::Wifi,
+            address: "192.168.2.194:34005".into(),
+            developer_mode: Some(true),
+            ddi_mounted: true,
+            wifi_paired: true,
+            ready_zero_wda: true,
+            android_unauthorized: false,
+        }]);
+        assert_eq!(
+            wifi_only_android[0].file_bridge_transport_id(FileBridgeTransportMode::Usb),
+            Err(FileBridgeTransportMismatch::NeedUsb)
+        );
+        assert_eq!(
+            wifi_only_android[0].file_bridge_transport_id(FileBridgeTransportMode::Auto),
+            Ok(("192.168.2.194:34005".into(), true))
+        );
+
+        // Wi-Fi thumbnail throttling policy
+        assert_eq!(
+            thumbnail_batch_policy(false, false),
+            (16, Duration::from_millis(100))
+        );
+        assert_eq!(
+            thumbnail_batch_policy(false, true),
+            (16, Duration::from_millis(100))
+        );
+        assert_eq!(
+            thumbnail_batch_policy(true, false),
+            (6, Duration::from_millis(160))
+        );
+        assert_eq!(
+            thumbnail_batch_policy(true, true),
+            (3, Duration::from_millis(240))
+        );
     }
 }
