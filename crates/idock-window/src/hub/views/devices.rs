@@ -155,141 +155,170 @@ pub(super) fn draw_ios_devices_tab(
                 .corner_radius(CornerRadius::same(20))
                 .inner_margin(Margin::symmetric(14, 12))
                 .show(ui, |ui| {
-                    ui.set_min_width((full_w - 28.0).max(100.0));
-                    let card_w = ui.available_width();
+                    let inner_w = (full_w - 28.0).max(160.0);
+                    ui.set_min_width(inner_w);
+                    ui.set_max_width(inner_w);
                     let hero_w = 34.0;
-                    let card_h = 58.0;
-                    let right_w = 96.0;
+                    let card_h = 64.0;
+                    let right_w = 92.0;
                     let gap = 12.0;
-                    let mid_w = (card_w - hero_w - right_w - gap * 2.0).max(120.0);
+                    let mid_w = (inner_w - hero_w - right_w - gap * 2.0).max(110.0);
 
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
+                    let (row_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(inner_w, card_h), Sense::hover());
 
-                        paint_iphone_hero_widget(ui, Vec2::new(hero_w, card_h), is_dev_live);
+                    // Left: Phone hero thumbnail
+                    let hero_rect = egui::Rect::from_min_size(
+                        egui::Pos2::new(row_rect.left(), row_rect.top() + (card_h - 58.0) * 0.5),
+                        Vec2::new(hero_w, 58.0),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(hero_rect), |ui| {
+                        paint_iphone_hero_widget(ui, Vec2::new(hero_w, 58.0), is_dev_live);
+                    });
 
-                        ui.allocate_ui(Vec2::new(mid_w, card_h), |ui| {
-                            ui.set_min_width(mid_w);
-                            ui.vertical(|ui| {
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    let name_resp = ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&dev.name)
-                                                .size(16.0)
-                                                .strong()
-                                                .color(pal.text_primary),
-                                        )
-                                        .sense(Sense::click()),
-                                    );
-                                    if name_resp.clicked() {
-                                        if let Some(sess) = dev_live {
-                                            intents.push(UiIntent::FocusSession(sess.session_id));
-                                        }
-                                    }
-                                    let plat_col = match dev.platform {
-                                        DevicePlatform::Ios => pal.accent,
-                                        DevicePlatform::Android => pal.green,
-                                    };
-                                    ios_badge(ui, None, dev.platform.label(), plat_col);
-                                    if let Some(bat) = dev.battery_percent {
-                                        paint_ios_battery(ui, bat, pal);
-                                    }
-                                    if is_dev_live {
-                                        if dev_live_usb {
-                                            ios_badge(ui, Some(IosIcon::Usb), "USB", pal.accent);
-                                        } else if dev_live_wifi {
-                                            ios_badge(ui, Some(IosIcon::Wifi), "Wi-Fi", pal.green);
-                                        } else if dev_live_airplay {
-                                            ios_badge(
-                                                ui,
-                                                Some(IosIcon::AirPlay),
-                                                "AirPlay",
-                                                pal.accent,
-                                            );
-                                        }
-                                    } else {
-                                        if dev.has_usb {
-                                            ios_badge(ui, Some(IosIcon::Usb), "USB", pal.accent);
-                                        }
-                                        if dev.has_wifi {
-                                            ios_badge(ui, Some(IosIcon::Wifi), "Wi-Fi", pal.green);
-                                        }
-                                    }
-                                });
-                                ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new(dev.os_subtitle())
-                                        .size(12.2)
-                                        .color(pal.text_secondary),
-                                );
-                            });
-                        });
-
-                        // Independent per-device Connect / Disconnect CTA
-                        ui.allocate_ui(Vec2::new(right_w, card_h), |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.add_space(12.0);
-                                if is_dev_connecting {
-                                    ui.add(egui::Spinner::new().size(20.0).color(pal.accent));
-                                } else if let Some(sess) = dev_live {
-                                    if ios_button(
-                                        ui,
-                                        s.btn_disconnect,
-                                        None,
-                                        IosButtonStyle::Destructive,
-                                        Some(right_w),
-                                        34.0,
-                                        pal,
+                    // Middle: Strictly bounded text + wrapped badges (never overflows right CTA!)
+                    let mid_rect = egui::Rect::from_min_size(
+                        egui::Pos2::new(hero_rect.right() + gap, row_rect.top()),
+                        Vec2::new(mid_w, card_h),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(mid_rect), |ui| {
+                        ui.set_max_width(mid_w);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.add_space(1.0);
+                            // Row 1: Device name (truncated cleanly) + battery
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let bat_reserve = if dev.battery_percent.is_some() {
+                                    60.0
+                                } else {
+                                    0.0
+                                };
+                                let name_max_w = (mid_w - bat_reserve).max(60.0);
+                                let name_resp = ui.add_sized(
+                                    [name_max_w.min(ui.available_width()), 20.0],
+                                    egui::Label::new(
+                                        RichText::new(&dev.name)
+                                            .size(15.5)
+                                            .strong()
+                                            .color(pal.text_primary),
                                     )
-                                    .clicked()
-                                    {
-                                        intents.push(UiIntent::StopMirror(sess.session_id));
+                                    .truncate()
+                                    .sense(Sense::click()),
+                                );
+                                if name_resp.clicked() {
+                                    if let Some(sess) = dev_live {
+                                        intents.push(UiIntent::FocusSession(sess.session_id));
+                                    }
+                                }
+                                if let Some(bat) = dev.battery_percent {
+                                    paint_ios_battery(ui, bat, pal);
+                                }
+                            });
+                            // Row 2: Model · OS version
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(dev.os_subtitle())
+                                        .size(11.8)
+                                        .color(pal.text_secondary),
+                                )
+                                .truncate(),
+                            );
+                            // Row 3: Wrapped platform + transport badges
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+                                let plat_col = match dev.platform {
+                                    DevicePlatform::Ios => pal.accent,
+                                    DevicePlatform::Android => pal.green,
+                                };
+                                ios_badge(ui, None, dev.platform.label(), plat_col);
+                                if is_dev_live {
+                                    if dev_live_usb {
+                                        ios_badge(ui, Some(IosIcon::Usb), "USB", pal.accent);
+                                    } else if dev_live_wifi {
+                                        ios_badge(ui, Some(IosIcon::Wifi), "Wi-Fi", pal.green);
+                                    } else if dev_live_airplay {
+                                        ios_badge(
+                                            ui,
+                                            Some(IosIcon::AirPlay),
+                                            "AirPlay",
+                                            pal.accent,
+                                        );
                                     }
                                 } else {
-                                    ui.add_enabled_ui(
-                                        !is_global_busy && !dev.android_unauthorized,
-                                        |ui| {
-                                            if ios_button(
-                                                ui,
-                                                s.btn_connect,
-                                                None,
-                                                IosButtonStyle::Primary,
-                                                Some(right_w),
-                                                34.0,
-                                                pal,
-                                            )
-                                            .on_hover_text(if dev.has_usb {
-                                                s.tooltip_connect_usb
-                                            } else {
-                                                s.tooltip_connect_wifi
-                                            })
-                                            .clicked()
-                                            {
-                                                let pref_conn = if dev.has_usb {
-                                                    ConnectionType::Usb
-                                                } else {
-                                                    ConnectionType::Wifi
-                                                };
-                                                let transport_id =
-                                                    dev.preferred_transport_id(pref_conn);
-                                                intents.push(UiIntent::StartMirror(
-                                                    HubMirrorRequest::Device {
-                                                        udid: dev.udid.clone(),
-                                                        platform: dev.platform,
-                                                        physical_id: dev.physical_id.clone(),
-                                                        transport_id: Some(transport_id),
-                                                        connection: pref_conn,
-                                                        ip: dev.wifi_ip.clone(),
-                                                    },
-                                                ));
-                                            }
-                                        },
-                                    );
+                                    if dev.has_usb {
+                                        ios_badge(ui, Some(IosIcon::Usb), "USB", pal.accent);
+                                    }
+                                    if dev.has_wifi {
+                                        ios_badge(ui, Some(IosIcon::Wifi), "Wi-Fi", pal.green);
+                                    }
                                 }
                             });
                         });
+                    });
+
+                    // Right: Fixed Connect / Disconnect CTA (guaranteed flush inside card border)
+                    let right_rect = egui::Rect::from_min_size(
+                        egui::Pos2::new(
+                            row_rect.right() - right_w,
+                            row_rect.top() + (card_h - 34.0) * 0.5,
+                        ),
+                        Vec2::new(right_w, 34.0),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                        if is_dev_connecting {
+                            ui.centered_and_justified(|ui| {
+                                ui.add(egui::Spinner::new().size(20.0).color(pal.accent));
+                            });
+                        } else if let Some(sess) = dev_live {
+                            if ios_button(
+                                ui,
+                                s.btn_disconnect,
+                                None,
+                                IosButtonStyle::Destructive,
+                                Some(right_w),
+                                34.0,
+                                pal,
+                            )
+                            .clicked()
+                            {
+                                intents.push(UiIntent::StopMirror(sess.session_id));
+                            }
+                        } else {
+                            ui.add_enabled_ui(!is_global_busy && !dev.android_unauthorized, |ui| {
+                                if ios_button(
+                                    ui,
+                                    s.btn_connect,
+                                    None,
+                                    IosButtonStyle::Primary,
+                                    Some(right_w),
+                                    34.0,
+                                    pal,
+                                )
+                                .on_hover_text(if dev.has_usb {
+                                    s.tooltip_connect_usb
+                                } else {
+                                    s.tooltip_connect_wifi
+                                })
+                                .clicked()
+                                {
+                                    let pref_conn = if dev.has_usb {
+                                        ConnectionType::Usb
+                                    } else {
+                                        ConnectionType::Wifi
+                                    };
+                                    let transport_id = dev.preferred_transport_id(pref_conn);
+                                    intents.push(UiIntent::StartMirror(HubMirrorRequest::Device {
+                                        udid: dev.udid.clone(),
+                                        platform: dev.platform,
+                                        physical_id: dev.physical_id.clone(),
+                                        transport_id: Some(transport_id),
+                                        connection: pref_conn,
+                                        ip: dev.wifi_ip.clone(),
+                                    }));
+                                }
+                            });
+                        }
                     });
                 });
             ui.add_space(8.0);
