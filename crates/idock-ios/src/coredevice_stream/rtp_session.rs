@@ -1,4 +1,5 @@
 use super::clipboard::SavedClipboardState;
+use super::hid_h2::{ProactiveIndigoClient, ProactiveUhidClient};
 use super::hid_input::CoreDeviceInputBackend;
 use super::offer::{
     build_video_offer_for_mode, extract_negotiated_stream_info, CoreDeviceNegotiatorMode,
@@ -8,6 +9,7 @@ use super::rtp_loop::spawn_rtp_av_pump;
 use super::touch_worker::spawn_live_touch_worker;
 use super::{LiveTouchCmd, MAX_COMPRESSED_QUEUE_UNITS};
 use crate::inspect::make_usbmuxd_provider;
+use idevice::provider::RsdProvider;
 use idevice::services::core_device::display_stream::{
     build_screen_audio_offer, build_start_audio_parameters, build_start_video_parameters,
     parse_answer_media_blob, CallInfoBlob, DisplayServiceClient,
@@ -16,7 +18,7 @@ use idevice::services::core_device::hid::{IndigoHidClient, UniversalHidServiceCl
 use idevice::services::core_device::PasteboardServiceClient;
 use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::rsd::RsdHandshake;
-use idevice::{IdeviceService, RsdService};
+use idevice::{IdeviceService, ReadWrite, RsdService};
 use idock_core::{
     AvSyncTracker, CompressedAccessUnit, CoreDeviceAudioPacket, IdockError, Result, ScreenSize,
     TelemetryTracker, VietnameseInputMode,
@@ -89,13 +91,14 @@ pub async fn start_coredevice_mirror_session_with_mode(
             message: e.to_string(),
         })?;
     let rsd_port = cdp.tunnel_info().server_rsd_port;
-    let handle = cdp
+    let mut adapter = cdp
         .create_software_tunnel()
         .map_err(|e| IdockError::Protocol {
             stage: "coredevice::tunnel".into(),
             message: e.to_string(),
-        })?
-        .to_async_handle();
+        })?;
+    adapter.set_retransmit_counter(telemetry.tunnel_retransmits_counter());
+    let handle = adapter.to_async_handle();
 
     start_coredevice_mirror_over_tunnel_with_mode(
         handle,
@@ -366,14 +369,36 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
     }
     let initial_peer_port = extract_sender_port(&video_resp);
 
-    // 3. Connect authenticated HID channels (`UniversalHidServiceClient` + `IndigoHidClient`)
-    let mut uhid = tokio::time::timeout(
-        Duration::from_secs(4),
-        UniversalHidServiceClient::connect_rsd(&mut handle, &mut handshake),
-    )
-    .await
-    .map_err(|_| IdockError::Input("UniversalHidServiceClient connect timed out".into()))?
-    .map_err(|e| IdockError::Input(format!("UniversalHidServiceClient connect failed: {e}")))?;
+    // 3. Connect authenticated HID channels (`ProactiveUhidClient` + `ProactiveIndigoClient`)
+    //    with cancel-safe HTTP/2 outboxes and non-blocking proactive WINDOW_UPDATE draining.
+    let mut uhid = {
+        let svc_name = UniversalHidServiceClient::<Box<dyn ReadWrite>>::rsd_service_name();
+        let port = handshake
+            .services
+            .get(svc_name.as_ref())
+            .map(|s| s.port)
+            .ok_or_else(|| IdockError::Input(format!("RSD service {svc_name} not found")))?;
+        let stream =
+            tokio::time::timeout(Duration::from_secs(4), handle.connect_to_service_port(port))
+                .await
+                .map_err(|_| {
+                    IdockError::Input("UniversalHidServiceClient connect timed out".into())
+                })?
+                .map_err(|e| {
+                    IdockError::Input(format!("UniversalHidServiceClient connect failed: {e}"))
+                })?;
+        tokio::time::timeout(
+            Duration::from_secs(4),
+            ProactiveUhidClient::connect(stream, telemetry.clone()),
+        )
+        .await
+        .map_err(|_| IdockError::Input("UniversalHidServiceClient XPC handshake timed out".into()))?
+        .map_err(|e| {
+            IdockError::Input(format!(
+                "UniversalHidServiceClient XPC handshake failed: {e}"
+            ))
+        })?
+    };
 
     match tokio::time::timeout(Duration::from_secs(2), uhid.list_connected_services()).await {
         Ok(Ok(surfaces)) if !surfaces.is_empty() => {
@@ -407,23 +432,23 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
 
     // Give IndigoHidClient a generous 4s timeout + 1 brief retry so keyboard/buttons/edge-swipes
     // never silently degrade to `None` during a Wi-Fi hot-swap.
-    let mut indigo = tokio::time::timeout(
+    let mut indigo = connect_indigo_proactive(
+        &mut handle,
+        &handshake,
+        telemetry.clone(),
         Duration::from_secs(4),
-        IndigoHidClient::connect_rsd(&mut handle, &mut handshake),
     )
-    .await
-    .ok()
-    .and_then(|r| r.ok());
+    .await;
     if indigo.is_none() {
         warn!("IndigoHidClient initial connect failed/timed out; retrying once after 200ms...");
         tokio::time::sleep(Duration::from_millis(200)).await;
-        indigo = tokio::time::timeout(
+        indigo = connect_indigo_proactive(
+            &mut handle,
+            &handshake,
+            telemetry.clone(),
             Duration::from_secs(3),
-            IndigoHidClient::connect_rsd(&mut handle, &mut handshake),
         )
-        .await
-        .ok()
-        .and_then(|r| r.ok());
+        .await;
     }
     let pasteboard = tokio::time::timeout(
         Duration::from_secs(3),
@@ -456,6 +481,7 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
         handshake,
         is_wifi_tunnel,
         stop_tx.clone(),
+        telemetry.clone(),
     ));
 
     spawn_live_touch_worker(
@@ -527,6 +553,29 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
         force_fir,
         stop_tx,
     })
+}
+
+async fn connect_indigo_proactive(
+    handle: &mut idevice::tcp::handle::AdapterHandle,
+    handshake: &RsdHandshake,
+    tel: TelemetryTracker,
+    dur: Duration,
+) -> Option<ProactiveIndigoClient<Box<dyn ReadWrite>>> {
+    let port = handshake
+        .services
+        .get(IndigoHidClient::<Box<dyn ReadWrite>>::rsd_service_name().as_ref())
+        .map(|s| s.port)?;
+    let stream = tokio::time::timeout(dur, handle.connect_to_service_port(port))
+        .await
+        .ok()?
+        .ok()?;
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        ProactiveIndigoClient::connect(stream, tel),
+    )
+    .await
+    .ok()?
+    .ok()
 }
 
 fn log_negotiated_answer(kind: &str, resp: &plist::Value) {

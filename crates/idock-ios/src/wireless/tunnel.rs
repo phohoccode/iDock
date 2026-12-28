@@ -415,7 +415,7 @@ async fn connect_single_wireless_candidate(
     );
 
     let tunnel_addr = SocketAddr::new(endpoint.ip, tunnel_port);
-    let tunnel_tcp = connect_tuned_tcp(tunnel_addr, Duration::from_secs(4), 2 * 1024 * 1024)
+    let tunnel_tcp = connect_interactive_wifi_tcp(tunnel_addr, Duration::from_secs(4))
         .await
         .map_err(|e| IdockError::Protocol {
             stage: "wireless::tunnel_tcp_connect".into(),
@@ -464,6 +464,15 @@ async fn connect_single_wireless_candidate(
     let stream = cd_tunnel.into_inner();
     let mut adapter = idevice::tcp::adapter::Adapter::new(Box::new(stream), our_ip, their_ip);
     adapter.set_mss(mtu.saturating_sub(60));
+    // Wi-Fi CdTunnel runs over reliable outer TCP where iOS AWDL/Wi-Fi RF spikes routinely reach
+    // 200-350 ms; RFC 6298 adaptive RTO with a 400ms floor / 500ms initial prevents spurious
+    // TCP-over-TCP retransmission storms while preserving fast recovery on real stalls.
+    adapter.set_rto_bounds(
+        Duration::from_millis(500),
+        Duration::from_millis(400),
+        Duration::from_millis(6400),
+    );
+    adapter.set_retransmit_counter(telemetry.tunnel_retransmits_counter());
     let handle = adapter.to_async_handle();
 
     // Launch the exact same Zero-WDA HEVC 60fps + 120Hz Native HID engine over Wi-Fi!
@@ -628,7 +637,7 @@ async fn connect_via_unicast_lockdown(
             "Unicast Wi-Fi Lockdown opened TLS-PSK CDTunnel listener on {ip}:{tunnel_port}!"
         );
         let tunnel_addr = SocketAddr::new(ip, tunnel_port);
-        let tunnel_tcp = connect_tuned_tcp(tunnel_addr, Duration::from_secs(4), 2 * 1024 * 1024)
+        let tunnel_tcp = connect_interactive_wifi_tcp(tunnel_addr, Duration::from_secs(4))
             .await
             .map_err(|e| IdockError::Protocol {
                 stage: "wireless::unicast_tunnel_connect".into(),
@@ -674,6 +683,12 @@ async fn connect_via_unicast_lockdown(
         let stream = cd_tunnel.into_inner();
         let mut adapter = idevice::tcp::adapter::Adapter::new(Box::new(stream), our_ip, their_ip);
         adapter.set_mss(mtu.saturating_sub(60));
+        adapter.set_rto_bounds(
+            Duration::from_millis(500),
+            Duration::from_millis(400),
+            Duration::from_millis(6400),
+        );
+        adapter.set_retransmit_counter(telemetry.tunnel_retransmits_counter());
         let handle = adapter.to_async_handle();
         Box::pin(start_coredevice_mirror_over_tunnel(
             handle,
@@ -711,13 +726,19 @@ async fn connect_via_unicast_lockdown(
             message: format!("CoreDeviceProxy over Wi-Fi {ip}:62078 rejected: {e}"),
         })?;
     let rsd_port = cdp.tunnel_info().server_rsd_port;
-    let handle = cdp
+    let mut adapter = cdp
         .create_software_tunnel()
         .map_err(|e| IdockError::Protocol {
             stage: "wireless::unicast_cdp_tunnel".into(),
             message: e.to_string(),
-        })?
-        .to_async_handle();
+        })?;
+    adapter.set_rto_bounds(
+        Duration::from_millis(500),
+        Duration::from_millis(400),
+        Duration::from_millis(6400),
+    );
+    adapter.set_retransmit_counter(telemetry.tunnel_retransmits_counter());
+    let handle = adapter.to_async_handle();
     info!("Unicast Wi-Fi CoreDeviceProxy tunnel established on {ip}:62078 (RSD port {rsd_port})!");
     Box::pin(start_coredevice_mirror_over_tunnel(
         handle, rsd_port, None, telemetry,
@@ -1197,19 +1218,27 @@ pub async fn open_direct_wifi_lockdown_link(
     }))
 }
 
-/// Connects a TCP socket with `TCP_NODELAY` and larger OS `SO_RCVBUF`/`SO_SNDBUF` buffers
-/// to absorb Wi-Fi jitter bursts and boost large-file throughput without adding new dependencies.
-pub(crate) async fn connect_tuned_tcp(
+/// Interactive send-buffer cap (`128 KiB`) for the Wi-Fi `CdTunnel` TCP socket.
+/// Enough for multiple 16 KiB MTU bursts while preventing kernel-side outbound bufferbloat
+/// (`2 MiB` pinned buffers previously disabled Windows TCP Receive Window Auto-Tuning and
+/// allowed >2.6 seconds of stale Mode-5 video/control queueing under Wi-Fi contention).
+pub(crate) const WIFI_CDTUNNEL_INTERACTIVE_SNDBUF: u32 = 128 * 1024;
+
+/// Connects a low-latency interactive Wi-Fi `CdTunnel` TCP socket:
+/// - Leaves `SO_RCVBUF` untouched so Windows TCP Receive Window Auto-Tuning adapts dynamically
+///   to actual Wi-Fi BDP without bufferbloat.
+/// - Caps `SO_SNDBUF` to `128 KiB` so outbound HID/control packets cannot queue behind megabytes
+///   of stale buffered data.
+/// - Enables `TCP_NODELAY`.
+pub(crate) async fn connect_interactive_wifi_tcp(
     addr: SocketAddr,
     timeout: Duration,
-    buf_bytes: u32,
 ) -> std::io::Result<TcpStream> {
     let socket = match addr {
         SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
         SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
     };
-    let _ = socket.set_recv_buffer_size(buf_bytes);
-    let _ = socket.set_send_buffer_size(buf_bytes);
+    let _ = socket.set_send_buffer_size(WIFI_CDTUNNEL_INTERACTIVE_SNDBUF);
     let stream = tokio::time::timeout(timeout, socket.connect(addr))
         .await
         .map_err(|_| {

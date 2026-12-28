@@ -1,12 +1,11 @@
 use super::clipboard::SavedClipboardState;
+use super::hid_h2::{ProactiveIndigoClient, ProactiveUhidClient};
 use super::{
     lock_hid, run_hid_op, HidChannelReconnector, LiveTouchCmd, HID_MOD_LEFT_GUI,
     HID_MOD_LEFT_SHIFT, HID_SINGLE_OP_TIMEOUT, HID_STEP_OP_TIMEOUT,
 };
 use async_trait::async_trait;
-use idevice::services::core_device::hid::{
-    ButtonState, IndigoHidClient, TouchscreenContact, UniversalHidServiceClient,
-};
+use idevice::services::core_device::hid::{ButtonState, TouchscreenContact};
 use idevice::services::core_device::{
     DataInclusionPolicy, PasteboardServiceClient, GENERAL_PASTEBOARD,
 };
@@ -32,8 +31,8 @@ enum TextRun {
 /// and transport-switch cancellation.
 pub struct CoreDeviceInputBackend {
     pub(super) screen_size: ScreenSize,
-    pub(super) uhid: Arc<Mutex<UniversalHidServiceClient<Box<dyn ReadWrite>>>>,
-    pub(super) indigo: Arc<Mutex<Option<IndigoHidClient<Box<dyn ReadWrite>>>>>,
+    pub(super) uhid: Arc<Mutex<ProactiveUhidClient<Box<dyn ReadWrite>>>>,
+    pub(super) indigo: Arc<Mutex<Option<ProactiveIndigoClient<Box<dyn ReadWrite>>>>>,
     pub(super) reconnector: Arc<HidChannelReconnector>,
     pub(super) pasteboard: Arc<Mutex<Option<PasteboardServiceClient<Box<dyn ReadWrite>>>>>,
     pub(super) pasteboard_available: bool,
@@ -130,7 +129,7 @@ impl InputBackend for CoreDeviceInputBackend {
             return Err(IdockError::Input("HID session closed".into()));
         }
         self.touch_tx
-            .send(LiveTouchCmd::Down(point))
+            .send(LiveTouchCmd::Down(point, Instant::now()))
             .map_err(|_| IdockError::Input("live touch worker stopped".into()))
     }
 
@@ -139,7 +138,7 @@ impl InputBackend for CoreDeviceInputBackend {
             return Err(IdockError::Input("HID session closed".into()));
         }
         self.touch_tx
-            .send(LiveTouchCmd::Move(point))
+            .send(LiveTouchCmd::Move(point, Instant::now()))
             .map_err(|_| IdockError::Input("live touch worker stopped".into()))
     }
 
@@ -148,7 +147,7 @@ impl InputBackend for CoreDeviceInputBackend {
             return Err(IdockError::Input("HID session closed".into()));
         }
         self.touch_tx
-            .send(LiveTouchCmd::Up(point))
+            .send(LiveTouchCmd::Up(point, Instant::now()))
             .map_err(|_| IdockError::Input("live touch worker stopped".into()))
     }
 
@@ -475,7 +474,7 @@ impl InputBackend for CoreDeviceInputBackend {
 }
 
 async fn send_ascii_hid_run(
-    indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
+    indigo: &mut ProactiveIndigoClient<Box<dyn ReadWrite>>,
     stop_rx: &mut watch::Receiver<bool>,
     ascii: &str,
 ) -> Result<()> {
@@ -529,7 +528,7 @@ async fn send_ascii_hid_run(
 }
 
 pub(super) async fn send_indigo_key_combo(
-    indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
+    indigo: &mut ProactiveIndigoClient<Box<dyn ReadWrite>>,
     stop_rx: &mut watch::Receiver<bool>,
     modifiers: &[u64],
     usage: u64,

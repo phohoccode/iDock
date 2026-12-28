@@ -1,10 +1,12 @@
 mod clipboard;
+mod hid_h2;
 mod hid_input;
 mod offer;
 mod rtp_loop;
 mod rtp_session;
 mod touch_worker;
 
+pub use hid_h2::{ProactiveIndigoClient, ProactiveUhidClient};
 pub use hid_input::CoreDeviceInputBackend;
 pub use offer::{
     build_video_offer_for_mode, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference,
@@ -20,11 +22,11 @@ use idevice::provider::RsdProvider;
 use idevice::services::core_device::hid::{IndigoHidClient, UniversalHidServiceClient};
 use idevice::services::rsd::RsdHandshake;
 use idevice::tcp::handle::AdapterHandle;
-use idevice::{ReadWrite, RemoteXpcClient, RsdService};
-use idock_core::{IdockError, Point, Result};
+use idevice::{ReadWrite, RsdService};
+use idock_core::{IdockError, Point, Result, TelemetryTracker};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{watch, Mutex};
 use tracing::{info, warn};
 
@@ -34,9 +36,9 @@ pub(super) const MAX_COMPRESSED_QUEUE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum LiveTouchCmd {
-    Down(Point),
-    Move(Point),
-    Up(Point),
+    Down(Point, Instant),
+    Move(Point, Instant),
+    Up(Point, Instant),
 }
 
 pub(super) const HID_LOCK_TIMEOUT: Duration = Duration::from_millis(800);
@@ -140,6 +142,7 @@ pub(super) struct HidChannelReconnector {
     is_wifi: bool,
     stop_on_fatal: watch::Sender<bool>,
     reopen_failures: AtomicU32,
+    telemetry: TelemetryTracker,
 }
 
 impl HidChannelReconnector {
@@ -148,12 +151,14 @@ impl HidChannelReconnector {
         handshake: RsdHandshake,
         is_wifi: bool,
         stop_on_fatal: watch::Sender<bool>,
+        telemetry: TelemetryTracker,
     ) -> Self {
         Self {
             rsd: Arc::new(Mutex::new((handle, handshake))),
             is_wifi,
             stop_on_fatal,
             reopen_failures: AtomicU32::new(0),
+            telemetry,
         }
     }
 
@@ -163,15 +168,17 @@ impl HidChannelReconnector {
 
     pub(super) async fn reopen_uhid(
         &self,
-        uhid_slot: &Mutex<UniversalHidServiceClient<Box<dyn ReadWrite + 'static>>>,
+        uhid_slot: &Mutex<ProactiveUhidClient<Box<dyn ReadWrite + 'static>>>,
         stop_rx: &mut watch::Receiver<bool>,
     ) -> bool {
         if *stop_rx.borrow() {
             return false;
         }
+        self.telemetry.record_hid_reopen();
         warn!(
             "CoreDevice HID (`uhid`) timed out or errored; reopening HID channel in-place (video/audio uninterrupted)..."
         );
+        let tel = self.telemetry.clone();
         let new_uhid = tokio::select! {
             biased;
             _ = stop_rx.changed() => None,
@@ -192,24 +199,19 @@ impl HidChannelReconnector {
                 .await
                 .map_err(|_| "connect timed out".to_string())?
                 .map_err(|e| e.to_string())?;
-                let mut xpc = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    RemoteXpcClient::new(stream),
+                let mut fresh = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    ProactiveUhidClient::connect(stream, tel),
                 )
                 .await
-                .map_err(|_| "xpc init timed out".to_string())?
+                .map_err(|_| "xpc handshake timed out".to_string())?
                 .map_err(|e| e.to_string())?;
-                tokio::time::timeout(Duration::from_secs(2), xpc.do_handshake())
-                    .await
-                    .map_err(|_| "xpc handshake timed out".to_string())?
-                    .map_err(|e| e.to_string())?;
-                let mut fresh = UniversalHidServiceClient::new(xpc);
                 let _ = tokio::time::timeout(
                     Duration::from_millis(800),
                     fresh.list_connected_services(),
                 )
                 .await;
-                Ok::<UniversalHidServiceClient<Box<dyn ReadWrite>>, String>(fresh)
+                Ok::<ProactiveUhidClient<Box<dyn ReadWrite>>, String>(fresh)
             } => match res {
                 Ok(fresh) => Some(fresh),
                 Err(e) => {
@@ -240,15 +242,17 @@ impl HidChannelReconnector {
 
     pub(super) async fn reopen_indigo(
         &self,
-        indigo_slot: &Mutex<Option<IndigoHidClient<Box<dyn ReadWrite + 'static>>>>,
+        indigo_slot: &Mutex<Option<ProactiveIndigoClient<Box<dyn ReadWrite + 'static>>>>,
         stop_rx: &mut watch::Receiver<bool>,
     ) -> bool {
         if *stop_rx.borrow() {
             return false;
         }
+        self.telemetry.record_hid_reopen();
         warn!(
             "CoreDevice Indigo HID timed out or errored; reopening Indigo channel in-place (video/audio uninterrupted)..."
         );
+        let tel = self.telemetry.clone();
         let new_indigo = tokio::select! {
             biased;
             _ = stop_rx.changed() => None,
@@ -268,18 +272,14 @@ impl HidChannelReconnector {
                 .await
                 .map_err(|_| "connect timed out".to_string())?
                 .map_err(|e| e.to_string())?;
-                let mut xpc = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    RemoteXpcClient::new(stream),
+                let fresh = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    ProactiveIndigoClient::connect(stream, tel),
                 )
                 .await
-                .map_err(|_| "xpc init timed out".to_string())?
+                .map_err(|_| "xpc handshake timed out".to_string())?
                 .map_err(|e| e.to_string())?;
-                tokio::time::timeout(Duration::from_secs(2), xpc.do_handshake())
-                    .await
-                    .map_err(|_| "xpc handshake timed out".to_string())?
-                    .map_err(|e| e.to_string())?;
-                Ok::<IndigoHidClient<Box<dyn ReadWrite>>, String>(IndigoHidClient::new(xpc))
+                Ok::<ProactiveIndigoClient<Box<dyn ReadWrite>>, String>(fresh)
             } => match res {
                 Ok(fresh) => Some(fresh),
                 Err(e) => {
