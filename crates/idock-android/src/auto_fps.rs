@@ -166,11 +166,12 @@ pub fn resolve_android_bitrate_mbps(
     }
 
     // Default 8 Mbps auto-scales cleanly with FPS & transport while staying within budget.
+    // Wi-Fi uses 6 / 8 / 10 Mbps to prevent ADB single-socket TCP head-of-line blocking with touch & audio.
     let recommended = if is_wifi {
         match configured_fps {
-            0..=65 => 8,
-            66..=95 => 10,
-            _ => 12,
+            0..=65 => 6,
+            66..=95 => 8,
+            _ => 10,
         }
     } else {
         match configured_fps {
@@ -534,11 +535,13 @@ mod tests {
         assert_eq!(resolve_android_bitrate_mbps(20, 120, 24, true), 16);
         // Budget cap of 8 Mbps always wins
         assert_eq!(resolve_android_bitrate_mbps(20, 120, 8, false), 8);
-        // Default 8 Mbps auto-scales conservatively for USB vs Wi-Fi
+        // Default 8 Mbps auto-scales conservatively for USB (8/12/16) vs Wi-Fi (6/8/10)
         assert_eq!(resolve_android_bitrate_mbps(8, 60, 24, false), 8);
         assert_eq!(resolve_android_bitrate_mbps(8, 90, 24, false), 12);
         assert_eq!(resolve_android_bitrate_mbps(8, 120, 24, false), 16);
-        assert_eq!(resolve_android_bitrate_mbps(8, 120, 24, true), 12);
+        assert_eq!(resolve_android_bitrate_mbps(8, 60, 24, true), 6);
+        assert_eq!(resolve_android_bitrate_mbps(8, 90, 24, true), 8);
+        assert_eq!(resolve_android_bitrate_mbps(8, 120, 24, true), 10);
     }
 
     #[test]

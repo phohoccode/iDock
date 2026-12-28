@@ -16,6 +16,7 @@ use crate::scrcpy_proto::{
 use idock_core::{LiveAudioController, SessionId, TelemetryTracker};
 use idock_video::{AudioOutput, AudioOutputConfig};
 use std::time::{Duration, Instant};
+use tokio::io::BufReader;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
@@ -43,7 +44,7 @@ pub fn pcm_i16le_to_f32_into(raw_bytes: &[u8], out: &mut Vec<f32>) {
 /// Spawns an isolated async audio consumer task for one Android session generation.
 /// Dropping or signaling `shutdown_rx` immediately closes the WASAPI endpoint cleanly.
 pub(crate) fn spawn_android_raw_audio_task(
-    mut audio_stream: TcpStream,
+    audio_stream: TcpStream,
     audio_ctrl: LiveAudioController,
     telemetry: TelemetryTracker,
     mut shutdown_rx: watch::Receiver<bool>,
@@ -51,6 +52,7 @@ pub(crate) fn spawn_android_raw_audio_task(
     is_wifi: bool,
 ) {
     tokio::spawn(async move {
+        let mut audio_reader = BufReader::with_capacity(64 * 1024, audio_stream);
         let codec_id = tokio::select! {
             res = shutdown_rx.changed() => {
                 if res.is_err() || *shutdown_rx.borrow() {
@@ -58,7 +60,7 @@ pub(crate) fn spawn_android_raw_audio_task(
                 }
                 return;
             }
-            res = tokio::time::timeout(Duration::from_secs(5), read_audio_codec_id(&mut audio_stream)) => {
+            res = tokio::time::timeout(Duration::from_secs(5), read_audio_codec_id(&mut audio_reader)) => {
                 match res {
                     Ok(Ok(id)) => id,
                     Ok(Err(e)) => {
@@ -125,7 +127,7 @@ pub(crate) fn spawn_android_raw_audio_task(
                     }
                     continue;
                 }
-                res = read_stream_packet(&mut audio_stream) => {
+                res = read_stream_packet(&mut audio_reader) => {
                     match res {
                         Ok(p) => p,
                         Err(e) => {

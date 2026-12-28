@@ -226,6 +226,9 @@ pub fn build_scrcpy_launch_cmd(opts: &ScrcpyLaunchOptions) -> String {
         "send_frame_meta=true".to_string(),
         "video=true".to_string(),
         format!("video_codec={}", opts.codec.as_arg()),
+        // scrcpy-server v3.2 has no on-demand REQUEST_KEYFRAME control message; request a 2-second
+        // IDR cadence + realtime MediaCodec priority so any recovery completes in <= 2s instead of 10s.
+        "video_codec_options=i-frame-interval=2,priority=0".to_string(),
         format!("max_fps={}", opts.max_fps.clamp(15, 120)),
         format!("video_bit_rate={}", opts.bitrate_bps.max(1_000_000)),
         format!("audio={}", if opts.enable_audio { "true" } else { "false" }),
@@ -273,6 +276,7 @@ mod tests {
         assert!(cmd.contains("scid=12ab34cd"));
         assert!(cmd.contains("tunnel_forward=true"));
         assert!(cmd.contains("video_codec=h264"));
+        assert!(cmd.contains("video_codec_options=i-frame-interval=2,priority=0"));
         assert!(cmd.contains("audio=true"));
         assert!(cmd.contains("audio_codec=raw"));
         assert!(cmd.contains("max_size=1600"));

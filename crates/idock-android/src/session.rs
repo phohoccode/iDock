@@ -11,7 +11,8 @@ use crate::device::{query_android_display_modes, AndroidDisplayModes};
 use crate::input::AndroidScrcpyInputBackend;
 use crate::reconnect::{build_launch_opts_from_resolved, spawn_android_reconnect_supervisor};
 use crate::scrcpy_proto::{
-    read_device_message, read_stream_packet, read_video_handshake, DeviceMessage,
+    read_device_message, read_stream_packet, read_video_handshake, DeviceMessage, ACTION_MOVE,
+    CTRL_TYPE_INJECT_TOUCH_EVENT,
 };
 use crate::server_deploy::{
     build_scrcpy_launch_cmd, deploy_scrcpy_server_if_needed, load_verified_scrcpy_server,
@@ -25,7 +26,7 @@ use idock_core::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch, Notify};
 use tracing::{debug, info};
@@ -116,19 +117,27 @@ pub(crate) async fn connect_scrcpy_sockets(
 }
 
 /// Pumps framed `scrcpy-server v3.2` video packets from `video_stream` into a bounded WMF
-/// compressed AU channel while merging `PACKET_FLAG_CONFIG` (SPS/PPS/VPS) ahead of keyframes
-/// and enforcing strict IDR/reference-frame-safe byte + frame backpressure so a stalled decoder
-/// never corrupts DPB reference frames or grows RAM.
+/// compressed AU channel while:
+/// - Reading through a 64 KiB `BufReader` to cut per-packet TCP read syscalls in half.
+/// - Merging `PACKET_FLAG_CONFIG` (SPS/PPS/VPS) ahead of every IDR keyframe.
+/// - Using bounded backpressure (`60ms` soft wait) instead of aggressive `try_send` drops on
+///   lossless TCP so momentary 10–15ms decode jitter never artificially corrupts a GOP.
+/// - Enforcing strict IDR/reference-frame-safe shedding if the decoder genuinely stalls (> 60ms)
+///   or exceeds the live byte ceiling, logging actual measured IDR cadence & recovery time.
 pub(crate) async fn run_video_demux_loop(
-    mut video_stream: TcpStream,
+    video_stream: TcpStream,
     au_tx: mpsc::Sender<CompressedAccessUnit>,
     queued_bytes: Arc<AtomicUsize>,
     max_queued_bytes_live: Arc<AtomicUsize>,
     telemetry: TelemetryTracker,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<()> {
+    let mut reader = BufReader::with_capacity(64 * 1024, video_stream);
     let mut latest_config: Option<Vec<u8>> = None;
     let mut discontinuity_pending = false;
+    let mut discontinuity_started_at: Option<Instant> = None;
+    let mut last_idr_at: Option<Instant> = None;
+    let mut idr_count: u64 = 0;
 
     loop {
         if *shutdown_rx.borrow() {
@@ -141,12 +150,29 @@ pub(crate) async fn run_video_demux_loop(
                 }
                 continue;
             }
-            res = read_stream_packet(&mut video_stream) => res?,
+            res = read_stream_packet(&mut reader) => res?,
         };
 
         if pkt.is_config {
             latest_config = Some(pkt.payload);
             continue;
+        }
+
+        if pkt.is_keyframe {
+            let now = Instant::now();
+            idr_count = idr_count.saturating_add(1);
+            if let Some(prev_idr) = last_idr_at {
+                let idr_dt_ms = now.saturating_duration_since(prev_idr).as_secs_f32() * 1000.0;
+                if idr_count <= 5 || idr_count.is_multiple_of(15) {
+                    info!(
+                        "Android IDR #{} observed (actual_idr_interval={:.0}ms, size={}B)",
+                        idr_count,
+                        idr_dt_ms,
+                        pkt.payload.len()
+                    );
+                }
+            }
+            last_idr_at = Some(now);
         }
 
         // Codec-safe reference-frame guard: after any dropped P-frame, drop subsequent P-frames
@@ -177,6 +203,9 @@ pub(crate) async fn run_video_demux_loop(
         let cur_bytes = queued_bytes.load(Ordering::Acquire);
         if cur_bytes.saturating_add(au_len) > max_queued_bytes && !pkt.is_keyframe {
             telemetry.record_compressed_drop();
+            if !discontinuity_pending {
+                discontinuity_started_at = Some(Instant::now());
+            }
             discontinuity_pending = true;
             continue;
         }
@@ -191,66 +220,136 @@ pub(crate) async fn run_video_demux_loop(
             discontinuity: discontinuity_pending,
         };
 
-        match au_tx.try_send(au) {
-            Ok(()) => {
-                queued_bytes.fetch_add(au_len, Ordering::AcqRel);
-                discontinuity_pending = false;
+        // Bounded backpressure on lossless TCP: wait up to 60ms (80ms for IDR) for a decoder slot
+        // instead of immediately corrupting the GOP on transient 10-15ms decode jitter.
+        let send_timeout = if pkt.is_keyframe {
+            Duration::from_millis(80)
+        } else {
+            Duration::from_millis(60)
+        };
+        let send_res = tokio::select! {
+            res = shutdown_rx.changed() => {
+                if res.is_err() || *shutdown_rx.borrow() {
+                    return Ok(());
+                }
+                continue;
             }
-            Err(mpsc::error::TrySendError::Full(au_back)) => {
-                if pkt.is_keyframe {
-                    // Briefly await 1 slot for an IDR recovery frame so 90/120 FPS bursts don't
-                    // needlessly discard the keyframe needed to clear a discontinuity.
-                    match tokio::time::timeout(Duration::from_millis(20), au_tx.send(au_back)).await
-                    {
-                        Ok(Ok(())) => {
-                            queued_bytes.fetch_add(au_len, Ordering::AcqRel);
-                            discontinuity_pending = false;
-                        }
-                        Ok(Err(_)) => return Ok(()),
-                        Err(_) => {
-                            telemetry.record_compressed_drop();
-                            discontinuity_pending = true;
-                        }
+            res = tokio::time::timeout(send_timeout, au_tx.send(au)) => res,
+        };
+
+        match send_res {
+            Ok(Ok(())) => {
+                queued_bytes.fetch_add(au_len, Ordering::AcqRel);
+                if discontinuity_pending {
+                    if let Some(started) = discontinuity_started_at.take() {
+                        info!(
+                            "Android IDR discontinuity recovered in {:.1}ms",
+                            started.elapsed().as_secs_f32() * 1000.0
+                        );
                     }
-                } else {
-                    telemetry.record_compressed_drop();
-                    discontinuity_pending = true;
+                    discontinuity_pending = false;
                 }
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => {
+            Ok(Err(_)) => {
                 return Ok(());
+            }
+            Err(_) => {
+                telemetry.record_compressed_drop();
+                if !discontinuity_pending {
+                    discontinuity_started_at = Some(Instant::now());
+                }
+                discontinuity_pending = true;
             }
         }
     }
 }
 
-/// Spawns control writer + device message reader tasks for one established control socket.
+const MAX_CONTROL_BATCH_PACKETS: usize = 32;
+const SCRCPY_TOUCH_PACKET_LEN: usize = 32;
+
+/// Coalesces consecutive `CTRL_TYPE_INJECT_TOUCH_EVENT(ACTION_MOVE)` packets sharing the EXACT
+/// same `pointer_id` AND screen dimensions (rotation epoch) inside an already-queued batch, while
+/// strictly preserving every `ACTION_DOWN`, `ACTION_UP`, `ACTION_CANCEL`, multi-touch pointer,
+/// rotation boundary, scroll, keyboard, and clipboard packet in exact FIFO order.
+pub(crate) fn coalesce_control_batch(packets: &[Vec<u8>]) -> (Vec<u8>, bool) {
+    let mut kept: Vec<&[u8]> = Vec::with_capacity(packets.len());
+    let mut has_move = false;
+
+    for pkt in packets {
+        let is_touch_move = pkt.len() == SCRCPY_TOUCH_PACKET_LEN
+            && pkt[0] == CTRL_TYPE_INJECT_TOUCH_EVENT
+            && pkt[1] == ACTION_MOVE;
+        if is_touch_move {
+            has_move = true;
+            if let Some(prev) = kept.last_mut() {
+                let prev_is_same_move = prev.len() == SCRCPY_TOUCH_PACKET_LEN
+                    && prev[0] == CTRL_TYPE_INJECT_TOUCH_EVENT
+                    && prev[1] == ACTION_MOVE
+                    // Same pointer_id (8 bytes) AND same screen width/height (4 bytes = rotation epoch)
+                    && prev[2..10] == pkt[2..10]
+                    && prev[18..22] == pkt[18..22];
+                if prev_is_same_move {
+                    *prev = pkt.as_slice();
+                    continue;
+                }
+            }
+        }
+        kept.push(pkt.as_slice());
+    }
+
+    let total_bytes: usize = kept.iter().map(|s| s.len()).sum();
+    let mut out = Vec::with_capacity(total_bytes);
+    for s in kept {
+        out.extend_from_slice(s);
+    }
+    (out, has_move)
+}
+
+/// Spawns zero-wait batched control writer + device message reader tasks for one control socket.
 pub(crate) fn spawn_control_io_tasks(
     control_stream: TcpStream,
     mut ctrl_rx: mpsc::Receiver<Vec<u8>>,
     session_id: SessionId,
     last_device_clipboard: Arc<Mutex<String>>,
     clipboard_guard: Option<ClipboardLoopGuard>,
+    telemetry: TelemetryTracker,
     shutdown_rx: watch::Receiver<bool>,
 ) {
     let (mut reader, mut writer) = control_stream.into_split();
     let mut write_shutdown = shutdown_rx.clone();
     tokio::spawn(async move {
+        let mut batch: Vec<Vec<u8>> = Vec::with_capacity(MAX_CONTROL_BATCH_PACKETS);
         loop {
-            tokio::select! {
+            batch.clear();
+            let first = tokio::select! {
                 res = write_shutdown.changed() => {
                     if res.is_err() || *write_shutdown.borrow() {
                         break;
                     }
+                    continue;
                 }
                 maybe = ctrl_rx.recv() => {
-                    let Some(pkt) = maybe else { break };
-                    if let Err(e) = writer.write_all(&pkt).await {
-                        debug!("Android control writer closed ({session_id}): {e}");
-                        break;
+                    match maybe {
+                        Some(pkt) => pkt,
+                        None => break,
                     }
                 }
+            };
+            batch.push(first);
+            // Zero-wait drain: coalesce any already-queued packets without adding artificial delay.
+            while batch.len() < MAX_CONTROL_BATCH_PACKETS {
+                match ctrl_rx.try_recv() {
+                    Ok(next) => batch.push(next),
+                    Err(_) => break,
+                }
             }
+            let (wire_bytes, has_move) = coalesce_control_batch(&batch);
+            let t0 = Instant::now();
+            if let Err(e) = writer.write_all(&wire_bytes).await {
+                debug!("Android control writer closed ({session_id}): {e}");
+                break;
+            }
+            telemetry.record_hid_send(t0.elapsed().as_secs_f32() * 1000.0, has_move);
         }
     });
 
@@ -399,4 +498,52 @@ pub async fn start_android_mirror_session(
         audio_ctrl,
         retry_notify,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scrcpy_proto::{
+        encode_inject_keycode, encode_inject_touch_event, ACTION_DOWN, ACTION_UP, AKEYCODE_BACK,
+    };
+
+    #[test]
+    fn coalesce_control_batch_merges_same_pointer_moves_and_preserves_edges_pinch_and_rotation() {
+        let down =
+            encode_inject_touch_event(ACTION_DOWN, 1, 100, 200, 1080, 2400, 1.0, 0, 0).to_vec();
+        let mv1 =
+            encode_inject_touch_event(ACTION_MOVE, 1, 120, 220, 1080, 2400, 1.0, 0, 0).to_vec();
+        let mv2 =
+            encode_inject_touch_event(ACTION_MOVE, 1, 140, 240, 1080, 2400, 1.0, 0, 0).to_vec();
+        let mv3 =
+            encode_inject_touch_event(ACTION_MOVE, 1, 160, 260, 1080, 2400, 1.0, 0, 0).to_vec();
+        // Rotation boundary (landscape 2400x1080) MUST NOT coalesce with portrait move
+        let mv_rot =
+            encode_inject_touch_event(ACTION_MOVE, 1, 500, 400, 2400, 1080, 1.0, 0, 0).to_vec();
+        // Second finger (pinch pointer_id=102) MUST NOT coalesce with pointer_id=1
+        let mv_p2 =
+            encode_inject_touch_event(ACTION_MOVE, 102, 700, 400, 2400, 1080, 1.0, 0, 0).to_vec();
+        let up = encode_inject_touch_event(ACTION_UP, 1, 500, 400, 2400, 1080, 0.0, 0, 0).to_vec();
+        let key = encode_inject_keycode(ACTION_DOWN, AKEYCODE_BACK, 0, 0).to_vec();
+
+        let (wire, has_move) = coalesce_control_batch(&[
+            down.clone(),
+            mv1,
+            mv2,
+            mv3.clone(),
+            mv_rot.clone(),
+            mv_p2.clone(),
+            up.clone(),
+            key.clone(),
+        ]);
+        assert!(has_move);
+        // Expected kept: down (32) + mv3 (32) + mv_rot (32) + mv_p2 (32) + up (32) + key (14) = 174 bytes
+        assert_eq!(wire.len(), 32 * 5 + 14);
+        assert_eq!(&wire[0..32], down.as_slice());
+        assert_eq!(&wire[32..64], mv3.as_slice());
+        assert_eq!(&wire[64..96], mv_rot.as_slice());
+        assert_eq!(&wire[96..128], mv_p2.as_slice());
+        assert_eq!(&wire[128..160], up.as_slice());
+        assert_eq!(&wire[160..174], key.as_slice());
+    }
 }

@@ -19,7 +19,7 @@ use crate::server_deploy::{generate_session_scid, ScrcpyLaunchOptions, ScrcpyVid
 use crate::session::{
     connect_scrcpy_sockets, run_video_demux_loop, spawn_control_io_tasks, EstablishedScrcpySockets,
 };
-use crate::wireless::connect_discovered_wireless_debugging;
+use crate::wireless::{connect_discovered_wireless_debugging, owned_wifi_endpoints};
 use idock_core::{
     ClipboardLoopGuard, CompressedAccessUnit, ConnectionType, IdockConfig, LiveAudioController,
     SessionBudgetAllocation, SessionLifecycle, SessionState, TelemetryTracker, VideoFrame,
@@ -149,22 +149,19 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                             connect_discovered_wireless_debugging(&adb, Duration::from_millis(550))
                                 .await;
                     }
-                    // Locate best available transport for the SAME physical Android device.
+                    // Locate best available transport for the EXACT SAME physical Android device
+                    // (strict PhysicalDeviceId match — never jump to a different device on DHCP reuse).
                     let devs = discover_android_devices(&config).await;
                     if let Some(matched) = devs
                         .iter()
                         .find(|d| {
                             !d.unauthorized
-                                && (d.physical_serial == physical_serial
-                                    || d.transport_serial == current_serial)
+                                && d.physical_serial == physical_serial
                                 && d.connection == ConnectionType::Usb
                         })
                         .or_else(|| {
-                            devs.iter().find(|d| {
-                                !d.unauthorized
-                                    && (d.physical_serial == physical_serial
-                                        || d.transport_serial == current_serial)
-                            })
+                            devs.iter()
+                                .find(|d| !d.unauthorized && d.physical_serial == physical_serial)
                         })
                     {
                         current_serial = matched.transport_serial.clone();
@@ -205,8 +202,18 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                             est
                         }
                         Err(e) => {
+                            let err_str = e.to_string();
+                            // If this was an iDock-owned Wi-Fi endpoint that rotated/went offline,
+                            // prune it cleanly so the next attempt picks up the fresh port.
+                            if current_is_wifi
+                                && err_str.to_ascii_lowercase().contains("offline")
+                                && owned_wifi_endpoints().is_owned(&current_serial)
+                            {
+                                let _ = adb.disconnect_wifi(&current_serial).await;
+                                owned_wifi_endpoints().remove(&current_serial);
+                            }
                             warn!(
-                                "Android reconnect attempt {attempts}/{MAX_RECONNECT_ATTEMPTS} failed on {current_serial}: {e}"
+                                "Android reconnect attempt {attempts}/{MAX_RECONNECT_ATTEMPTS} failed on {current_serial}: {err_str}"
                             );
                             telemetry.record_error(format!(
                                 "Đang kết nối lại Android ({attempts}/{MAX_RECONNECT_ATTEMPTS})..."
@@ -273,6 +280,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                 session_id,
                 Arc::clone(&last_device_clipboard),
                 clipboard_guard.clone(),
+                telemetry.clone(),
                 gen_stop_rx.clone(),
             );
 

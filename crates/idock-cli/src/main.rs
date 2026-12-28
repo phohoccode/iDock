@@ -283,6 +283,14 @@ enum Commands {
         #[arg(long)]
         max_size: Option<u32>,
 
+        /// Prefer HEVC/H.265 encoder on Android instead of H.264
+        #[arg(long)]
+        hevc: bool,
+
+        /// Disable PC audio streaming for this session (useful for Audio ON/OFF A/B benchmarks)
+        #[arg(long)]
+        no_audio: bool,
+
         /// CoreDevice AVCMediaStreamNegotiatorMode override on USB (auto, 2, 5, 7, 9)
         #[arg(long, value_enum, default_value = "auto")]
         negotiator_mode: NegotiatorModeArg,
@@ -458,6 +466,8 @@ fn run_app() -> Result<()> {
             backend,
             fps,
             max_size,
+            hevc,
+            no_audio,
             negotiator_mode,
             poc_audio,
         } => {
@@ -482,6 +492,13 @@ fn run_app() -> Result<()> {
             }
             if let Some(ms) = max_size {
                 cfg.android_max_size = if ms == 0 { None } else { Some(ms.max(320)) };
+            }
+            if hevc {
+                cfg.android_prefer_hevc = true;
+            }
+            if no_audio {
+                cfg.enable_audio = false;
+                cfg.android_enable_audio = false;
             }
             let pref: VideoBackendPreference = backend.into();
             if pref == VideoBackendPreference::Mock {
