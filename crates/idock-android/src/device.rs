@@ -59,6 +59,14 @@ pub async fn discover_android_devices(config: &IdockConfig) -> Vec<AndroidDevice
         }
     }
 
+    // Attach already-paired Android 11+ Wireless Debugging devices advertised via mDNS
+    // (`_adb-tls-connect._tcp.local.`). Never enables `adb tcpip` or mutates device settings.
+    let _ = crate::wireless::connect_discovered_wireless_debugging(
+        &adb,
+        std::time::Duration::from_millis(450),
+    )
+    .await;
+
     let Ok(entries) = adb.list_devices().await else {
         return Vec::new();
     };

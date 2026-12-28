@@ -16,7 +16,10 @@ use crate::cmd_probe::{
     run_doctor, run_inspect, run_probe_audio_masks, run_probe_stream, run_probe_video_caps,
     ProbeStreamOptions,
 };
-use crate::cmd_setup::{run_ddi_mount, run_devices, run_wifi_forget, run_wifi_pair};
+use crate::cmd_setup::{
+    run_android_wifi_pair, run_android_wireless_pair, run_ddi_mount, run_devices, run_wifi_forget,
+    run_wifi_pair,
+};
 use crate::gui_backend::CliHubCallbacks;
 use crate::logging::{show_windows_startup_error_dialog, GuiLogMakeWriter};
 use anyhow::{Context, Result};
@@ -155,6 +158,21 @@ enum Commands {
     WifiForget {
         /// Device UDID to remove from local wireless pairing storage
         udid: String,
+    },
+
+    /// Explicitly enable classic ADB over Wi-Fi (TCP/IP 5555) on a USB-connected Android device
+    AndroidWifiPair {
+        /// Optional Android USB serial (auto-selects first USB Android if omitted)
+        #[arg(long)]
+        serial: Option<String>,
+    },
+
+    /// Explicitly pair with Android 11+ Wireless Debugging using `<ip:port>` and 6-digit pairing code
+    AndroidWirelessPair {
+        /// Pairing endpoint shown on Android (`ip:port`, e.g. `192.168.1.42:37123`)
+        endpoint: String,
+        /// 6-digit pairing code shown on Android Wireless Debugging screen
+        code: String,
     },
 
     /// Verify Zero-WDA CoreDevice HEVC stream + WMF hardware decode live for a few seconds
@@ -384,6 +402,12 @@ fn run_app() -> Result<()> {
         Commands::DdiMount => run_ddi_mount(&rt, &config),
         Commands::WifiPair => run_wifi_pair(&rt, &config),
         Commands::WifiForget { udid } => run_wifi_forget(&udid),
+        Commands::AndroidWifiPair { serial } => {
+            run_android_wifi_pair(&rt, &config, serial.as_deref())
+        }
+        Commands::AndroidWirelessPair { endpoint, code } => {
+            run_android_wireless_pair(&rt, &config, &endpoint, &code)
+        }
         Commands::ProbeStream {
             seconds,
             wifi,

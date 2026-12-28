@@ -3,31 +3,30 @@
 //! - Direct `localabstract:scrcpy_{scid:08x}` sockets (zero TCP port collision across N devices)
 //! - Bounded compressed video queue with byte + frame backpressure
 //! - Shared WMF D3D11VA hardware H.264/HEVC decoding (`WmfAnnexBVideoSource`)
-//! - Independent per-session lifecycle, cancellation, and cleanup on drop.
+//! - Generation-guarded automatic reconnect supervisor and clean per-session teardown.
 
 use crate::adb::{AdbClient, DEFAULT_ADB_ADDR};
 use crate::input::AndroidScrcpyInputBackend;
+use crate::reconnect::{build_launch_opts, spawn_android_reconnect_supervisor};
 use crate::scrcpy_proto::{
-    read_device_message, read_stream_packet, read_video_handshake, DeviceMessage, VIDEO_CODEC_H265,
+    read_device_message, read_stream_packet, read_video_handshake, DeviceMessage,
 };
 use crate::server_deploy::{
-    build_scrcpy_launch_cmd, deploy_scrcpy_server_if_needed, generate_session_scid,
-    load_verified_scrcpy_server, scrcpy_socket_name, ScrcpyLaunchOptions, ScrcpyVideoCodecArg,
+    build_scrcpy_launch_cmd, deploy_scrcpy_server_if_needed, load_verified_scrcpy_server,
+    scrcpy_socket_name, ScrcpyLaunchOptions,
 };
 use idock_core::{
     ClipboardLoopGuard, CompressedAccessUnit, DevicePlatform, IdockConfig, IdockError,
     InputBackend, LiveAudioController, PhysicalDeviceId, Result, ScreenSize,
-    SessionBudgetAllocation, SessionId, SessionLifecycle, SessionState, TelemetryTracker,
-    VideoFrame, VideoSource,
+    SessionBudgetAllocation, SessionId, SessionLifecycle, TelemetryTracker, VideoFrame,
 };
-use idock_video::{AnnexBVideoConfig, WmfAnnexBVideoSource, WmfCodec};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch};
-use tracing::{debug, info, warn};
+use tokio::sync::{mpsc, watch, Notify};
+use tracing::{debug, info};
 
 /// Active Android mirror session ready to plug straight into `PhoneWindow` / `ControlHubApp`.
 pub struct AndroidMirrorSession {
@@ -42,9 +41,10 @@ pub struct AndroidMirrorSession {
     pub android_input: Arc<AndroidScrcpyInputBackend>,
     pub telemetry: TelemetryTracker,
     pub audio_ctrl: Option<LiveAudioController>,
+    pub retry_notify: Arc<Notify>,
 }
 
-/// Low-level established scrcpy-server socket bundle (reused by Phase 3 auto-reconnect and Phase 4 audio).
+/// Low-level established scrcpy-server socket bundle (reused by auto-reconnect and audio).
 pub(crate) struct EstablishedScrcpySockets {
     pub(crate) _server_shell: TcpStream,
     pub(crate) video_stream: TcpStream,
@@ -69,7 +69,6 @@ pub(crate) async fn connect_scrcpy_sockets(
     let server_shell = adb.spawn_shell(serial, &launch_cmd).await?;
 
     let sock_name = scrcpy_socket_name(launch_opts.scid);
-    // Server takes ~80-350ms to bind its LocalServerSocket after app_process starts.
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut video_stream = loop {
         match adb.connect_localabstract(serial, &sock_name).await {
@@ -253,7 +252,7 @@ pub(crate) fn spawn_control_io_tasks(
     });
 }
 
-/// Starts a full Android USB or Wi-Fi mirror + control session.
+/// Starts a full Android USB or Wi-Fi mirror + control session with automatic reconnect supervision.
 #[allow(clippy::too_many_arguments)]
 pub async fn start_android_mirror_session(
     transport_serial: &str,
@@ -273,25 +272,8 @@ pub async fn start_android_mirror_session(
     }
 
     let (_server_path, server_bytes) = load_verified_scrcpy_server()?;
-    let codec_arg = if config.android_prefer_hevc {
-        ScrcpyVideoCodecArg::H265
-    } else {
-        ScrcpyVideoCodecArg::H264
-    };
-    let bitrate_mbps = config
-        .android_bitrate_mbps
-        .min(budget.android_bitrate_mbps)
-        .max(2);
-    let target_fps = config.target_fps.min(budget.target_fps).clamp(15, 60);
-    let launch_opts = ScrcpyLaunchOptions {
-        scid: generate_session_scid(),
-        codec: codec_arg,
-        max_fps: target_fps,
-        bitrate_bps: bitrate_mbps * 1_000_000,
-        max_size: config.android_max_size,
-        enable_audio: false, // Phase 4 enables RAW PCM 48kHz audio socket
-        turn_screen_off: config.android_turn_screen_off,
-    };
+    let server_bytes = Arc::new(server_bytes);
+    let launch_opts = build_launch_opts(config, &budget);
 
     let established =
         connect_scrcpy_sockets(&adb, transport_serial, &server_bytes, &launch_opts).await?;
@@ -300,109 +282,49 @@ pub async fn start_android_mirror_session(
     let lifecycle = SessionLifecycle::new(phys, DevicePlatform::Android);
     let session_id = lifecycle.session_id;
     let shutdown_tx = lifecycle.cancellation().sender();
-    let shutdown_rx = lifecycle.subscribe_cancel();
 
-    let wmf_codec = if established.codec_id == VIDEO_CODEC_H265 {
-        WmfCodec::Hevc
-    } else {
-        WmfCodec::H264
-    };
-    let backend_label = match (is_wifi, wmf_codec) {
-        (false, WmfCodec::H264) => "Android USB H.264 (WMF NV12)",
-        (false, WmfCodec::Hevc) => "Android USB HEVC (WMF NV12)",
-        (true, WmfCodec::H264) => "Android Wi-Fi H.264 (WMF NV12)",
-        (true, WmfCodec::Hevc) => "Android Wi-Fi HEVC (WMF NV12)",
-    };
+    let device_name = established.device_name.clone();
+    let screen_size = established.screen_size;
 
-    telemetry.set_requested_fps(target_fps);
-    telemetry.set_negotiated_fps(Some(target_fps), None);
-    telemetry.set_backends(backend_label, "Android scrcpy v3.2 Control");
-    telemetry.set_state(SessionState::Streaming);
-
-    let (ctrl_tx, ctrl_rx) = mpsc::channel::<Vec<u8>>(budget.input_queue_soft_cap.clamp(64, 512));
+    let (init_ctrl_tx, _init_ctrl_rx) = mpsc::channel::<Vec<u8>>(1);
     let last_device_clipboard = Arc::new(Mutex::new(String::new()));
     let android_input = Arc::new(AndroidScrcpyInputBackend::new(
         session_id,
-        established.screen_size,
-        ctrl_tx,
+        screen_size,
+        init_ctrl_tx,
         Arc::clone(&last_device_clipboard),
         clipboard_guard.clone(),
     ));
 
-    spawn_control_io_tasks(
-        established.control_stream,
-        ctrl_rx,
-        session_id,
+    let (frame_tx, frame_rx) = watch::channel(None);
+    let retry_notify = Arc::new(Notify::new());
+    let audio_ctrl = if launch_opts.enable_audio {
+        Some(LiveAudioController::from_config(config))
+    } else {
+        None
+    };
+
+    spawn_android_reconnect_supervisor(
+        lifecycle.clone(),
+        transport_serial.to_string(),
+        physical_serial.to_string(),
+        is_wifi,
+        config.clone(),
+        budget,
+        server_bytes,
+        established,
+        Arc::clone(&android_input),
         last_device_clipboard,
         clipboard_guard,
-        shutdown_rx.clone(),
+        audio_ctrl.clone(),
+        frame_tx,
+        Arc::clone(&retry_notify),
+        telemetry.clone(),
     );
-
-    if config.android_turn_screen_off {
-        let _ = android_input.set_display_power(false).await;
-    }
-
-    let (frame_tx, frame_rx) = watch::channel(None);
-    let (au_tx, au_rx) =
-        mpsc::channel::<CompressedAccessUnit>(budget.compressed_queue_frames.clamp(3, 12));
-    let queued_bytes = Arc::new(AtomicUsize::new(0));
-    let seq_counter = Arc::new(AtomicU64::new(0));
-
-    let decoder_src = Box::new(
-        WmfAnnexBVideoSource::new(
-            au_rx,
-            telemetry.clone(),
-            AnnexBVideoConfig {
-                codec: wmf_codec,
-                initial_width: established.screen_size.width,
-                initial_height: established.screen_size.height,
-                source_clock_hz: 1_000_000,
-                backend_label,
-                max_pending_aus: budget.compressed_queue_frames,
-            },
-        )
-        .with_queued_bytes(Arc::clone(&queued_bytes))
-        .with_seq_counter(seq_counter)
-        .with_session_epoch(lifecycle.generation().as_u64()),
-    );
-
-    let dec_shutdown = shutdown_rx.clone();
-    tokio::spawn(async move {
-        if let Err(e) = decoder_src.run(frame_tx, dec_shutdown).await {
-            warn!("Android WMF video decoder exited ({session_id}): {e}");
-        }
-    });
-
-    let demux_tel = telemetry.clone();
-    let demux_shutdown = shutdown_rx.clone();
-    let max_bytes = budget.compressed_queue_bytes;
-    let shell_guard = established._server_shell;
-    tokio::spawn(async move {
-        let _keep_shell_alive = shell_guard;
-        if let Err(e) = run_video_demux_loop(
-            established.video_stream,
-            au_tx,
-            queued_bytes,
-            max_bytes,
-            demux_tel.clone(),
-            demux_shutdown,
-        )
-        .await
-        {
-            warn!("Android video demux ended ({session_id}): {e}");
-            demux_tel.record_error(e.to_string());
-        }
-    });
 
     info!(
-        "Android session {} started on {} ({}x{}, {:?}, {} Mbps, {} FPS)",
-        session_id,
-        transport_serial,
-        established.screen_size.width,
-        established.screen_size.height,
-        wmf_codec,
-        bitrate_mbps,
-        target_fps
+        "Android session {} supervised on {} ({}x{}, wifi={})",
+        session_id, transport_serial, screen_size.width, screen_size.height, is_wifi
     );
 
     let input: Arc<dyn InputBackend> = android_input.clone();
@@ -410,13 +332,14 @@ pub async fn start_android_mirror_session(
         session_id,
         lifecycle,
         transport_serial: transport_serial.to_string(),
-        device_name: established.device_name,
-        screen_size: established.screen_size,
+        device_name,
+        screen_size,
         frame_rx,
         shutdown_tx,
         input,
         android_input,
         telemetry,
-        audio_ctrl: None,
+        audio_ctrl,
+        retry_notify,
     })
 }

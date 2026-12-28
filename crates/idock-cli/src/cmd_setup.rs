@@ -126,10 +126,50 @@ pub(crate) fn run_wifi_pair(rt: &tokio::runtime::Runtime, config: &IdockConfig) 
 }
 
 pub(crate) fn run_wifi_forget(udid: &str) -> Result<()> {
-    if forget_wireless_pairing(&udid)? {
+    if forget_wireless_pairing(udid)? {
         println!("Removed saved wireless pairing record for UDID {udid}.");
     } else {
         println!("No saved wireless pairing record found for UDID {udid}.");
     }
+    Ok(())
+}
+
+pub(crate) fn run_android_wifi_pair(
+    rt: &tokio::runtime::Runtime,
+    config: &IdockConfig,
+    serial_override: Option<&str>,
+) -> Result<()> {
+    let target_serial = if let Some(s) = serial_override {
+        s.to_string()
+    } else {
+        let devs = rt.block_on(discover_android_devices(config));
+        devs.into_iter()
+            .find(|d| d.connection == ConnectionType::Usb && !d.unauthorized)
+            .map(|d| d.transport_serial)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "No ready USB Android device found via ADB. Connect USB Debugging first."
+                )
+            })?
+    };
+
+    let msg = rt.block_on(idock_android::enable_android_wifi_tcpip(
+        &target_serial,
+        config,
+    ))?;
+    println!("{msg}");
+    Ok(())
+}
+
+pub(crate) fn run_android_wireless_pair(
+    rt: &tokio::runtime::Runtime,
+    config: &IdockConfig,
+    endpoint: &str,
+    code: &str,
+) -> Result<()> {
+    let msg = rt.block_on(idock_android::pair_android_wireless_debugging(
+        endpoint, code, config,
+    ))?;
+    println!("{msg}");
     Ok(())
 }

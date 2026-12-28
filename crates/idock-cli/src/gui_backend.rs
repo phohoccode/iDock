@@ -1,6 +1,8 @@
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
 use crate::session_plan::ensure_host_preflight;
-use idock_android::{discover_android_devices, start_android_mirror_session};
+use idock_android::{
+    discover_android_devices, enable_android_wifi_tcpip, start_android_mirror_session,
+};
 use idock_core::{
     ConnectionType, DevicePlatform, FileBridgeOverview, IdockConfig, IdockError, InputBackend,
     LiveAudioController, MediaItem, MultiDeviceResourceBudget, Point, RemoteFileEntry, Result,
@@ -340,6 +342,11 @@ impl HubBackendCallbacks for CliHubCallbacks {
                 )
                 .to_string())
         })
+    }
+
+    fn android_enable_wifi(&self, serial: &str, config: &IdockConfig) -> Result<String> {
+        self.rt_handle
+            .block_on(enable_android_wifi_tcpip(serial, config))
     }
 
     fn run_doctor(&self, config: &IdockConfig) -> HubDoctorSummary {
@@ -853,7 +860,7 @@ impl CliHubCallbacks {
             shutdown_tx: sess.shutdown_tx,
             input: sess.input,
             telemetry: sess.telemetry,
-            retry_wifi_notify: None,
+            retry_wifi_notify: Some(sess.retry_notify),
             audio_ctrl: sess.audio_ctrl,
             resource_lease: None,
         })

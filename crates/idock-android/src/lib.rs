@@ -1,4 +1,5 @@
-//! `idock-android` — Native Rust Android mirroring, control, and discovery crate for iDock.
+//! `idock-android` — Native Rust Android mirroring, control, wireless debugging, and
+//! auto-reconnect crate for iDock.
 //!
 //! Architecture:
 //! - Pure-Rust ADB smart-socket client (`127.0.0.1:5037`) with zero impact on iOS-only users.
@@ -6,13 +7,17 @@
 //!   `/data/local/tmp` via pure-Rust ADB `sync:SEND` (no APK install).
 //! - Direct `localabstract:scrcpy_{scid:08x}` sockets allowing unlimited simultaneous Android
 //!   sessions alongside simultaneous iPhones.
+//! - Android 11+ Wireless Debugging (`_adb-tls-connect._tcp.local.`), explicit user-initiated
+//!   ADB TCP/IP, and generation-guarded automatic reconnection.
 
 pub mod adb;
 pub mod device;
 pub mod input;
+pub mod reconnect;
 pub mod scrcpy_proto;
 pub mod server_deploy;
 pub mod session;
+pub mod wireless;
 
 pub use adb::{
     discover_adb_binary, parse_devices_l, AdbClient, AdbDeviceEntry, AdbDeviceState,
@@ -20,6 +25,7 @@ pub use adb::{
 };
 pub use device::{discover_android_devices, query_device_wifi_ip, AndroidDeviceInfo};
 pub use input::AndroidScrcpyInputBackend;
+pub use reconnect::reconnect_backoff_delay;
 pub use scrcpy_proto::{
     AUDIO_CODEC_DISABLED, AUDIO_CODEC_RAW, SCRCPY_SERVER_DOWNLOAD_URL, SCRCPY_SERVER_SHA256,
     SCRCPY_SERVER_VERSION, VIDEO_CODEC_H264, VIDEO_CODEC_H265,
@@ -29,3 +35,8 @@ pub use server_deploy::{
     load_verified_scrcpy_server, managed_scrcpy_server_path, verify_pinned_scrcpy_server_bytes,
 };
 pub use session::{start_android_mirror_session, AndroidMirrorSession};
+pub use wireless::{
+    connect_discovered_wireless_debugging, discover_wireless_debugging_services,
+    enable_android_wifi_tcpip, pair_android_wireless_debugging, WirelessAdbService,
+    ADB_TLS_CONNECT_SERVICE, ADB_TLS_PAIRING_SERVICE, DEFAULT_ADB_TCPIP_PORT,
+};
