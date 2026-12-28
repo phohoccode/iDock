@@ -1,8 +1,9 @@
 use crate::MirrorWindowOptions;
 use idock_core::{
-    AudioControlState, ConnectionType, DevicePlatform, FileBridgeOverview, HardwareButton,
-    IdockConfig, IdockError, InputBackend, MediaFilter, MediaItem, RemoteFileEntry, ResourceLease,
-    Result, SessionId, TelemetryTracker, TransferProgress, TransferSummary, VideoFrame,
+    AudioControlState, ClipboardLoopGuard, ConnectionType, DevicePlatform, FileBridgeOverview,
+    HardwareButton, IdockConfig, IdockError, InputBackend, MediaFilter, MediaItem, RemoteFileEntry,
+    ResourceLease, Result, SessionId, TelemetryTracker, TransferProgress, TransferSummary,
+    VideoFrame,
 };
 use idock_diagnostics::{DiagnosticReport, FixAction};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -231,10 +232,23 @@ pub(crate) struct MediaPreviewState {
     pub(crate) error: Option<String>,
 }
 
+/// Resolved target device for a Native File & Media Bridge operation (iOS or Android).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FileBridgeTarget {
+    pub(crate) platform: DevicePlatform,
+    pub(crate) physical_id: String,
+    pub(crate) transport_id: String,
+    pub(crate) display_name: String,
+}
+
 /// Persistent UI state for the `Tệp tin` tab.
 #[derive(Default)]
 pub(crate) struct FileBridgeUiState {
     pub(crate) sub_tab: FileBridgeSubTab,
+    /// Explicitly chosen `physical_id` in the `Tệp tin` device switcher (`None` = auto-follow active device).
+    pub(crate) selected_device_key: Option<String>,
+    pub(crate) active_platform: DevicePlatform,
+    pub(crate) active_device_name: String,
     pub(crate) loading: bool,
     pub(crate) error: Option<String>,
     /// Shared immutable snapshot — cloning the `Arc` per frame is O(1) (~2 ns) even with 5,000+ photos.
@@ -454,6 +468,15 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     ) -> Result<HubMirrorLaunch> {
         self.start_mirror(req, config)
     }
+    fn start_mirror_with_context(
+        &self,
+        req: HubMirrorRequest,
+        config: &IdockConfig,
+        active_sessions: usize,
+        _clipboard_guard: Option<ClipboardLoopGuard>,
+    ) -> Result<HubMirrorLaunch> {
+        self.start_mirror_with_active_count(req, config, active_sessions)
+    }
     fn mount_ddi(&self, config: &IdockConfig) -> Result<String>;
     fn wifi_pair(&self, config: &IdockConfig) -> Result<String>;
     fn reveal_developer_mode(&self, config: &IdockConfig) -> Result<String>;
@@ -477,6 +500,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn load_file_bridge_overview(
         &self,
         config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
     ) -> Result<FileBridgeOverview> {
         Err(IdockError::Other(
@@ -489,6 +513,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn list_app_documents(
         &self,
         config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
         _bundle_id: &str,
         _rel_dir: &str,
@@ -504,6 +529,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn export_dcim_media(
         &self,
         config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
         _items: Vec<MediaItem>,
         _dest_dir: PathBuf,
@@ -522,6 +548,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn download_app_file(
         &self,
         config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
         _bundle_id: String,
         _remote_path: String,
@@ -541,6 +568,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn upload_files_to_app(
         &self,
         config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
         _bundle_id: String,
         _app_display_name: String,
@@ -559,6 +587,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn create_app_folder(
         &self,
         config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
         _bundle_id: &str,
         _parent_dir: &str,
@@ -574,6 +603,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn delete_app_entry(
         &self,
         config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
         _bundle_id: &str,
         _remote_path: &str,
@@ -589,6 +619,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn fetch_media_preview_bytes(
         &self,
         config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
         _remote_path: &str,
     ) -> Result<Vec<u8>> {
@@ -602,6 +633,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn fetch_media_thumbnails_batch(
         &self,
         _config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
         _remote_paths: Vec<String>,
         _cancel: Arc<AtomicBool>,
@@ -613,6 +645,7 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn download_media_to_temp(
         &self,
         config: &IdockConfig,
+        _platform: DevicePlatform,
         _udid: Option<&str>,
         _item: &MediaItem,
     ) -> Result<PathBuf> {
@@ -663,12 +696,6 @@ pub(super) enum HubEvent {
     },
     MediaThumbBatchFinished,
     MediaTempReady(std::result::Result<PathBuf, String>),
-    DeviceSnapshotLoaded {
-        physical_id: String,
-        width: u32,
-        height: u32,
-        rgba: Vec<u8>,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -723,8 +750,8 @@ pub(crate) enum UiIntent {
     RefreshAudioDevices,
     SaveConfig,
     ResetConfig,
-    ClearSnapshotCache,
     // --- Native File & Media Bridge ---
+    SelectFileDevice(String),
     RefreshFileBridge,
     SetFileBridgeTransport(idock_core::FileBridgeTransportMode),
     SetMediaViewMode(idock_core::MediaViewMode),

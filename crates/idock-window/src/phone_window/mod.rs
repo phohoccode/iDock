@@ -31,6 +31,9 @@ pub(super) struct PressState {
     last_move_sent: Instant,
     ctrl_held: bool,
     pub(super) live_touch_active: bool,
+    pub(super) live_pinch_active: bool,
+    pub(super) pinch_base_radius: f64,
+    pub(super) pinch_last_radius: f64,
 }
 
 /// Result of handling a `winit::event::WindowEvent` on a `PhoneWindow`.
@@ -169,9 +172,10 @@ impl PhoneWindow {
 
         let init_title = options.title.clone();
         let initial_video_size = options.ios_logical_size;
+        let initial_display_power_on = options.initial_display_power_on;
         Ok(Self {
             always_on_top: options.always_on_top,
-            display_power_on: true,
+            display_power_on: initial_display_power_on,
             orientation,
             last_frame_landscape: false,
             frame_portrait_size: ScreenSize::new(
@@ -329,6 +333,12 @@ impl PhoneWindow {
     }
 
     pub(crate) fn rotate_next(&mut self) -> PhoneOrientation {
+        if self.options.platform == DevicePlatform::Android {
+            // Request real Android device rotation; PhoneWindow auto-rotates seamlessly when
+            // the rotated video frame arrives from scrcpy-server.
+            self.input_dispatcher.send(InputCommand::RotateDevice);
+            return self.orientation;
+        }
         let next = self.orientation.next_manual();
         self.set_orientation(next);
         next

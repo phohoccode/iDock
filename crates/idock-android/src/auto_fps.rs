@@ -28,6 +28,8 @@ pub struct ResolvedAndroidStreamParams {
     pub effective_fps_cap: u32,
     /// Resolved `video_bit_rate` in Mbps respecting user preference, budget, and USB/Wi-Fi safety.
     pub bitrate_mbps: u32,
+    /// Effective `max_size` long-edge cap passed to `scrcpy-server` (smart Wi-Fi cap when unset).
+    pub effective_max_size: Option<u32>,
     /// Honest explanation when `requested_fps > effective_fps_cap` or active Hz < max Hz.
     pub fallback_reason: Option<String>,
 }
@@ -64,6 +66,17 @@ pub fn resolve_android_stream_params(
         budget.android_bitrate_mbps,
         is_wifi,
     );
+    // Smart Wi-Fi resolution cap when user leaves `android_max_size = None`:
+    // prevents native 1080x2400 / 1440x3200 MediaCodec frames from saturating Wi-Fi TCP.
+    let effective_max_size = match config.android_max_size {
+        Some(explicit) => Some(explicit),
+        None if is_wifi => Some(if budget.active_sessions >= 2 {
+            1280
+        } else {
+            1600
+        }),
+        None => None,
+    };
 
     let mut notes = Vec::new();
     if let Some(dev_max) = device_cap {
@@ -108,6 +121,7 @@ pub fn resolve_android_stream_params(
         configured_fps,
         effective_fps_cap,
         bitrate_mbps,
+        effective_max_size,
         fallback_reason,
     }
 }

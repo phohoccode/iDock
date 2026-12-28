@@ -15,7 +15,9 @@ use crate::auto_fps::{
 use crate::device::{discover_android_devices, query_android_display_modes, AndroidDisplayModes};
 use crate::input::AndroidScrcpyInputBackend;
 use crate::scrcpy_proto::VIDEO_CODEC_H265;
-use crate::server_deploy::{generate_session_scid, ScrcpyLaunchOptions, ScrcpyVideoCodecArg};
+use crate::server_deploy::{
+    generate_session_scid, ScrcpyAudioCodecArg, ScrcpyLaunchOptions, ScrcpyVideoCodecArg,
+};
 use crate::session::{
     connect_scrcpy_sockets, run_video_demux_loop, spawn_control_io_tasks, EstablishedScrcpySockets,
 };
@@ -59,7 +61,9 @@ pub(crate) fn spawn_android_reconnect_supervisor(
     initial_established: EstablishedScrcpySockets,
     android_input: Arc<AndroidScrcpyInputBackend>,
     last_device_clipboard: Arc<Mutex<String>>,
+    clipboard_notify: Arc<Notify>,
     clipboard_guard: Option<ClipboardLoopGuard>,
+    on_device_clipboard: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     audio_ctrl: Option<LiveAudioController>,
     frame_tx: watch::Sender<Option<VideoFrame>>,
     retry_notify: Arc<Notify>,
@@ -182,7 +186,8 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                         auto_override_fps,
                         telemetry.snapshot().monitor_refresh_hz,
                     );
-                    let launch_opts = build_launch_opts_from_resolved(&config, &next_resolved);
+                    let launch_opts =
+                        build_launch_opts_from_resolved(&config, &next_resolved, current_is_wifi);
                     match connect_scrcpy_sockets(&adb, &current_serial, &server_bytes, &launch_opts)
                         .await
                     {
@@ -279,7 +284,9 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                 ctrl_rx,
                 session_id,
                 Arc::clone(&last_device_clipboard),
+                Arc::clone(&clipboard_notify),
                 clipboard_guard.clone(),
+                on_device_clipboard.clone(),
                 telemetry.clone(),
                 gen_stop_rx.clone(),
             );
@@ -450,19 +457,27 @@ pub(crate) fn spawn_android_reconnect_supervisor(
 pub(crate) fn build_launch_opts_from_resolved(
     config: &IdockConfig,
     resolved: &ResolvedAndroidStreamParams,
+    is_wifi: bool,
 ) -> ScrcpyLaunchOptions {
     let codec = if config.android_prefer_hevc {
         ScrcpyVideoCodecArg::H265
     } else {
         ScrcpyVideoCodecArg::H264
     };
+    let audio_codec = if is_wifi && idock_video::is_experimental_libavcodec_available() {
+        ScrcpyAudioCodecArg::Aac
+    } else {
+        ScrcpyAudioCodecArg::Raw
+    };
     ScrcpyLaunchOptions {
         scid: generate_session_scid(),
         codec,
         max_fps: resolved.configured_fps.clamp(15, 120),
         bitrate_bps: resolved.bitrate_mbps.max(2) * 1_000_000,
-        max_size: config.android_max_size,
+        max_size: resolved.effective_max_size,
         enable_audio: config.android_enable_audio && config.enable_audio,
+        audio_codec,
+        is_wifi,
         turn_screen_off: config.android_turn_screen_off,
     }
 }

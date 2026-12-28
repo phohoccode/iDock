@@ -166,14 +166,12 @@ fn render_hub_shot(
         let mut intents: Vec<UiIntent> = Vec::new();
         full_output = ctx.run(raw_input.clone(), |ctx| {
             ctx.set_pixels_per_point(scale);
-            let empty_snapshots = std::collections::HashMap::new();
             draw_ios_control_hub(
                 ctx,
                 pal,
                 &mut tab,
                 false,
                 devices,
-                &empty_snapshots,
                 &empty_connecting,
                 false,
                 None,

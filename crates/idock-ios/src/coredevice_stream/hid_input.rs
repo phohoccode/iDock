@@ -401,7 +401,9 @@ impl InputBackend for CoreDeviceInputBackend {
                 HardwareButton::VolumeDown => (0x0Cu64, 0xEAu64),
                 HardwareButton::Mute => (0x0Cu64, 0xE2u64),
                 HardwareButton::Lock => (0x0Cu64, 0x30u64),
-                HardwareButton::Back | HardwareButton::ToggleDisplayPower => return Ok(()),
+                HardwareButton::Back
+                | HardwareButton::ToggleDisplayPower
+                | HardwareButton::ExpandNotifications => return Ok(()),
             };
             run_hid_op(
                 &mut stop_rx,
@@ -587,7 +589,15 @@ fn key_action_to_hid(action: KeyAction) -> (&'static [u64], u64) {
         KeyAction::ArrowLeft => (&[], 0x50),
         KeyAction::ArrowDown => (&[], 0x51),
         KeyAction::ArrowUp => (&[], 0x52),
+        KeyAction::SelectRight => (&[HID_MOD_LEFT_SHIFT], 0x4F),
+        KeyAction::SelectLeft => (&[HID_MOD_LEFT_SHIFT], 0x50),
+        KeyAction::SelectDown => (&[HID_MOD_LEFT_SHIFT], 0x51),
+        KeyAction::SelectUp => (&[HID_MOD_LEFT_SHIFT], 0x52),
+        KeyAction::Home => (&[], 0x4A),
+        KeyAction::PageUp => (&[], 0x4B),
         KeyAction::Delete => (&[], 0x4C),
+        KeyAction::End => (&[], 0x4D),
+        KeyAction::PageDown => (&[], 0x4E),
         KeyAction::Tab => (&[], 0x2B),
         KeyAction::SelectAll => (&[HID_MOD_LEFT_GUI], 0x04),
         KeyAction::Copy => (&[HID_MOD_LEFT_GUI], 0x06),

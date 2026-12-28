@@ -351,8 +351,8 @@ impl InputBackend for WdaInputBackend {
                 )
                 .await?;
             }
-            HardwareButton::ToggleDisplayPower => {
-                // iOS does not expose display-off-while-mirroring over WDA; no-op.
+            HardwareButton::ToggleDisplayPower | HardwareButton::ExpandNotifications => {
+                // Android-specific controls; no-op over iOS WDA.
             }
         }
         Ok(())

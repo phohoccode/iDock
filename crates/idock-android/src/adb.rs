@@ -6,15 +6,36 @@
 use idock_core::{ConnectionType, IdockError, Result};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tracing::{debug, info};
 
 pub const DEFAULT_ADB_ADDR: &str = "127.0.0.1:5037";
 const ADB_CONNECT_TIMEOUT: Duration = Duration::from_millis(350);
 const ADB_CMD_TIMEOUT: Duration = Duration::from_secs(5);
+const ADB_SYNC_IO_TIMEOUT: Duration = Duration::from_secs(20);
 const ADB_SYNC_CHUNK: usize = 64 * 1024;
+
+/// A single directory entry returned by pure-Rust ADB `sync:LIST` (`DENT`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdbSyncEntry {
+    pub name: String,
+    pub mode: u32,
+    pub size: u32,
+    pub mtime: u32,
+}
+
+impl AdbSyncEntry {
+    pub const fn is_dir(&self) -> bool {
+        (self.mode & 0o17_0000) == 0o04_0000
+    }
+
+    pub const fn is_symlink(&self) -> bool {
+        (self.mode & 0o17_0000) == 0o12_0000
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdbDeviceState {
@@ -185,10 +206,20 @@ impl AdbClient {
 
     /// Runs a short shell command on `serial` and returns its UTF-8 stdout.
     pub async fn shell(&self, serial: &str, cmd: &str) -> Result<String> {
+        self.shell_with_timeout(serial, cmd, ADB_CMD_TIMEOUT).await
+    }
+
+    /// Runs a shell command on `serial` with a custom timeout (useful for large `/sdcard` scans).
+    pub async fn shell_with_timeout(
+        &self,
+        serial: &str,
+        cmd: &str,
+        timeout: Duration,
+    ) -> Result<String> {
         let mut stream = self.open_transport(serial).await?;
         Self::send_command(&mut stream, &format!("shell:{cmd}")).await?;
         let mut buf = Vec::new();
-        tokio::time::timeout(ADB_CMD_TIMEOUT, stream.read_to_end(&mut buf))
+        tokio::time::timeout(timeout, stream.read_to_end(&mut buf))
             .await
             .map_err(|_| IdockError::Other(format!("ADB shell timeout: {cmd}")))?
             .map_err(|e| IdockError::Other(format!("ADB shell read error: {e}")))?;
@@ -305,6 +336,350 @@ impl AdbClient {
         let _ = stream.write_all(b"QUIT\0\0\0\0").await;
         if &status[0..4] == b"OKAY" {
             Ok(())
+        } else {
+            let err_len = u32::from_le_bytes([status[4], status[5], status[6], status[7]]) as usize;
+            let mut msg = vec![0u8; err_len.min(1024)];
+            let _ = stream.read_exact(&mut msg).await;
+            Err(IdockError::Other(format!(
+                "ADB sync SEND failed: {}",
+                String::from_utf8_lossy(&msg)
+            )))
+        }
+    }
+
+    /// Lists entries inside `remote_dir` via pure-Rust ADB `sync:LIST` (exact UTF-8 filenames,
+    /// zero shell escaping issues).
+    pub async fn sync_list(&self, serial: &str, remote_dir: &str) -> Result<Vec<AdbSyncEntry>> {
+        let mut stream = self.open_transport(serial).await?;
+        Self::send_command(&mut stream, "sync:").await?;
+
+        let path_bytes = remote_dir.as_bytes();
+        let mut req = Vec::with_capacity(8 + path_bytes.len());
+        req.extend_from_slice(b"LIST");
+        req.extend_from_slice(&(path_bytes.len() as u32).to_le_bytes());
+        req.extend_from_slice(path_bytes);
+        tokio::time::timeout(ADB_CMD_TIMEOUT, stream.write_all(&req))
+            .await
+            .map_err(|_| IdockError::Other("ADB sync LIST write timeout".into()))?
+            .map_err(|e| IdockError::Other(format!("ADB sync LIST write failed: {e}")))?;
+
+        let mut entries = Vec::new();
+        let mut hdr = [0u8; 20];
+        loop {
+            tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.read_exact(&mut hdr[..4]))
+                .await
+                .map_err(|_| IdockError::Other("ADB sync LIST read timeout".into()))?
+                .map_err(|e| IdockError::Other(format!("ADB sync LIST read failed: {e}")))?;
+
+            match &hdr[0..4] {
+                b"DENT" => {
+                    tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.read_exact(&mut hdr[4..20]))
+                        .await
+                        .map_err(|_| IdockError::Other("ADB sync DENT header timeout".into()))?
+                        .map_err(|e| {
+                            IdockError::Other(format!("ADB sync DENT header failed: {e}"))
+                        })?;
+                    let mode = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+                    let size = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]);
+                    let mtime = u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]);
+                    let name_len =
+                        u32::from_le_bytes([hdr[16], hdr[17], hdr[18], hdr[19]]) as usize;
+                    if name_len > 4096 {
+                        return Err(IdockError::Other(format!(
+                            "ADB sync DENT filename too long: {name_len}"
+                        )));
+                    }
+                    let mut name_buf = vec![0u8; name_len];
+                    tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.read_exact(&mut name_buf))
+                        .await
+                        .map_err(|_| IdockError::Other("ADB sync DENT name timeout".into()))?
+                        .map_err(|e| {
+                            IdockError::Other(format!("ADB sync DENT name failed: {e}"))
+                        })?;
+                    let name = String::from_utf8_lossy(&name_buf).into_owned();
+                    if name != "." && name != ".." {
+                        entries.push(AdbSyncEntry {
+                            name,
+                            mode,
+                            size,
+                            mtime,
+                        });
+                    }
+                }
+                b"DONE" => {
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(500),
+                        stream.read_exact(&mut hdr[4..20]),
+                    )
+                    .await;
+                    break;
+                }
+                b"FAIL" => {
+                    let mut len_b = [0u8; 4];
+                    let _ = stream.read_exact(&mut len_b).await;
+                    let err_len = (u32::from_le_bytes(len_b) as usize).min(1024);
+                    let mut msg = vec![0u8; err_len];
+                    let _ = stream.read_exact(&mut msg).await;
+                    return Err(IdockError::Other(format!(
+                        "ADB sync LIST failed: {}",
+                        String::from_utf8_lossy(&msg)
+                    )));
+                }
+                other => {
+                    return Err(IdockError::Other(format!(
+                        "Unexpected ADB sync LIST tag: {:?}",
+                        String::from_utf8_lossy(other)
+                    )));
+                }
+            }
+        }
+        let _ = stream.write_all(b"QUIT\0\0\0\0").await;
+        Ok(entries)
+    }
+
+    /// Streams `remote_path` from Android directly into `writer` via pure-Rust ADB `sync:RECV`
+    /// with instant cancellation and chunked byte progress reporting.
+    pub async fn sync_recv_to_writer<W, F>(
+        &self,
+        serial: &str,
+        remote_path: &str,
+        writer: &mut W,
+        cancel: &AtomicBool,
+        mut on_chunk: F,
+    ) -> Result<u64>
+    where
+        W: AsyncWrite + Unpin,
+        F: FnMut(u64),
+    {
+        let mut stream = self.open_transport(serial).await?;
+        Self::send_command(&mut stream, "sync:").await?;
+
+        let path_bytes = remote_path.as_bytes();
+        let mut req = Vec::with_capacity(8 + path_bytes.len());
+        req.extend_from_slice(b"RECV");
+        req.extend_from_slice(&(path_bytes.len() as u32).to_le_bytes());
+        req.extend_from_slice(path_bytes);
+        tokio::time::timeout(ADB_CMD_TIMEOUT, stream.write_all(&req))
+            .await
+            .map_err(|_| IdockError::Other("ADB sync RECV write timeout".into()))?
+            .map_err(|e| IdockError::Other(format!("ADB sync RECV write failed: {e}")))?;
+
+        let mut total_written: u64 = 0;
+        let mut hdr = [0u8; 8];
+        let mut buf = vec![0u8; ADB_SYNC_CHUNK];
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = stream.write_all(b"QUIT\0\0\0\0").await;
+                return Err(IdockError::Other("transfer_cancelled".into()));
+            }
+            tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.read_exact(&mut hdr))
+                .await
+                .map_err(|_| IdockError::Other("ADB sync RECV header timeout".into()))?
+                .map_err(|e| IdockError::Other(format!("ADB sync RECV header failed: {e}")))?;
+
+            let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+            match &hdr[0..4] {
+                b"DATA" => {
+                    if len > buf.len() {
+                        if len > 4 * 1024 * 1024 {
+                            return Err(IdockError::Other(format!(
+                                "ADB sync RECV chunk too large: {len}"
+                            )));
+                        }
+                        buf.resize(len, 0);
+                    }
+                    tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.read_exact(&mut buf[..len]))
+                        .await
+                        .map_err(|_| IdockError::Other("ADB sync RECV data timeout".into()))?
+                        .map_err(|e| {
+                            IdockError::Other(format!("ADB sync RECV data failed: {e}"))
+                        })?;
+                    writer
+                        .write_all(&buf[..len])
+                        .await
+                        .map_err(|e| IdockError::Other(format!("Local file write failed: {e}")))?;
+                    total_written = total_written.saturating_add(len as u64);
+                    on_chunk(len as u64);
+                }
+                b"DONE" => break,
+                b"FAIL" => {
+                    let err_len = len.min(1024);
+                    let mut msg = vec![0u8; err_len];
+                    let _ = stream.read_exact(&mut msg).await;
+                    return Err(IdockError::Other(format!(
+                        "ADB sync RECV failed: {}",
+                        String::from_utf8_lossy(&msg)
+                    )));
+                }
+                other => {
+                    return Err(IdockError::Other(format!(
+                        "Unexpected ADB sync RECV tag: {:?}",
+                        String::from_utf8_lossy(other)
+                    )));
+                }
+            }
+        }
+        writer
+            .flush()
+            .await
+            .map_err(|e| IdockError::Other(format!("Local file flush failed: {e}")))?;
+        let _ = stream.write_all(b"QUIT\0\0\0\0").await;
+        Ok(total_written)
+    }
+
+    /// Reads a remote file into memory via ADB `sync:RECV`, rejecting files larger than `max_bytes`.
+    pub async fn sync_recv_bounded(
+        &self,
+        serial: &str,
+        remote_path: &str,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<u8>> {
+        let mut stream = self.open_transport(serial).await?;
+        Self::send_command(&mut stream, "sync:").await?;
+
+        let path_bytes = remote_path.as_bytes();
+        let mut req = Vec::with_capacity(8 + path_bytes.len());
+        req.extend_from_slice(b"RECV");
+        req.extend_from_slice(&(path_bytes.len() as u32).to_le_bytes());
+        req.extend_from_slice(path_bytes);
+        tokio::time::timeout(ADB_CMD_TIMEOUT, stream.write_all(&req))
+            .await
+            .map_err(|_| IdockError::Other("ADB sync RECV write timeout".into()))?
+            .map_err(|e| IdockError::Other(format!("ADB sync RECV write failed: {e}")))?;
+
+        let mut out = Vec::new();
+        let mut hdr = [0u8; 8];
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = stream.write_all(b"QUIT\0\0\0\0").await;
+                return Err(IdockError::Other("transfer_cancelled".into()));
+            }
+            tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.read_exact(&mut hdr))
+                .await
+                .map_err(|_| IdockError::Other("ADB sync RECV header timeout".into()))?
+                .map_err(|e| IdockError::Other(format!("ADB sync RECV header failed: {e}")))?;
+
+            let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+            match &hdr[0..4] {
+                b"DATA" => {
+                    if out.len().saturating_add(len) > max_bytes {
+                        let _ = stream.write_all(b"QUIT\0\0\0\0").await;
+                        return Err(IdockError::Other(format!(
+                            "Remote file exceeds preview limit ({max_bytes} bytes)"
+                        )));
+                    }
+                    let start = out.len();
+                    out.resize(start + len, 0);
+                    tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.read_exact(&mut out[start..]))
+                        .await
+                        .map_err(|_| IdockError::Other("ADB sync RECV body timeout".into()))?
+                        .map_err(|e| {
+                            IdockError::Other(format!("ADB sync RECV body failed: {e}"))
+                        })?;
+                }
+                b"DONE" => break,
+                b"FAIL" => {
+                    let err_len = len.min(1024);
+                    let mut msg = vec![0u8; err_len];
+                    let _ = stream.read_exact(&mut msg).await;
+                    return Err(IdockError::Other(format!(
+                        "ADB sync RECV failed: {}",
+                        String::from_utf8_lossy(&msg)
+                    )));
+                }
+                other => {
+                    return Err(IdockError::Other(format!(
+                        "Unexpected ADB sync RECV tag: {:?}",
+                        String::from_utf8_lossy(other)
+                    )));
+                }
+            }
+        }
+        let _ = stream.write_all(b"QUIT\0\0\0\0").await;
+        Ok(out)
+    }
+
+    /// Streams a local file (`reader`) to `remote_path` on Android via pure-Rust ADB `sync:SEND`
+    /// with 64 KiB chunks, cancellation, and progress reporting (zero full-file RAM buffering).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn sync_send_stream<R, F>(
+        &self,
+        serial: &str,
+        remote_path: &str,
+        reader: &mut R,
+        unix_mode: u32,
+        cancel: &AtomicBool,
+        mut on_chunk: F,
+    ) -> Result<u64>
+    where
+        R: AsyncRead + Unpin,
+        F: FnMut(u64),
+    {
+        let mut stream = self.open_transport(serial).await?;
+        Self::send_command(&mut stream, "sync:").await?;
+
+        let spec = format!("{remote_path},{unix_mode}");
+        let spec_bytes = spec.as_bytes();
+        let mut hdr = Vec::with_capacity(8 + spec_bytes.len());
+        hdr.extend_from_slice(b"SEND");
+        hdr.extend_from_slice(&(spec_bytes.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(spec_bytes);
+        tokio::time::timeout(ADB_CMD_TIMEOUT, stream.write_all(&hdr))
+            .await
+            .map_err(|_| IdockError::Other("ADB sync SEND header timeout".into()))?
+            .map_err(|e| IdockError::Other(format!("ADB sync SEND header failed: {e}")))?;
+
+        let mut buf = vec![0u8; ADB_SYNC_CHUNK];
+        let mut total_sent: u64 = 0;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = stream.write_all(b"QUIT\0\0\0\0").await;
+                return Err(IdockError::Other("transfer_cancelled".into()));
+            }
+            let n = reader
+                .read(&mut buf)
+                .await
+                .map_err(|e| IdockError::Other(format!("Local file read failed: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            let mut ch = [0u8; 8];
+            ch[0..4].copy_from_slice(b"DATA");
+            ch[4..8].copy_from_slice(&(n as u32).to_le_bytes());
+            tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.write_all(&ch))
+                .await
+                .map_err(|_| IdockError::Other("ADB sync DATA header timeout".into()))?
+                .map_err(|e| IdockError::Other(format!("ADB sync DATA header failed: {e}")))?;
+            tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.write_all(&buf[..n]))
+                .await
+                .map_err(|_| IdockError::Other("ADB sync DATA body timeout".into()))?
+                .map_err(|e| IdockError::Other(format!("ADB sync DATA body failed: {e}")))?;
+            total_sent = total_sent.saturating_add(n as u64);
+            on_chunk(n as u64);
+        }
+
+        let mtime = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as u32)
+            .unwrap_or(0);
+        let mut done = [0u8; 8];
+        done[0..4].copy_from_slice(b"DONE");
+        done[4..8].copy_from_slice(&mtime.to_le_bytes());
+        tokio::time::timeout(ADB_CMD_TIMEOUT, stream.write_all(&done))
+            .await
+            .map_err(|_| IdockError::Other("ADB sync DONE timeout".into()))?
+            .map_err(|e| IdockError::Other(format!("ADB sync DONE failed: {e}")))?;
+
+        let mut status = [0u8; 8];
+        tokio::time::timeout(ADB_SYNC_IO_TIMEOUT, stream.read_exact(&mut status))
+            .await
+            .map_err(|_| IdockError::Other("ADB sync SEND reply timeout".into()))?
+            .map_err(|e| IdockError::Other(format!("ADB sync SEND reply failed: {e}")))?;
+
+        let _ = stream.write_all(b"QUIT\0\0\0\0").await;
+        if &status[0..4] == b"OKAY" {
+            Ok(total_sent)
         } else {
             let err_len = u32::from_le_bytes([status[4], status[5], status[6], status[7]]) as usize;
             let mut msg = vec![0u8; err_len.min(1024)];
@@ -552,5 +927,126 @@ RFCW999999B            unauthorized transport_id:4
             .await
             .unwrap();
         assert_eq!(out.trim(), "R58M123456A");
+    }
+
+    #[tokio::test]
+    async fn mock_adb_sync_round_trips_list_recv_and_send_stream() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+
+        tokio::spawn(async move {
+            for _ in 0..3 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                // 1. host:transport:<serial>
+                let mut l1 = [0u8; 4];
+                sock.read_exact(&mut l1).await.unwrap();
+                let n1 = usize::from_str_radix(std::str::from_utf8(&l1).unwrap(), 16).unwrap();
+                let mut c1 = vec![0u8; n1];
+                sock.read_exact(&mut c1).await.unwrap();
+                sock.write_all(b"OKAY").await.unwrap();
+                // 2. sync:
+                let mut l2 = [0u8; 4];
+                sock.read_exact(&mut l2).await.unwrap();
+                let n2 = usize::from_str_radix(std::str::from_utf8(&l2).unwrap(), 16).unwrap();
+                let mut c2 = vec![0u8; n2];
+                sock.read_exact(&mut c2).await.unwrap();
+                assert_eq!(&c2, b"sync:");
+                sock.write_all(b"OKAY").await.unwrap();
+                // 3. sync request header
+                let mut req = [0u8; 8];
+                sock.read_exact(&mut req).await.unwrap();
+                let arg_len = u32::from_le_bytes([req[4], req[5], req[6], req[7]]) as usize;
+                let mut arg = vec![0u8; arg_len];
+                sock.read_exact(&mut arg).await.unwrap();
+                match &req[0..4] {
+                    b"LIST" => {
+                        // Emit 1 dir ("Docs") and 1 file ("hello.txt") then DONE
+                        for (name, mode, size) in [
+                            ("Docs", 0o040755u32, 0u32),
+                            ("hello.txt", 0o100644u32, 5u32),
+                        ] {
+                            let mut pkt = Vec::new();
+                            pkt.extend_from_slice(b"DENT");
+                            pkt.extend_from_slice(&mode.to_le_bytes());
+                            pkt.extend_from_slice(&size.to_le_bytes());
+                            pkt.extend_from_slice(&1700000000u32.to_le_bytes());
+                            pkt.extend_from_slice(&(name.len() as u32).to_le_bytes());
+                            pkt.extend_from_slice(name.as_bytes());
+                            sock.write_all(&pkt).await.unwrap();
+                        }
+                        let mut done = [0u8; 20];
+                        done[0..4].copy_from_slice(b"DONE");
+                        sock.write_all(&done).await.unwrap();
+                    }
+                    b"RECV" => {
+                        let payload = b"hello android sync";
+                        sock.write_all(b"DATA").await.unwrap();
+                        sock.write_all(&(payload.len() as u32).to_le_bytes())
+                            .await
+                            .unwrap();
+                        sock.write_all(payload).await.unwrap();
+                        sock.write_all(b"DONE\0\0\0\0").await.unwrap();
+                    }
+                    b"SEND" => {
+                        let mut received = Vec::new();
+                        loop {
+                            let mut ch = [0u8; 8];
+                            sock.read_exact(&mut ch).await.unwrap();
+                            if &ch[0..4] == b"DATA" {
+                                let n = u32::from_le_bytes([ch[4], ch[5], ch[6], ch[7]]) as usize;
+                                let mut b = vec![0u8; n];
+                                sock.read_exact(&mut b).await.unwrap();
+                                received.extend_from_slice(&b);
+                            } else if &ch[0..4] == b"DONE" {
+                                break;
+                            }
+                        }
+                        assert_eq!(received, b"upload payload");
+                        sock.write_all(b"OKAY\0\0\0\0").await.unwrap();
+                    }
+                    other => panic!("unexpected sync tag {other:?}"),
+                }
+            }
+        });
+
+        let client = AdbClient::new(addr, None);
+        let entries = client
+            .sync_list("SER1", "/sdcard/Download/iDock")
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].is_dir());
+        assert_eq!(entries[0].name, "Docs");
+        assert!(!entries[1].is_dir());
+        assert_eq!(entries[1].name, "hello.txt");
+
+        let cancel = AtomicBool::new(false);
+        let mut sink = Vec::new();
+        let n = client
+            .sync_recv_to_writer(
+                "SER1",
+                "/sdcard/Download/iDock/hello.txt",
+                &mut sink,
+                &cancel,
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(n, 18);
+        assert_eq!(sink, b"hello android sync");
+
+        let mut src = std::io::Cursor::new(b"upload payload".to_vec());
+        let sent = client
+            .sync_send_stream(
+                "SER1",
+                "/sdcard/Download/iDock/up.txt",
+                &mut src,
+                0o644,
+                &cancel,
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(sent, 14);
     }
 }

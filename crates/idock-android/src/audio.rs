@@ -10,11 +10,11 @@
 //!   silently while video + touch control continue uninterrupted.
 
 use crate::scrcpy_proto::{
-    read_audio_codec_id, read_stream_packet, AUDIO_CODEC_DISABLED, AUDIO_CODEC_ERROR,
-    AUDIO_CODEC_RAW,
+    read_audio_codec_id, read_stream_packet, AUDIO_CODEC_AAC, AUDIO_CODEC_DISABLED,
+    AUDIO_CODEC_ERROR, AUDIO_CODEC_RAW,
 };
 use idock_core::{LiveAudioController, SessionId, TelemetryTracker};
-use idock_video::{AudioOutput, AudioOutputConfig};
+use idock_video::{AudioOutput, AudioOutputConfig, LibavcodecEldDecoder};
 use std::time::{Duration, Instant};
 use tokio::io::BufReader;
 use tokio::net::TcpStream;
@@ -81,18 +81,32 @@ pub(crate) fn spawn_android_raw_audio_task(
             );
             return;
         }
-        if codec_id == AUDIO_CODEC_ERROR || codec_id != AUDIO_CODEC_RAW {
+        let is_aac = codec_id == AUDIO_CODEC_AAC;
+        if codec_id == AUDIO_CODEC_ERROR || (!is_aac && codec_id != AUDIO_CODEC_RAW) {
             warn!(
                 "Android audio codec 0x{codec_id:08x} unsupported/disabled ({session_id}); continuing video-only"
             );
             return;
         }
 
-        info!("Android 11+ RAW PCM 48 kHz stereo audio active ({session_id}, wifi={is_wifi})");
+        let audio_backend_label = if is_aac {
+            "Android AAC 128k -> WASAPI"
+        } else {
+            "Android RAW PCM -> WASAPI"
+        };
+        info!(
+            "Android 11+ {} audio active ({session_id}, wifi={is_wifi})",
+            if is_aac {
+                "AAC 128kbps"
+            } else {
+                "RAW PCM 48kHz stereo"
+            }
+        );
 
         let mut ctrl_rx = audio_ctrl.subscribe();
         let mut ctrl_state = audio_ctrl.snapshot();
         let mut output: Option<AudioOutput> = open_wasapi_if_enabled(&ctrl_state, is_wifi);
+        let mut aac_decoder: Option<LibavcodecEldDecoder> = None;
         let mut f32_scratch: Vec<f32> = Vec::with_capacity(4096);
         let mut last_stats_at = Instant::now();
         let mut last_reopen_attempt = Instant::now() - Duration::from_secs(5);
@@ -138,7 +152,30 @@ pub(crate) fn spawn_android_raw_audio_task(
                 }
             };
 
-            if pkt.is_config || pkt.payload.is_empty() || !ctrl_state.enabled {
+            if pkt.is_config {
+                if is_aac && !pkt.payload.is_empty() {
+                    match LibavcodecEldDecoder::open(
+                        &pkt.payload,
+                        ANDROID_RAW_AUDIO_SAMPLE_RATE_HZ,
+                        ANDROID_RAW_AUDIO_CHANNELS as u16,
+                    ) {
+                        Ok(dec) => {
+                            info!(
+                                "Android AAC decoder initialized ({session_id}, asc={}B, mode={})",
+                                pkt.payload.len(),
+                                dec.mode().short_label()
+                            );
+                            aac_decoder = Some(dec);
+                        }
+                        Err(e) => {
+                            warn!("Failed initializing Android AAC decoder ({session_id}): {e}");
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            if pkt.payload.is_empty() || !ctrl_state.enabled {
                 continue;
             }
 
@@ -152,18 +189,29 @@ pub(crate) fn spawn_android_raw_audio_task(
             }
 
             if let Some(ref out) = output {
-                pcm_i16le_to_f32_into(&pkt.payload, &mut f32_scratch);
-                out.push_pcm_f32(
-                    &f32_scratch,
-                    ANDROID_RAW_AUDIO_SAMPLE_RATE_HZ,
-                    ANDROID_RAW_AUDIO_CHANNELS,
-                );
+                let (sr, ch) = if is_aac {
+                    let Some(ref mut dec) = aac_decoder else {
+                        continue;
+                    };
+                    match dec.decode_au_f32(&pkt.payload, &mut f32_scratch) {
+                        Ok((sr, ch)) if !f32_scratch.is_empty() => (sr, ch as usize),
+                        Ok(_) => continue,
+                        Err(e) => {
+                            debug!("Android AAC frame decode skip ({session_id}): {e}");
+                            continue;
+                        }
+                    }
+                } else {
+                    pcm_i16le_to_f32_into(&pkt.payload, &mut f32_scratch);
+                    (ANDROID_RAW_AUDIO_SAMPLE_RATE_HZ, ANDROID_RAW_AUDIO_CHANNELS)
+                };
+                out.push_pcm_f32(&f32_scratch, sr, ch);
 
                 if last_stats_at.elapsed() >= Duration::from_millis(500) {
                     last_stats_at = Instant::now();
                     let st = out.stats();
                     telemetry.set_audio_status(
-                        "Android RAW PCM -> WASAPI",
+                        audio_backend_label,
                         st.sample_rate_hz,
                         st.channels,
                         st.occupancy_ms,

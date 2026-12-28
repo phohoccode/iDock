@@ -18,6 +18,22 @@ use tracing::{debug, info};
 
 pub const REMOTE_SCRCPY_SERVER_PATH: &str = "/data/local/tmp/idock-scrcpy-server-v3.2.jar";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrcpyAudioCodecArg {
+    #[default]
+    Raw,
+    Aac,
+}
+
+impl ScrcpyAudioCodecArg {
+    pub const fn as_arg(self) -> &'static str {
+        match self {
+            Self::Raw => "raw",
+            Self::Aac => "aac",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ScrcpyLaunchOptions {
     pub scid: u32,
@@ -26,6 +42,8 @@ pub struct ScrcpyLaunchOptions {
     pub bitrate_bps: u32,
     pub max_size: Option<u32>,
     pub enable_audio: bool,
+    pub audio_codec: ScrcpyAudioCodecArg,
+    pub is_wifi: bool,
     pub turn_screen_off: bool,
 }
 
@@ -226,9 +244,14 @@ pub fn build_scrcpy_launch_cmd(opts: &ScrcpyLaunchOptions) -> String {
         "send_frame_meta=true".to_string(),
         "video=true".to_string(),
         format!("video_codec={}", opts.codec.as_arg()),
-        // scrcpy-server v3.2 has no on-demand REQUEST_KEYFRAME control message; request a 2-second
-        // IDR cadence + realtime MediaCodec priority so any recovery completes in <= 2s instead of 10s.
-        "video_codec_options=i-frame-interval=2,priority=0".to_string(),
+        // scrcpy-server v3.2 has no on-demand REQUEST_KEYFRAME control message:
+        // - USB: 2s IDR cadence for ultra-fast recovery on high bandwidth.
+        // - Wi-Fi: 5s IDR cadence to cut periodic 200KB+ keyframe TCP bursts by 2.5x while staying snappy.
+        if opts.is_wifi {
+            "video_codec_options=i-frame-interval=5,priority=0".to_string()
+        } else {
+            "video_codec_options=i-frame-interval=2,priority=0".to_string()
+        },
         format!("max_fps={}", opts.max_fps.clamp(15, 120)),
         format!("video_bit_rate={}", opts.bitrate_bps.max(1_000_000)),
         format!("audio={}", if opts.enable_audio { "true" } else { "false" }),
@@ -238,7 +261,11 @@ pub fn build_scrcpy_launch_cmd(opts: &ScrcpyLaunchOptions) -> String {
         "power_off_on_close=false".to_string(),
     ];
     if opts.enable_audio {
-        args.push("audio_codec=raw".to_string());
+        args.push(format!("audio_codec={}", opts.audio_codec.as_arg()));
+        if opts.audio_codec == ScrcpyAudioCodecArg::Aac {
+            // 128 kbps AAC-LC cuts Wi-Fi audio bandwidth by 12x vs 1.54 Mbps RAW PCM!
+            args.push("audio_bit_rate=128000".to_string());
+        }
     }
     if let Some(ms) = opts.max_size.filter(|&v| v >= 320) {
         args.push(format!("max_size={ms}"));
@@ -270,6 +297,8 @@ mod tests {
             bitrate_bps: 8_000_000,
             max_size: Some(1600),
             enable_audio: true,
+            audio_codec: ScrcpyAudioCodecArg::Raw,
+            is_wifi: false,
             turn_screen_off: false,
         });
         assert!(cmd.contains("com.genymobile.scrcpy.Server 3.2"));
@@ -282,18 +311,23 @@ mod tests {
         assert!(cmd.contains("max_size=1600"));
         assert_eq!(scrcpy_socket_name(0x12ab_34cd), "scrcpy_12ab34cd");
 
-        let cmd_120 = build_scrcpy_launch_cmd(&ScrcpyLaunchOptions {
+        let cmd_wifi_aac = build_scrcpy_launch_cmd(&ScrcpyLaunchOptions {
             scid: 0x0000_0042,
             codec: ScrcpyVideoCodecArg::H265,
-            max_fps: 120,
-            bitrate_bps: 16_000_000,
+            max_fps: 90,
+            bitrate_bps: 8_000_000,
             max_size: Some(1280),
             enable_audio: true,
+            audio_codec: ScrcpyAudioCodecArg::Aac,
+            is_wifi: true,
             turn_screen_off: false,
         });
-        assert!(cmd_120.contains("video_codec=h265"));
-        assert!(cmd_120.contains("max_fps=120"));
-        assert!(cmd_120.contains("video_bit_rate=16000000"));
-        assert!(cmd_120.contains("max_size=1280"));
+        assert!(cmd_wifi_aac.contains("video_codec=h265"));
+        assert!(cmd_wifi_aac.contains("video_codec_options=i-frame-interval=5,priority=0"));
+        assert!(cmd_wifi_aac.contains("audio_codec=aac"));
+        assert!(cmd_wifi_aac.contains("audio_bit_rate=128000"));
+        assert!(cmd_wifi_aac.contains("max_fps=90"));
+        assert!(cmd_wifi_aac.contains("video_bit_rate=8000000"));
+        assert!(cmd_wifi_aac.contains("max_size=1280"));
     }
 }

@@ -3,12 +3,9 @@ use crate::hub::dialogs::{
     pick_folder_dialog,
 };
 use crate::hub::model::{
-    merge_devices_by_udid, DynamicToast, FileBridgeSubTab, FileBridgeUiState, HubBackendCallbacks,
-    HubDeviceEntry, HubDoctorSummary, HubEvent, HubMirrorRequest, HubTab, LiveSessionSummary,
-    MediaPreviewState, MergedDevice, UiIntent,
-};
-use crate::hub::snapshot_cache::{
-    clear_all_cached_snapshots, load_cached_snapshot_rgba, save_snapshot_png_bounded,
+    merge_devices_by_udid, DynamicToast, FileBridgeSubTab, FileBridgeTarget, FileBridgeUiState,
+    HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary, HubEvent, HubMirrorRequest, HubTab,
+    LiveSessionSummary, MediaPreviewState, MergedDevice, UiIntent,
 };
 use crate::hub::surface::HubGpuSurface;
 use crate::hub::thumb_cache::{decode_square_thumb_rgba, read_cached_thumb, write_cached_thumb};
@@ -53,18 +50,26 @@ pub fn run_control_hub_app(
 
     let proxy = event_loop.create_proxy();
 
-    // Adaptive Hub ticker: 16ms (~60 FPS) while egui is actively animating (scroll inertia,
-    // sliding switches, spinners, dropdowns), dropping instantly to 450ms idle housekeeping (0% GPU).
+    // Adaptive Hub ticker: 16ms (~60 FPS) while idle with no mirror active, dropping to 33ms
+    // (~30 Hz) during Hub animations while mirroring so PhoneWindow keeps full GPU/DWM priority,
+    // and dropping instantly to 450ms idle housekeeping (0% GPU when nothing changed).
     let hub_anim_active = Arc::new(AtomicBool::new(false));
+    let hub_mirror_active = Arc::new(AtomicBool::new(false));
     let hub_anim_notify = Arc::new(tokio::sync::Notify::new());
     let tick_proxy = proxy.clone();
     let tick_anim_active = Arc::clone(&hub_anim_active);
+    let tick_mirror_active = Arc::clone(&hub_mirror_active);
     let tick_anim_notify = Arc::clone(&hub_anim_notify);
     rt_handle.spawn(async move {
         let mut last_housekeep = Instant::now();
         loop {
             if tick_anim_active.load(Ordering::Relaxed) {
-                tokio::time::sleep(Duration::from_millis(16)).await;
+                let anim_ms = if tick_mirror_active.load(Ordering::Relaxed) {
+                    33
+                } else {
+                    16
+                };
+                tokio::time::sleep(Duration::from_millis(anim_ms)).await;
                 if tick_proxy.send_event(HubEvent::HubAnimTick).is_err() {
                     break;
                 }
@@ -105,9 +110,6 @@ pub fn run_control_hub_app(
         mini_mode: false,
         devices: Vec::new(),
         merged_devices: Vec::new(),
-        device_snapshots: HashMap::new(),
-        pending_device_snapshots: HashMap::new(),
-        snapshot_disk_loaded_keys: HashSet::new(),
         scanning: false,
         busy_label: None,
         toast: None,
@@ -121,9 +123,11 @@ pub fn run_control_hub_app(
         pending_drops: Vec::new(),
         last_drop_at: None,
         last_drop_from_phone_window: false,
+        last_drop_target_phys: None,
         hub_anim_active,
+        hub_mirror_active,
         hub_anim_notify,
-        hub_tick_counter: 0,
+        last_hub_island_key: None,
     };
 
     event_loop
@@ -132,22 +136,6 @@ pub fn run_control_hub_app(
 
     app.shutdown_all_phones();
     Ok(())
-}
-
-const DEVICE_SNAPSHOT_INTERVAL: Duration = Duration::from_millis(2500);
-
-struct DeviceSnapshotSlot {
-    texture: egui::TextureHandle,
-    session_id: Option<SessionId>,
-    generation: u64,
-}
-
-struct PendingDeviceSnapshot {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-    session_id: Option<SessionId>,
-    generation: u64,
 }
 
 /// Fully isolated state owned by one active floating mirror session (iPhone or Android).
@@ -162,8 +150,6 @@ struct ActivePhoneSession {
     budget_tx: Option<tokio::sync::watch::Sender<idock_core::SessionBudgetAllocation>>,
     audio_state: AudioControlState,
     cached_snap: Option<(Instant, idock_core::TelemetrySnapshot)>,
-    last_snapshot_at: Option<Instant>,
-    last_snapshot_frame_seq: u64,
     last_live_backend: Option<String>,
     last_surfaced_error: Option<String>,
     _resource_lease: ResourceLease,
@@ -191,9 +177,6 @@ struct ControlHubApp {
     mini_mode: bool,
     devices: Vec<HubDeviceEntry>,
     merged_devices: Vec<MergedDevice>,
-    device_snapshots: HashMap<String, DeviceSnapshotSlot>,
-    pending_device_snapshots: HashMap<String, PendingDeviceSnapshot>,
-    snapshot_disk_loaded_keys: HashSet<String>,
     scanning: bool,
     busy_label: Option<String>,
     toast: Option<DynamicToast>,
@@ -207,9 +190,11 @@ struct ControlHubApp {
     pending_drops: Vec<PathBuf>,
     last_drop_at: Option<Instant>,
     last_drop_from_phone_window: bool,
+    last_drop_target_phys: Option<String>,
     hub_anim_active: Arc<AtomicBool>,
+    hub_mirror_active: Arc<AtomicBool>,
     hub_anim_notify: Arc<tokio::sync::Notify>,
-    hub_tick_counter: u64,
+    last_hub_island_key: Option<(Option<SessionId>, u32, String)>,
 }
 
 impl ControlHubApp {
@@ -254,6 +239,7 @@ impl ControlHubApp {
             s.shutdown();
         }
         self.active_session_id = None;
+        self.hub_mirror_active.store(false, Ordering::Relaxed);
     }
 
     fn close_session_by_window(&mut self, window_id: WindowId) -> bool {
@@ -261,21 +247,10 @@ impl ControlHubApp {
             return false;
         };
         let closed_id = sess.session_id;
-        // Capture final standby snapshot before teardown when disk persistence is explicitly opted-in.
-        if self.config.remember_device_snapshot_on_disk && !sess.physical_id.is_empty() {
-            if let Some((_, w, h, rgba)) = sess.window.capture_card_thumbnail() {
-                let phys = sess.physical_id.clone();
-                std::thread::spawn(move || {
-                    let _ = save_snapshot_png_bounded(&phys, w, h, &rgba);
-                });
-            }
-        } else if !self.config.remember_device_snapshot_on_disk {
-            // Release RAM snapshot texture cleanly once session closes if disk persistence is OFF.
-            self.device_snapshots.remove(&sess.physical_id);
-            self.pending_device_snapshots.remove(&sess.physical_id);
-        }
         self.clipboard_guard.remove_session(closed_id);
         sess.shutdown();
+        self.hub_mirror_active
+            .store(!self.phones.is_empty(), Ordering::Relaxed);
         if self.active_session_id == Some(closed_id) {
             self.active_session_id = self.phones.values().next().map(|s| s.session_id);
         }
@@ -364,9 +339,10 @@ impl ControlHubApp {
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
         let active_sessions_after_launch = self.phones.len().saturating_add(1);
+        let clip_guard = Some(self.clipboard_guard.clone());
         std::thread::spawn(move || {
             let res = cb
-                .start_mirror_with_active_count(req, &cfg, active_sessions_after_launch)
+                .start_mirror_with_context(req, &cfg, active_sessions_after_launch, clip_guard)
                 .map_err(|e| e.to_string());
             let _ = proxy.send_event(HubEvent::MirrorStarted {
                 request_key,
@@ -533,13 +509,57 @@ impl ControlHubApp {
         });
     }
 
-    fn primary_udid(&self) -> Option<String> {
-        // File Bridge (Wave 1) targets iOS devices first so attaching an Android phone never hijacks iOS File Bridge.
-        self.devices
-            .iter()
-            .find(|d| d.platform == DevicePlatform::Ios)
-            .or_else(|| self.devices.first())
-            .map(|d| d.udid.clone())
+    fn resolve_file_bridge_target(&self) -> Option<FileBridgeTarget> {
+        self.resolve_file_bridge_target_for(self.files_state.selected_device_key.as_deref())
+    }
+
+    fn resolve_file_bridge_target_for(
+        &self,
+        explicit_phys: Option<&str>,
+    ) -> Option<FileBridgeTarget> {
+        let active_phys = self
+            .active_session_id
+            .and_then(|aid| self.phones.values().find(|s| s.session_id == aid))
+            .map(|s| s.physical_id.as_str());
+
+        let chosen = explicit_phys
+            .and_then(|k| {
+                self.merged_devices
+                    .iter()
+                    .find(|d| d.physical_id == k && !d.android_unauthorized)
+            })
+            .or_else(|| {
+                active_phys.and_then(|k| {
+                    self.merged_devices
+                        .iter()
+                        .find(|d| d.physical_id == k && !d.android_unauthorized)
+                })
+            })
+            .or_else(|| self.merged_devices.iter().find(|d| !d.android_unauthorized))
+            .or_else(|| self.merged_devices.first())?;
+
+        let pref_conn = match self.config.file_bridge_transport {
+            idock_core::FileBridgeTransportMode::Usb => idock_core::ConnectionType::Usb,
+            idock_core::FileBridgeTransportMode::Wifi => idock_core::ConnectionType::Wifi,
+            idock_core::FileBridgeTransportMode::Auto => {
+                if chosen.has_usb {
+                    idock_core::ConnectionType::Usb
+                } else {
+                    idock_core::ConnectionType::Wifi
+                }
+            }
+        };
+        let transport_id = if chosen.platform == DevicePlatform::Android {
+            chosen.preferred_transport_id(pref_conn)
+        } else {
+            chosen.udid.clone()
+        };
+        Some(FileBridgeTarget {
+            platform: chosen.platform,
+            physical_id: chosen.physical_id.clone(),
+            transport_id,
+            display_name: chosen.name.clone(),
+        })
     }
 
     fn effective_export_dir(&self) -> PathBuf {
@@ -611,12 +631,15 @@ impl ControlHubApp {
 
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
-        let cache_dev_key = udid.clone().unwrap_or_else(|| "default".to_string());
+        let target = self.resolve_file_bridge_target();
+        let (platform, udid, cache_dev_key) = match target {
+            Some(t) => (t.platform, Some(t.transport_id), t.physical_id),
+            None => (DevicePlatform::Ios, None, "default".to_string()),
+        };
         let proxy = self.proxy.clone();
 
         std::thread::spawn(move || {
-            // 1. Instant 0ms hits from the bounded 50 MB local disk cache (zero iPhone RPCs!)
+            // 1. Instant 0ms hits from the bounded 50 MB local disk cache (zero device RPCs!)
             let mut misses = Vec::new();
             for path in batch {
                 if cancel.load(Ordering::Relaxed) {
@@ -633,9 +656,9 @@ impl ControlHubApp {
                 }
             }
 
-            // 2. Fetch remaining visible misses in a single warm AFC batch; offload disk cache
+            // 2. Fetch remaining visible misses in a single warm batch; offload disk cache
             // writes, pruning, and CPU JPEG decode/resize to a dedicated parallel decode worker
-            // so the AFC download loop runs at full network speed without blocking per tile!
+            // so the download loop runs at full network speed without blocking per tile!
             if !misses.is_empty() && !cancel.load(Ordering::Relaxed) {
                 let (dec_tx, dec_rx) =
                     std::sync::mpsc::sync_channel::<(String, Option<Vec<u8>>)>(16);
@@ -665,6 +688,7 @@ impl ControlHubApp {
                     });
                 let _ = cb.fetch_media_thumbnails_batch(
                     &cfg,
+                    platform,
                     udid.as_deref(),
                     misses,
                     Arc::clone(&cancel),
@@ -687,17 +711,42 @@ impl ControlHubApp {
             return;
         }
         self.cancel_thumb_worker();
+        let Some(target) = self.resolve_file_bridge_target() else {
+            self.files_state.loading = false;
+            self.files_state.error = Some(
+                self.config
+                    .language
+                    .resolve()
+                    .pick(
+                        "Chưa phát hiện thiết bị iPhone hoặc Android nào. Hãy kết nối cáp USB hoặc Wi-Fi rồi bấm Làm mới.",
+                        "No iPhone or Android device detected. Connect via USB or Wi-Fi and click Refresh.",
+                    )
+                    .to_string(),
+            );
+            return;
+        };
+        let platform_changed = self.files_state.active_platform != target.platform;
+        self.files_state.selected_device_key = Some(target.physical_id.clone());
+        self.files_state.active_platform = target.platform;
+        self.files_state.active_device_name = target.display_name.clone();
+        if platform_changed {
+            self.files_state.selected_app_bundle = None;
+            self.files_state.current_app_dir = if target.platform == DevicePlatform::Android {
+                "/sdcard/Download/iDock".to_string()
+            } else {
+                "/Documents/iDock".to_string()
+            };
+        }
         self.files_state.loading = true;
         self.files_state.error = None;
         self.files_state.app_dir_cache.clear();
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             cb.invalidate_file_bridge_cache();
             let res = cb
-                .load_file_bridge_overview(&cfg, udid.as_deref())
+                .load_file_bridge_overview(&cfg, target.platform, Some(&target.transport_id))
                 .map_err(|e| e.to_string());
             let _ = proxy.send_event(HubEvent::FileOverviewLoaded(res));
         });
@@ -718,14 +767,22 @@ impl ControlHubApp {
             self.files_state.error = None;
             return;
         }
+        let Some(target) = self.resolve_file_bridge_target() else {
+            return;
+        };
         self.files_state.app_loading = true;
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let result = cb
-                .list_app_documents(&cfg, udid.as_deref(), &bundle_id, &dir)
+                .list_app_documents(
+                    &cfg,
+                    target.platform,
+                    Some(&target.transport_id),
+                    &bundle_id,
+                    &dir,
+                )
                 .map_err(|e| e.to_string());
             let _ = proxy.send_event(HubEvent::AppDirLoaded {
                 bundle_id,
@@ -739,6 +796,9 @@ impl ControlHubApp {
         if self.files_state.transfer_progress.is_some() || items.is_empty() {
             return;
         }
+        let Some(target) = self.resolve_file_bridge_target() else {
+            return;
+        };
         self.cancel_thumb_worker();
         let cancel = Arc::new(AtomicBool::new(false));
         self.transfer_cancel = Some(Arc::clone(&cancel));
@@ -759,7 +819,6 @@ impl ControlHubApp {
 
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let dest = self.effective_export_dir();
         let proxy = self.proxy.clone();
         let progress_proxy = self.proxy.clone();
@@ -772,7 +831,8 @@ impl ControlHubApp {
             let res = cb
                 .export_dcim_media(
                     &cfg,
-                    udid.as_deref(),
+                    target.platform,
+                    Some(&target.transport_id),
                     items,
                     dest,
                     skip_existing,
@@ -790,6 +850,9 @@ impl ControlHubApp {
         }
         self.cancel_thumb_worker();
         let Some(bundle_id) = self.files_state.selected_app_bundle.clone() else {
+            return;
+        };
+        let Some(target) = self.resolve_file_bridge_target() else {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
@@ -814,7 +877,6 @@ impl ControlHubApp {
 
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let dest = self.effective_export_dir();
         let proxy = self.proxy.clone();
         let progress_proxy = self.proxy.clone();
@@ -827,7 +889,8 @@ impl ControlHubApp {
             let res = cb
                 .download_app_file(
                     &cfg,
-                    udid.as_deref(),
+                    target.platform,
+                    Some(&target.transport_id),
                     bundle_id,
                     remote_path,
                     size_bytes,
@@ -840,10 +903,22 @@ impl ControlHubApp {
         });
     }
 
-    fn trigger_upload_files(&mut self, local_paths: Vec<PathBuf>, use_active_app_dir: bool) {
+    fn trigger_upload_files(
+        &mut self,
+        local_paths: Vec<PathBuf>,
+        use_active_app_dir: bool,
+        override_phys: Option<String>,
+    ) {
         if self.files_state.transfer_progress.is_some() || local_paths.is_empty() {
             return;
         }
+        let Some(target) = self.resolve_file_bridge_target_for(
+            override_phys
+                .as_deref()
+                .or(self.files_state.selected_device_key.as_deref()),
+        ) else {
+            return;
+        };
         self.cancel_thumb_worker();
         let cancel = Arc::new(AtomicBool::new(false));
         self.transfer_cancel = Some(Arc::clone(&cancel));
@@ -868,14 +943,36 @@ impl ControlHubApp {
         let lang = self.config.language.resolve();
         self.show_toast(false, fmt_sending_files(lang, total));
 
-        // Determine target app & folder (defaults cleanly to `/Documents/iDock` so files stay tidy)
-        let saved_default_dir = self
-            .config
-            .file_bridge_default_dir
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "/Documents/iDock".to_string());
-        let explicit_target = if use_active_app_dir {
+        // Determine target folder according to platform (iOS `/Documents/iDock` vs Android `/sdcard/Download/iDock`)
+        let saved_default_dir = if target.platform == DevicePlatform::Android {
+            "/sdcard/Download/iDock".to_string()
+        } else {
+            self.config
+                .file_bridge_default_dir
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "/Documents/iDock".to_string())
+        };
+        let explicit_target = if target.platform == DevicePlatform::Android {
+            if use_active_app_dir && self.files_state.active_platform == DevicePlatform::Android {
+                let b = self
+                    .files_state
+                    .selected_app_bundle
+                    .clone()
+                    .unwrap_or_else(|| "android:idock".to_string());
+                let name = self
+                    .files_state
+                    .selected_app_name()
+                    .unwrap_or_else(|| "iDock".to_string());
+                Some((b, name, self.files_state.current_app_dir.clone()))
+            } else {
+                Some((
+                    "android:idock".to_string(),
+                    "iDock".to_string(),
+                    "/sdcard/Download/iDock".to_string(),
+                ))
+            }
+        } else if use_active_app_dir && self.files_state.active_platform == DevicePlatform::Ios {
             self.files_state.selected_app_bundle.clone().map(|b| {
                 let name = self
                     .files_state
@@ -883,7 +980,7 @@ impl ControlHubApp {
                     .unwrap_or_else(|| b.clone());
                 (b, name, self.files_state.current_app_dir.clone())
             })
-        } else {
+        } else if self.files_state.active_platform == DevicePlatform::Ios {
             self.files_state.overview.as_ref().and_then(|ov| {
                 let chosen = self
                     .config
@@ -899,11 +996,12 @@ impl ControlHubApp {
                     )
                 })
             })
+        } else {
+            None
         };
 
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         let progress_proxy = self.proxy.clone();
         let on_progress: Arc<dyn Fn(idock_core::TransferProgress) + Send + Sync> =
@@ -915,9 +1013,11 @@ impl ControlHubApp {
             let resolved = if let Some(t) = explicit_target {
                 Ok(t)
             } else {
-                // Auto-discover default shareable app when user drops files onto the floating
-                // iPhone window before ever visiting the Files tab!
-                match cb.load_file_bridge_overview(&cfg, udid.as_deref()) {
+                match cb.load_file_bridge_overview(
+                    &cfg,
+                    target.platform,
+                    Some(&target.transport_id),
+                ) {
                     Ok(ov) => {
                         let app = cfg
                             .file_bridge_default_app
@@ -938,7 +1038,8 @@ impl ControlHubApp {
                 Ok((bundle_id, app_name, remote_dir)) => cb
                     .upload_files_to_app(
                         &cfg,
-                        udid.as_deref(),
+                        target.platform,
+                        Some(&target.transport_id),
                         bundle_id,
                         app_name,
                         remote_dir,
@@ -966,17 +1067,18 @@ impl ControlHubApp {
         }
         let paths = std::mem::take(&mut self.pending_drops);
         self.last_drop_at = None;
+        let drop_phys = self.last_drop_target_phys.take();
         self.files_state.drag_hovering = false;
-        // If actively viewing `Thư mục iDock`, drop directly into the currently open folder;
-        // otherwise (on `Ảnh & Video`, other tabs, or the floating iPhone window), route directly
-        // into the saved default folder (`iDock`).
         let use_active_dir = !self.last_drop_from_phone_window
             && self.tab == HubTab::Files
             && self.files_state.sub_tab == FileBridgeSubTab::Apps;
-        self.trigger_upload_files(paths, use_active_dir);
+        self.trigger_upload_files(paths, use_active_dir, drop_phys);
     }
 
     fn trigger_preview_media(&mut self, item: MediaItem) {
+        let Some(target) = self.resolve_file_bridge_target() else {
+            return;
+        };
         self.cancel_thumb_worker();
         let remote_path = item.remote_path.clone();
         self.files_state.preview = Some(MediaPreviewState {
@@ -990,10 +1092,14 @@ impl ControlHubApp {
         let lang = self.config.language.resolve();
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            let result = match cb.fetch_media_preview_bytes(&cfg, udid.as_deref(), &remote_path) {
+            let result = match cb.fetch_media_preview_bytes(
+                &cfg,
+                target.platform,
+                Some(&target.transport_id),
+                &remote_path,
+            ) {
                 Ok(bytes) => decode_preview_rgba(&bytes, 440)
                     .ok_or_else(|| strings(lang).toast_preview_decode_failed.to_string()),
                 Err(e) => Err(e.to_string()),
@@ -1006,17 +1112,19 @@ impl ControlHubApp {
     }
 
     fn trigger_open_media_external(&mut self, item: MediaItem) {
+        let Some(target) = self.resolve_file_bridge_target() else {
+            return;
+        };
         self.cancel_thumb_worker();
         if let Some(ref mut prev) = self.files_state.preview {
             prev.opening_external = true;
         }
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let res = cb
-                .download_media_to_temp(&cfg, udid.as_deref(), &item)
+                .download_media_to_temp(&cfg, target.platform, Some(&target.transport_id), &item)
                 .map_err(|e| e.to_string());
             let _ = proxy.send_event(HubEvent::MediaTempReady(res));
         });
@@ -1196,24 +1304,21 @@ impl ControlHubApp {
                     let lang = self.config.language.resolve();
                     self.show_toast(false, strings(lang).toast_defaults_restored);
                 }
-                UiIntent::ClearSnapshotCache => {
-                    let live_phys: HashSet<String> = self
-                        .phones
-                        .values()
-                        .map(|s| s.physical_id.clone())
-                        .collect();
-                    if self.config.enable_live_device_snapshot {
-                        self.device_snapshots.retain(|k, _| live_phys.contains(k));
-                    } else {
-                        self.device_snapshots.clear();
+                UiIntent::SelectFileDevice(phys_id) => {
+                    if self.files_state.selected_device_key.as_deref() != Some(phys_id.as_str()) {
+                        self.cancel_thumb_worker();
+                        self.files_state.selected_device_key = Some(phys_id);
+                        self.files_state.overview = None;
+                        self.files_state.preview = None;
+                        self.files_state.selected_media.clear();
+                        self.files_state.selected_app_bundle = None;
+                        self.files_state.app_entries.clear();
+                        self.files_state.app_dir_cache.clear();
+                        self.files_state.thumb_textures.clear();
+                        self.files_state.thumb_last_access.clear();
+                        self.files_state.error = None;
+                        self.trigger_file_overview();
                     }
-                    self.pending_device_snapshots.clear();
-                    self.snapshot_disk_loaded_keys.clear();
-                    std::thread::spawn(|| {
-                        let _ = clear_all_cached_snapshots();
-                    });
-                    let lang = self.config.language.resolve();
-                    self.show_toast(false, strings(lang).toast_snapshot_cache_cleared);
                 }
                 UiIntent::RefreshFileBridge => self.trigger_file_overview(),
                 UiIntent::SetFileBridgeTransport(mode) => {
@@ -1248,20 +1353,32 @@ impl ControlHubApp {
                     skip_existing,
                 } => self.trigger_export_media(items, skip_existing),
                 UiIntent::SelectShareableApp(bundle_id) => {
-                    let target_dir = if self.config.file_bridge_default_app.as_deref()
-                        == Some(bundle_id.as_str())
-                    {
-                        self.config
-                            .file_bridge_default_dir
-                            .clone()
-                            .filter(|s| !s.trim().is_empty())
-                            .unwrap_or_else(|| "/Documents/iDock".to_string())
+                    let target_dir = if bundle_id.starts_with("android:") {
+                        match bundle_id.as_str() {
+                            "android:idock" => "/sdcard/Download/iDock".to_string(),
+                            "android:download" => "/sdcard/Download".to_string(),
+                            "android:documents" => "/sdcard/Documents".to_string(),
+                            "android:dcim" => "/sdcard/DCIM".to_string(),
+                            "android:sdcard" => "/sdcard".to_string(),
+                            _ => "/sdcard/Download/iDock".to_string(),
+                        }
                     } else {
-                        "/Documents/iDock".to_string()
+                        let d = if self.config.file_bridge_default_app.as_deref()
+                            == Some(bundle_id.as_str())
+                        {
+                            self.config
+                                .file_bridge_default_dir
+                                .clone()
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or_else(|| "/Documents/iDock".to_string())
+                        } else {
+                            "/Documents/iDock".to_string()
+                        };
+                        self.config.file_bridge_default_app = Some(bundle_id.clone());
+                        self.config.file_bridge_default_dir = Some(d.clone());
+                        let _ = self.config.save();
+                        d
                     };
-                    self.config.file_bridge_default_app = Some(bundle_id.clone());
-                    self.config.file_bridge_default_dir = Some(target_dir.clone());
-                    let _ = self.config.save();
                     self.files_state.show_host_app_picker = false;
                     self.trigger_list_app_dir(bundle_id, target_dir);
                 }
@@ -1306,17 +1423,20 @@ impl ControlHubApp {
                     size_bytes,
                 } => self.trigger_download_app_file(remote_path, size_bytes),
                 UiIntent::CreateAppFolder(folder_name) => {
-                    if let Some(bundle_id) = self.files_state.selected_app_bundle.clone() {
+                    if let (Some(bundle_id), Some(target)) = (
+                        self.files_state.selected_app_bundle.clone(),
+                        self.resolve_file_bridge_target(),
+                    ) {
                         let parent_dir = self.files_state.current_app_dir.clone();
                         let cb = Arc::clone(&self.callbacks);
                         let cfg = self.config.clone();
                         let lang = cfg.language.resolve();
-                        let udid = self.primary_udid();
                         let proxy = self.proxy.clone();
                         std::thread::spawn(move || {
                             let (ok, message) = match cb.create_app_folder(
                                 &cfg,
-                                udid.as_deref(),
+                                target.platform,
+                                Some(&target.transport_id),
                                 &bundle_id,
                                 &parent_dir,
                                 &folder_name,
@@ -1332,16 +1452,19 @@ impl ControlHubApp {
                     remote_path,
                     is_dir,
                 } => {
-                    if let Some(bundle_id) = self.files_state.selected_app_bundle.clone() {
+                    if let (Some(bundle_id), Some(target)) = (
+                        self.files_state.selected_app_bundle.clone(),
+                        self.resolve_file_bridge_target(),
+                    ) {
                         let cb = Arc::clone(&self.callbacks);
                         let cfg = self.config.clone();
                         let lang = cfg.language.resolve();
-                        let udid = self.primary_udid();
                         let proxy = self.proxy.clone();
                         std::thread::spawn(move || {
                             let (ok, message) = match cb.delete_app_entry(
                                 &cfg,
-                                udid.as_deref(),
+                                target.platform,
+                                Some(&target.transport_id),
                                 &bundle_id,
                                 &remote_path,
                                 is_dir,
@@ -1420,6 +1543,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 if should_rescan {
                     self.trigger_scan();
                 }
+                let showed_toast = toast_to_show.is_some();
                 if let Some((is_err, msg)) = toast_to_show {
                     self.show_toast(is_err, msg);
                 }
@@ -1437,10 +1561,30 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 if expired {
                     self.toast = None;
                 }
-                self.hub_tick_counter = self.hub_tick_counter.wrapping_add(1);
+                let next_island_key = self
+                    .active_session_id
+                    .and_then(|aid| self.phones.values().find(|s| s.session_id == aid))
+                    .or_else(|| self.phones.values().next())
+                    .map(|sess| {
+                        let snap = sess.window.telemetry.snapshot();
+                        let fps_disp = if snap.unique_presented_fps > 0.0 {
+                            snap.unique_presented_fps
+                        } else {
+                            snap.fps
+                        }
+                        .round() as u32;
+                        (
+                            Some(sess.session_id),
+                            fps_disp,
+                            snap.active_video_backend.clone(),
+                        )
+                    });
+                let island_changed = next_island_key != self.last_hub_island_key;
+                self.last_hub_island_key = next_island_key;
                 if let Some(hub) = &self.hub {
                     let minimized = hub.window.is_minimized().unwrap_or(false);
                     let high_priority_ui = expired
+                        || showed_toast
                         || self.scanning
                         || self.busy_label.is_some()
                         || !self.connecting_keys.is_empty()
@@ -1454,9 +1598,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                             .as_ref()
                             .is_some_and(|p| p.loading || p.opening_external)
                         || !self.pending_drops.is_empty();
-                    let periodic_phone_refresh =
-                        !self.phones.is_empty() && self.hub_tick_counter.is_multiple_of(2);
-                    if !minimized && (high_priority_ui || periodic_phone_refresh) {
+                    if !minimized && (high_priority_ui || island_changed) {
                         hub.window.request_redraw();
                     }
                 }
@@ -1472,72 +1614,8 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 self.scanning = false;
                 self.merged_devices = merge_devices_by_udid(&list);
                 self.devices = list;
-                // Only load persisted standby PNGs from disk when user opted into Remember Last Snapshot.
-                if self.config.remember_device_snapshot_on_disk {
-                    let to_load: Vec<String> = self
-                        .merged_devices
-                        .iter()
-                        .map(|d| d.physical_id.clone())
-                        .filter(|id| {
-                            !id.is_empty()
-                                && !self.device_snapshots.contains_key(id)
-                                && self.snapshot_disk_loaded_keys.insert(id.clone())
-                        })
-                        .collect();
-                    if !to_load.is_empty() {
-                        let proxy = self.proxy.clone();
-                        std::thread::spawn(move || {
-                            for phys in to_load {
-                                if let Some((width, height, rgba)) =
-                                    load_cached_snapshot_rgba(&phys)
-                                {
-                                    let _ = proxy.send_event(HubEvent::DeviceSnapshotLoaded {
-                                        physical_id: phys,
-                                        width,
-                                        height,
-                                        rgba,
-                                    });
-                                }
-                            }
-                        });
-                    }
-                }
                 if let Some(hub) = &self.hub {
                     hub.window.request_redraw();
-                }
-            }
-            HubEvent::DeviceSnapshotLoaded {
-                physical_id,
-                width,
-                height,
-                rgba,
-            } => {
-                // Disk standby snapshots (session_id=None, gen=0) NEVER overwrite a live session snapshot.
-                let has_live_snapshot = self
-                    .device_snapshots
-                    .get(&physical_id)
-                    .is_some_and(|s| s.session_id.is_some());
-                let has_pending_live = self
-                    .pending_device_snapshots
-                    .get(&physical_id)
-                    .is_some_and(|p| p.session_id.is_some());
-                if self.config.remember_device_snapshot_on_disk
-                    && !has_live_snapshot
-                    && !has_pending_live
-                {
-                    self.pending_device_snapshots.insert(
-                        physical_id,
-                        PendingDeviceSnapshot {
-                            width,
-                            height,
-                            rgba,
-                            session_id: None,
-                            generation: 0,
-                        },
-                    );
-                    if let Some(hub) = &self.hub {
-                        hub.window.request_redraw();
-                    }
                 }
             }
             HubEvent::MirrorStarted {
@@ -1641,13 +1719,12 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                         budget_tx,
                                         audio_state,
                                         cached_snap: None,
-                                        last_snapshot_at: None,
-                                        last_snapshot_frame_seq: 0,
                                         last_live_backend: None,
                                         last_surfaced_error: None,
                                         _resource_lease: resource_lease,
                                     },
                                 );
+                                self.hub_mirror_active.store(true, Ordering::Relaxed);
                                 self.active_session_id = Some(sid);
                                 self.rebalance_window_budgets();
                                 self.connect_error = None;
@@ -1858,7 +1935,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 }
             }
             HubEvent::UploadFilesPicked(files) => {
-                self.trigger_upload_files(files, true);
+                self.trigger_upload_files(files, true, None);
                 if let Some(hub) = &self.hub {
                     hub.window.request_redraw();
                 }
@@ -1940,37 +2017,36 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
         event: WindowEvent,
     ) {
         if let Some(sess) = self.phones.get_mut(&window_id) {
-            let sess_platform = sess.platform;
             let sess_id = sess.session_id;
-            // Support AirDrop-style drag-and-drop directly onto floating iPhone windows
-            if sess_platform == DevicePlatform::Ios {
-                match &event {
-                    WindowEvent::HoveredFile(_) => {
-                        self.files_state.drag_hovering = true;
-                        if let Some(hub) = &self.hub {
-                            hub.window.request_redraw();
-                        }
-                        return;
+            let sess_phys = sess.physical_id.clone();
+            // Support AirDrop-style drag-and-drop directly onto floating iPhone AND Android windows
+            match &event {
+                WindowEvent::HoveredFile(_) => {
+                    self.files_state.drag_hovering = true;
+                    if let Some(hub) = &self.hub {
+                        hub.window.request_redraw();
                     }
-                    WindowEvent::HoveredFileCancelled => {
-                        self.files_state.drag_hovering = false;
-                        if let Some(hub) = &self.hub {
-                            hub.window.request_redraw();
-                        }
-                        return;
-                    }
-                    WindowEvent::DroppedFile(path) => {
-                        self.files_state.drag_hovering = false;
-                        self.pending_drops.push(path.clone());
-                        self.last_drop_at = Some(Instant::now());
-                        self.last_drop_from_phone_window = true;
-                        if let Some(hub) = &self.hub {
-                            hub.window.request_redraw();
-                        }
-                        return;
-                    }
-                    _ => {}
+                    return;
                 }
+                WindowEvent::HoveredFileCancelled => {
+                    self.files_state.drag_hovering = false;
+                    if let Some(hub) = &self.hub {
+                        hub.window.request_redraw();
+                    }
+                    return;
+                }
+                WindowEvent::DroppedFile(path) => {
+                    self.files_state.drag_hovering = false;
+                    self.pending_drops.push(path.clone());
+                    self.last_drop_at = Some(Instant::now());
+                    self.last_drop_from_phone_window = true;
+                    self.last_drop_target_phys = Some(sess_phys);
+                    if let Some(hub) = &self.hub {
+                        hub.window.request_redraw();
+                    }
+                    return;
+                }
+                _ => {}
             }
             let outcome = sess.window.handle_event(event);
             if outcome.closed {
@@ -2018,6 +2094,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 self.pending_drops.push(path);
                 self.last_drop_at = Some(Instant::now());
                 self.last_drop_from_phone_window = false;
+                self.last_drop_target_phys = None;
                 hub.window.request_redraw();
                 return;
             }
@@ -2081,54 +2158,6 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 }
                 live_sessions.sort_by_key(|s| s.session_id);
 
-                // Sample live device card snapshots (72x124) on first frame and every 2.5s
-                // directly from CPU-side VideoFrame (0 GPU readbacks, off-thread PNG disk write).
-                if self.config.enable_live_device_snapshot {
-                    let now = Instant::now();
-                    let persist_disk = self.config.remember_device_snapshot_on_disk;
-                    for sess in self.phones.values_mut() {
-                        if sess.physical_id.is_empty() {
-                            continue;
-                        }
-                        let due = sess
-                            .last_snapshot_at
-                            .map(|t| now.saturating_duration_since(t) >= DEVICE_SNAPSHOT_INTERVAL)
-                            .unwrap_or(true);
-                        if !due {
-                            continue;
-                        }
-                        if let Some((frame_seq, w, h, rgba)) = sess.window.capture_card_thumbnail()
-                        {
-                            let is_first = sess.last_snapshot_frame_seq == 0;
-                            if frame_seq != sess.last_snapshot_frame_seq || is_first {
-                                sess.last_snapshot_frame_seq = frame_seq;
-                                sess.last_snapshot_at = Some(now);
-                                let gen_epoch = sess.window.telemetry.session_epoch();
-                                if persist_disk {
-                                    let phys_disk = sess.physical_id.clone();
-                                    let rgba_disk = rgba.clone();
-                                    std::thread::spawn(move || {
-                                        let _ =
-                                            save_snapshot_png_bounded(&phys_disk, w, h, &rgba_disk);
-                                    });
-                                }
-                                self.pending_device_snapshots.insert(
-                                    sess.physical_id.clone(),
-                                    PendingDeviceSnapshot {
-                                        width: w,
-                                        height: h,
-                                        rgba,
-                                        session_id: Some(sess.session_id),
-                                        generation: gen_epoch,
-                                    },
-                                );
-                            } else {
-                                sess.last_snapshot_at = Some(now);
-                            }
-                        }
-                    }
-                }
-
                 let connect_error = self.connect_error.as_ref();
                 let merged = &self.merged_devices;
                 let connecting_keys = &self.connecting_keys;
@@ -2148,57 +2177,8 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 let audio_devices = &self.audio_devices;
 
                 let files_state = &mut self.files_state;
-                let device_snapshots = &mut self.device_snapshots;
-                let pending_device_snapshots = &mut self.pending_device_snapshots;
                 hub.ensure_theme(config.ui_theme);
                 let repaint_after = hub.render(|ctx| {
-                    // Upload pending device card snapshots in-place (reusing existing TextureHandle!)
-                    // with strict SessionId + SessionGeneration monotonic guards.
-                    if !pending_device_snapshots.is_empty() {
-                        for (phys_id, pend) in pending_device_snapshots.drain() {
-                            let img = egui::ColorImage::from_rgba_unmultiplied(
-                                [pend.width as usize, pend.height as usize],
-                                &pend.rgba,
-                            );
-                            if let Some(existing) = device_snapshots.get_mut(&phys_id) {
-                                let allowed = match (existing.session_id, pend.session_id) {
-                                    (Some(_), None) => false,
-                                    (Some(cur_sid), Some(new_sid)) if new_sid < cur_sid => false,
-                                    (Some(cur_sid), Some(new_sid))
-                                        if new_sid == cur_sid
-                                            && pend.generation < existing.generation =>
-                                    {
-                                        false
-                                    }
-                                    _ => true,
-                                };
-                                if allowed {
-                                    existing.texture.set(img, egui::TextureOptions::LINEAR);
-                                    existing.session_id = pend.session_id;
-                                    existing.generation = pend.generation;
-                                }
-                            } else {
-                                let handle = ctx.load_texture(
-                                    format!("idock_dev_snap_{phys_id}"),
-                                    img,
-                                    egui::TextureOptions::LINEAR,
-                                );
-                                device_snapshots.insert(
-                                    phys_id,
-                                    DeviceSnapshotSlot {
-                                        texture: handle,
-                                        session_id: pend.session_id,
-                                        generation: pend.generation,
-                                    },
-                                );
-                            }
-                        }
-                    }
-                    let snap_tex_ids: HashMap<String, egui::TextureId> = device_snapshots
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.texture.id()))
-                        .collect();
-
                     let pal = IosPalette::for_mode(config.ui_theme);
                     draw_ios_control_hub(
                         ctx,
@@ -2206,7 +2186,6 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         &mut tab,
                         mini_mode,
                         merged,
-                        &snap_tex_ids,
                         connecting_keys,
                         scanning,
                         busy_label,
@@ -2223,7 +2202,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     );
                 });
 
-                // Drive 60 FPS animation pacing ONLY while egui actively requests fast repaints
+                // Drive animation pacing ONLY while egui actively requests fast repaints
                 if repaint_after <= Duration::from_millis(25) {
                     if !self.hub_anim_active.swap(true, Ordering::Relaxed) {
                         self.hub_anim_notify.notify_one();
@@ -2238,24 +2217,8 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     config.auto_mute_iphone_on_connect != self.config.auto_mute_iphone_on_connect;
                 let vn_mode_changed =
                     config.vietnamese_input_mode != self.config.vietnamese_input_mode;
-                let live_snap_disabled =
-                    !config.enable_live_device_snapshot && self.config.enable_live_device_snapshot;
-                let disk_snap_disabled = !config.remember_device_snapshot_on_disk
-                    && self.config.remember_device_snapshot_on_disk;
                 self.tab = tab;
                 self.config = config;
-                if live_snap_disabled && !self.config.remember_device_snapshot_on_disk {
-                    self.device_snapshots.clear();
-                    self.pending_device_snapshots.clear();
-                } else if disk_snap_disabled {
-                    // Drop standby (non-live) textures when user turns OFF Remember Last Snapshot
-                    let live_phys: HashSet<String> = self
-                        .phones
-                        .values()
-                        .map(|s| s.physical_id.clone())
-                        .collect();
-                    self.device_snapshots.retain(|k, _| live_phys.contains(k));
-                }
                 if output_dev_changed || auto_mute_changed {
                     for sess in self.phones.values_mut() {
                         if let Some(ref ctrl) = sess.audio_ctrl {

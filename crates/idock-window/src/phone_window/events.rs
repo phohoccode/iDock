@@ -32,11 +32,16 @@ impl PhoneWindow {
                 outcome.focused = true;
             }
             WindowEvent::Focused(false) => {
-                // Release any active press when window loses focus so touch never sticks (T04)
+                // Release any active press or live pinch when window loses focus so touch never sticks (T04)
                 if let Some(press) = self.left_press.take() {
                     if press.live_touch_active {
                         let pt = self.window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1);
                         self.input_dispatcher.send(InputCommand::TouchUp(pt));
+                    } else if press.live_pinch_active {
+                        self.input_dispatcher.send(InputCommand::PinchEnd {
+                            center: press.ios_start,
+                            radius: press.pinch_last_radius,
+                        });
                     }
                 }
             }
@@ -83,13 +88,25 @@ impl PhoneWindow {
 
                 if let Some(press) = self.left_press.as_mut() {
                     if press.live_touch_active
-                        && press.last_move_sent.elapsed() >= Duration::from_millis(7)
+                        && press.last_move_sent.elapsed() >= Duration::from_millis(4)
                     {
                         press.last_move_sent = Instant::now();
                         let pos = self.cursor_pos;
                         let ios_pt = self.window_to_ios_clamped(pos.0, pos.1);
                         self.telemetry.record_pointer_input();
                         self.input_dispatcher.send(InputCommand::TouchMove(ios_pt));
+                    } else if press.live_pinch_active
+                        && press.last_move_sent.elapsed() >= Duration::from_millis(8)
+                    {
+                        press.last_move_sent = Instant::now();
+                        let dy = press.win_start.1 - self.cursor_pos.1;
+                        let scale = (1.0 + dy / 160.0).clamp(0.25, 2.8);
+                        let radius = press.pinch_base_radius * scale;
+                        press.pinch_last_radius = radius;
+                        self.input_dispatcher.send(InputCommand::PinchUpdate {
+                            center: press.ios_start,
+                            radius,
+                        });
                     }
                 }
             }
@@ -136,10 +153,24 @@ impl PhoneWindow {
                                 let ctrl_held = self.modifiers.control_key();
                                 let live_touch_active =
                                     self.input.supports_live_touch() && !ctrl_held;
+                                let live_pinch_active =
+                                    ctrl_held && self.options.platform == DevicePlatform::Android;
+                                let base_r = (self
+                                    .current_video_size
+                                    .width
+                                    .min(self.current_video_size.height)
+                                    .max(200) as f64)
+                                    * 0.14;
 
                                 if live_touch_active {
                                     self.telemetry.record_pointer_input();
                                     self.input_dispatcher.send(InputCommand::TouchDown(ios_pt));
+                                } else if live_pinch_active {
+                                    self.telemetry.record_pointer_input();
+                                    self.input_dispatcher.send(InputCommand::PinchStart {
+                                        center: ios_pt,
+                                        radius: base_r,
+                                    });
                                 }
 
                                 self.left_press = Some(PressState {
@@ -149,6 +180,9 @@ impl PhoneWindow {
                                     last_move_sent: Instant::now(),
                                     ctrl_held,
                                     live_touch_active,
+                                    live_pinch_active,
+                                    pinch_base_radius: base_r,
+                                    pinch_last_radius: base_r,
                                 });
                             }
                         }
@@ -169,6 +203,11 @@ impl PhoneWindow {
                         let elapsed_ms = press.started_at.elapsed().as_millis() as u64;
                         if press.live_touch_active {
                             self.input_dispatcher.send(InputCommand::TouchUp(end_pt));
+                        } else if press.live_pinch_active {
+                            self.input_dispatcher.send(InputCommand::PinchEnd {
+                                center: press.ios_start,
+                                radius: press.pinch_last_radius,
+                            });
                         } else if press.ctrl_held && dist >= 10.0 {
                             let scale = if dy < 0.0 {
                                 (1.0 + (dist / 150.0)).min(2.5)
@@ -223,6 +262,12 @@ impl PhoneWindow {
                 (MouseButton::Middle, ElementState::Pressed) => {
                     self.press_hardware_button(HardwareButton::Home);
                 }
+                (MouseButton::Back, ElementState::Pressed) => {
+                    self.press_hardware_button(HardwareButton::Back);
+                }
+                (MouseButton::Forward, ElementState::Pressed) => {
+                    self.press_hardware_button(HardwareButton::AppSwitcher);
+                }
                 _ => {}
             },
             WindowEvent::MouseWheel { delta, .. } => {
@@ -240,9 +285,9 @@ impl PhoneWindow {
                         });
                     } else if self.input.supports_native_scroll() {
                         let (h_sc, v_sc) = match delta {
-                            MouseScrollDelta::LineDelta(x, y) => (x, y),
+                            MouseScrollDelta::LineDelta(x, y) => (x * 1.5, y * 1.5),
                             MouseScrollDelta::PixelDelta(pos) => {
-                                ((pos.x / 45.0) as f32, (pos.y / 75.0) as f32)
+                                ((pos.x / 28.0) as f32, (pos.y / 28.0) as f32)
                             }
                         };
                         self.input_dispatcher.send(InputCommand::Scroll {
@@ -358,6 +403,12 @@ impl PhoneWindow {
                             }
                             return outcome;
                         }
+                        Key::Character(c) if c.eq_ignore_ascii_case("n") => {
+                            if self.options.platform == DevicePlatform::Android {
+                                self.press_hardware_button(HardwareButton::ExpandNotifications);
+                            }
+                            return outcome;
+                        }
                         Key::Character(c) if c.eq_ignore_ascii_case("h") => {
                             self.press_hardware_button(HardwareButton::Home);
                             return outcome;
@@ -427,21 +478,53 @@ impl PhoneWindow {
                         self.input_dispatcher
                             .send(InputCommand::KeyAction(KeyAction::Delete));
                     }
-                    Key::Named(NamedKey::ArrowLeft) if !ctrl => {
+                    Key::Named(NamedKey::Home) if !ctrl => {
                         self.input_dispatcher
-                            .send(InputCommand::KeyAction(KeyAction::ArrowLeft));
+                            .send(InputCommand::KeyAction(KeyAction::Home));
+                    }
+                    Key::Named(NamedKey::End) if !ctrl => {
+                        self.input_dispatcher
+                            .send(InputCommand::KeyAction(KeyAction::End));
+                    }
+                    Key::Named(NamedKey::PageUp) if !ctrl => {
+                        self.input_dispatcher
+                            .send(InputCommand::KeyAction(KeyAction::PageUp));
+                    }
+                    Key::Named(NamedKey::PageDown) if !ctrl => {
+                        self.input_dispatcher
+                            .send(InputCommand::KeyAction(KeyAction::PageDown));
+                    }
+                    Key::Named(NamedKey::ArrowLeft) if !ctrl => {
+                        let act = if shift {
+                            KeyAction::SelectLeft
+                        } else {
+                            KeyAction::ArrowLeft
+                        };
+                        self.input_dispatcher.send(InputCommand::KeyAction(act));
                     }
                     Key::Named(NamedKey::ArrowRight) if !ctrl => {
-                        self.input_dispatcher
-                            .send(InputCommand::KeyAction(KeyAction::ArrowRight));
+                        let act = if shift {
+                            KeyAction::SelectRight
+                        } else {
+                            KeyAction::ArrowRight
+                        };
+                        self.input_dispatcher.send(InputCommand::KeyAction(act));
                     }
                     Key::Named(NamedKey::ArrowUp) if !ctrl => {
-                        self.input_dispatcher
-                            .send(InputCommand::KeyAction(KeyAction::ArrowUp));
+                        let act = if shift {
+                            KeyAction::SelectUp
+                        } else {
+                            KeyAction::ArrowUp
+                        };
+                        self.input_dispatcher.send(InputCommand::KeyAction(act));
                     }
                     Key::Named(NamedKey::ArrowDown) if !ctrl => {
-                        self.input_dispatcher
-                            .send(InputCommand::KeyAction(KeyAction::ArrowDown));
+                        let act = if shift {
+                            KeyAction::SelectDown
+                        } else {
+                            KeyAction::ArrowDown
+                        };
+                        self.input_dispatcher.send(InputCommand::KeyAction(act));
                     }
                     Key::Named(NamedKey::Escape) => {
                         if self.options.platform == DevicePlatform::Android {

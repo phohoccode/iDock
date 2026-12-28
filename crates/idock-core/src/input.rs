@@ -38,6 +38,7 @@ pub enum HardwareButton {
     Mute,
     Lock,
     ToggleDisplayPower,
+    ExpandNotifications,
 }
 
 /// Coordinate space expected by an `InputBackend` for touch injection.
@@ -58,6 +59,14 @@ pub enum KeyAction {
     ArrowRight,
     ArrowUp,
     ArrowDown,
+    SelectLeft,
+    SelectRight,
+    SelectUp,
+    SelectDown,
+    Home,
+    End,
+    PageUp,
+    PageDown,
     Delete,
     Tab,
     SelectAll,
@@ -127,6 +136,31 @@ pub trait InputBackend: Send + Sync {
     /// Turns the physical device display on or off while keeping mirroring active (Android).
     async fn set_display_power(&self, _on: bool) -> Result<()> {
         Ok(())
+    }
+
+    /// Requests the physical device to rotate its screen orientation (Android `ROTATE_DEVICE`).
+    /// Returns `Ok(true)` if handled natively by the device.
+    async fn rotate_device(&self) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Live interactive 2-finger pinch gestures (Android scrcpy real-time `Ctrl+Drag` zoom).
+    async fn pinch_start(&self, _center: Point, _radius: f64) -> Result<bool> {
+        Ok(false)
+    }
+
+    async fn pinch_update(&self, _center: Point, _radius: f64) -> Result<bool> {
+        Ok(false)
+    }
+
+    async fn pinch_end(&self, _center: Point, _radius: f64) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Atomic Copy/Cut + clipboard retrieval in a single round-trip when supported (Android
+    /// `GET_CLIPBOARD(COPY_KEY_COPY / COPY_KEY_CUT)`). Returns `Ok(Some(text))` if handled.
+    async fn copy_to_clipboard(&self, _cut: bool) -> Result<Option<String>> {
+        Ok(None)
     }
 
     /// Updates the Vietnamese input transcoding mode live during an active session.

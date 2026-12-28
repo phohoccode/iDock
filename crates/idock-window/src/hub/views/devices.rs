@@ -10,7 +10,7 @@ use idock_core::{
     AudioControlState, ConnectionType, DevicePlatform, HardwareButton, IdockConfig,
     ResolvedLanguage, SessionId,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_ios_devices_tab(
@@ -18,7 +18,6 @@ pub(super) fn draw_ios_devices_tab(
     pal: IosPalette,
     lang: ResolvedLanguage,
     devices: &[MergedDevice],
-    device_snapshots: &HashMap<String, egui::TextureId>,
     connecting_keys: &HashSet<String>,
     is_global_busy: bool,
     live_sessions: &[LiveSessionSummary],
@@ -168,19 +167,17 @@ pub(super) fn draw_ios_devices_tab(
                     let (row_rect, _) =
                         ui.allocate_exact_size(Vec2::new(inner_w, card_h), Sense::hover());
 
-                    // Left: Real device screen snapshot (or platform-accurate vector fallback)
+                    // Left: Platform-accurate sleek vector phone icon
                     let hero_rect = egui::Rect::from_min_size(
                         egui::Pos2::new(row_rect.left(), row_rect.top() + (card_h - 58.0) * 0.5),
                         Vec2::new(hero_w, 58.0),
                     );
-                    let snap_tex = device_snapshots.get(&dev.physical_id).copied();
                     ui.scope_builder(egui::UiBuilder::new().max_rect(hero_rect), |ui| {
                         paint_device_hero_widget(
                             ui,
                             Vec2::new(hero_w, 58.0),
                             dev.platform,
                             is_dev_live,
-                            snap_tex,
                         );
                     });
 
@@ -1409,7 +1406,6 @@ mod tests {
             ..Default::default()
         };
 
-        let empty_snaps = HashMap::new();
         let out = ctx.run(raw_input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 draw_ios_devices_tab(
@@ -1417,7 +1413,6 @@ mod tests {
                     pal,
                     ResolvedLanguage::Vi,
                     &devices,
-                    &empty_snaps,
                     &connecting,
                     false,
                     &[],
@@ -1467,7 +1462,6 @@ mod tests {
             ..Default::default()
         };
 
-        let empty_snaps = HashMap::new();
         let out = ctx.run(raw_input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 draw_ios_devices_tab(
@@ -1475,7 +1469,6 @@ mod tests {
                     pal,
                     ResolvedLanguage::Vi,
                     &devices,
-                    &empty_snaps,
                     &connecting,
                     false,
                     &[],

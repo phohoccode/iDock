@@ -7,18 +7,9 @@ use egui::{
 use idock_core::DevicePlatform;
 use std::f32::consts::PI;
 
-/// Draws a sleek mini device hero thumbnail on the left of a device card:
-/// - When `snapshot_tex` is present: displays the device's real screen snapshot inside a thin
-///   rounded bezel with zero fake iOS Dynamic Island overlay on Android.
-/// - Otherwise: draws a crisp platform-appropriate vector phone (Dynamic Island for iOS,
-///   subtle punch-hole dot for Android).
-pub fn paint_device_hero_widget(
-    ui: &mut Ui,
-    size: Vec2,
-    platform: DevicePlatform,
-    active: bool,
-    snapshot_tex: Option<egui::TextureId>,
-) {
+/// Draws a sleek platform-accurate vector phone icon on the left of a device card:
+/// Dynamic Island + blue gradient for iOS, punch-hole dot + emerald gradient for Android.
+pub fn paint_device_hero_widget(ui: &mut Ui, size: Vec2, platform: DevicePlatform, active: bool) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
 
@@ -40,22 +31,6 @@ pub fn paint_device_hero_widget(
     );
 
     let scr = body.shrink(2.8);
-    if let Some(tex_id) = snapshot_tex {
-        let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
-        let mut mesh = egui::Mesh::with_texture(tex_id);
-        mesh.add_rect_with_uv(scr, uv, Color32::WHITE);
-        p.add(Shape::mesh(mesh));
-        // Clean inner rounded bezel mask stroke so corners stay crisp
-        p.rect_stroke(
-            scr,
-            CornerRadius::same(7),
-            Stroke::new(1.4_f32, Color32::from_rgb(16, 18, 24)),
-            StrokeKind::Inside,
-        );
-        return;
-    }
-
-    // Platform-accurate vector fallback when no snapshot exists yet
     let (top_col, bot_col) = match (platform, active) {
         (DevicePlatform::Android, true) => (
             Color32::from_rgb(44, 206, 134),
@@ -138,7 +113,7 @@ pub fn paint_device_hero_widget(
 
 /// Draws the sleek Titanium iPhone Pro Hero vector thumbnail with a smooth multi-band iOS wallpaper gradient.
 pub fn paint_iphone_hero_widget(ui: &mut Ui, size: Vec2, active: bool) {
-    paint_device_hero_widget(ui, size, DevicePlatform::Ios, active, None);
+    paint_device_hero_widget(ui, size, DevicePlatform::Ios, active);
 }
 
 /// Draws an authentic iOS battery icon with live percentage fill bar.

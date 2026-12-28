@@ -92,11 +92,15 @@ pub(crate) async fn connect_scrcpy_sockets(
     // With tunnel_forward=true, DesktopConnection accepts sockets strictly in order:
     // 1. video (receives dummy byte immediately) -> 2. audio (if audio=true) -> 3. control
     let audio_stream = if launch_opts.enable_audio {
-        Some(adb.connect_localabstract(serial, &sock_name).await?)
+        let s = adb.connect_localabstract(serial, &sock_name).await?;
+        let _ = s.set_nodelay(true);
+        Some(s)
     } else {
         None
     };
     let control_stream = adb.connect_localabstract(serial, &sock_name).await?;
+    let _ = video_stream.set_nodelay(true);
+    let _ = control_stream.set_nodelay(true);
 
     let hs = tokio::time::timeout(
         Duration::from_secs(6),
@@ -306,12 +310,15 @@ pub(crate) fn coalesce_control_batch(packets: &[Vec<u8>]) -> (Vec<u8>, bool) {
 }
 
 /// Spawns zero-wait batched control writer + device message reader tasks for one control socket.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_control_io_tasks(
     control_stream: TcpStream,
     mut ctrl_rx: mpsc::Receiver<Vec<u8>>,
     session_id: SessionId,
     last_device_clipboard: Arc<Mutex<String>>,
+    clipboard_notify: Arc<Notify>,
     clipboard_guard: Option<ClipboardLoopGuard>,
+    on_device_clipboard: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     telemetry: TelemetryTracker,
     shutdown_rx: watch::Receiver<bool>,
 ) {
@@ -371,9 +378,13 @@ pub(crate) fn spawn_control_io_tasks(
                                 .unwrap_or(true);
                             if accepted {
                                 if let Ok(mut slot) = last_device_clipboard.lock() {
-                                    *slot = text;
+                                    *slot = text.clone();
+                                }
+                                if let Some(ref cb) = on_device_clipboard {
+                                    cb(&text);
                                 }
                             }
+                            clipboard_notify.notify_waiters();
                         }
                         Ok(DeviceMessage::AckClipboard(_)) | Ok(DeviceMessage::UhidOutput { .. }) => {}
                         Err(_) => break,
@@ -395,6 +406,32 @@ pub async fn start_android_mirror_session(
     clipboard_guard: Option<ClipboardLoopGuard>,
     telemetry: TelemetryTracker,
 ) -> Result<AndroidMirrorSession> {
+    start_android_mirror_session_with_clipboard_sink(
+        transport_serial,
+        physical_serial,
+        is_wifi,
+        config,
+        budget,
+        clipboard_guard,
+        None,
+        telemetry,
+    )
+    .await
+}
+
+/// Starts a full Android mirror + control session with an optional host clipboard callback
+/// (invoked only when `ClipboardLoopGuard` accepts a genuine Android -> Host clipboard update).
+#[allow(clippy::too_many_arguments)]
+pub async fn start_android_mirror_session_with_clipboard_sink(
+    transport_serial: &str,
+    physical_serial: &str,
+    is_wifi: bool,
+    config: &IdockConfig,
+    budget: SessionBudgetAllocation,
+    clipboard_guard: Option<ClipboardLoopGuard>,
+    on_device_clipboard: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    telemetry: TelemetryTracker,
+) -> Result<AndroidMirrorSession> {
     let adb = AdbClient::new(DEFAULT_ADB_ADDR, config.adb_path.clone());
     if !adb.ensure_server_if_installed().await? {
         return Err(IdockError::Other(
@@ -414,7 +451,7 @@ pub async fn start_android_mirror_session(
         None,
         telemetry.snapshot().monitor_refresh_hz,
     );
-    let launch_opts = build_launch_opts_from_resolved(config, &resolved);
+    let launch_opts = build_launch_opts_from_resolved(config, &resolved, is_wifi);
 
     let established =
         connect_scrcpy_sockets(&adb, transport_serial, &server_bytes, &launch_opts).await?;
@@ -430,11 +467,13 @@ pub async fn start_android_mirror_session(
 
     let (init_ctrl_tx, _init_ctrl_rx) = mpsc::channel::<Vec<u8>>(1);
     let last_device_clipboard = Arc::new(Mutex::new(String::new()));
-    let android_input = Arc::new(AndroidScrcpyInputBackend::new(
+    let clipboard_notify = Arc::new(Notify::new());
+    let android_input = Arc::new(AndroidScrcpyInputBackend::new_with_notify(
         session_id,
         screen_size,
         init_ctrl_tx,
         Arc::clone(&last_device_clipboard),
+        Arc::clone(&clipboard_notify),
         clipboard_guard.clone(),
     ));
 
@@ -459,7 +498,9 @@ pub async fn start_android_mirror_session(
         established,
         Arc::clone(&android_input),
         last_device_clipboard,
+        clipboard_notify,
         clipboard_guard,
+        on_device_clipboard,
         audio_ctrl.clone(),
         frame_tx,
         Arc::clone(&retry_notify),

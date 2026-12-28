@@ -9,14 +9,16 @@
 //!   diacritics work 100% accurately across Gboard / Samsung / Laban Key without clipboard echo.
 
 use crate::scrcpy_proto::{
-    encode_back_or_screen_on, encode_get_clipboard, encode_inject_keycode,
-    encode_inject_scroll_event, encode_inject_text, encode_inject_touch_event,
-    encode_set_clipboard, encode_set_display_power, ACTION_DOWN, ACTION_MOVE, ACTION_UP,
-    AKEYCODE_A, AKEYCODE_APP_SWITCH, AKEYCODE_C, AKEYCODE_DEL, AKEYCODE_DPAD_DOWN,
-    AKEYCODE_DPAD_LEFT, AKEYCODE_DPAD_RIGHT, AKEYCODE_DPAD_UP, AKEYCODE_ENTER,
-    AKEYCODE_FORWARD_DEL, AKEYCODE_HOME, AKEYCODE_POWER, AKEYCODE_TAB, AKEYCODE_V,
-    AKEYCODE_VOLUME_DOWN, AKEYCODE_VOLUME_MUTE, AKEYCODE_VOLUME_UP, AKEYCODE_X, AKEYCODE_Z,
-    AMETA_CTRL_LEFT_ON, AMETA_CTRL_ON, AMETA_SHIFT_ON, COPY_KEY_NONE,
+    encode_back_or_screen_on, encode_expand_notification_panel, encode_get_clipboard,
+    encode_inject_keycode, encode_inject_scroll_event, encode_inject_text,
+    encode_inject_touch_event, encode_rotate_device, encode_set_clipboard,
+    encode_set_display_power, ACTION_DOWN, ACTION_MOVE, ACTION_UP, AKEYCODE_A, AKEYCODE_APP_SWITCH,
+    AKEYCODE_C, AKEYCODE_DEL, AKEYCODE_DPAD_DOWN, AKEYCODE_DPAD_LEFT, AKEYCODE_DPAD_RIGHT,
+    AKEYCODE_DPAD_UP, AKEYCODE_ENTER, AKEYCODE_FORWARD_DEL, AKEYCODE_HOME, AKEYCODE_MOVE_END,
+    AKEYCODE_MOVE_HOME, AKEYCODE_PAGE_DOWN, AKEYCODE_PAGE_UP, AKEYCODE_POWER, AKEYCODE_TAB,
+    AKEYCODE_V, AKEYCODE_VOLUME_DOWN, AKEYCODE_VOLUME_MUTE, AKEYCODE_VOLUME_UP, AKEYCODE_X,
+    AKEYCODE_Z, AMETA_CTRL_LEFT_ON, AMETA_CTRL_ON, AMETA_SHIFT_LEFT_ON, AMETA_SHIFT_ON,
+    COPY_KEY_COPY, COPY_KEY_CUT, COPY_KEY_NONE,
 };
 use async_trait::async_trait;
 use idock_core::{
@@ -26,7 +28,7 @@ use idock_core::{
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 
 const PRIMARY_POINTER_ID: i64 = 1;
 const PINCH_POINTER_A: i64 = 101;
@@ -53,8 +55,10 @@ pub struct AndroidScrcpyInputBackend {
     video_size_packed: AtomicU64,
     clip_seq: AtomicU64,
     last_device_clipboard: Arc<Mutex<String>>,
+    clipboard_notify: Arc<Notify>,
     clipboard_guard: Option<ClipboardLoopGuard>,
     active_primary_touch: Mutex<Option<Point>>,
+    active_pinch: Mutex<Option<(Point, f64)>>,
     connected: AtomicBool,
 }
 
@@ -66,14 +70,34 @@ impl AndroidScrcpyInputBackend {
         last_device_clipboard: Arc<Mutex<String>>,
         clipboard_guard: Option<ClipboardLoopGuard>,
     ) -> Self {
+        Self::new_with_notify(
+            session_id,
+            initial_size,
+            ctrl_tx,
+            last_device_clipboard,
+            Arc::new(Notify::new()),
+            clipboard_guard,
+        )
+    }
+
+    pub fn new_with_notify(
+        session_id: SessionId,
+        initial_size: ScreenSize,
+        ctrl_tx: mpsc::Sender<Vec<u8>>,
+        last_device_clipboard: Arc<Mutex<String>>,
+        clipboard_notify: Arc<Notify>,
+        clipboard_guard: Option<ClipboardLoopGuard>,
+    ) -> Self {
         Self {
             session_id,
             ctrl_tx: RwLock::new(Some(ctrl_tx)),
             video_size_packed: AtomicU64::new(pack_size(initial_size)),
             clip_seq: AtomicU64::new(1),
             last_device_clipboard,
+            clipboard_notify,
             clipboard_guard,
             active_primary_touch: Mutex::new(None),
+            active_pinch: Mutex::new(None),
             connected: AtomicBool::new(true),
         }
     }
@@ -85,15 +109,18 @@ impl AndroidScrcpyInputBackend {
         if let Ok(mut pt) = self.active_primary_touch.lock() {
             *pt = None;
         }
+        if let Ok(mut pinch) = self.active_pinch.lock() {
+            *pinch = None;
+        }
         if let Ok(mut guard) = self.ctrl_tx.write() {
             *guard = Some(next_tx);
         }
         self.connected.store(true, Ordering::Release);
     }
 
-    /// Releases any currently pressed primary touch (`ACTION_UP`) on the dying control socket
-    /// (bounded 40ms timeout) and immediately detaches the sender so no stuck touch or stale
-    /// input leaks across an encoder reconfigure or reconnect.
+    /// Releases any currently pressed primary touch or live 2-finger pinch (`ACTION_UP`) on the
+    /// dying control socket (bounded 40ms timeout) and immediately detaches the sender so no stuck
+    /// touch or stale input leaks across an encoder reconfigure or reconnect.
     pub async fn release_active_touch_and_detach(&self) {
         let pending_pt = self
             .active_primary_touch
@@ -107,6 +134,36 @@ impl AndroidScrcpyInputBackend {
                     .to_vec();
             let _ = tokio::time::timeout(Duration::from_millis(40), self.send_raw(pkt)).await;
         }
+        let pending_pinch = self.active_pinch.lock().ok().and_then(|mut g| g.take());
+        if let Some((center, radius)) = pending_pinch {
+            let (a, b) = self.pinch_pair(center, radius);
+            let pkt_a = encode_inject_touch_event(
+                ACTION_UP,
+                PINCH_POINTER_A,
+                a.0,
+                a.1,
+                a.2,
+                a.3,
+                0.0,
+                0,
+                0,
+            )
+            .to_vec();
+            let pkt_b = encode_inject_touch_event(
+                ACTION_UP,
+                PINCH_POINTER_B,
+                b.0,
+                b.1,
+                b.2,
+                b.3,
+                0.0,
+                0,
+                0,
+            )
+            .to_vec();
+            let _ = tokio::time::timeout(Duration::from_millis(40), self.send_raw(pkt_a)).await;
+            let _ = tokio::time::timeout(Duration::from_millis(40), self.send_raw(pkt_b)).await;
+        }
         self.mark_disconnected();
     }
 
@@ -116,9 +173,25 @@ impl AndroidScrcpyInputBackend {
         if let Ok(mut pt) = self.active_primary_touch.lock() {
             *pt = None;
         }
+        if let Ok(mut pinch) = self.active_pinch.lock() {
+            *pinch = None;
+        }
         if let Ok(mut guard) = self.ctrl_tx.write() {
             *guard = None;
         }
+    }
+
+    fn pinch_pair(
+        &self,
+        center: Point,
+        radius: f64,
+    ) -> ((i32, i32, u16, u16), (i32, i32, u16, u16)) {
+        let (w, h) = self.current_u16_dims();
+        let max_r = (w.min(h) as f64) * 0.46;
+        let r = radius.clamp(16.0, max_r.max(24.0));
+        let a = self.clamp_pt(Point::new(center.x - r, center.y - r * 0.35));
+        let b = self.clamp_pt(Point::new(center.x + r, center.y + r * 0.35));
+        (a, b)
     }
 
     async fn send_raw(&self, packet: Vec<u8>) -> Result<()> {
@@ -204,6 +277,79 @@ impl InputBackend for AndroidScrcpyInputBackend {
 
     async fn set_display_power(&self, on: bool) -> Result<()> {
         self.send_raw(encode_set_display_power(on).to_vec()).await
+    }
+
+    async fn rotate_device(&self) -> Result<bool> {
+        self.send_raw(encode_rotate_device().to_vec()).await?;
+        Ok(true)
+    }
+
+    async fn pinch_start(&self, center: Point, radius: f64) -> Result<bool> {
+        let (a, b) = self.pinch_pair(center, radius);
+        if let Ok(mut p) = self.active_pinch.lock() {
+            *p = Some((center, radius));
+        }
+        self.send_raw(
+            encode_inject_touch_event(ACTION_DOWN, PINCH_POINTER_A, a.0, a.1, a.2, a.3, 1.0, 0, 0)
+                .to_vec(),
+        )
+        .await?;
+        self.send_raw(
+            encode_inject_touch_event(ACTION_DOWN, PINCH_POINTER_B, b.0, b.1, b.2, b.3, 1.0, 0, 0)
+                .to_vec(),
+        )
+        .await?;
+        Ok(true)
+    }
+
+    async fn pinch_update(&self, center: Point, radius: f64) -> Result<bool> {
+        let (a, b) = self.pinch_pair(center, radius);
+        if let Ok(mut p) = self.active_pinch.lock() {
+            *p = Some((center, radius));
+        }
+        self.send_raw(
+            encode_inject_touch_event(ACTION_MOVE, PINCH_POINTER_A, a.0, a.1, a.2, a.3, 1.0, 0, 0)
+                .to_vec(),
+        )
+        .await?;
+        self.send_raw(
+            encode_inject_touch_event(ACTION_MOVE, PINCH_POINTER_B, b.0, b.1, b.2, b.3, 1.0, 0, 0)
+                .to_vec(),
+        )
+        .await?;
+        Ok(true)
+    }
+
+    async fn pinch_end(&self, center: Point, radius: f64) -> Result<bool> {
+        let (a, b) = self.pinch_pair(center, radius);
+        if let Ok(mut p) = self.active_pinch.lock() {
+            *p = None;
+        }
+        self.send_raw(
+            encode_inject_touch_event(ACTION_UP, PINCH_POINTER_A, a.0, a.1, a.2, a.3, 0.0, 0, 0)
+                .to_vec(),
+        )
+        .await?;
+        self.send_raw(
+            encode_inject_touch_event(ACTION_UP, PINCH_POINTER_B, b.0, b.1, b.2, b.3, 0.0, 0, 0)
+                .to_vec(),
+        )
+        .await?;
+        Ok(true)
+    }
+
+    async fn copy_to_clipboard(&self, cut: bool) -> Result<Option<String>> {
+        let notified = self.clipboard_notify.notified();
+        let copy_key = if cut { COPY_KEY_CUT } else { COPY_KEY_COPY };
+        self.send_raw(encode_get_clipboard(copy_key).to_vec())
+            .await?;
+        let _ = tokio::time::timeout(Duration::from_millis(220), notified).await;
+        let text = self
+            .last_device_clipboard
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        Ok(Some(text))
     }
 
     async fn touch_down(&self, point: Point) -> Result<()> {
@@ -392,6 +538,7 @@ impl InputBackend for AndroidScrcpyInputBackend {
         // Handle control chars (`\b`, `\n`) as exact Android key events while batching
         // printable segments cleanly (ASCII -> INJECT_TEXT; Vietnamese/Unicode -> SET_CLIPBOARD+paste).
         let mut segment = String::new();
+        let mut had_pending_del = false;
         let flush_segment = |seg: &mut String| -> Option<String> {
             if seg.is_empty() {
                 None
@@ -403,31 +550,42 @@ impl InputBackend for AndroidScrcpyInputBackend {
         for ch in text.chars() {
             if ch == '\u{0008}' {
                 if let Some(s) = flush_segment(&mut segment) {
-                    self.send_printable_segment(&s).await?;
+                    self.send_printable_segment(&s, had_pending_del).await?;
                 }
                 self.send_key_tap(AKEYCODE_DEL, 0).await?;
+                had_pending_del = true;
             } else if ch == '\n' || ch == '\r' {
                 if let Some(s) = flush_segment(&mut segment) {
-                    self.send_printable_segment(&s).await?;
+                    self.send_printable_segment(&s, had_pending_del).await?;
                 }
                 self.send_key_tap(AKEYCODE_ENTER, 0).await?;
+                had_pending_del = false;
             } else if !ch.is_control() {
                 segment.push(ch);
             }
         }
         if let Some(s) = flush_segment(&mut segment) {
-            self.send_printable_segment(&s).await?;
+            self.send_printable_segment(&s, had_pending_del).await?;
         }
         Ok(())
     }
 
     async fn send_key_action(&self, action: KeyAction) -> Result<bool> {
         let ctrl = AMETA_CTRL_ON | AMETA_CTRL_LEFT_ON;
+        let shift = AMETA_SHIFT_ON | AMETA_SHIFT_LEFT_ON;
         let (keycode, meta) = match action {
             KeyAction::ArrowLeft => (AKEYCODE_DPAD_LEFT, 0),
             KeyAction::ArrowRight => (AKEYCODE_DPAD_RIGHT, 0),
             KeyAction::ArrowUp => (AKEYCODE_DPAD_UP, 0),
             KeyAction::ArrowDown => (AKEYCODE_DPAD_DOWN, 0),
+            KeyAction::SelectLeft => (AKEYCODE_DPAD_LEFT, shift),
+            KeyAction::SelectRight => (AKEYCODE_DPAD_RIGHT, shift),
+            KeyAction::SelectUp => (AKEYCODE_DPAD_UP, shift),
+            KeyAction::SelectDown => (AKEYCODE_DPAD_DOWN, shift),
+            KeyAction::Home => (AKEYCODE_MOVE_HOME, 0),
+            KeyAction::End => (AKEYCODE_MOVE_END, 0),
+            KeyAction::PageUp => (AKEYCODE_PAGE_UP, 0),
+            KeyAction::PageDown => (AKEYCODE_PAGE_DOWN, 0),
             KeyAction::Delete => (AKEYCODE_FORWARD_DEL, 0),
             KeyAction::Tab => (AKEYCODE_TAB, 0),
             KeyAction::SelectAll => (AKEYCODE_A, ctrl),
@@ -457,14 +615,19 @@ impl InputBackend for AndroidScrcpyInputBackend {
             HardwareButton::Mute => self.send_key_tap(AKEYCODE_VOLUME_MUTE, 0).await,
             HardwareButton::Lock => self.send_key_tap(AKEYCODE_POWER, 0).await,
             HardwareButton::ToggleDisplayPower => self.set_display_power(false).await,
+            HardwareButton::ExpandNotifications => {
+                self.send_raw(encode_expand_notification_panel().to_vec())
+                    .await
+            }
         }
     }
 
     async fn get_clipboard(&self) -> Result<String> {
+        let notified = self.clipboard_notify.notified();
         let _ = self
             .send_raw(encode_get_clipboard(COPY_KEY_NONE).to_vec())
             .await;
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        let _ = tokio::time::timeout(Duration::from_millis(120), notified).await;
         Ok(self
             .last_device_clipboard
             .lock()
@@ -482,11 +645,16 @@ impl InputBackend for AndroidScrcpyInputBackend {
 }
 
 impl AndroidScrcpyInputBackend {
-    async fn send_printable_segment(&self, text: &str) -> Result<()> {
+    async fn send_printable_segment(&self, text: &str, preceded_by_del: bool) -> Result<()> {
         let is_simple_ascii = text.len() <= 64 && text.bytes().all(|b| (0x20..=0x7E).contains(&b));
         if is_simple_ascii {
             self.send_raw(encode_inject_text(text)).await
         } else {
+            // Brief 8ms settle when UniKey/EVKey sends `\b` + Vietnamese accented replacement so
+            // Android's InputMethodManager finishes deleting the base char before clipboard paste.
+            if preceded_by_del {
+                tokio::time::sleep(Duration::from_millis(8)).await;
+            }
             // Unicode / Vietnamese diacritics: atomic `SET_CLIPBOARD(paste=true)` works across
             // every Android IME without losing tone marks or triggering layout mismatches.
             if let Some(ref guard) = self.clipboard_guard {
@@ -588,5 +756,60 @@ mod tests {
             backend.touch_move(Point::new(600.0, 1000.0)).await.is_err(),
             "detached backend must reject stale moves until new generation swaps sender"
         );
+    }
+
+    #[tokio::test]
+    async fn live_pinch_rotate_device_and_expand_notifications_emit_exact_wire_packets() {
+        let sid = SessionId::next();
+        let (tx, mut rx) = mpsc::channel(32);
+        let backend = AndroidScrcpyInputBackend::new(
+            sid,
+            ScreenSize::new(1080, 2400),
+            tx,
+            Arc::new(Mutex::new(String::new())),
+            None,
+        );
+
+        assert!(backend.rotate_device().await.unwrap());
+        assert_eq!(
+            rx.recv().await.unwrap(),
+            vec![crate::scrcpy_proto::CTRL_TYPE_ROTATE_DEVICE]
+        );
+
+        backend
+            .press_button(HardwareButton::ExpandNotifications)
+            .await
+            .unwrap();
+        assert_eq!(
+            rx.recv().await.unwrap(),
+            vec![crate::scrcpy_proto::CTRL_TYPE_EXPAND_NOTIFICATION_PANEL]
+        );
+
+        assert!(backend
+            .pinch_start(Point::new(540.0, 1200.0), 150.0)
+            .await
+            .unwrap());
+        let p1 = rx.recv().await.unwrap();
+        let p2 = rx.recv().await.unwrap();
+        assert_eq!(p1[1], ACTION_DOWN);
+        assert_eq!(p2[1], ACTION_DOWN);
+
+        assert!(backend
+            .pinch_update(Point::new(540.0, 1200.0), 260.0)
+            .await
+            .unwrap());
+        let m1 = rx.recv().await.unwrap();
+        let m2 = rx.recv().await.unwrap();
+        assert_eq!(m1[1], ACTION_MOVE);
+        assert_eq!(m2[1], ACTION_MOVE);
+
+        assert!(backend
+            .pinch_end(Point::new(540.0, 1200.0), 260.0)
+            .await
+            .unwrap());
+        let u1 = rx.recv().await.unwrap();
+        let u2 = rx.recv().await.unwrap();
+        assert_eq!(u1[1], ACTION_UP);
+        assert_eq!(u2[1], ACTION_UP);
     }
 }

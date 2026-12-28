@@ -36,6 +36,19 @@ pub(crate) enum InputCommand {
         scale: f64,
         velocity: f64,
     },
+    PinchStart {
+        center: Point,
+        radius: f64,
+    },
+    PinchUpdate {
+        center: Point,
+        radius: f64,
+    },
+    PinchEnd {
+        center: Point,
+        radius: f64,
+    },
+    RotateDevice,
     Scroll {
         center: Point,
         h_scroll: f32,
@@ -189,6 +202,30 @@ async fn run_ordered_input_worker(
                 }
                 InputCommand::TouchMove(latest_pt)
             }
+            InputCommand::PinchUpdate {
+                mut center,
+                mut radius,
+            } => {
+                while let Ok(next_env) = rx.try_recv() {
+                    if next_env.epoch < live_epoch {
+                        continue;
+                    }
+                    if next_env.epoch == env.epoch {
+                        if let InputCommand::PinchUpdate {
+                            center: nc,
+                            radius: nr,
+                        } = next_env.cmd
+                        {
+                            center = nc;
+                            radius = nr;
+                            continue;
+                        }
+                    }
+                    peeked = Some(next_env);
+                    break;
+                }
+                InputCommand::PinchUpdate { center, radius }
+            }
             InputCommand::TypeText(mut acc) => {
                 while let Ok(next_env) = rx.try_recv() {
                     if next_env.epoch < live_epoch {
@@ -323,6 +360,28 @@ async fn run_ordered_input_worker(
                     Err(_) => warn!("Input pinch timed out"),
                 }
             }
+            InputCommand::PinchStart { center, radius } => {
+                let _ = tokio::time::timeout(
+                    INPUT_SINGLE_CMD_TIMEOUT,
+                    input.pinch_start(center, radius),
+                )
+                .await;
+            }
+            InputCommand::PinchUpdate { center, radius } => {
+                let _ = tokio::time::timeout(
+                    INPUT_SINGLE_CMD_TIMEOUT,
+                    input.pinch_update(center, radius),
+                )
+                .await;
+            }
+            InputCommand::PinchEnd { center, radius } => {
+                let _ =
+                    tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.pinch_end(center, radius))
+                        .await;
+            }
+            InputCommand::RotateDevice => {
+                let _ = tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.rotate_device()).await;
+            }
             InputCommand::Scroll {
                 center,
                 h_scroll,
@@ -379,19 +438,33 @@ async fn run_ordered_input_worker(
             }
             InputCommand::ClipboardCopyFromPhone => {
                 if input.supports_clipboard() {
-                    if matches!(
-                        tokio::time::timeout(
-                            INPUT_SINGLE_CMD_TIMEOUT,
-                            input.send_key_action(KeyAction::Copy)
-                        )
-                        .await,
-                        Ok(Ok(true))
-                    ) {
-                        tokio::time::sleep(CLIPBOARD_COPY_SETTLE_DELAY).await;
-                    }
-                    if let Ok(Ok(text)) =
-                        tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.get_clipboard()).await
-                    {
+                    let atomic_text = tokio::time::timeout(
+                        INPUT_SINGLE_CMD_TIMEOUT,
+                        input.copy_to_clipboard(false),
+                    )
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .flatten();
+                    let fetched = if let Some(t) = atomic_text {
+                        Some(t)
+                    } else {
+                        if matches!(
+                            tokio::time::timeout(
+                                INPUT_SINGLE_CMD_TIMEOUT,
+                                input.send_key_action(KeyAction::Copy)
+                            )
+                            .await,
+                            Ok(Ok(true))
+                        ) {
+                            tokio::time::sleep(CLIPBOARD_COPY_SETTLE_DELAY).await;
+                        }
+                        tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.get_clipboard())
+                            .await
+                            .ok()
+                            .and_then(|r| r.ok())
+                    };
+                    if let Some(text) = fetched {
                         if !text.is_empty() {
                             if let Some(ref guard) = clipboard_guard {
                                 let _ = guard.accept_device_to_host(session_id, &text);
@@ -407,19 +480,37 @@ async fn run_ordered_input_worker(
                 }
             }
             InputCommand::ClipboardCutFromPhone => {
-                let cut_sent = matches!(
-                    tokio::time::timeout(
+                if input.supports_clipboard() {
+                    let atomic_text = tokio::time::timeout(
                         INPUT_SINGLE_CMD_TIMEOUT,
-                        input.send_key_action(KeyAction::Cut)
+                        input.copy_to_clipboard(true),
                     )
-                    .await,
-                    Ok(Ok(true))
-                );
-                if cut_sent && input.supports_clipboard() {
-                    tokio::time::sleep(CLIPBOARD_COPY_SETTLE_DELAY).await;
-                    if let Ok(Ok(text)) =
-                        tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.get_clipboard()).await
-                    {
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .flatten();
+                    let fetched = if let Some(t) = atomic_text {
+                        Some(t)
+                    } else {
+                        let cut_sent = matches!(
+                            tokio::time::timeout(
+                                INPUT_SINGLE_CMD_TIMEOUT,
+                                input.send_key_action(KeyAction::Cut)
+                            )
+                            .await,
+                            Ok(Ok(true))
+                        );
+                        if cut_sent {
+                            tokio::time::sleep(CLIPBOARD_COPY_SETTLE_DELAY).await;
+                            tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.get_clipboard())
+                                .await
+                                .ok()
+                                .and_then(|r| r.ok())
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(text) = fetched {
                         if !text.is_empty() {
                             if let Some(ref guard) = clipboard_guard {
                                 let _ = guard.accept_device_to_host(session_id, &text);
@@ -432,6 +523,12 @@ async fn run_ordered_input_worker(
                             );
                         }
                     }
+                } else {
+                    let _ = tokio::time::timeout(
+                        INPUT_SINGLE_CMD_TIMEOUT,
+                        input.send_key_action(KeyAction::Cut),
+                    )
+                    .await;
                 }
             }
             InputCommand::ClipboardPasteToPhone(text) => {

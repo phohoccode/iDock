@@ -39,6 +39,9 @@ pub const CTRL_TYPE_INJECT_TEXT: u8 = 1;
 pub const CTRL_TYPE_INJECT_TOUCH_EVENT: u8 = 2;
 pub const CTRL_TYPE_INJECT_SCROLL_EVENT: u8 = 3;
 pub const CTRL_TYPE_BACK_OR_SCREEN_ON: u8 = 4;
+pub const CTRL_TYPE_EXPAND_NOTIFICATION_PANEL: u8 = 5;
+pub const CTRL_TYPE_EXPAND_SETTINGS_PANEL: u8 = 6;
+pub const CTRL_TYPE_COLLAPSE_PANELS: u8 = 7;
 pub const CTRL_TYPE_GET_CLIPBOARD: u8 = 8;
 pub const CTRL_TYPE_SET_CLIPBOARD: u8 = 9;
 pub const CTRL_TYPE_SET_DISPLAY_POWER: u8 = 10;
@@ -71,12 +74,18 @@ pub const AKEYCODE_Z: i32 = 54;
 pub const AKEYCODE_TAB: i32 = 61;
 pub const AKEYCODE_ENTER: i32 = 66;
 pub const AKEYCODE_DEL: i32 = 67;
+pub const AKEYCODE_PAGE_UP: i32 = 92;
+pub const AKEYCODE_PAGE_DOWN: i32 = 93;
+pub const AKEYCODE_ESCAPE: i32 = 111;
 pub const AKEYCODE_FORWARD_DEL: i32 = 112;
+pub const AKEYCODE_MOVE_HOME: i32 = 122;
+pub const AKEYCODE_MOVE_END: i32 = 123;
 pub const AKEYCODE_VOLUME_MUTE: i32 = 164;
 pub const AKEYCODE_APP_SWITCH: i32 = 187;
 
 /// Android `KeyEvent` meta masks.
 pub const AMETA_SHIFT_ON: i32 = 0x1;
+pub const AMETA_SHIFT_LEFT_ON: i32 = 0x40;
 pub const AMETA_CTRL_ON: i32 = 0x1000;
 pub const AMETA_CTRL_LEFT_ON: i32 = 0x2000;
 
@@ -390,6 +399,21 @@ pub fn encode_set_display_power(on: bool) -> [u8; 2] {
 /// Encodes `TYPE_ROTATE_DEVICE` (1 byte).
 pub fn encode_rotate_device() -> [u8; 1] {
     [CTRL_TYPE_ROTATE_DEVICE]
+}
+
+/// Encodes `TYPE_EXPAND_NOTIFICATION_PANEL` (1 byte).
+pub fn encode_expand_notification_panel() -> [u8; 1] {
+    [CTRL_TYPE_EXPAND_NOTIFICATION_PANEL]
+}
+
+/// Encodes `TYPE_EXPAND_SETTINGS_PANEL` (1 byte).
+pub fn encode_expand_settings_panel() -> [u8; 1] {
+    [CTRL_TYPE_EXPAND_SETTINGS_PANEL]
+}
+
+/// Encodes `TYPE_COLLAPSE_PANELS` (1 byte).
+pub fn encode_collapse_panels() -> [u8; 1] {
+    [CTRL_TYPE_COLLAPSE_PANELS]
 }
 
 fn truncate_utf8(s: &str, max_bytes: usize) -> &[u8] {
