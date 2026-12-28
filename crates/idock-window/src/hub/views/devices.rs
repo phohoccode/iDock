@@ -2,15 +2,15 @@ use crate::hub::model::{HubMirrorRequest, LiveSessionSummary, MergedDevice, UiIn
 use crate::i18n::{fmt_live_devices_count, strings};
 use crate::ios_ui::{
     glass_card_full, ios_badge, ios_button, ios_control_tile, ios_hairline, ios_split_row,
-    ios_switch, is_transient_backend, paint_icon, paint_ios_battery, paint_ios_settings_icon,
-    paint_iphone_hero_widget, IosButtonStyle, IosIcon, IosPalette,
+    ios_switch, is_transient_backend, paint_device_hero_widget, paint_icon, paint_ios_battery,
+    paint_ios_settings_icon, paint_iphone_hero_widget, IosButtonStyle, IosIcon, IosPalette,
 };
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
 use idock_core::{
     AudioControlState, ConnectionType, DevicePlatform, HardwareButton, IdockConfig,
     ResolvedLanguage, SessionId,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_ios_devices_tab(
@@ -18,6 +18,7 @@ pub(super) fn draw_ios_devices_tab(
     pal: IosPalette,
     lang: ResolvedLanguage,
     devices: &[MergedDevice],
+    device_snapshots: &HashMap<String, egui::TextureId>,
     connecting_keys: &HashSet<String>,
     is_global_busy: bool,
     live_sessions: &[LiveSessionSummary],
@@ -167,13 +168,20 @@ pub(super) fn draw_ios_devices_tab(
                     let (row_rect, _) =
                         ui.allocate_exact_size(Vec2::new(inner_w, card_h), Sense::hover());
 
-                    // Left: Phone hero thumbnail
+                    // Left: Real device screen snapshot (or platform-accurate vector fallback)
                     let hero_rect = egui::Rect::from_min_size(
                         egui::Pos2::new(row_rect.left(), row_rect.top() + (card_h - 58.0) * 0.5),
                         Vec2::new(hero_w, 58.0),
                     );
+                    let snap_tex = device_snapshots.get(&dev.physical_id).copied();
                     ui.scope_builder(egui::UiBuilder::new().max_rect(hero_rect), |ui| {
-                        paint_iphone_hero_widget(ui, Vec2::new(hero_w, 58.0), is_dev_live);
+                        paint_device_hero_widget(
+                            ui,
+                            Vec2::new(hero_w, 58.0),
+                            dev.platform,
+                            is_dev_live,
+                            snap_tex,
+                        );
                     });
 
                     // Middle: Strictly bounded text + wrapped badges (never overflows right CTA!)
@@ -1401,6 +1409,7 @@ mod tests {
             ..Default::default()
         };
 
+        let empty_snaps = HashMap::new();
         let out = ctx.run(raw_input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 draw_ios_devices_tab(
@@ -1408,6 +1417,7 @@ mod tests {
                     pal,
                     ResolvedLanguage::Vi,
                     &devices,
+                    &empty_snaps,
                     &connecting,
                     false,
                     &[],
@@ -1457,6 +1467,7 @@ mod tests {
             ..Default::default()
         };
 
+        let empty_snaps = HashMap::new();
         let out = ctx.run(raw_input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 draw_ios_devices_tab(
@@ -1464,6 +1475,7 @@ mod tests {
                     pal,
                     ResolvedLanguage::Vi,
                     &devices,
+                    &empty_snaps,
                     &connecting,
                     false,
                     &[],

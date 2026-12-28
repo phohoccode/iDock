@@ -87,6 +87,12 @@ pub struct IdockConfig {
     /// Stream Android 11+ system audio (48 kHz RAW PCM -> WASAPI).
     #[serde(default = "default_true")]
     pub android_enable_audio: bool,
+    /// Show live downsampled screen preview thumbnails on device cards while mirroring (default true).
+    #[serde(default = "default_true")]
+    pub enable_live_device_snapshot: bool,
+    /// Opt-in: persist last device screen snapshot PNG to local disk for standby preview (default false for privacy).
+    #[serde(default)]
+    pub remember_device_snapshot_on_disk: bool,
 }
 
 /// Android-only target frame rate preference, isolated from iOS (`target_fps`).
@@ -296,6 +302,8 @@ impl Default for IdockConfig {
             android_prefer_hevc: false,
             android_turn_screen_off: false,
             android_enable_audio: true,
+            enable_live_device_snapshot: true,
+            remember_device_snapshot_on_disk: false,
         }
     }
 }
@@ -360,6 +368,8 @@ mod tests {
         assert!(cfg.auto_mute_iphone_on_connect);
         assert_eq!(cfg.vietnamese_input_mode, VietnameseInputMode::Vni);
         assert_eq!(cfg.android_target_fps, AndroidTargetFps::Fixed(60));
+        assert!(cfg.enable_live_device_snapshot);
+        assert!(!cfg.remember_device_snapshot_on_disk);
     }
 
     #[test]

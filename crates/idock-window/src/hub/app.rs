@@ -7,6 +7,9 @@ use crate::hub::model::{
     HubDeviceEntry, HubDoctorSummary, HubEvent, HubMirrorRequest, HubTab, LiveSessionSummary,
     MediaPreviewState, MergedDevice, UiIntent,
 };
+use crate::hub::snapshot_cache::{
+    clear_all_cached_snapshots, load_cached_snapshot_rgba, save_snapshot_png_bounded,
+};
 use crate::hub::surface::HubGpuSurface;
 use crate::hub::thumb_cache::{decode_square_thumb_rgba, read_cached_thumb, write_cached_thumb};
 use crate::hub::views::draw_ios_control_hub;
@@ -102,6 +105,9 @@ pub fn run_control_hub_app(
         mini_mode: false,
         devices: Vec::new(),
         merged_devices: Vec::new(),
+        device_snapshots: HashMap::new(),
+        pending_device_snapshots: HashMap::new(),
+        snapshot_disk_loaded_keys: HashSet::new(),
         scanning: false,
         busy_label: None,
         toast: None,
@@ -128,6 +134,22 @@ pub fn run_control_hub_app(
     Ok(())
 }
 
+const DEVICE_SNAPSHOT_INTERVAL: Duration = Duration::from_millis(2500);
+
+struct DeviceSnapshotSlot {
+    texture: egui::TextureHandle,
+    session_id: Option<SessionId>,
+    generation: u64,
+}
+
+struct PendingDeviceSnapshot {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    session_id: Option<SessionId>,
+    generation: u64,
+}
+
 /// Fully isolated state owned by one active floating mirror session (iPhone or Android).
 struct ActivePhoneSession {
     session_id: SessionId,
@@ -140,6 +162,8 @@ struct ActivePhoneSession {
     budget_tx: Option<tokio::sync::watch::Sender<idock_core::SessionBudgetAllocation>>,
     audio_state: AudioControlState,
     cached_snap: Option<(Instant, idock_core::TelemetrySnapshot)>,
+    last_snapshot_at: Option<Instant>,
+    last_snapshot_frame_seq: u64,
     last_live_backend: Option<String>,
     last_surfaced_error: Option<String>,
     _resource_lease: ResourceLease,
@@ -167,6 +191,9 @@ struct ControlHubApp {
     mini_mode: bool,
     devices: Vec<HubDeviceEntry>,
     merged_devices: Vec<MergedDevice>,
+    device_snapshots: HashMap<String, DeviceSnapshotSlot>,
+    pending_device_snapshots: HashMap<String, PendingDeviceSnapshot>,
+    snapshot_disk_loaded_keys: HashSet<String>,
     scanning: bool,
     busy_label: Option<String>,
     toast: Option<DynamicToast>,
@@ -234,6 +261,19 @@ impl ControlHubApp {
             return false;
         };
         let closed_id = sess.session_id;
+        // Capture final standby snapshot before teardown when disk persistence is explicitly opted-in.
+        if self.config.remember_device_snapshot_on_disk && !sess.physical_id.is_empty() {
+            if let Some((_, w, h, rgba)) = sess.window.capture_card_thumbnail() {
+                let phys = sess.physical_id.clone();
+                std::thread::spawn(move || {
+                    let _ = save_snapshot_png_bounded(&phys, w, h, &rgba);
+                });
+            }
+        } else if !self.config.remember_device_snapshot_on_disk {
+            // Release RAM snapshot texture cleanly once session closes if disk persistence is OFF.
+            self.device_snapshots.remove(&sess.physical_id);
+            self.pending_device_snapshots.remove(&sess.physical_id);
+        }
         self.clipboard_guard.remove_session(closed_id);
         sess.shutdown();
         if self.active_session_id == Some(closed_id) {
@@ -1156,6 +1196,25 @@ impl ControlHubApp {
                     let lang = self.config.language.resolve();
                     self.show_toast(false, strings(lang).toast_defaults_restored);
                 }
+                UiIntent::ClearSnapshotCache => {
+                    let live_phys: HashSet<String> = self
+                        .phones
+                        .values()
+                        .map(|s| s.physical_id.clone())
+                        .collect();
+                    if self.config.enable_live_device_snapshot {
+                        self.device_snapshots.retain(|k, _| live_phys.contains(k));
+                    } else {
+                        self.device_snapshots.clear();
+                    }
+                    self.pending_device_snapshots.clear();
+                    self.snapshot_disk_loaded_keys.clear();
+                    std::thread::spawn(|| {
+                        let _ = clear_all_cached_snapshots();
+                    });
+                    let lang = self.config.language.resolve();
+                    self.show_toast(false, strings(lang).toast_snapshot_cache_cleared);
+                }
                 UiIntent::RefreshFileBridge => self.trigger_file_overview(),
                 UiIntent::SetFileBridgeTransport(mode) => {
                     self.cancel_thumb_worker();
@@ -1413,8 +1472,72 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 self.scanning = false;
                 self.merged_devices = merge_devices_by_udid(&list);
                 self.devices = list;
+                // Only load persisted standby PNGs from disk when user opted into Remember Last Snapshot.
+                if self.config.remember_device_snapshot_on_disk {
+                    let to_load: Vec<String> = self
+                        .merged_devices
+                        .iter()
+                        .map(|d| d.physical_id.clone())
+                        .filter(|id| {
+                            !id.is_empty()
+                                && !self.device_snapshots.contains_key(id)
+                                && self.snapshot_disk_loaded_keys.insert(id.clone())
+                        })
+                        .collect();
+                    if !to_load.is_empty() {
+                        let proxy = self.proxy.clone();
+                        std::thread::spawn(move || {
+                            for phys in to_load {
+                                if let Some((width, height, rgba)) =
+                                    load_cached_snapshot_rgba(&phys)
+                                {
+                                    let _ = proxy.send_event(HubEvent::DeviceSnapshotLoaded {
+                                        physical_id: phys,
+                                        width,
+                                        height,
+                                        rgba,
+                                    });
+                                }
+                            }
+                        });
+                    }
+                }
                 if let Some(hub) = &self.hub {
                     hub.window.request_redraw();
+                }
+            }
+            HubEvent::DeviceSnapshotLoaded {
+                physical_id,
+                width,
+                height,
+                rgba,
+            } => {
+                // Disk standby snapshots (session_id=None, gen=0) NEVER overwrite a live session snapshot.
+                let has_live_snapshot = self
+                    .device_snapshots
+                    .get(&physical_id)
+                    .is_some_and(|s| s.session_id.is_some());
+                let has_pending_live = self
+                    .pending_device_snapshots
+                    .get(&physical_id)
+                    .is_some_and(|p| p.session_id.is_some());
+                if self.config.remember_device_snapshot_on_disk
+                    && !has_live_snapshot
+                    && !has_pending_live
+                {
+                    self.pending_device_snapshots.insert(
+                        physical_id,
+                        PendingDeviceSnapshot {
+                            width,
+                            height,
+                            rgba,
+                            session_id: None,
+                            generation: 0,
+                        },
+                    );
+                    if let Some(hub) = &self.hub {
+                        hub.window.request_redraw();
+                    }
                 }
             }
             HubEvent::MirrorStarted {
@@ -1518,6 +1641,8 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                         budget_tx,
                                         audio_state,
                                         cached_snap: None,
+                                        last_snapshot_at: None,
+                                        last_snapshot_frame_seq: 0,
                                         last_live_backend: None,
                                         last_surfaced_error: None,
                                         _resource_lease: resource_lease,
@@ -1956,6 +2081,54 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 }
                 live_sessions.sort_by_key(|s| s.session_id);
 
+                // Sample live device card snapshots (72x124) on first frame and every 2.5s
+                // directly from CPU-side VideoFrame (0 GPU readbacks, off-thread PNG disk write).
+                if self.config.enable_live_device_snapshot {
+                    let now = Instant::now();
+                    let persist_disk = self.config.remember_device_snapshot_on_disk;
+                    for sess in self.phones.values_mut() {
+                        if sess.physical_id.is_empty() {
+                            continue;
+                        }
+                        let due = sess
+                            .last_snapshot_at
+                            .map(|t| now.saturating_duration_since(t) >= DEVICE_SNAPSHOT_INTERVAL)
+                            .unwrap_or(true);
+                        if !due {
+                            continue;
+                        }
+                        if let Some((frame_seq, w, h, rgba)) = sess.window.capture_card_thumbnail()
+                        {
+                            let is_first = sess.last_snapshot_frame_seq == 0;
+                            if frame_seq != sess.last_snapshot_frame_seq || is_first {
+                                sess.last_snapshot_frame_seq = frame_seq;
+                                sess.last_snapshot_at = Some(now);
+                                let gen_epoch = sess.window.telemetry.session_epoch();
+                                if persist_disk {
+                                    let phys_disk = sess.physical_id.clone();
+                                    let rgba_disk = rgba.clone();
+                                    std::thread::spawn(move || {
+                                        let _ =
+                                            save_snapshot_png_bounded(&phys_disk, w, h, &rgba_disk);
+                                    });
+                                }
+                                self.pending_device_snapshots.insert(
+                                    sess.physical_id.clone(),
+                                    PendingDeviceSnapshot {
+                                        width: w,
+                                        height: h,
+                                        rgba,
+                                        session_id: Some(sess.session_id),
+                                        generation: gen_epoch,
+                                    },
+                                );
+                            } else {
+                                sess.last_snapshot_at = Some(now);
+                            }
+                        }
+                    }
+                }
+
                 let connect_error = self.connect_error.as_ref();
                 let merged = &self.merged_devices;
                 let connecting_keys = &self.connecting_keys;
@@ -1975,8 +2148,57 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 let audio_devices = &self.audio_devices;
 
                 let files_state = &mut self.files_state;
+                let device_snapshots = &mut self.device_snapshots;
+                let pending_device_snapshots = &mut self.pending_device_snapshots;
                 hub.ensure_theme(config.ui_theme);
                 let repaint_after = hub.render(|ctx| {
+                    // Upload pending device card snapshots in-place (reusing existing TextureHandle!)
+                    // with strict SessionId + SessionGeneration monotonic guards.
+                    if !pending_device_snapshots.is_empty() {
+                        for (phys_id, pend) in pending_device_snapshots.drain() {
+                            let img = egui::ColorImage::from_rgba_unmultiplied(
+                                [pend.width as usize, pend.height as usize],
+                                &pend.rgba,
+                            );
+                            if let Some(existing) = device_snapshots.get_mut(&phys_id) {
+                                let allowed = match (existing.session_id, pend.session_id) {
+                                    (Some(_), None) => false,
+                                    (Some(cur_sid), Some(new_sid)) if new_sid < cur_sid => false,
+                                    (Some(cur_sid), Some(new_sid))
+                                        if new_sid == cur_sid
+                                            && pend.generation < existing.generation =>
+                                    {
+                                        false
+                                    }
+                                    _ => true,
+                                };
+                                if allowed {
+                                    existing.texture.set(img, egui::TextureOptions::LINEAR);
+                                    existing.session_id = pend.session_id;
+                                    existing.generation = pend.generation;
+                                }
+                            } else {
+                                let handle = ctx.load_texture(
+                                    format!("idock_dev_snap_{phys_id}"),
+                                    img,
+                                    egui::TextureOptions::LINEAR,
+                                );
+                                device_snapshots.insert(
+                                    phys_id,
+                                    DeviceSnapshotSlot {
+                                        texture: handle,
+                                        session_id: pend.session_id,
+                                        generation: pend.generation,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    let snap_tex_ids: HashMap<String, egui::TextureId> = device_snapshots
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.texture.id()))
+                        .collect();
+
                     let pal = IosPalette::for_mode(config.ui_theme);
                     draw_ios_control_hub(
                         ctx,
@@ -1984,6 +2206,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         &mut tab,
                         mini_mode,
                         merged,
+                        &snap_tex_ids,
                         connecting_keys,
                         scanning,
                         busy_label,
@@ -2015,8 +2238,24 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     config.auto_mute_iphone_on_connect != self.config.auto_mute_iphone_on_connect;
                 let vn_mode_changed =
                     config.vietnamese_input_mode != self.config.vietnamese_input_mode;
+                let live_snap_disabled =
+                    !config.enable_live_device_snapshot && self.config.enable_live_device_snapshot;
+                let disk_snap_disabled = !config.remember_device_snapshot_on_disk
+                    && self.config.remember_device_snapshot_on_disk;
                 self.tab = tab;
                 self.config = config;
+                if live_snap_disabled && !self.config.remember_device_snapshot_on_disk {
+                    self.device_snapshots.clear();
+                    self.pending_device_snapshots.clear();
+                } else if disk_snap_disabled {
+                    // Drop standby (non-live) textures when user turns OFF Remember Last Snapshot
+                    let live_phys: HashSet<String> = self
+                        .phones
+                        .values()
+                        .map(|s| s.physical_id.clone())
+                        .collect();
+                    self.device_snapshots.retain(|k, _| live_phys.contains(k));
+                }
                 if output_dev_changed || auto_mute_changed {
                     for sess in self.phones.values_mut() {
                         if let Some(ref ctrl) = sess.audio_ctrl {

@@ -663,6 +663,12 @@ pub(super) enum HubEvent {
     },
     MediaThumbBatchFinished,
     MediaTempReady(std::result::Result<PathBuf, String>),
+    DeviceSnapshotLoaded {
+        physical_id: String,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -717,6 +723,7 @@ pub(crate) enum UiIntent {
     RefreshAudioDevices,
     SaveConfig,
     ResetConfig,
+    ClearSnapshotCache,
     // --- Native File & Media Bridge ---
     RefreshFileBridge,
     SetFileBridgeTransport(idock_core::FileBridgeTransportMode),

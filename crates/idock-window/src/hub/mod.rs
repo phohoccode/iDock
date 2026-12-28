@@ -1,6 +1,7 @@
 mod app;
 mod dialogs;
 mod model;
+mod snapshot_cache;
 mod surface;
 mod thumb_cache;
 mod views;

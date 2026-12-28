@@ -157,6 +157,13 @@ pub struct Strings {
     pub android_max_size_1600: &'static str,
     pub android_max_size_1280: &'static str,
     pub setting_android_max_size_desc: &'static str,
+    pub setting_live_snapshot: &'static str,
+    pub setting_live_snapshot_desc: &'static str,
+    pub setting_remember_snapshot: &'static str,
+    pub setting_remember_snapshot_desc: &'static str,
+    pub setting_clear_snapshot_cache: &'static str,
+    pub btn_clear_cache: &'static str,
+    pub toast_snapshot_cache_cleared: &'static str,
     pub setting_reset_defaults: &'static str,
     pub btn_reset: &'static str,
     pub about_subtitle: &'static str,
@@ -398,6 +405,15 @@ pub const VI: Strings = Strings {
     android_max_size_1280: "Max size 1280 px",
     setting_android_max_size_desc:
         "Giảm cạnh dài khi chạy 90/120 FPS giúp giải mã mượt hơn và ít nóng máy.",
+    setting_live_snapshot: "Ảnh xem trước màn hình trực tiếp (Live Snapshot)",
+    setting_live_snapshot_desc:
+        "Hiển thị ảnh thu nhỏ màn hình thật trên thẻ thiết bị khi đang kết nối (chỉ lưu trong RAM).",
+    setting_remember_snapshot: "Lưu ảnh chụp gần nhất xuống máy (Remember Last Snapshot)",
+    setting_remember_snapshot_desc:
+        "Tùy chọn riêng tư: tắt mặc định vì ảnh màn hình có thể chứa thông tin nhạy cảm.",
+    setting_clear_snapshot_cache: "Xóa bộ nhớ đệm ảnh xem trước",
+    btn_clear_cache: "Xóa cache",
+    toast_snapshot_cache_cleared: "Đã xóa sạch cache ảnh xem trước thiết bị",
     setting_reset_defaults: "Khôi phục cài đặt mặc định",
     btn_reset: "Đặt lại",
     about_subtitle: "Mã nguồn mở · bởi phohoccode",
@@ -643,6 +659,15 @@ pub const EN: Strings = Strings {
     android_max_size_1280: "Max size 1280 px",
     setting_android_max_size_desc:
         "Limiting long edge at 90/120 FPS keeps decoding smoother and reduces heat.",
+    setting_live_snapshot: "Live device card snapshot",
+    setting_live_snapshot_desc:
+        "Show a real downsampled screen preview on the device card while connected (RAM only).",
+    setting_remember_snapshot: "Remember last snapshot on disk",
+    setting_remember_snapshot_desc:
+        "Privacy opt-in: off by default because screen previews may contain sensitive content.",
+    setting_clear_snapshot_cache: "Clear snapshot cache",
+    btn_clear_cache: "Clear Cache",
+    toast_snapshot_cache_cleared: "Cleared all cached device snapshots",
     setting_reset_defaults: "Restore default settings",
     btn_reset: "Reset",
     about_subtitle: "Open-source · by phohoccode",

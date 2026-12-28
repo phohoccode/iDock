@@ -22,7 +22,7 @@ use files::{draw_ios_files_tab, format_active_drop_destination};
 use idock_core::{DevicePlatform, HardwareButton, IdockConfig, ResolvedLanguage, SessionId};
 pub(crate) use settings::configure_vietnamese_fonts;
 use settings::draw_ios_settings_tab;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_ios_control_hub(
@@ -31,6 +31,7 @@ pub(crate) fn draw_ios_control_hub(
     tab: &mut HubTab,
     mini_mode: bool,
     devices: &[MergedDevice],
+    device_snapshots: &HashMap<String, egui::TextureId>,
     connecting_keys: &HashSet<String>,
     scanning: bool,
     busy_label: Option<&str>,
@@ -210,6 +211,7 @@ pub(crate) fn draw_ios_control_hub(
                                     pal,
                                     lang,
                                     devices,
+                                    device_snapshots,
                                     connecting_keys,
                                     busy_label.is_some(),
                                     live_sessions,
