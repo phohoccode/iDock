@@ -379,6 +379,10 @@ impl MultiDeviceResourceBudget {
         requested_bitrate_mbps: u32,
         focused: bool,
     ) -> ResourceLease {
+        let max_platform_fps = match platform {
+            DevicePlatform::Ios => 60,
+            DevicePlatform::Android => 120,
+        };
         if let Ok(mut guard) = self.slots.lock() {
             if focused {
                 for slot in guard.values_mut() {
@@ -390,7 +394,7 @@ impl MultiDeviceResourceBudget {
                 BudgetSlot {
                     platform,
                     focused,
-                    requested_fps: requested_fps.clamp(15, 60),
+                    requested_fps: requested_fps.clamp(15, max_platform_fps),
                     requested_bitrate_mbps: requested_bitrate_mbps.clamp(2, 24),
                 },
             );
@@ -435,7 +439,8 @@ impl MultiDeviceResourceBudget {
         };
         let count = guard.len().max(1);
         match guard.get(&session_id) {
-            Some(slot) => Self::compute_allocation(
+            Some(slot) => Self::compute_allocation_for_platform(
+                slot.platform,
                 count,
                 slot.focused,
                 slot.requested_fps,
@@ -445,18 +450,47 @@ impl MultiDeviceResourceBudget {
         }
     }
 
-    /// Pure deterministic budget computation for unit testing and pre-launch planning.
+    /// Backward-compatible iOS-safe budget computation (max 60 FPS).
     pub fn compute_allocation(
         active_sessions: usize,
         focused: bool,
         requested_fps: u32,
         requested_bitrate_mbps: u32,
     ) -> SessionBudgetAllocation {
+        Self::compute_allocation_for_platform(
+            DevicePlatform::Ios,
+            active_sessions,
+            focused,
+            requested_fps,
+            requested_bitrate_mbps,
+        )
+    }
+
+    /// Platform-aware deterministic budget computation for unit testing and live rebalancing.
+    ///
+    /// Policy:
+    /// - `DevicePlatform::Ios`: always capped at `60 FPS` (Apple AVConference limit).
+    /// - `DevicePlatform::Android`:
+    ///   - 1 session: up to `120 FPS` (focused), up to `24 Mbps` bitrate, tight 6-frame / 4 MiB queue.
+    ///   - 2 sessions: focused up to `120 FPS` (16 Mbps), unfocused capped at `60 FPS` (10 Mbps).
+    ///   - 3..=4 sessions: focused capped at `60 FPS` (8 Mbps), unfocused `45 FPS` (6 Mbps).
+    ///   - 5+ sessions: focused capped at `60 FPS` (6 Mbps), unfocused `30 FPS` (4 Mbps).
+    pub fn compute_allocation_for_platform(
+        platform: DevicePlatform,
+        active_sessions: usize,
+        focused: bool,
+        requested_fps: u32,
+        requested_bitrate_mbps: u32,
+    ) -> SessionBudgetAllocation {
         let n = active_sessions.max(1);
-        let req_fps = requested_fps.clamp(15, 60);
+        let max_fps_cap = match platform {
+            DevicePlatform::Ios => 60,
+            DevicePlatform::Android => 120,
+        };
+        let req_fps = requested_fps.clamp(15, max_fps_cap);
         let req_br = requested_bitrate_mbps.clamp(2, 24);
-        match n {
-            1..=2 => SessionBudgetAllocation {
+        match (platform, n) {
+            (DevicePlatform::Ios, 1..=2) => SessionBudgetAllocation {
                 target_fps: req_fps,
                 android_bitrate_mbps: req_br,
                 compressed_queue_frames: 6,
@@ -464,8 +498,32 @@ impl MultiDeviceResourceBudget {
                 input_queue_soft_cap: 256,
                 active_sessions: n,
             },
-            3..=4 => SessionBudgetAllocation {
-                target_fps: if focused { req_fps } else { req_fps.min(45) },
+            (DevicePlatform::Android, 1) => SessionBudgetAllocation {
+                target_fps: req_fps,
+                android_bitrate_mbps: req_br,
+                compressed_queue_frames: 6,
+                compressed_queue_bytes: 4 * 1024 * 1024,
+                input_queue_soft_cap: 256,
+                active_sessions: n,
+            },
+            (DevicePlatform::Android, 2) => SessionBudgetAllocation {
+                target_fps: if focused { req_fps } else { req_fps.min(60) },
+                android_bitrate_mbps: if focused {
+                    req_br.min(16)
+                } else {
+                    req_br.min(10)
+                },
+                compressed_queue_frames: 6,
+                compressed_queue_bytes: 4 * 1024 * 1024,
+                input_queue_soft_cap: 256,
+                active_sessions: n,
+            },
+            (_, 3..=4) => SessionBudgetAllocation {
+                target_fps: if focused {
+                    req_fps.min(60)
+                } else {
+                    req_fps.min(45)
+                },
                 android_bitrate_mbps: if focused {
                     req_br.min(8)
                 } else {
@@ -476,8 +534,12 @@ impl MultiDeviceResourceBudget {
                 input_queue_soft_cap: 192,
                 active_sessions: n,
             },
-            _ => SessionBudgetAllocation {
-                target_fps: if focused { req_fps } else { req_fps.min(30) },
+            (_, _) => SessionBudgetAllocation {
+                target_fps: if focused {
+                    req_fps.min(60)
+                } else {
+                    req_fps.min(30)
+                },
                 android_bitrate_mbps: if focused {
                     req_br.min(6)
                 } else {
@@ -601,5 +663,41 @@ mod tests {
         // Drop remaining -> 0 active sessions
         leases.clear();
         assert_eq!(budget.active_count(), 0);
+    }
+
+    #[test]
+    fn platform_aware_budget_allows_android_120fps_while_keeping_ios_capped_at_60() {
+        let budget = MultiDeviceResourceBudget::new();
+        let a1 = SessionId::next();
+        let l_a1 = budget.acquire(a1, DevicePlatform::Android, 120, 20, true);
+        assert_eq!(l_a1.allocation().target_fps, 120);
+        assert_eq!(l_a1.allocation().android_bitrate_mbps, 20);
+
+        // Add iOS session requesting 120 FPS -> must stay strictly clamped at 60 FPS
+        let i1 = SessionId::next();
+        let l_i1 = budget.acquire(i1, DevicePlatform::Ios, 120, 20, false);
+        assert_eq!(l_i1.allocation().target_fps, 60);
+        // Focused Android at n=2 keeps 120 FPS (bitrate bounded to 16 Mbps)
+        assert_eq!(l_a1.allocation().target_fps, 120);
+        assert_eq!(l_a1.allocation().android_bitrate_mbps, 16);
+
+        // Switching focus to iOS drops unfocused Android from 120 -> 60 FPS
+        budget.set_focused(i1);
+        assert_eq!(l_i1.allocation().target_fps, 60);
+        assert_eq!(l_a1.allocation().target_fps, 60);
+        assert_eq!(l_a1.allocation().android_bitrate_mbps, 10);
+
+        // Adding a 3rd device caps even focused Android to 60 FPS and unfocused to 45 FPS
+        let a2 = SessionId::next();
+        let l_a2 = budget.acquire(a2, DevicePlatform::Android, 120, 20, true);
+        assert_eq!(l_a2.allocation().target_fps, 60);
+        assert_eq!(l_a1.allocation().target_fps, 45);
+        assert_eq!(l_i1.allocation().target_fps, 45);
+
+        drop(l_a2);
+        drop(l_i1);
+        // Back to single Android session -> focus restores 120 FPS
+        budget.set_focused(a1);
+        assert_eq!(l_a1.allocation().target_fps, 120);
     }
 }

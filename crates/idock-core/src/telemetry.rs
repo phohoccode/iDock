@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-const STAGE_SAMPLE_WINDOW: usize = 128;
+const STAGE_SAMPLE_WINDOW: usize = 300;
+const STAGE_SAMPLE_MAX_AGE: Duration = Duration::from_secs(2);
 
 /// Explicit measurement confidence for telemetry metrics (T01 / A01 / A13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -43,12 +44,24 @@ pub struct TelemetrySnapshot {
     pub acceleration_mode: String,
     pub pipeline_transfer_mode: String,
     pub gpu_adapter: String,
+    /// Actual `wgpu` rendering adapter name + backend (distinct from WMF DXVA decode `gpu_adapter`).
+    #[serde(default)]
+    pub renderer_gpu_adapter: String,
     pub monitor_refresh_hz: Option<f32>,
     pub timestamp_provenance: TimestampProvenance,
-    /// User/CLI requested target FPS (e.g., 30, 60, or experimental 90).
+    /// User/CLI requested target FPS (e.g., 60, 90, 120).
     pub requested_fps: u32,
-    /// Actual negotiated FPS reported by the source protocol (e.g. CoreDevice `streamConfig.Framerate`).
+    /// Actual encoder/session target FPS after Auto FPS & MultiDeviceResourceBudget resolution.
+    #[serde(default)]
+    pub configured_fps: u32,
+    /// Effective FPS ceiling after device display refresh rate & platform capability caps.
+    #[serde(default)]
+    pub effective_fps_cap: Option<u32>,
+    /// Actual negotiated FPS reported by the source protocol (e.g. CoreDevice `streamConfig.Framerate` or Android display Hz cap).
     pub negotiated_fps: Option<u32>,
+    /// Rolling wall-clock window in seconds used for fair 60/90/120 FPS latency & frame-time quantiles.
+    #[serde(default = "default_telemetry_window_secs")]
+    pub telemetry_window_secs: f32,
     /// Explicit fallback explanation when `requested_fps` exceeds what the device/protocol negotiated.
     pub fps_fallback_reason: Option<String>,
     /// Upstream source frame rate derived strictly from real source timestamp deltas (T09 / P06).
@@ -222,6 +235,10 @@ impl TelemetrySnapshot {
     }
 }
 
+fn default_telemetry_window_secs() -> f32 {
+    STAGE_SAMPLE_MAX_AGE.as_secs_f32()
+}
+
 impl Default for TelemetrySnapshot {
     fn default() -> Self {
         Self {
@@ -232,10 +249,14 @@ impl Default for TelemetrySnapshot {
             acceleration_mode: "unknown".to_string(),
             pipeline_transfer_mode: "unknown".to_string(),
             gpu_adapter: "unknown".to_string(),
+            renderer_gpu_adapter: "unknown".to_string(),
             monitor_refresh_hz: None,
             timestamp_provenance: TimestampProvenance::Unavailable,
             requested_fps: 60,
+            configured_fps: 60,
+            effective_fps_cap: None,
             negotiated_fps: None,
+            telemetry_window_secs: STAGE_SAMPLE_MAX_AGE.as_secs_f32(),
             fps_fallback_reason: None,
             source_fps: 0.0,
             received_fps: 0.0,
@@ -353,18 +374,18 @@ struct InnerTelemetry {
     ingress_window_count: u32,
     last_source_ts: Option<(u32, u32)>,
     last_unique_present_at: Option<Instant>,
-    source_delta_ms_samples: VecDeque<f32>,
-    frame_time_samples_ms: VecDeque<f32>,
-    raw_frame_time_samples_ms: VecDeque<f32>,
-    decode_samples_ms: VecDeque<f32>,
-    upload_samples_ms: VecDeque<f32>,
-    queue_wait_samples_ms: VecDeque<f32>,
-    frame_age_samples_ms: VecDeque<f32>,
-    present_samples_ms: VecDeque<f32>,
-    hid_queue_samples_ms: VecDeque<f32>,
-    hid_worker_queue_samples_ms: VecDeque<f32>,
-    hid_send_samples_ms: VecDeque<f32>,
-    hid_move_send_samples_ms: VecDeque<f32>,
+    source_delta_ms_samples: VecDeque<(Instant, f32)>,
+    frame_time_samples_ms: VecDeque<(Instant, f32)>,
+    raw_frame_time_samples_ms: VecDeque<(Instant, f32)>,
+    decode_samples_ms: VecDeque<(Instant, f32)>,
+    upload_samples_ms: VecDeque<(Instant, f32)>,
+    queue_wait_samples_ms: VecDeque<(Instant, f32)>,
+    frame_age_samples_ms: VecDeque<(Instant, f32)>,
+    present_samples_ms: VecDeque<(Instant, f32)>,
+    hid_queue_samples_ms: VecDeque<(Instant, f32)>,
+    hid_worker_queue_samples_ms: VecDeque<(Instant, f32)>,
+    hid_send_samples_ms: VecDeque<(Instant, f32)>,
+    hid_move_send_samples_ms: VecDeque<(Instant, f32)>,
     last_cpu_sample: Option<(Instant, u64)>,
 }
 
@@ -678,6 +699,12 @@ impl TelemetryTracker {
         }
     }
 
+    pub fn set_renderer_gpu_adapter(&self, adapter: impl Into<String>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.renderer_gpu_adapter = adapter.into();
+        }
+    }
+
     pub fn set_monitor_refresh_hz(&self, hz: Option<f32>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.monitor_refresh_hz = hz;
@@ -687,6 +714,18 @@ impl TelemetryTracker {
     pub fn set_requested_fps(&self, fps: u32) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.snapshot.requested_fps = fps;
+        }
+    }
+
+    pub fn set_configured_fps(&self, fps: u32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.configured_fps = fps;
+        }
+    }
+
+    pub fn set_effective_fps_cap(&self, cap: Option<u32>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.effective_fps_cap = cap;
         }
     }
 
@@ -1056,29 +1095,30 @@ impl TelemetryTracker {
             }
         }
         let mut snap = guard.snapshot.clone();
-        let (d50, d95, d99, dmax) = compute_quantiles(&guard.decode_samples_ms);
+        let now = Instant::now();
+        let (d50, d95, d99, dmax) = compute_quantiles(&guard.decode_samples_ms, now);
         snap.decode_p50_ms = d50;
         snap.decode_p95_ms = d95;
         snap.decode_p99_ms = d99;
         snap.decode_max_ms = dmax;
-        snap.gpu_upload_p95_ms = compute_quantile(&guard.upload_samples_ms, 0.95);
-        snap.queue_wait_p95_ms = compute_quantile(&guard.queue_wait_samples_ms, 0.95);
-        let (fa50, fa95, fa99, _) = compute_quantiles(&guard.frame_age_samples_ms);
+        snap.gpu_upload_p95_ms = compute_quantile(&guard.upload_samples_ms, 0.95, now);
+        snap.queue_wait_p95_ms = compute_quantile(&guard.queue_wait_samples_ms, 0.95, now);
+        let (fa50, fa95, fa99, _) = compute_quantiles(&guard.frame_age_samples_ms, now);
         snap.frame_age_p50_ms = fa50;
         snap.frame_age_p95_ms = fa95;
         snap.frame_age_p99_ms = fa99;
-        snap.present_p95_ms = compute_quantile(&guard.present_samples_ms, 0.95);
-        let (hq50, hq95, hq99, _) = compute_quantiles(&guard.hid_queue_samples_ms);
+        snap.present_p95_ms = compute_quantile(&guard.present_samples_ms, 0.95, now);
+        let (hq50, hq95, hq99, _) = compute_quantiles(&guard.hid_queue_samples_ms, now);
         snap.hid_queue_p95_ms = hq95;
         snap.hid_queue_p99_ms = hq99;
-        let (hwq50, hwq95, hwq99, _) = compute_quantiles(&guard.hid_worker_queue_samples_ms);
+        let (hwq50, hwq95, hwq99, _) = compute_quantiles(&guard.hid_worker_queue_samples_ms, now);
         snap.hid_worker_queue_p95_ms = hwq95;
         snap.hid_worker_queue_p99_ms = hwq99;
-        let (hs50, hs95, hs99, _) = compute_quantiles(&guard.hid_send_samples_ms);
+        let (hs50, hs95, hs99, _) = compute_quantiles(&guard.hid_send_samples_ms, now);
         snap.hid_send_p50_ms = hs50;
         snap.hid_send_p95_ms = hs95;
         snap.hid_send_p99_ms = hs99;
-        let (hm50, hm95, hm99, _) = compute_quantiles(&guard.hid_move_send_samples_ms);
+        let (hm50, hm95, hm99, _) = compute_quantiles(&guard.hid_move_send_samples_ms, now);
         snap.hid_move_send_p50_ms = hm50;
         snap.hid_move_send_p95_ms = hm95;
         snap.hid_move_send_p99_ms = hm99;
@@ -1091,18 +1131,18 @@ impl TelemetryTracker {
             snap.input_to_photon_est_ms = Some(hq50 + hwq50 + hs50 + fa50);
             snap.input_to_photon_confidence = MetricConfidence::Estimated;
         }
-        let (ft50, ft95, ft99, _) = compute_quantiles(&guard.frame_time_samples_ms);
+        let (ft50, ft95, ft99, _) = compute_quantiles(&guard.frame_time_samples_ms, now);
         snap.frame_time_p50_ms = ft50;
         snap.frame_time_p95_ms = ft95;
         snap.frame_time_p99_ms = ft99;
         snap.fps_1pct_low = if ft99 > 0.1 { 1000.0 / ft99 } else { 0.0 };
-        let (rft50, rft95, rft99, _) = compute_quantiles(&guard.raw_frame_time_samples_ms);
+        let (rft50, rft95, rft99, _) = compute_quantiles(&guard.raw_frame_time_samples_ms, now);
         snap.raw_frame_time_p50_ms = rft50;
         snap.raw_frame_time_p95_ms = rft95;
         snap.raw_frame_time_p99_ms = rft99;
         snap.raw_fps_1pct_low = if rft99 > 0.1 { 1000.0 / rft99 } else { 0.0 };
         if !guard.source_delta_ms_samples.is_empty() {
-            let median_dt_ms = compute_quantile(&guard.source_delta_ms_samples, 0.50);
+            let median_dt_ms = compute_quantile(&guard.source_delta_ms_samples, 0.50, now);
             if median_dt_ms > 0.1 {
                 snap.source_fps = 1000.0 / median_dt_ms;
             }
@@ -1177,24 +1217,51 @@ fn ewma(prev: f32, sample: f32, alpha: f32) -> f32 {
     }
 }
 
-fn push_sample(ring: &mut VecDeque<f32>, value: f32) {
+fn push_sample(ring: &mut VecDeque<(Instant, f32)>, value: f32) {
     if !value.is_finite() || value < 0.0 {
         return;
     }
-    if ring.len() >= STAGE_SAMPLE_WINDOW {
-        ring.pop_front();
+    let now = Instant::now();
+    while let Some(&(ts, _)) = ring.front() {
+        if ring.len() >= STAGE_SAMPLE_WINDOW
+            || now.saturating_duration_since(ts) > STAGE_SAMPLE_MAX_AGE
+        {
+            ring.pop_front();
+        } else {
+            break;
+        }
     }
-    ring.push_back(value);
+    ring.push_back((now, value));
 }
 
-fn compute_quantile(samples: &VecDeque<f32>, q: f32) -> f32 {
-    let n = samples.len().min(STAGE_SAMPLE_WINDOW);
+fn collect_window_samples(
+    samples: &VecDeque<(Instant, f32)>,
+    now: Instant,
+    buf: &mut [f32; STAGE_SAMPLE_WINDOW],
+) -> usize {
+    let mut n = 0usize;
+    for &(ts, val) in samples.iter() {
+        if now.saturating_duration_since(ts) <= STAGE_SAMPLE_MAX_AGE && n < STAGE_SAMPLE_WINDOW {
+            buf[n] = val;
+            n += 1;
+        }
+    }
+    // If all samples aged out during a static screen pause, fall back to the most recent samples
+    // so HUD/snapshots don't abruptly drop to 0.0 while waiting for the next motion frame.
+    if n == 0 && !samples.is_empty() {
+        for &(_, val) in samples.iter().rev().take(32) {
+            buf[n] = val;
+            n += 1;
+        }
+    }
+    n
+}
+
+fn compute_quantile(samples: &VecDeque<(Instant, f32)>, q: f32, now: Instant) -> f32 {
+    let mut buf = [0.0_f32; STAGE_SAMPLE_WINDOW];
+    let n = collect_window_samples(samples, now, &mut buf);
     if n == 0 {
         return 0.0;
-    }
-    let mut buf = [0.0_f32; STAGE_SAMPLE_WINDOW];
-    for (dst, &src) in buf.iter_mut().zip(samples.iter()) {
-        *dst = src;
     }
     let slice = &mut buf[..n];
     slice.sort_by(|a, b| a.total_cmp(b));
@@ -1204,14 +1271,11 @@ fn compute_quantile(samples: &VecDeque<f32>, q: f32) -> f32 {
     slice[idx]
 }
 
-fn compute_quantiles(samples: &VecDeque<f32>) -> (f32, f32, f32, f32) {
-    let n = samples.len().min(STAGE_SAMPLE_WINDOW);
+fn compute_quantiles(samples: &VecDeque<(Instant, f32)>, now: Instant) -> (f32, f32, f32, f32) {
+    let mut buf = [0.0_f32; STAGE_SAMPLE_WINDOW];
+    let n = collect_window_samples(samples, now, &mut buf);
     if n == 0 {
         return (0.0, 0.0, 0.0, 0.0);
-    }
-    let mut buf = [0.0_f32; STAGE_SAMPLE_WINDOW];
-    for (dst, &src) in buf.iter_mut().zip(samples.iter()) {
-        *dst = src;
     }
     let slice = &mut buf[..n];
     slice.sort_by(|a, b| a.total_cmp(b));

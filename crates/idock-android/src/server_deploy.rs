@@ -277,5 +277,19 @@ mod tests {
         assert!(cmd.contains("audio_codec=raw"));
         assert!(cmd.contains("max_size=1600"));
         assert_eq!(scrcpy_socket_name(0x12ab_34cd), "scrcpy_12ab34cd");
+
+        let cmd_120 = build_scrcpy_launch_cmd(&ScrcpyLaunchOptions {
+            scid: 0x0000_0042,
+            codec: ScrcpyVideoCodecArg::H265,
+            max_fps: 120,
+            bitrate_bps: 16_000_000,
+            max_size: Some(1280),
+            enable_audio: true,
+            turn_screen_off: false,
+        });
+        assert!(cmd_120.contains("video_codec=h265"));
+        assert!(cmd_120.contains("max_fps=120"));
+        assert!(cmd_120.contains("video_bit_rate=16000000"));
+        assert!(cmd_120.contains("max_size=1280"));
     }
 }

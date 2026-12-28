@@ -83,7 +83,7 @@ impl PhoneWindow {
 
                 if let Some(press) = self.left_press.as_mut() {
                     if press.live_touch_active
-                        && press.last_move_sent.elapsed() >= Duration::from_millis(8)
+                        && press.last_move_sent.elapsed() >= Duration::from_millis(7)
                     {
                         press.last_move_sent = Instant::now();
                         let pos = self.cursor_pos;

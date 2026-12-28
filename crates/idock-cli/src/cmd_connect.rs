@@ -642,11 +642,12 @@ pub(crate) fn run_android_device_mirror(
     )?;
 
     let telemetry = TelemetryTracker::new();
-    let budget = idock_core::MultiDeviceResourceBudget::compute_allocation(
+    let budget = idock_core::MultiDeviceResourceBudget::compute_allocation_for_platform(
+        idock_core::DevicePlatform::Android,
         1,
         true,
-        config.target_fps,
-        config.android_bitrate_mbps,
+        config.android_target_fps.budget_request_fps(),
+        config.android_budget_bitrate_ceiling_mbps(),
     );
     let sess = rt.block_on(idock_android::start_android_mirror_session(
         &dev.transport_serial,
@@ -657,6 +658,7 @@ pub(crate) fn run_android_device_mirror(
         None,
         telemetry.clone(),
     ))?;
+    let _keep_budget_tx = sess.budget_tx;
 
     let conn_lbl = if is_wifi { "Wi-Fi" } else { "USB" };
     run_mirror_window(

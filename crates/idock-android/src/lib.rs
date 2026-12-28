@@ -12,6 +12,7 @@
 
 pub mod adb;
 pub mod audio;
+pub mod auto_fps;
 pub mod device;
 pub mod input;
 pub mod reconnect;
@@ -27,7 +28,15 @@ pub use adb::{
 pub use audio::{
     pcm_i16le_to_f32_into, ANDROID_RAW_AUDIO_CHANNELS, ANDROID_RAW_AUDIO_SAMPLE_RATE_HZ,
 };
-pub use device::{discover_android_devices, query_device_wifi_ip, AndroidDeviceInfo};
+pub use auto_fps::{
+    initial_auto_fps, resolve_android_bitrate_mbps, resolve_android_stream_params,
+    snap_down_to_ladder, AndroidAutoFpsController, ReconfigureReason, ResolvedAndroidStreamParams,
+    ANDROID_FPS_LADDER,
+};
+pub use device::{
+    discover_android_devices, parse_display_modes_from_dumpsys, query_android_display_modes,
+    query_device_wifi_ip, AndroidDeviceInfo, AndroidDisplayModes,
+};
 pub use input::AndroidScrcpyInputBackend;
 pub use reconnect::reconnect_backoff_delay;
 pub use scrcpy_proto::{

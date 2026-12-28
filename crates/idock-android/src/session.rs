@@ -6,8 +6,10 @@
 //! - Generation-guarded automatic reconnect supervisor and clean per-session teardown.
 
 use crate::adb::{AdbClient, DEFAULT_ADB_ADDR};
+use crate::auto_fps::resolve_android_stream_params;
+use crate::device::{query_android_display_modes, AndroidDisplayModes};
 use crate::input::AndroidScrcpyInputBackend;
-use crate::reconnect::{build_launch_opts, spawn_android_reconnect_supervisor};
+use crate::reconnect::{build_launch_opts_from_resolved, spawn_android_reconnect_supervisor};
 use crate::scrcpy_proto::{
     read_device_message, read_stream_packet, read_video_handshake, DeviceMessage,
 };
@@ -35,8 +37,10 @@ pub struct AndroidMirrorSession {
     pub transport_serial: String,
     pub device_name: String,
     pub screen_size: ScreenSize,
+    pub display_modes: AndroidDisplayModes,
     pub frame_rx: watch::Receiver<Option<VideoFrame>>,
     pub shutdown_tx: watch::Sender<bool>,
+    pub budget_tx: watch::Sender<SessionBudgetAllocation>,
     pub input: Arc<dyn InputBackend>,
     pub android_input: Arc<AndroidScrcpyInputBackend>,
     pub telemetry: TelemetryTracker,
@@ -113,12 +117,13 @@ pub(crate) async fn connect_scrcpy_sockets(
 
 /// Pumps framed `scrcpy-server v3.2` video packets from `video_stream` into a bounded WMF
 /// compressed AU channel while merging `PACKET_FLAG_CONFIG` (SPS/PPS/VPS) ahead of keyframes
-/// and enforcing strict byte + frame backpressure so a stalled decoder never grows RAM.
+/// and enforcing strict IDR/reference-frame-safe byte + frame backpressure so a stalled decoder
+/// never corrupts DPB reference frames or grows RAM.
 pub(crate) async fn run_video_demux_loop(
     mut video_stream: TcpStream,
     au_tx: mpsc::Sender<CompressedAccessUnit>,
     queued_bytes: Arc<AtomicUsize>,
-    max_queued_bytes: usize,
+    max_queued_bytes_live: Arc<AtomicUsize>,
     telemetry: TelemetryTracker,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<()> {
@@ -144,6 +149,14 @@ pub(crate) async fn run_video_demux_loop(
             continue;
         }
 
+        // Codec-safe reference-frame guard: after any dropped P-frame, drop subsequent P-frames
+        // right at demux until the next self-contained IDR keyframe arrives so broken inter-frame
+        // references never consume channel slots or corrupt the WMF H.264/H.265 DPB.
+        if discontinuity_pending && !pkt.is_keyframe {
+            telemetry.record_compressed_drop();
+            continue;
+        }
+
         let (au_data, has_param_sets) = if pkt.is_keyframe {
             if let Some(ref cfg) = latest_config {
                 let mut merged = Vec::with_capacity(cfg.len() + pkt.payload.len());
@@ -158,6 +171,9 @@ pub(crate) async fn run_video_demux_loop(
         };
 
         let au_len = au_data.len();
+        let max_queued_bytes = max_queued_bytes_live
+            .load(Ordering::Relaxed)
+            .max(512 * 1024);
         let cur_bytes = queued_bytes.load(Ordering::Acquire);
         if cur_bytes.saturating_add(au_len) > max_queued_bytes && !pkt.is_keyframe {
             telemetry.record_compressed_drop();
@@ -180,9 +196,26 @@ pub(crate) async fn run_video_demux_loop(
                 queued_bytes.fetch_add(au_len, Ordering::AcqRel);
                 discontinuity_pending = false;
             }
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                telemetry.record_compressed_drop();
-                discontinuity_pending = true;
+            Err(mpsc::error::TrySendError::Full(au_back)) => {
+                if pkt.is_keyframe {
+                    // Briefly await 1 slot for an IDR recovery frame so 90/120 FPS bursts don't
+                    // needlessly discard the keyframe needed to clear a discontinuity.
+                    match tokio::time::timeout(Duration::from_millis(20), au_tx.send(au_back)).await
+                    {
+                        Ok(Ok(())) => {
+                            queued_bytes.fetch_add(au_len, Ordering::AcqRel);
+                            discontinuity_pending = false;
+                        }
+                        Ok(Err(_)) => return Ok(()),
+                        Err(_) => {
+                            telemetry.record_compressed_drop();
+                            discontinuity_pending = true;
+                        }
+                    }
+                } else {
+                    telemetry.record_compressed_drop();
+                    discontinuity_pending = true;
+                }
             }
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 return Ok(());
@@ -273,7 +306,16 @@ pub async fn start_android_mirror_session(
 
     let (_server_path, server_bytes) = load_verified_scrcpy_server()?;
     let server_bytes = Arc::new(server_bytes);
-    let launch_opts = build_launch_opts(config, &budget);
+    let display_modes = query_android_display_modes(&adb, transport_serial).await;
+    let resolved = resolve_android_stream_params(
+        config,
+        &budget,
+        display_modes,
+        is_wifi,
+        None,
+        telemetry.snapshot().monitor_refresh_hz,
+    );
+    let launch_opts = build_launch_opts_from_resolved(config, &resolved);
 
     let established =
         connect_scrcpy_sockets(&adb, transport_serial, &server_bytes, &launch_opts).await?;
@@ -282,6 +324,7 @@ pub async fn start_android_mirror_session(
     let lifecycle = SessionLifecycle::new(phys, DevicePlatform::Android);
     let session_id = lifecycle.session_id;
     let shutdown_tx = lifecycle.cancellation().sender();
+    let (budget_tx, budget_rx) = watch::channel(budget);
 
     let device_name = established.device_name.clone();
     let screen_size = established.screen_size;
@@ -310,7 +353,9 @@ pub async fn start_android_mirror_session(
         physical_serial.to_string(),
         is_wifi,
         config.clone(),
-        budget,
+        budget_rx,
+        display_modes,
+        resolved.clone(),
         server_bytes,
         established,
         Arc::clone(&android_input),
@@ -323,8 +368,18 @@ pub async fn start_android_mirror_session(
     );
 
     info!(
-        "Android session {} supervised on {} ({}x{}, wifi={})",
-        session_id, transport_serial, screen_size.width, screen_size.height, is_wifi
+        "Android session {} supervised on {} ({}x{}, wifi={}, req={}fps cfg={}fps cap={}fps br={}Mbps, panel={:?}Hz active={:?}Hz)",
+        session_id,
+        transport_serial,
+        screen_size.width,
+        screen_size.height,
+        is_wifi,
+        resolved.requested_fps,
+        resolved.configured_fps,
+        resolved.effective_fps_cap,
+        resolved.bitrate_mbps,
+        display_modes.max_refresh_hz,
+        display_modes.active_refresh_hz
     );
 
     let input: Arc<dyn InputBackend> = android_input.clone();
@@ -334,8 +389,10 @@ pub async fn start_android_mirror_session(
         transport_serial: transport_serial.to_string(),
         device_name,
         screen_size,
+        display_modes,
         frame_rx,
         shutdown_tx,
+        budget_tx,
         input,
         android_input,
         telemetry,

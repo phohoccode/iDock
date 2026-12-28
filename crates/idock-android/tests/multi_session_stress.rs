@@ -244,3 +244,121 @@ async fn stress_1_2_4_8_concurrent_sessions_and_audio_pcm_throughput() {
         audio_ms
     );
 }
+
+#[tokio::test]
+async fn high_refresh_120fps_pipeline_and_mixed_ios_android_budget_rebalancing() {
+    use idock_android::{
+        resolve_android_stream_params, AndroidAutoFpsController, AndroidDisplayModes,
+        ReconfigureReason,
+    };
+    use idock_core::{AndroidTargetFps, IdockConfig, SessionId, TelemetrySnapshot};
+
+    // 1. Verify mixed iOS (60 FPS locked) + Android (120 FPS configurable) live budget rebalancing
+    let budget = MultiDeviceResourceBudget::new();
+    let android1 = SessionId::next();
+    let ios1 = SessionId::next();
+    let android2 = SessionId::next();
+
+    let l_a1 = budget.acquire(android1, DevicePlatform::Android, 120, 16, true);
+    assert_eq!(l_a1.allocation().target_fps, 120);
+    assert_eq!(l_a1.allocation().compressed_queue_frames, 6);
+
+    let l_i1 = budget.acquire(ios1, DevicePlatform::Ios, 120, 16, false);
+    assert_eq!(
+        l_i1.allocation().target_fps,
+        60,
+        "iOS must remain capped at 60 FPS"
+    );
+    assert_eq!(
+        l_a1.allocation().target_fps,
+        120,
+        "Focused Android retains 120 FPS at N=2"
+    );
+
+    // Switching focus to iPhone drops unfocused Android to 60 FPS (not 120)
+    budget.set_focused(ios1);
+    assert_eq!(l_i1.allocation().target_fps, 60);
+    assert_eq!(l_a1.allocation().target_fps, 60);
+
+    // Connecting a 3rd device (Android 2) enforces N=3..4 budget (60 focused / 45 unfocused)
+    let l_a2 = budget.acquire(android2, DevicePlatform::Android, 120, 16, true);
+    assert_eq!(l_a2.allocation().target_fps, 60);
+    assert_eq!(l_a1.allocation().target_fps, 45);
+    assert_eq!(l_i1.allocation().target_fps, 45);
+
+    // Disconnecting iOS + Android 2 restores Android 1 cleanly to 120 FPS once focused
+    drop(l_a2);
+    drop(l_i1);
+    budget.set_focused(android1);
+    assert_eq!(l_a1.allocation().target_fps, 120);
+    drop(l_a1);
+    assert_eq!(budget.active_count(), 0);
+
+    // 2. Verify truthful 120 FPS request -> 90 Hz device fallback (OPPO Reno 6 5G profile)
+    let cfg = IdockConfig {
+        android_target_fps: AndroidTargetFps::Fixed(120),
+        ..Default::default()
+    };
+    let alloc = MultiDeviceResourceBudget::compute_allocation_for_platform(
+        DevicePlatform::Android,
+        1,
+        true,
+        120,
+        16,
+    );
+    let oppo_modes = AndroidDisplayModes {
+        active_refresh_hz: Some(90),
+        max_refresh_hz: Some(90),
+        min_refresh_hz: Some(60),
+        is_dynamic_refresh: true,
+    };
+    let resolved =
+        resolve_android_stream_params(&cfg, &alloc, oppo_modes, false, None, Some(144.0));
+    assert_eq!(resolved.requested_fps, 120);
+    assert_eq!(resolved.effective_fps_cap, 90);
+    assert_eq!(resolved.configured_fps, 90);
+    assert!(resolved.fallback_reason.is_some());
+
+    // 3. Verify 120 FPS synthetic frame-stream + Auto FPS controller headroom stability
+    let t0 = Instant::now();
+    let mut auto_ctrl = AndroidAutoFpsController::new(true, 120, 16, 120, t0);
+    let mut snap = TelemetrySnapshot {
+        frames_decoded: 360,
+        decode_p95_ms: 4.2,
+        frame_age_p95_ms: 10.5,
+        ..Default::default()
+    };
+    for sec in 1..=20 {
+        assert!(
+            auto_ctrl
+                .evaluate_tick(&snap, 120, 16, 120, t0 + Duration::from_secs(sec))
+                .is_none(),
+            "healthy 120 FPS stream must not needlessly reconfigure"
+        );
+    }
+
+    // Simulate decode overload (9.5ms > 7.5ms @ 120 FPS) -> steps down 120 -> 90 after hysteresis
+    snap.decode_p95_ms = 9.5;
+    let mut stepped_down = None;
+    for sec in 21..=25 {
+        if let Some(d) = auto_ctrl.evaluate_tick(&snap, 120, 16, 120, t0 + Duration::from_secs(sec))
+        {
+            stepped_down = Some(d);
+            break;
+        }
+    }
+    assert!(matches!(
+        stepped_down,
+        Some((
+            90,
+            ReconfigureReason::AutoFpsStepDown {
+                from: 120,
+                to: 90,
+                ..
+            }
+        ))
+    ));
+
+    // Simulate 240 frames @ 120 FPS demux+parse throughput on loopback
+    run_tier_stress(1, 240).await;
+}

@@ -9,7 +9,10 @@
 //! - Cleanly aborts with zero background leaks the moment `SessionLifecycle::cancel()` fires.
 
 use crate::adb::{AdbClient, DEFAULT_ADB_ADDR};
-use crate::device::discover_android_devices;
+use crate::auto_fps::{
+    resolve_android_stream_params, AndroidAutoFpsController, ResolvedAndroidStreamParams,
+};
+use crate::device::{discover_android_devices, query_android_display_modes, AndroidDisplayModes};
 use crate::input::AndroidScrcpyInputBackend;
 use crate::scrcpy_proto::VIDEO_CODEC_H265;
 use crate::server_deploy::{generate_session_scid, ScrcpyLaunchOptions, ScrcpyVideoCodecArg};
@@ -23,9 +26,9 @@ use idock_core::{
     VideoSource,
 };
 use idock_video::{AnnexBVideoConfig, WmfAnnexBVideoSource, WmfCodec};
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch, Notify};
 use tracing::{info, warn};
 
@@ -49,7 +52,9 @@ pub(crate) fn spawn_android_reconnect_supervisor(
     physical_serial: String,
     initial_is_wifi: bool,
     config: IdockConfig,
-    budget: SessionBudgetAllocation,
+    budget_rx: watch::Receiver<SessionBudgetAllocation>,
+    mut display_modes: AndroidDisplayModes,
+    initial_resolved: ResolvedAndroidStreamParams,
     server_bytes: Arc<Vec<u8>>,
     initial_established: EstablishedScrcpySockets,
     android_input: Arc<AndroidScrcpyInputBackend>,
@@ -66,6 +71,20 @@ pub(crate) fn spawn_android_reconnect_supervisor(
         let mut current_established = Some(initial_established);
         let mut current_serial = initial_transport_serial;
         let mut current_is_wifi = initial_is_wifi;
+        let mut current_resolved = initial_resolved;
+        let mut auto_override_fps: Option<u32> = if config.android_target_fps.is_auto() {
+            Some(current_resolved.configured_fps)
+        } else {
+            None
+        };
+        let auto_ctrl = Arc::new(Mutex::new(AndroidAutoFpsController::new(
+            config.android_target_fps.is_auto(),
+            current_resolved.configured_fps,
+            current_resolved.bitrate_mbps,
+            current_resolved.effective_fps_cap,
+            Instant::now(),
+        )));
+        let mut immediate_reconfigure = false;
         let mut attempts: u32 = 0;
 
         loop {
@@ -76,32 +95,50 @@ pub(crate) fn spawn_android_reconnect_supervisor(
             let established = if let Some(est) = current_established.take() {
                 est
             } else {
-                // Wait with exponential backoff or instant manual retry wakeup, honoring cancel.
-                let delay = reconnect_backoff_delay(attempts);
-                let mut cancel_rx = lifecycle.subscribe_cancel();
-                tokio::select! {
-                    res = cancel_rx.changed() => {
-                        if res.is_err() || *cancel_rx.borrow() {
-                            break;
+                // Intentional budget/Auto-FPS reconfigure skips backoff delay for fast seamless swap.
+                if !immediate_reconfigure {
+                    let delay = reconnect_backoff_delay(attempts);
+                    let mut cancel_rx = lifecycle.subscribe_cancel();
+                    tokio::select! {
+                        res = cancel_rx.changed() => {
+                            if res.is_err() || *cancel_rx.borrow() {
+                                break;
+                            }
                         }
+                        _ = retry_notify.notified() => {
+                            info!("Android session {session_id}: manual reconnect triggered");
+                        }
+                        _ = tokio::time::sleep(delay) => {}
                     }
-                    _ = retry_notify.notified() => {
-                        info!("Android session {session_id}: manual reconnect triggered");
+                    if lifecycle.is_cancelled() {
+                        break;
                     }
-                    _ = tokio::time::sleep(delay) => {}
-                }
-                if lifecycle.is_cancelled() {
-                    break;
-                }
 
-                attempts = attempts.saturating_add(1);
-                if attempts > MAX_RECONNECT_ATTEMPTS {
-                    telemetry.set_state(SessionState::Error);
-                    telemetry.record_error(
-                        "Không thể tự kết nối lại Android sau nhiều lần thử. Kiểm tra cáp USB hoặc Wi-Fi."
-                            .to_string(),
-                    );
-                    break;
+                    attempts = attempts.saturating_add(1);
+                    if attempts > MAX_RECONNECT_ATTEMPTS {
+                        telemetry.set_state(SessionState::Error);
+                        telemetry.record_error(
+                            "Không thể tự kết nối lại Android sau nhiều lần thử. Kiểm tra cáp USB hoặc Wi-Fi."
+                                .to_string(),
+                        );
+                        break;
+                    }
+                } else {
+                    immediate_reconfigure = false;
+                    // Give Android ~180ms to release VirtualDisplay, MediaCodec, and AudioRecord
+                    // after closing the previous scrcpy-server generation so audio & video restart cleanly.
+                    let mut cancel_rx = lifecycle.subscribe_cancel();
+                    tokio::select! {
+                        res = cancel_rx.changed() => {
+                            if res.is_err() || *cancel_rx.borrow() {
+                                break;
+                            }
+                        }
+                        _ = tokio::time::sleep(Duration::from_millis(180)) => {}
+                    }
+                    if lifecycle.is_cancelled() {
+                        break;
+                    }
                 }
 
                 let adb = AdbClient::new(DEFAULT_ADB_ADDR, config.adb_path.clone());
@@ -132,19 +169,38 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                     {
                         current_serial = matched.transport_serial.clone();
                         current_is_wifi = matched.connection == ConnectionType::Wifi;
+                        if matched.display_modes.max_refresh_hz.is_some() {
+                            display_modes = matched.display_modes;
+                        }
+                    } else if display_modes.max_refresh_hz.is_none() {
+                        display_modes = query_android_display_modes(&adb, &current_serial).await;
                     }
 
-                    let launch_opts = build_launch_opts(&config, &budget);
+                    let live_budget = *budget_rx.borrow();
+                    let next_resolved = resolve_android_stream_params(
+                        &config,
+                        &live_budget,
+                        display_modes,
+                        current_is_wifi,
+                        auto_override_fps,
+                        telemetry.snapshot().monitor_refresh_hz,
+                    );
+                    let launch_opts = build_launch_opts_from_resolved(&config, &next_resolved);
                     match connect_scrcpy_sockets(&adb, &current_serial, &server_bytes, &launch_opts)
                         .await
                     {
                         Ok(est) => {
                             attempts = 0;
+                            current_resolved = next_resolved;
                             let next_gen = lifecycle.bump_generation();
                             telemetry.set_session_epoch(next_gen.as_u64());
                             info!(
-                                "Android session {session_id} reconnected on {current_serial} (gen={}, {}x{})",
-                                next_gen, est.screen_size.width, est.screen_size.height
+                                "Android session {session_id} reconnected on {current_serial} (gen={}, {}x{}, cfg={}fps br={}Mbps)",
+                                next_gen,
+                                est.screen_size.width,
+                                est.screen_size.height,
+                                current_resolved.configured_fps,
+                                current_resolved.bitrate_mbps
                             );
                             est
                         }
@@ -191,15 +247,25 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                 (true, WmfCodec::H264) => "Android Wi-Fi H.264 (WMF NV12)",
                 (true, WmfCodec::Hevc) => "Android Wi-Fi HEVC (WMF NV12)",
             };
-            let target_fps = config.target_fps.min(budget.target_fps).clamp(15, 60);
-            telemetry.set_requested_fps(target_fps);
-            telemetry.set_negotiated_fps(Some(target_fps), None);
+            telemetry.set_requested_fps(current_resolved.requested_fps);
+            telemetry.set_configured_fps(current_resolved.configured_fps);
+            telemetry.set_effective_fps_cap(Some(current_resolved.effective_fps_cap));
+            telemetry.set_negotiated_fps(
+                Some(current_resolved.configured_fps),
+                current_resolved.fallback_reason.clone(),
+            );
             telemetry.set_backends(backend_label, "Android scrcpy v3.2 Control");
             telemetry.set_state(SessionState::Streaming);
 
+            let live_budget = *budget_rx.borrow();
+            let max_queued_bytes_live =
+                Arc::new(AtomicUsize::new(live_budget.compressed_queue_bytes));
+            let max_pending_aus_live =
+                Arc::new(AtomicUsize::new(live_budget.compressed_queue_frames));
+
             // Rebind control socket atomically into AndroidScrcpyInputBackend
             let (ctrl_tx, ctrl_rx) =
-                mpsc::channel::<Vec<u8>>(budget.input_queue_soft_cap.clamp(64, 512));
+                mpsc::channel::<Vec<u8>>(live_budget.input_queue_soft_cap.clamp(64, 512));
             android_input.swap_control_sender(ctrl_tx, established.screen_size);
             spawn_control_io_tasks(
                 established.control_stream,
@@ -226,8 +292,76 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                 );
             }
 
-            let (au_tx, au_rx) =
-                mpsc::channel::<CompressedAccessUnit>(budget.compressed_queue_frames.clamp(3, 12));
+            // Live budget & Auto-FPS supervisor task: updates demux + decoder limits immediately,
+            // and triggers cooldown-guarded encoder reconfigure when sustained tier/Auto-FPS shifts occur.
+            let reconfig_requested = Arc::new(AtomicBool::new(false));
+            let next_auto_fps_slot = Arc::new(Mutex::new(auto_override_fps));
+            let watch_budget_handle = {
+                let mut b_rx = budget_rx.clone();
+                let mut stop_rx = gen_stop_rx.clone();
+                let stop_tx = gen_stop_tx.clone();
+                let bytes_cap = Arc::clone(&max_queued_bytes_live);
+                let aus_cap = Arc::clone(&max_pending_aus_live);
+                let tel = telemetry.clone();
+                let ctrl = Arc::clone(&auto_ctrl);
+                let reconf_flag = Arc::clone(&reconfig_requested);
+                let next_auto_slot = Arc::clone(&next_auto_fps_slot);
+                let dev_cap_fps = display_modes.max_refresh_hz.unwrap_or(120).clamp(30, 120);
+                let auto_enabled = config.android_target_fps.is_auto();
+                tokio::spawn(async move {
+                    let mut tick = tokio::time::interval(Duration::from_secs(1));
+                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        tokio::select! {
+                            res = stop_rx.changed() => {
+                                if res.is_err() || *stop_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            res = b_rx.changed() => {
+                                if res.is_ok() {
+                                    let alloc = *b_rx.borrow();
+                                    bytes_cap.store(alloc.compressed_queue_bytes, Ordering::Relaxed);
+                                    aus_cap.store(alloc.compressed_queue_frames, Ordering::Relaxed);
+                                }
+                            }
+                            _ = tick.tick() => {
+                                let alloc = *b_rx.borrow();
+                                bytes_cap.store(alloc.compressed_queue_bytes, Ordering::Relaxed);
+                                aus_cap.store(alloc.compressed_queue_frames, Ordering::Relaxed);
+                                let snap = tel.snapshot();
+                                let decision = ctrl.lock().ok().and_then(|mut c| {
+                                    c.evaluate_tick(
+                                        &snap,
+                                        alloc.target_fps,
+                                        alloc.android_bitrate_mbps,
+                                        dev_cap_fps,
+                                        Instant::now(),
+                                    )
+                                });
+                                if let Some((next_fps, reason)) = decision {
+                                    info!(
+                                        "Android session {session_id} encoder reconfigure -> {} FPS ({:?})",
+                                        next_fps, reason
+                                    );
+                                    if auto_enabled {
+                                        if let Ok(mut slot) = next_auto_slot.lock() {
+                                            *slot = Some(next_fps);
+                                        }
+                                    }
+                                    reconf_flag.store(true, Ordering::Release);
+                                    let _ = stop_tx.send_replace(true);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                })
+            };
+
+            let (au_tx, au_rx) = mpsc::channel::<CompressedAccessUnit>(
+                live_budget.compressed_queue_frames.clamp(3, 8),
+            );
             let queued_bytes = Arc::new(AtomicUsize::new(0));
             let decoder_src = Box::new(
                 WmfAnnexBVideoSource::new(
@@ -239,10 +373,11 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                         initial_height: established.screen_size.height,
                         source_clock_hz: 1_000_000,
                         backend_label,
-                        max_pending_aus: budget.compressed_queue_frames,
+                        max_pending_aus: live_budget.compressed_queue_frames,
                     },
                 )
                 .with_queued_bytes(Arc::clone(&queued_bytes))
+                .with_live_pending_cap(Arc::clone(&max_pending_aus_live))
                 .with_seq_counter(Arc::clone(&seq_counter))
                 .with_session_epoch(gen_epoch),
             );
@@ -261,25 +396,39 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                 established.video_stream,
                 au_tx,
                 queued_bytes,
-                budget.compressed_queue_bytes,
+                Arc::clone(&max_queued_bytes_live),
                 telemetry.clone(),
                 gen_stop_rx.clone(),
             )
             .await;
 
-            // Tear down this generation cleanly before either exiting or reconnecting
+            // Release any active touch BEFORE closing control socket, and advance SessionGeneration
+            // immediately so OrderedInputDispatcher drops stale queued events across generation swap!
+            android_input.release_active_touch_and_detach().await;
             let _ = gen_stop_tx.send_replace(true);
             cancel_bridge.abort();
+            watch_budget_handle.abort();
             let _ = dec_handle.await;
             drop(_keep_shell_alive);
 
             if lifecycle.is_cancelled() {
-                android_input.mark_disconnected();
                 info!("Android session {session_id} shut down cleanly");
                 break;
             }
 
-            android_input.mark_disconnected();
+            if reconfig_requested.load(Ordering::Acquire) {
+                let barrier_gen = lifecycle.bump_generation();
+                telemetry.set_session_epoch(barrier_gen.as_u64());
+                immediate_reconfigure = true;
+                if let Ok(slot) = next_auto_fps_slot.lock() {
+                    auto_override_fps = *slot;
+                }
+                telemetry.record_reconnect();
+                continue;
+            }
+
+            let barrier_gen = lifecycle.bump_generation();
+            telemetry.set_session_epoch(barrier_gen.as_u64());
             telemetry.set_state(SessionState::Recovering);
             telemetry.set_backends("Reconnecting Android...", "Android scrcpy v3.2 Control");
             if let Err(e) = demux_res {
@@ -290,25 +439,20 @@ pub(crate) fn spawn_android_reconnect_supervisor(
     });
 }
 
-pub(crate) fn build_launch_opts(
+pub(crate) fn build_launch_opts_from_resolved(
     config: &IdockConfig,
-    budget: &SessionBudgetAllocation,
+    resolved: &ResolvedAndroidStreamParams,
 ) -> ScrcpyLaunchOptions {
     let codec = if config.android_prefer_hevc {
         ScrcpyVideoCodecArg::H265
     } else {
         ScrcpyVideoCodecArg::H264
     };
-    let bitrate_mbps = config
-        .android_bitrate_mbps
-        .min(budget.android_bitrate_mbps)
-        .max(2);
-    let target_fps = config.target_fps.min(budget.target_fps).clamp(15, 60);
     ScrcpyLaunchOptions {
         scid: generate_session_scid(),
         codec,
-        max_fps: target_fps,
-        bitrate_bps: bitrate_mbps * 1_000_000,
+        max_fps: resolved.configured_fps.clamp(15, 120),
+        bitrate_bps: resolved.bitrate_mbps.max(2) * 1_000_000,
         max_size: config.android_max_size,
         enable_audio: config.android_enable_audio && config.enable_audio,
         turn_screen_off: config.android_turn_screen_off,

@@ -186,6 +186,15 @@ impl HubBackendCallbacks for CliHubCallbacks {
     }
 
     fn start_mirror(&self, req: HubMirrorRequest, config: &IdockConfig) -> Result<HubMirrorLaunch> {
+        self.start_mirror_with_active_count(req, config, 1)
+    }
+
+    fn start_mirror_with_active_count(
+        &self,
+        req: HubMirrorRequest,
+        config: &IdockConfig,
+        active_sessions: usize,
+    ) -> Result<HubMirrorLaunch> {
         match req {
             HubMirrorRequest::AirPlayViewOnly => self.start_airplay_mirror(config),
             HubMirrorRequest::AutoBest => {
@@ -222,6 +231,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
                         &serial,
                         &phys,
                         connection == ConnectionType::Wifi,
+                        active_sessions.max(1),
                         config,
                     );
                 }
@@ -653,6 +663,7 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: Some(retry_wifi_notify),
             audio_ctrl: Some(audio_ctrl),
+            budget_tx: None,
             resource_lease: None,
         })
     }
@@ -727,6 +738,7 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: Some(retry_wifi_notify),
             audio_ctrl: Some(audio_ctrl),
+            budget_tx: None,
             resource_lease: None,
         })
     }
@@ -799,6 +811,7 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: None,
             audio_ctrl: Some(audio_ctrl),
+            budget_tx: None,
             resource_lease: None,
         })
     }
@@ -808,6 +821,7 @@ impl CliHubCallbacks {
         transport_serial: &str,
         physical_serial: &str,
         is_wifi: bool,
+        active_sessions: usize,
         config: &IdockConfig,
     ) -> Result<HubMirrorLaunch> {
         let mode = if is_wifi {
@@ -817,11 +831,12 @@ impl CliHubCallbacks {
         };
         ensure_host_preflight(&self.registry, mode)?;
         let telemetry = TelemetryTracker::new();
-        let budget = MultiDeviceResourceBudget::compute_allocation(
-            1,
+        let budget = MultiDeviceResourceBudget::compute_allocation_for_platform(
+            DevicePlatform::Android,
+            active_sessions,
             true,
-            config.target_fps,
-            config.android_bitrate_mbps,
+            config.android_target_fps.budget_request_fps(),
+            config.android_budget_bitrate_ceiling_mbps(),
         );
         let sess = self.rt_handle.block_on(start_android_mirror_session(
             transport_serial,
@@ -862,6 +877,7 @@ impl CliHubCallbacks {
             telemetry: sess.telemetry,
             retry_wifi_notify: Some(sess.retry_notify),
             audio_ctrl: sess.audio_ctrl,
+            budget_tx: Some(sess.budget_tx),
             resource_lease: None,
         })
     }

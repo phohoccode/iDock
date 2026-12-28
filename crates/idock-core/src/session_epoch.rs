@@ -76,12 +76,20 @@ pub struct BackendStreamingCaps {
     pub mode: SessionMode,
     pub source_quality_control: SourceQualityControl,
     pub host_adaptation_supported: bool,
+    /// Highest FPS empirically verified on real physical hardware for this backend.
     pub verified_max_fps: u32,
+    /// Highest FPS the protocol/backend allows configuring (e.g. `120` for Android scrcpy, `60` for iOS).
+    #[serde(default = "default_max_configurable_fps")]
+    pub max_configurable_fps: u32,
     pub high_refresh_proven: bool,
     pub audio_supported: bool,
     pub timestamp_provenance: TimestampProvenance,
     pub supports_live_touch: bool,
     pub notes: String,
+}
+
+fn default_max_configurable_fps() -> u32 {
+    60
 }
 
 /// Returns the verified capability matrix entry for `mode`.
@@ -92,6 +100,7 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             source_quality_control: SourceQualityControl::ReadOnly,
             host_adaptation_supported: true,
             verified_max_fps: 60,
+            max_configurable_fps: 60,
             high_refresh_proven: false,
             audio_supported: false,
             timestamp_provenance: TimestampProvenance::SourceTicks { clock_hz: 24_000 },
@@ -104,6 +113,7 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             source_quality_control: SourceQualityControl::ReadOnly,
             host_adaptation_supported: true,
             verified_max_fps: 60,
+            max_configurable_fps: 60,
             high_refresh_proven: false,
             audio_supported: false,
             timestamp_provenance: TimestampProvenance::SourceTicks { clock_hz: 24_000 },
@@ -116,6 +126,7 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             source_quality_control: SourceQualityControl::ReadOnly,
             host_adaptation_supported: true,
             verified_max_fps: 60,
+            max_configurable_fps: 60,
             high_refresh_proven: false,
             audio_supported: false,
             timestamp_provenance: TimestampProvenance::Synthetic,
@@ -128,6 +139,7 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             source_quality_control: SourceQualityControl::DocumentedUnverified,
             host_adaptation_supported: true,
             verified_max_fps: 60,
+            max_configurable_fps: 60,
             high_refresh_proven: false,
             audio_supported: false,
             timestamp_provenance: TimestampProvenance::HostMonotonic,
@@ -140,13 +152,14 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             source_quality_control: SourceQualityControl::ReadOnly,
             host_adaptation_supported: true,
             verified_max_fps: 60,
+            max_configurable_fps: 120,
             high_refresh_proven: false,
             audio_supported: true,
             timestamp_provenance: TimestampProvenance::SourceTicks {
                 clock_hz: 1_000_000,
             },
             supports_live_touch: true,
-            notes: "Android USB via scrcpy-server v3.2 (H.264/HEVC WMF NV12, live multi-touch, Android 11+ 48kHz RAW PCM audio)."
+            notes: "Android USB via scrcpy-server v3.2 (H.264/HEVC WMF NV12, configurable up to 120 FPS bounded by device Hz, Android 11+ 48kHz RAW PCM audio)."
                 .to_string(),
         },
         SessionMode::AndroidWifi => BackendStreamingCaps {
@@ -154,13 +167,14 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             source_quality_control: SourceQualityControl::ReadOnly,
             host_adaptation_supported: true,
             verified_max_fps: 60,
+            max_configurable_fps: 120,
             high_refresh_proven: false,
             audio_supported: true,
             timestamp_provenance: TimestampProvenance::SourceTicks {
                 clock_hz: 1_000_000,
             },
             supports_live_touch: true,
-            notes: "Android Wi-Fi / Wireless Debugging via scrcpy-server v3.2 (H.264/HEVC WMF NV12, auto-reconnect, Android 11+ RAW PCM audio)."
+            notes: "Android Wi-Fi / Wireless Debugging via scrcpy-server v3.2 (H.264/HEVC WMF NV12, configurable up to 120 FPS bounded by device Hz, auto-reconnect, Android 11+ RAW PCM audio)."
                 .to_string(),
         },
         SessionMode::MockDemo => BackendStreamingCaps {
@@ -168,6 +182,7 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
             source_quality_control: SourceQualityControl::ReadOnly,
             host_adaptation_supported: true,
             verified_max_fps: 60,
+            max_configurable_fps: 120,
             high_refresh_proven: false,
             audio_supported: false,
             timestamp_provenance: TimestampProvenance::Synthetic,

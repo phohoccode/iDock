@@ -137,6 +137,7 @@ struct ActivePhoneSession {
     window: PhoneWindow,
     retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
     audio_ctrl: Option<idock_core::LiveAudioController>,
+    budget_tx: Option<tokio::sync::watch::Sender<idock_core::SessionBudgetAllocation>>,
     audio_state: AudioControlState,
     cached_snap: Option<(Instant, idock_core::TelemetrySnapshot)>,
     last_live_backend: Option<String>,
@@ -272,6 +273,16 @@ impl ControlHubApp {
         for sess in self.phones.values_mut() {
             let alloc = self.resource_budget.allocation_for(sess.session_id);
             sess.window.set_target_fps_budget(alloc.target_fps);
+            if let Some(ref btx) = sess.budget_tx {
+                let _ = btx.send_if_modified(|cur| {
+                    if *cur != alloc {
+                        *cur = alloc;
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
         }
     }
 
@@ -312,8 +323,11 @@ impl ControlHubApp {
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
+        let active_sessions_after_launch = self.phones.len().saturating_add(1);
         std::thread::spawn(move || {
-            let res = cb.start_mirror(req, &cfg).map_err(|e| e.to_string());
+            let res = cb
+                .start_mirror_with_active_count(req, &cfg, active_sessions_after_launch)
+                .map_err(|e| e.to_string());
             let _ = proxy.send_event(HubEvent::MirrorStarted {
                 request_key,
                 result: res,
@@ -1410,7 +1424,30 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 self.connecting_keys.remove(&request_key);
                 match result {
                     Ok(mut launch) => {
+                        // Multi-device isolation guard: if Hub is closing or the exact same physical
+                        // device already opened concurrently, shut down the duplicate launch cleanly.
+                        if self.hub.is_none()
+                            || (!launch.physical_id.is_empty()
+                                && self
+                                    .phones
+                                    .values()
+                                    .any(|s| s.physical_id == launch.physical_id))
+                        {
+                            let _ = launch.shutdown_tx.send_replace(true);
+                            if let Some(existing) = self
+                                .phones
+                                .values()
+                                .find(|s| s.physical_id == launch.physical_id)
+                            {
+                                let sid = existing.session_id;
+                                existing.window.focus_window();
+                                self.active_session_id = Some(sid);
+                                self.rebalance_window_budgets();
+                            }
+                            return;
+                        }
                         let sid = launch.session_id;
+                        let shutdown_on_err = launch.shutdown_tx.clone();
                         let proxy = self.proxy.clone();
                         let frame_notifier = crate::scheduler::FrameReadyNotifier::new();
                         spawn_frame_wakeup(
@@ -1428,16 +1465,23 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
 
                         let retry_notify = launch.retry_wifi_notify.clone();
                         let audio_ctrl = launch.audio_ctrl.clone();
+                        let budget_tx = launch.budget_tx.take();
                         let audio_state = audio_ctrl
                             .as_ref()
                             .map(|c| c.snapshot())
                             .unwrap_or_else(|| AudioControlState::from_config(&self.config));
+                        let req_fps = match launch.platform {
+                            DevicePlatform::Android => {
+                                self.config.android_target_fps.budget_request_fps()
+                            }
+                            DevicePlatform::Ios => self.config.target_fps,
+                        };
                         let resource_lease = launch.resource_lease.take().unwrap_or_else(|| {
                             self.resource_budget.acquire(
                                 sid,
                                 launch.platform,
-                                self.config.target_fps,
-                                self.config.android_bitrate_mbps,
+                                req_fps,
+                                self.config.android_budget_bitrate_ceiling_mbps(),
                                 true,
                             )
                         });
@@ -1471,6 +1515,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                         window: phone,
                                         retry_wifi_notify: retry_notify,
                                         audio_ctrl,
+                                        budget_tx,
                                         audio_state,
                                         cached_snap: None,
                                         last_live_backend: None,
@@ -1496,6 +1541,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                 self.sync_window_size();
                             }
                             Err(e) => {
+                                let _ = shutdown_on_err.send_replace(true);
                                 let lang = self.config.language.resolve();
                                 let loc = idock_core::localize_error(&e);
                                 self.show_toast(true, loc.toast_text_for(lang));

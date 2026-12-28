@@ -275,9 +275,13 @@ enum Commands {
         #[arg(long, value_enum, default_value = "auto")]
         backend: VideoBackendArg,
 
-        /// Target FPS for mirror/demo rendering
-        #[arg(long, default_value_t = 60)]
-        fps: u32,
+        /// Target FPS override for mirror/demo rendering (`0` = Android Auto FPS, `60`/`90`/`120`)
+        #[arg(long)]
+        fps: Option<u32>,
+
+        /// Maximum long-edge resolution in pixels for Android streams (e.g. 1600 or 1280; omit for native)
+        #[arg(long)]
+        max_size: Option<u32>,
 
         /// CoreDevice AVCMediaStreamNegotiatorMode override on USB (auto, 2, 5, 7, 9)
         #[arg(long, value_enum, default_value = "auto")]
@@ -453,14 +457,35 @@ fn run_app() -> Result<()> {
             no_auto_wda,
             backend,
             fps,
+            max_size,
             negotiator_mode,
             poc_audio,
         } => {
             let mut cfg = config;
-            cfg.target_fps = fps;
+            if let Some(f) = fps {
+                if platform == PlatformArg::Android {
+                    cfg.android_target_fps = if f == 0 {
+                        idock_core::AndroidTargetFps::Auto
+                    } else {
+                        idock_core::AndroidTargetFps::Fixed(f.clamp(15, 120))
+                    };
+                } else {
+                    cfg.target_fps = f.clamp(15, 120);
+                    if platform == PlatformArg::Auto {
+                        cfg.android_target_fps = if f == 0 {
+                            idock_core::AndroidTargetFps::Auto
+                        } else {
+                            idock_core::AndroidTargetFps::Fixed(f.clamp(15, 120))
+                        };
+                    }
+                }
+            }
+            if let Some(ms) = max_size {
+                cfg.android_max_size = if ms == 0 { None } else { Some(ms.max(320)) };
+            }
             let pref: VideoBackendPreference = backend.into();
             if pref == VideoBackendPreference::Mock {
-                return run_demo_session(&rt, &cfg, fps);
+                return run_demo_session(&rt, &cfg, cfg.target_fps);
             }
 
             if platform == PlatformArg::Android {

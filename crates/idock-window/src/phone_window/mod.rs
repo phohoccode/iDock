@@ -133,7 +133,10 @@ impl PhoneWindow {
         // Enable OS-native IME (Windows Vietnamese Telex/VNI, CJK, etc.) alongside UniKey/EVKey.
         win.set_ime_allowed(true);
         let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win), options.present_policy))?;
-        telemetry.set_gpu_adapter(gpu.adapter_name());
+        telemetry.set_renderer_gpu_adapter(gpu.adapter_name().to_string());
+        if telemetry.snapshot().gpu_adapter == "unknown" {
+            telemetry.set_gpu_adapter(gpu.adapter_name());
+        }
         let refresh_hz = win
             .current_monitor()
             .and_then(|m| m.refresh_rate_millihertz())
@@ -403,8 +406,10 @@ impl PhoneWindow {
         {
             self.last_perf_log = Instant::now();
             info!(
-                "PhoneWindow perf: req={} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1} raw={:.1}) | ft_act(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | ft_raw(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | age(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | pres_p95={:.1}ms | hid(q95={:.1} wq95={:.1} mv={:.1}/{:.1}/{:.1}ms h2s={} ro={} rtx={} i2p={:?}ms) | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} occ={:.1}ms | av={}({:?}ms, {:?}ppm) | mode={:?}",
+                "PhoneWindow perf: req={} cfg={} cap={:?} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1} raw={:.1}) | ft_act(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | ft_raw(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | age(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | pres_p95={:.1}ms | hid(q95={:.1} wq95={:.1} mv={:.1}/{:.1}/{:.1}ms h2s={} ro={} rtx={} i2p={:?}ms) | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} occ={:.1}ms | av={}({:?}ms, {:?}ppm) | mode={:?} | dec_gpu={} | ren_gpu={}",
                 snap.requested_fps,
+                snap.configured_fps,
+                snap.effective_fps_cap,
                 snap.negotiated_fps,
                 snap.source_fps,
                 snap.received_fps,
@@ -445,6 +450,8 @@ impl PhoneWindow {
                 snap.av_offset_ms.map(|v| (v * 10.0).round() / 10.0),
                 snap.av_drift_ppm.map(|v| (v * 10.0).round() / 10.0),
                 self.gpu.present_mode(),
+                snap.gpu_adapter,
+                snap.renderer_gpu_adapter,
             );
         }
         let next_title = if self.hud_overlay_enabled {

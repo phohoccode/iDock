@@ -186,7 +186,7 @@ fn open_wasapi_if_enabled(
     }
     let cfg = AudioOutputConfig {
         device_name: state.device_name.clone(),
-        max_buffer_ms: if is_wifi { 220 } else { 160 },
+        max_buffer_ms: if is_wifi { 300 } else { 180 },
         preroll_ms: if is_wifi { 45 } else { 30 },
         target_buffer_ms: Some(if is_wifi { 50.0 } else { 32.0 }),
         strict_full_reprime: is_wifi,

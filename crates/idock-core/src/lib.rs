@@ -35,7 +35,9 @@ pub use capability::{
     CapabilityResult, CapabilityScope, CapabilitySnapshot, CapabilityState, FeatureDecision,
     SessionMode,
 };
-pub use config::{IdockConfig, TransportPreference, VideoBackendPreference, VietnameseInputMode};
+pub use config::{
+    AndroidTargetFps, IdockConfig, TransportPreference, VideoBackendPreference, VietnameseInputMode,
+};
 pub use device::{ConnectionType, DeviceInfo, DevicePlatform, DeviceState};
 pub use error::{IdockError, Result};
 pub use error_vi::{localize_error, localize_error_str, ErrorAction, LocalizedError};

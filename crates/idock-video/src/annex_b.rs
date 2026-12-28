@@ -51,6 +51,7 @@ impl Default for AnnexBVideoConfig {
 pub struct WmfAnnexBVideoSource {
     au_rx: mpsc::Receiver<CompressedAccessUnit>,
     queued_bytes: Option<Arc<AtomicUsize>>,
+    max_pending_aus_live: Option<Arc<AtomicUsize>>,
     telemetry: TelemetryTracker,
     seq_counter: Arc<AtomicU64>,
     session_epoch: u64,
@@ -66,6 +67,7 @@ impl WmfAnnexBVideoSource {
         Self {
             au_rx,
             queued_bytes: None,
+            max_pending_aus_live: None,
             telemetry,
             seq_counter: Arc::new(AtomicU64::new(0)),
             session_epoch: 1,
@@ -75,6 +77,12 @@ impl WmfAnnexBVideoSource {
 
     pub fn with_queued_bytes(mut self, queued_bytes: Arc<AtomicUsize>) -> Self {
         self.queued_bytes = Some(queued_bytes);
+        self
+    }
+
+    /// Attaches a live atomic pending-AU cap updated dynamically by `MultiDeviceResourceBudget`.
+    pub fn with_live_pending_cap(mut self, cap: Arc<AtomicUsize>) -> Self {
+        self.max_pending_aus_live = Some(cap);
         self
     }
 
@@ -102,6 +110,7 @@ impl VideoSource for WmfAnnexBVideoSource {
     ) -> Result<()> {
         let mut au_rx = self.au_rx;
         let queued_bytes = self.queued_bytes;
+        let max_pending_aus_live = self.max_pending_aus_live;
         let telemetry = self.telemetry;
         let seq_counter = self.seq_counter;
         let session_epoch = self.session_epoch;
@@ -156,18 +165,23 @@ impl VideoSource for WmfAnnexBVideoSource {
 
             let cap = cfg.max_pending_aus.clamp(2, 12);
             let mut pending_aus: VecDeque<CompressedAccessUnit> = VecDeque::with_capacity(cap);
+            let mut last_pts_100ns: i64 = 0;
 
             loop {
                 if *shutdown.borrow() {
                     break;
                 }
+                let live_cap = max_pending_aus_live
+                    .as_ref()
+                    .map(|a| a.load(Ordering::Relaxed).clamp(2, 12))
+                    .unwrap_or(cap);
                 if pending_aus.is_empty() {
                     let Some(first) = au_rx.blocking_recv() else {
                         break;
                     };
                     pending_aus.push_back(first);
                 }
-                while pending_aus.len() < cap {
+                while pending_aus.len() < live_cap {
                     match au_rx.try_recv() {
                         Ok(next) => pending_aus.push_back(next),
                         Err(_) => break,
@@ -244,7 +258,9 @@ impl VideoSource for WmfAnnexBVideoSource {
                 }
 
                 let t0 = Instant::now();
-                let pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
+                let raw_pts_100ns = (started.elapsed().as_nanos() / 100) as i64;
+                let pts_100ns = raw_pts_100ns.max(last_pts_100ns.saturating_add(1));
+                last_pts_100ns = pts_100ns;
                 match decoder.decode_annex_b_typed(&au.data, pts_100ns) {
                     Ok(Some(decoded)) => {
                         consecutive_decode_errors = 0;

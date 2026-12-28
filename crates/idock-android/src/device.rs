@@ -7,6 +7,17 @@ use idock_core::{ConnectionType, DeviceInfo, DevicePlatform, DeviceState, IdockC
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
+/// Parsed Android display refresh-rate capabilities from `dumpsys display`.
+/// Explicitly distinguishes `active_refresh_hz` from `max_refresh_hz` so dynamic refresh rate
+/// (LTPO / Battery Saver / ColorOS / OneUI / MIUI) is never misrepresented.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AndroidDisplayModes {
+    pub active_refresh_hz: Option<u32>,
+    pub max_refresh_hz: Option<u32>,
+    pub min_refresh_hz: Option<u32>,
+    pub is_dynamic_refresh: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AndroidDeviceInfo {
     /// Transport-level ADB serial (`R58M123456A` or `192.168.1.42:5555` or `adb-..._adb-tls-connect._tcp`).
@@ -20,6 +31,7 @@ pub struct AndroidDeviceInfo {
     pub android_version: String,
     pub sdk_int: Option<u32>,
     pub battery_percent: Option<u8>,
+    pub display_modes: AndroidDisplayModes,
     pub connection: ConnectionType,
     pub ip_address: Option<String>,
     pub state: DeviceState,
@@ -110,6 +122,7 @@ async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Android
             android_version: "?".to_string(),
             sdk_int: None,
             battery_percent: None,
+            display_modes: AndroidDisplayModes::default(),
             connection: entry.connection,
             ip_address: ip_guess,
             state,
@@ -117,7 +130,7 @@ async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Android
         };
     }
 
-    // Single fast shell invocation fetching all immutable props + battery level in 1 round trip!
+    // Single fast shell invocation fetching all immutable props + battery + display modes in 1 round trip!
     let probe_cmd = concat!(
         "echo SERIAL=$(getprop ro.serialno);",
         "echo BOOTSER=$(getprop ro.boot.serialno);",
@@ -126,7 +139,8 @@ async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Android
         "echo MFR=$(getprop ro.product.manufacturer);",
         "echo REL=$(getprop ro.build.version.release);",
         "echo SDK=$(getprop ro.build.version.sdk);",
-        "dumpsys battery 2>/dev/null | grep -m1 'level:'"
+        "dumpsys battery 2>/dev/null | grep -m1 'level:';",
+        "dumpsys display 2>/dev/null | grep -E 'mActiveModeId|mActiveSfDisplayMode|DisplayModeRecord|supportedModes|DisplayDeviceInfo' | head -n 16"
     );
     let raw = adb
         .shell(&entry.serial, probe_cmd)
@@ -165,6 +179,7 @@ async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Android
         android_version: parsed.release.unwrap_or_else(|| "?".to_string()),
         sdk_int: parsed.sdk,
         battery_percent: parsed.battery,
+        display_modes: parsed.display_modes,
         connection: entry.connection,
         ip_address: ip_guess,
         state: DeviceState::Ready,
@@ -182,6 +197,132 @@ struct AndroidProbeProps {
     release: Option<String>,
     sdk: Option<u32>,
     battery: Option<u8>,
+    display_modes: AndroidDisplayModes,
+}
+
+/// Queries the Android device's active & supported display refresh rates via `dumpsys display`.
+pub async fn query_android_display_modes(adb: &AdbClient, serial: &str) -> AndroidDisplayModes {
+    let cmd = "dumpsys display 2>/dev/null | grep -E 'mActiveModeId|mActiveSfDisplayMode|DisplayModeRecord|supportedModes|DisplayDeviceInfo' | head -n 16";
+    let raw = adb.shell(serial, cmd).await.unwrap_or_default();
+    parse_display_modes_from_dumpsys(&raw)
+}
+
+/// Parses active, min, max, and dynamic refresh rates across AOSP 11–15, ColorOS/OPPO,
+/// Samsung OneUI, Pixel, and MIUI/HyperOS `dumpsys display` formats.
+pub fn parse_display_modes_from_dumpsys(raw: &str) -> AndroidDisplayModes {
+    let mut mode_fps_by_id: Vec<(u32, u32)> = Vec::new();
+    let mut all_rates: Vec<u32> = Vec::new();
+    let mut active_mode_id: Option<u32> = None;
+    let mut active_sf_hz: Option<u32> = None;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+
+        if let Some(rest) = trimmed.strip_prefix("mActiveModeId=") {
+            if let Some(id) = parse_leading_u32(rest) {
+                active_mode_id = Some(id);
+            }
+        }
+        if active_mode_id.is_none() {
+            if let Some(idx) = trimmed.find("modeId ") {
+                if let Some(id) = parse_leading_u32(&trimmed[idx + "modeId ".len()..]) {
+                    active_mode_id = Some(id);
+                }
+            }
+        }
+
+        if trimmed.contains("mActiveSfDisplayMode=") {
+            if let Some(hz) = extract_f32_after(trimmed, "refreshRate=").and_then(valid_hz) {
+                active_sf_hz = Some(hz);
+                all_rates.push(hz);
+            }
+        }
+
+        // Parse every `{id=N, ..., fps=X` mode block (covers DisplayModeRecord & supportedModes)
+        let mut cursor = trimmed;
+        while let Some(id_pos) = cursor.find("id=") {
+            let after_id = &cursor[id_pos + 3..];
+            if let Some(id) = parse_leading_u32(after_id) {
+                let window_end = after_id.find('}').unwrap_or(after_id.len()).min(180);
+                let block = &after_id[..window_end];
+                if let Some(hz) = extract_f32_after(block, "fps=").and_then(valid_hz) {
+                    if !mode_fps_by_id.iter().any(|&(mid, _)| mid == id) {
+                        mode_fps_by_id.push((id, hz));
+                    }
+                    all_rates.push(hz);
+                } else if let Some(hz) = extract_f32_after(block, "refreshRate=").and_then(valid_hz)
+                {
+                    all_rates.push(hz);
+                }
+                if let Some(alt_idx) = block.find("alternativeRefreshRates=[") {
+                    let alt_rest = &block[alt_idx + "alternativeRefreshRates=[".len()..];
+                    if let Some(close) = alt_rest.find(']') {
+                        for tok in alt_rest[..close].split(',') {
+                            if let Ok(v) = tok.trim().parse::<f32>() {
+                                if let Some(hz) = valid_hz(v) {
+                                    all_rates.push(hz);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            cursor = after_id;
+        }
+    }
+
+    all_rates.sort_unstable();
+    all_rates.dedup();
+
+    let active_from_id = active_mode_id
+        .and_then(|id| mode_fps_by_id.iter().find(|&&(mid, _)| mid == id))
+        .map(|&(_, hz)| hz);
+    let active_refresh_hz = active_sf_hz.or(active_from_id);
+    let max_refresh_hz = all_rates.iter().copied().max().or(active_refresh_hz);
+    let min_refresh_hz = all_rates.iter().copied().min().or(active_refresh_hz);
+    let is_dynamic_refresh = all_rates.len() > 1;
+
+    AndroidDisplayModes {
+        active_refresh_hz,
+        max_refresh_hz,
+        min_refresh_hz,
+        is_dynamic_refresh,
+    }
+}
+
+fn valid_hz(v: f32) -> Option<u32> {
+    if !v.is_finite() {
+        return None;
+    }
+    let rounded = v.round() as u32;
+    if (24..=240).contains(&rounded) {
+        Some(rounded)
+    } else {
+        None
+    }
+}
+
+fn parse_leading_u32(s: &str) -> Option<u32> {
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<u32>().ok()
+    }
+}
+
+fn extract_f32_after(s: &str, key: &str) -> Option<f32> {
+    let pos = s.find(key)?;
+    let rest = &s[pos + key.len()..];
+    let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    if num.is_empty() {
+        None
+    } else {
+        num.parse::<f32>().ok()
+    }
 }
 
 fn parse_android_probe(raw: &str) -> AndroidProbeProps {
@@ -218,6 +359,7 @@ fn parse_android_probe(raw: &str) -> AndroidProbeProps {
             p.battery = v.trim().parse::<u8>().ok().map(|b| b.min(100));
         }
     }
+    p.display_modes = parse_display_modes_from_dumpsys(raw);
     p
 }
 
@@ -303,5 +445,34 @@ SDK=35
             extract_ip_from_serial("192.168.1.42:37219"),
             Some("192.168.1.42".to_string())
         );
+    }
+
+    #[test]
+    fn parses_oppo_coloros_90hz_and_samsung_ltpo_120hz_dumpsys_variants() {
+        // Real dumpsys display snippet from OPPO Reno 6 5G (CPH2251, Android 13)
+        let oppo = r#"
+  DisplayDeviceInfo{"Màn hình tích hợp": uniqueId="local:0", 1080 x 2400, modeId 2, defaultModeId 1, supportedModes [{id=1, width=1080, height=2400, fps=60.0, alternativeRefreshRates=[90.0]}, {id=2, width=1080, height=2400, fps=90.0, alternativeRefreshRates=[60.0]}]}
+    mActiveModeId=2
+    mActiveSfDisplayMode=DisplayMode{id=1, width=1080, height=2400, refreshRate=90.0}
+      DisplayModeRecord{mMode={id=1, width=1080, height=2400, fps=60.0, alternativeRefreshRates=[90.0]}}
+      DisplayModeRecord{mMode={id=2, width=1080, height=2400, fps=90.0, alternativeRefreshRates=[60.0]}}
+"#;
+        let m_oppo = parse_display_modes_from_dumpsys(oppo);
+        assert_eq!(m_oppo.active_refresh_hz, Some(90));
+        assert_eq!(m_oppo.max_refresh_hz, Some(90));
+        assert_eq!(m_oppo.min_refresh_hz, Some(60));
+        assert!(m_oppo.is_dynamic_refresh);
+
+        // Samsung OneUI 120 Hz panel running in 60 Hz Battery Saver mode: active != max!
+        let samsung_power_save = r#"
+    mActiveModeId=2
+      DisplayModeRecord{mMode={id=1, width=1440, height=3088, fps=120.00001, alternativeRefreshRates=[24.0, 60.0]}}
+      DisplayModeRecord{mMode={id=2, width=1440, height=3088, fps=60.000004}}
+"#;
+        let m_sam = parse_display_modes_from_dumpsys(samsung_power_save);
+        assert_eq!(m_sam.active_refresh_hz, Some(60));
+        assert_eq!(m_sam.max_refresh_hz, Some(120));
+        assert_eq!(m_sam.min_refresh_hz, Some(24));
+        assert!(m_sam.is_dynamic_refresh);
     }
 }

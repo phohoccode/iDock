@@ -54,6 +54,7 @@ pub struct AndroidScrcpyInputBackend {
     clip_seq: AtomicU64,
     last_device_clipboard: Arc<Mutex<String>>,
     clipboard_guard: Option<ClipboardLoopGuard>,
+    active_primary_touch: Mutex<Option<Point>>,
     connected: AtomicBool,
 }
 
@@ -72,23 +73,49 @@ impl AndroidScrcpyInputBackend {
             clip_seq: AtomicU64::new(1),
             last_device_clipboard,
             clipboard_guard,
+            active_primary_touch: Mutex::new(None),
             connected: AtomicBool::new(true),
         }
     }
 
-    /// Atomically replaces the control channel writer after an Android auto-reconnect.
+    /// Atomically replaces the control channel writer after an Android auto-reconnect or FPS reconfigure.
     pub fn swap_control_sender(&self, next_tx: mpsc::Sender<Vec<u8>>, next_size: ScreenSize) {
         self.video_size_packed
             .store(pack_size(next_size), Ordering::Release);
+        if let Ok(mut pt) = self.active_primary_touch.lock() {
+            *pt = None;
+        }
         if let Ok(mut guard) = self.ctrl_tx.write() {
             *guard = Some(next_tx);
         }
         self.connected.store(true, Ordering::Release);
     }
 
+    /// Releases any currently pressed primary touch (`ACTION_UP`) on the dying control socket
+    /// (bounded 40ms timeout) and immediately detaches the sender so no stuck touch or stale
+    /// input leaks across an encoder reconfigure or reconnect.
+    pub async fn release_active_touch_and_detach(&self) {
+        let pending_pt = self
+            .active_primary_touch
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        if let Some(pt) = pending_pt {
+            let (x, y, w, h) = self.clamp_pt(pt);
+            let pkt =
+                encode_inject_touch_event(ACTION_UP, PRIMARY_POINTER_ID, x, y, w, h, 0.0, 0, 0)
+                    .to_vec();
+            let _ = tokio::time::timeout(Duration::from_millis(40), self.send_raw(pkt)).await;
+        }
+        self.mark_disconnected();
+    }
+
     /// Marks the control link temporarily detached while reconnecting.
     pub fn mark_disconnected(&self) {
         self.connected.store(false, Ordering::Release);
+        if let Ok(mut pt) = self.active_primary_touch.lock() {
+            *pt = None;
+        }
         if let Ok(mut guard) = self.ctrl_tx.write() {
             *guard = None;
         }
@@ -181,15 +208,30 @@ impl InputBackend for AndroidScrcpyInputBackend {
 
     async fn touch_down(&self, point: Point) -> Result<()> {
         let (x, y, w, h) = self.clamp_pt(point);
-        self.send_raw(
-            encode_inject_touch_event(ACTION_DOWN, PRIMARY_POINTER_ID, x, y, w, h, 1.0, 0, 0)
-                .to_vec(),
-        )
-        .await
+        if let Ok(mut active) = self.active_primary_touch.lock() {
+            *active = Some(point);
+        }
+        let res = self
+            .send_raw(
+                encode_inject_touch_event(ACTION_DOWN, PRIMARY_POINTER_ID, x, y, w, h, 1.0, 0, 0)
+                    .to_vec(),
+            )
+            .await;
+        if res.is_err() {
+            if let Ok(mut active) = self.active_primary_touch.lock() {
+                *active = None;
+            }
+        }
+        res
     }
 
     async fn touch_move(&self, point: Point) -> Result<()> {
         let (x, y, w, h) = self.clamp_pt(point);
+        if let Ok(mut active) = self.active_primary_touch.lock() {
+            if active.is_some() {
+                *active = Some(point);
+            }
+        }
         self.send_raw(
             encode_inject_touch_event(ACTION_MOVE, PRIMARY_POINTER_ID, x, y, w, h, 1.0, 0, 0)
                 .to_vec(),
@@ -199,6 +241,9 @@ impl InputBackend for AndroidScrcpyInputBackend {
 
     async fn touch_up(&self, point: Point) -> Result<()> {
         let (x, y, w, h) = self.clamp_pt(point);
+        if let Ok(mut active) = self.active_primary_touch.lock() {
+            *active = None;
+        }
         self.send_raw(
             encode_inject_touch_event(ACTION_UP, PRIMARY_POINTER_ID, x, y, w, h, 0.0, 0, 0)
                 .to_vec(),
@@ -512,5 +557,36 @@ mod tests {
         backend.set_display_power(false).await.unwrap();
         let pwr = rx.recv().await.unwrap();
         assert_eq!(pwr, [CTRL_TYPE_SET_DISPLAY_POWER, 0]);
+    }
+
+    #[tokio::test]
+    async fn release_active_touch_and_detach_prevents_stuck_touch_across_reconfigure() {
+        let sid = SessionId::next();
+        let (tx, mut rx) = mpsc::channel(16);
+        let backend = AndroidScrcpyInputBackend::new(
+            sid,
+            ScreenSize::new(1080, 2400),
+            tx,
+            Arc::new(Mutex::new(String::new())),
+            None,
+        );
+
+        backend.touch_down(Point::new(500.0, 1200.0)).await.unwrap();
+        backend.touch_move(Point::new(540.0, 1100.0)).await.unwrap();
+        let _dn = rx.recv().await.unwrap();
+        let _mv = rx.recv().await.unwrap();
+
+        // Trigger reconfigure teardown mid-drag -> MUST emit ACTION_UP at last move point & detach!
+        backend.release_active_touch_and_detach().await;
+        let up = rx.recv().await.expect("must emit synthetic ACTION_UP");
+        assert_eq!(up[0], CTRL_TYPE_INJECT_TOUCH_EVENT);
+        assert_eq!(up[1], ACTION_UP);
+        assert_eq!(i32::from_be_bytes(up[10..14].try_into().unwrap()), 540);
+        assert_eq!(i32::from_be_bytes(up[14..18].try_into().unwrap()), 1100);
+        assert!(!backend.health_check().await.unwrap());
+        assert!(
+            backend.touch_move(Point::new(600.0, 1000.0)).await.is_err(),
+            "detached backend must reject stale moves until new generation swaps sender"
+        );
     }
 }

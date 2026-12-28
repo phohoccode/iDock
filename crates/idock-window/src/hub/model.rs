@@ -204,6 +204,7 @@ pub struct HubMirrorLaunch {
     pub telemetry: TelemetryTracker,
     pub retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
     pub audio_ctrl: Option<idock_core::LiveAudioController>,
+    pub budget_tx: Option<watch::Sender<idock_core::SessionBudgetAllocation>>,
     pub resource_lease: Option<ResourceLease>,
 }
 
@@ -445,6 +446,14 @@ impl FileBridgeUiState {
 pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn scan_devices(&self, config: &IdockConfig) -> Vec<HubDeviceEntry>;
     fn start_mirror(&self, req: HubMirrorRequest, config: &IdockConfig) -> Result<HubMirrorLaunch>;
+    fn start_mirror_with_active_count(
+        &self,
+        req: HubMirrorRequest,
+        config: &IdockConfig,
+        _active_sessions: usize,
+    ) -> Result<HubMirrorLaunch> {
+        self.start_mirror(req, config)
+    }
     fn mount_ddi(&self, config: &IdockConfig) -> Result<String>;
     fn wifi_pair(&self, config: &IdockConfig) -> Result<String>;
     fn reveal_developer_mode(&self, config: &IdockConfig) -> Result<String>;
