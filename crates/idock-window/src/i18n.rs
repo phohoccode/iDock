@@ -49,6 +49,20 @@ pub struct Strings {
     pub tile_pin: &'static str,
     pub tile_zoom_out: &'static str,
     pub tile_zoom_in: &'static str,
+    pub tile_back: &'static str,
+    pub tile_vol_down: &'static str,
+    pub tile_vol_up: &'static str,
+    pub tile_screen_off: &'static str,
+    pub tile_screen_on: &'static str,
+    pub audio_status_on_android: &'static str,
+    pub android_unauthorized_title: &'static str,
+    pub android_unauthorized_desc: &'static str,
+    pub android_wifi_setup_title: &'static str,
+    pub android_wifi_setup_desc: &'static str,
+    pub busy_connecting_device: &'static str,
+    pub toast_connected_android: &'static str,
+    pub toast_screen_off: &'static str,
+    pub toast_screen_on: &'static str,
 
     // Devices tab
     pub devices_none_title: &'static str,
@@ -262,6 +276,20 @@ pub const VI: Strings = Strings {
     tile_pin: "Ghim nổi",
     tile_zoom_out: "Thu nhỏ",
     tile_zoom_in: "Phóng to",
+    tile_back: "Quay lại",
+    tile_vol_down: "Âm lượng -",
+    tile_vol_up: "Âm lượng +",
+    tile_screen_off: "Tắt màn máy",
+    tile_screen_on: "Bật màn máy",
+    audio_status_on_android: "Âm thanh Android",
+    android_unauthorized_title: "Chờ cấp quyền gỡ lỗi USB trên Android",
+    android_unauthorized_desc: "Mở khóa điện thoại Android và chạm \"Cho phép gỡ lỗi USB\" để kết nối.",
+    android_wifi_setup_title: "Bật kết nối Wi-Fi cho Android",
+    android_wifi_setup_desc: "Chỉ bật ADB qua Wi-Fi khi bạn chọn thủ công (cùng mạng Wi-Fi).",
+    busy_connecting_device: "Đang kết nối thiết bị...",
+    toast_connected_android: "Đã kết nối Android",
+    toast_screen_off: "Đã tắt màn hình điện thoại thật",
+    toast_screen_on: "Đã bật lại màn hình điện thoại",
 
     devices_none_title: "Chưa tìm thấy iPhone",
     devices_none_subtitle: "Cắm cáp USB hoặc kết nối chung Wi-Fi để bắt đầu",
@@ -483,6 +511,20 @@ pub const EN: Strings = Strings {
     tile_pin: "Pin Top",
     tile_zoom_out: "Smaller",
     tile_zoom_in: "Larger",
+    tile_back: "Back",
+    tile_vol_down: "Vol -",
+    tile_vol_up: "Vol +",
+    tile_screen_off: "Screen Off",
+    tile_screen_on: "Screen On",
+    audio_status_on_android: "Android Audio",
+    android_unauthorized_title: "Allow USB Debugging on Android",
+    android_unauthorized_desc: "Unlock your Android phone and tap \"Allow USB debugging\" to connect.",
+    android_wifi_setup_title: "Enable Android Wi-Fi Control",
+    android_wifi_setup_desc: "Enables ADB over Wi-Fi only when you explicitly request it on the same network.",
+    busy_connecting_device: "Connecting device...",
+    toast_connected_android: "Connected to Android",
+    toast_screen_off: "Physical phone screen turned off",
+    toast_screen_on: "Physical phone screen turned on",
 
     devices_none_title: "No iPhone Found",
     devices_none_subtitle: "Plug in a USB cable or join the same Wi-Fi network to start",
@@ -824,6 +866,13 @@ pub fn fmt_action_failed(
     match lang {
         ResolvedLanguage::Vi => format!("{prefix_vi}: {err}"),
         ResolvedLanguage::En => format!("{prefix_en}: {err}"),
+    }
+}
+
+pub fn fmt_live_devices_count(lang: ResolvedLanguage, count: usize) -> String {
+    match lang {
+        ResolvedLanguage::Vi => format!("{count} thiết bị đang chạy"),
+        ResolvedLanguage::En => format!("{count} active devices"),
     }
 }
 

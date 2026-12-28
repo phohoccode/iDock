@@ -435,6 +435,7 @@ impl GpuRenderer {
         has_uploaded_frame: bool,
         hud_lines: Option<&[String]>,
         scale_factor: f32,
+        is_android: bool,
     ) -> Result<idock_core::RenderOutcome> {
         let video_is_landscape = if self.tex_size.0 > self.tex_size.1 {
             1.0
@@ -480,7 +481,7 @@ impl GpuRenderer {
                 } else {
                     0.0
                 },
-                0.0,
+                if is_android { 1.0 } else { 0.0 },
             ],
         };
         self.queue

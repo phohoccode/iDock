@@ -4,9 +4,10 @@ mod files;
 mod settings;
 
 use crate::hub::model::{
-    FileBridgeUiState, HubDoctorSummary, HubMirrorRequest, HubTab, MergedDevice, UiIntent,
+    FileBridgeUiState, HubDoctorSummary, HubMirrorRequest, HubTab, LiveSessionSummary,
+    MergedDevice, UiIntent,
 };
-use crate::i18n::strings;
+use crate::i18n::{fmt_live_devices_count, strings};
 use crate::ios_ui::{
     glass_card_full, ios_button, ios_circle_icon_button, ios_control_tile,
     paint_dynamic_island_centered, paint_floating_tab_bar, paint_icon, IosButtonStyle, IosIcon,
@@ -18,9 +19,10 @@ use egui::{
     Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, StrokeKind, Vec2,
 };
 use files::{draw_ios_files_tab, format_active_drop_destination};
-use idock_core::{HardwareButton, IdockConfig, ResolvedLanguage};
+use idock_core::{DevicePlatform, HardwareButton, IdockConfig, ResolvedLanguage, SessionId};
 pub(crate) use settings::configure_vietnamese_fonts;
 use settings::draw_ios_settings_tab;
+use std::collections::HashSet;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_ios_control_hub(
@@ -29,14 +31,13 @@ pub(crate) fn draw_ios_control_hub(
     tab: &mut HubTab,
     mini_mode: bool,
     devices: &[MergedDevice],
+    connecting_keys: &HashSet<String>,
     scanning: bool,
     busy_label: Option<&str>,
     toast: Option<(bool, &str)>,
-    phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
-    live_snap: Option<&idock_core::TelemetrySnapshot>,
-    recovery_note: Option<&str>,
+    live_sessions: &[LiveSessionSummary],
+    active_session_id: Option<SessionId>,
     connect_error: Option<&idock_core::LocalizedError>,
-    can_retry_wifi: bool,
     doctor: Option<&HubDoctorSummary>,
     doctor_running: bool,
     files_state: &mut FileBridgeUiState,
@@ -152,8 +153,18 @@ pub(crate) fn draw_ios_control_hub(
                     });
 
                     // Center: Dynamic Island mathematically dead-centered on bar_rect.center()
-                    let island_live =
-                        phone_live.map(|(_, fps, _, _, backend, _, _)| (*fps, backend.as_str()));
+                    let active_live = active_session_id
+                        .and_then(|id| live_sessions.iter().find(|s| s.session_id == id))
+                        .or_else(|| live_sessions.first());
+                    let multi_label = if live_sessions.len() > 1 {
+                        Some(fmt_live_devices_count(lang, live_sessions.len()))
+                    } else {
+                        None
+                    };
+                    let island_live = active_live.map(|s| {
+                        let lbl = multi_label.as_deref().unwrap_or(s.backend.as_str());
+                        (s.fps, lbl)
+                    });
                     paint_dynamic_island_centered(
                         ui.painter(),
                         bar_rect.center(),
@@ -180,7 +191,7 @@ pub(crate) fn draw_ios_control_hub(
                     ui.add_space(12.0);
 
                     if mini_mode {
-                        draw_ios_mini_bar(ui, pal, lang, phone_live, intents);
+                        draw_ios_mini_bar(ui, pal, lang, active_live, intents);
                         return;
                     }
 
@@ -199,12 +210,11 @@ pub(crate) fn draw_ios_control_hub(
                                     pal,
                                     lang,
                                     devices,
+                                    connecting_keys,
                                     busy_label.is_some(),
-                                    phone_live,
-                                    live_snap,
-                                    recovery_note,
+                                    live_sessions,
+                                    active_session_id,
                                     connect_error,
-                                    can_retry_wifi,
                                     config,
                                     intents,
                                 ),
@@ -421,16 +431,37 @@ fn draw_ios_mini_bar(
     ui: &mut egui::Ui,
     pal: IosPalette,
     lang: ResolvedLanguage,
-    phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
+    active_live: Option<&LiveSessionSummary>,
     intents: &mut Vec<UiIntent>,
 ) {
     let s = strings(lang);
-    if let Some((_, _fps, _dec, _kbps, _backend, on_top, is_land)) = phone_live {
+    if let Some(live) = active_live {
+        let sid = live.session_id;
+        let is_android = live.platform == DevicePlatform::Android;
         let gap = 6.0;
         let tile_w = ((ui.available_width() - gap * 6.0) / 7.0).max(48.0);
         let tile_h = 62.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
+            if is_android {
+                if ios_control_tile(
+                    ui,
+                    tile_w,
+                    tile_h,
+                    IosIcon::ArrowLeft,
+                    s.tile_back,
+                    false,
+                    false,
+                    pal,
+                )
+                .clicked()
+                {
+                    intents.push(UiIntent::PhoneButton {
+                        session_id: sid,
+                        button: HardwareButton::Back,
+                    });
+                }
+            }
             if ios_control_tile(
                 ui,
                 tile_w,
@@ -443,7 +474,10 @@ fn draw_ios_mini_bar(
             )
             .clicked()
             {
-                intents.push(UiIntent::PhoneButton(HardwareButton::Home));
+                intents.push(UiIntent::PhoneButton {
+                    session_id: sid,
+                    button: HardwareButton::Home,
+                });
             }
             if ios_control_tile(
                 ui,
@@ -457,7 +491,10 @@ fn draw_ios_mini_bar(
             )
             .clicked()
             {
-                intents.push(UiIntent::PhoneButton(HardwareButton::AppSwitcher));
+                intents.push(UiIntent::PhoneButton {
+                    session_id: sid,
+                    button: HardwareButton::AppSwitcher,
+                });
             }
             if ios_control_tile(
                 ui,
@@ -471,21 +508,25 @@ fn draw_ios_mini_bar(
             )
             .clicked()
             {
-                intents.push(UiIntent::PhoneButton(HardwareButton::Lock));
+                intents.push(UiIntent::PhoneButton {
+                    session_id: sid,
+                    button: HardwareButton::Lock,
+                });
             }
-            if ios_control_tile(
-                ui,
-                tile_w,
-                tile_h,
-                IosIcon::Rotate,
-                s.tile_rotate_mini,
-                *is_land,
-                false,
-                pal,
-            )
-            .clicked()
+            if !is_android
+                && ios_control_tile(
+                    ui,
+                    tile_w,
+                    tile_h,
+                    IosIcon::Rotate,
+                    s.tile_rotate_mini,
+                    live.is_landscape,
+                    false,
+                    pal,
+                )
+                .clicked()
             {
-                intents.push(UiIntent::PhoneRotate);
+                intents.push(UiIntent::PhoneRotate(sid));
             }
             if ios_control_tile(
                 ui,
@@ -499,7 +540,7 @@ fn draw_ios_mini_bar(
             )
             .clicked()
             {
-                intents.push(UiIntent::PhoneScreenshot);
+                intents.push(UiIntent::PhoneScreenshot(sid));
             }
             if ios_control_tile(
                 ui,
@@ -507,13 +548,13 @@ fn draw_ios_mini_bar(
                 tile_h,
                 IosIcon::Pin,
                 s.tile_pin_mini,
-                *on_top,
+                live.always_on_top,
                 false,
                 pal,
             )
             .clicked()
             {
-                intents.push(UiIntent::PhoneToggleTop);
+                intents.push(UiIntent::PhoneToggleTop(sid));
             }
             if ios_control_tile(
                 ui,
@@ -527,7 +568,7 @@ fn draw_ios_mini_bar(
             )
             .clicked()
             {
-                intents.push(UiIntent::StopMirror);
+                intents.push(UiIntent::StopMirror(sid));
             }
         });
     } else {

@@ -1,9 +1,9 @@
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
 use crate::session_plan::ensure_host_preflight;
 use idock_core::{
-    ConnectionType, FileBridgeOverview, IdockConfig, IdockError, InputBackend, LiveAudioController,
-    MediaItem, Point, RemoteFileEntry, Result, ScreenSize, SessionMode, TelemetryTracker,
-    TransferProgress, TransferSummary,
+    ConnectionType, DevicePlatform, FileBridgeOverview, IdockConfig, IdockError, InputBackend,
+    LiveAudioController, MediaItem, Point, RemoteFileEntry, Result, ScreenSize, SessionId,
+    SessionMode, TelemetryTracker, TransferProgress, TransferSummary,
 };
 use idock_diagnostics::{apply_fix, run_diagnostics_with_registry, CapabilityRegistry, FixAction};
 use idock_input::MockInputBackend;
@@ -78,6 +78,9 @@ impl HubBackendCallbacks for CliHubCallbacks {
                             }
                             entries.push(HubDeviceEntry {
                                 udid: d.udid.clone(),
+                                platform: DevicePlatform::Ios,
+                                physical_id: d.udid.clone(),
+                                transport_id: d.udid.clone(),
                                 device_id: Some(d.device_id),
                                 name: p.device_name,
                                 model: p.marketing_model,
@@ -90,12 +93,16 @@ impl HubBackendCallbacks for CliHubCallbacks {
                                 wifi_paired,
                                 ready_zero_wda: p.coredevice_has_display_stream
                                     && p.coredevice_has_hid,
+                                android_unauthorized: false,
                             });
                         }
                         Err(_) => {
                             let lang = config.language.resolve();
                             entries.push(HubDeviceEntry {
                                 udid: d.udid.clone(),
+                                platform: DevicePlatform::Ios,
+                                physical_id: d.udid.clone(),
+                                transport_id: d.udid.clone(),
                                 device_id: Some(d.device_id),
                                 name: "iPhone (USB)".to_string(),
                                 model: lang
@@ -109,6 +116,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
                                 ddi_mounted: false,
                                 wifi_paired,
                                 ready_zero_wda: false,
+                                android_unauthorized: false,
                             });
                         }
                     }
@@ -120,7 +128,10 @@ impl HubBackendCallbacks for CliHubCallbacks {
             for rp in rp_devs {
                 if let Some(meta) = rp.matched_meta {
                     entries.push(HubDeviceEntry {
-                        udid: meta.udid,
+                        udid: meta.udid.clone(),
+                        platform: DevicePlatform::Ios,
+                        physical_id: meta.udid,
+                        transport_id: rp.ip.to_string(),
                         device_id: None,
                         name: meta.device_name,
                         model: meta.model,
@@ -132,6 +143,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
                         ddi_mounted: true,
                         wifi_paired: true,
                         ready_zero_wda: true,
+                        android_unauthorized: false,
                     });
                 }
             }
@@ -160,27 +172,39 @@ impl HubBackendCallbacks for CliHubCallbacks {
             }
             HubMirrorRequest::Device {
                 udid,
+                platform,
+                physical_id: _,
+                transport_id: _,
                 connection,
                 ip,
-            } => match connection {
-                ConnectionType::Usb => {
-                    let dev = self.rt_handle.block_on(async {
-                        let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
-                        mux.list_devices().await.ok().and_then(|list| {
-                            list.into_iter().find(|d| {
-                                d.connection_type == ConnectionType::Usb && d.udid == udid
-                            })
-                        })
-                    });
-                    if let Some(d) = dev {
-                        self.start_usb_mirror(&d.udid, d.device_id, config)
-                    } else {
-                        self.start_wifi_mirror(None, Some(&udid), config)
-                    }
+            } => {
+                if platform == DevicePlatform::Android {
+                    return Err(IdockError::Other(
+                        "Android mirror backend will be enabled in Phase 2.".into(),
+                    ));
                 }
-                ConnectionType::Wifi => self.start_wifi_mirror(ip.as_deref(), Some(&udid), config),
-                ConnectionType::Mock => self.start_airplay_mirror(config),
-            },
+                match connection {
+                    ConnectionType::Usb => {
+                        let dev = self.rt_handle.block_on(async {
+                            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+                            mux.list_devices().await.ok().and_then(|list| {
+                                list.into_iter().find(|d| {
+                                    d.connection_type == ConnectionType::Usb && d.udid == udid
+                                })
+                            })
+                        });
+                        if let Some(d) = dev {
+                            self.start_usb_mirror(&d.udid, d.device_id, config)
+                        } else {
+                            self.start_wifi_mirror(None, Some(&udid), config)
+                        }
+                    }
+                    ConnectionType::Wifi => {
+                        self.start_wifi_mirror(ip.as_deref(), Some(&udid), config)
+                    }
+                    ConnectionType::Mock => self.start_airplay_mirror(config),
+                }
+            }
         }
     }
 
@@ -555,8 +579,16 @@ impl CliHubCallbacks {
             telemetry.clone(),
         );
 
+        let session_id = SessionId::next();
         Ok(HubMirrorLaunch {
+            session_id,
+            udid: udid.to_string(),
+            physical_id: udid.to_string(),
+            platform: DevicePlatform::Ios,
             options: MirrorWindowOptions {
+                session_id,
+                udid: udid.to_string(),
+                platform: DevicePlatform::Ios,
                 title: format!("iDock — {} [Auto USB/Wi-Fi]", profile.device_name),
                 ios_logical_size: logical_size,
                 right_click_action: config.right_click_action,
@@ -566,6 +598,7 @@ impl CliHubCallbacks {
                 present_policy: PresentModePolicy::from_profile(config.streaming_profile),
                 streaming_profile: config.streaming_profile,
                 av_sync: Some(shared_av_sync),
+                ..Default::default()
             },
             frame_rx,
             shutdown_tx,
@@ -573,6 +606,7 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: Some(retry_wifi_notify),
             audio_ctrl: Some(audio_ctrl),
+            resource_lease: None,
         })
     }
 
@@ -604,6 +638,7 @@ impl CliHubCallbacks {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let retry_wifi_notify = Arc::new(tokio::sync::Notify::new());
 
+        let wifi_udid = w.udid.clone();
         spawn_hotswap_supervisor(
             &self.rt_handle,
             config.usbmuxd_addr.clone(),
@@ -618,8 +653,16 @@ impl CliHubCallbacks {
             telemetry.clone(),
         );
 
+        let session_id = SessionId::next();
         Ok(HubMirrorLaunch {
+            session_id,
+            udid: wifi_udid.clone(),
+            physical_id: wifi_udid.clone(),
+            platform: DevicePlatform::Ios,
             options: MirrorWindowOptions {
+                session_id,
+                udid: wifi_udid,
+                platform: DevicePlatform::Ios,
                 title: format!("iDock — {} [Auto USB/Wi-Fi]", w.device_name),
                 ios_logical_size: logical_size,
                 right_click_action: config.right_click_action,
@@ -629,6 +672,7 @@ impl CliHubCallbacks {
                 present_policy: PresentModePolicy::from_profile(config.streaming_profile),
                 streaming_profile: config.streaming_profile,
                 av_sync: Some(shared_av_sync),
+                ..Default::default()
             },
             frame_rx,
             shutdown_tx,
@@ -636,6 +680,7 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: Some(retry_wifi_notify),
             audio_ctrl: Some(audio_ctrl),
+            resource_lease: None,
         })
     }
 
@@ -673,8 +718,16 @@ impl CliHubCallbacks {
             }
         });
 
+        let session_id = SessionId::next();
         Ok(HubMirrorLaunch {
+            session_id,
+            udid: "__airplay__".to_string(),
+            physical_id: "__airplay__".to_string(),
+            platform: DevicePlatform::Ios,
             options: MirrorWindowOptions {
+                session_id,
+                udid: "__airplay__".to_string(),
+                platform: DevicePlatform::Ios,
                 title: config
                     .language
                     .resolve()
@@ -691,6 +744,7 @@ impl CliHubCallbacks {
                 present_policy: PresentModePolicy::from_profile(config.streaming_profile),
                 streaming_profile: config.streaming_profile,
                 av_sync: None,
+                ..Default::default()
             },
             frame_rx,
             shutdown_tx,
@@ -698,6 +752,7 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: None,
             audio_ctrl: Some(audio_ctrl),
+            resource_lease: None,
         })
     }
 }

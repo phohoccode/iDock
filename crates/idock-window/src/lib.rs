@@ -14,8 +14,8 @@ use crate::phone_window::{PhoneWindow, StandaloneMirrorApp, StandaloneMirrorPend
 use crate::scheduler::{FrameReadyNotifier, PresentModePolicy};
 use idock_core::config::RightClickAction;
 use idock_core::{
-    AvSyncTracker, IdockError, InputBackend, Result, ScreenSize, StreamingProfile,
-    TelemetryTracker, VideoFrame,
+    AvSyncTracker, ClipboardLoopGuard, DevicePlatform, IdockError, InputBackend, Result,
+    ScreenSize, SessionId, StreamingProfile, TelemetryTracker, TouchCoordinateSpace, VideoFrame,
 };
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -29,10 +29,15 @@ pub use hub::{
 
 #[derive(Debug, Clone)]
 pub struct MirrorWindowOptions {
+    pub session_id: SessionId,
+    pub udid: String,
+    pub platform: DevicePlatform,
+    pub touch_space: TouchCoordinateSpace,
     pub title: String,
     pub ios_logical_size: ScreenSize,
     pub right_click_action: RightClickAction,
     pub enable_clipboard_sync: bool,
+    pub clipboard_guard: Option<ClipboardLoopGuard>,
     pub default_height: f64,
     pub always_on_top: bool,
     pub present_policy: PresentModePolicy,
@@ -43,10 +48,15 @@ pub struct MirrorWindowOptions {
 impl Default for MirrorWindowOptions {
     fn default() -> Self {
         Self {
+            session_id: SessionId::next(),
+            udid: String::new(),
+            platform: DevicePlatform::Ios,
+            touch_space: TouchCoordinateSpace::FixedPortraitSensor,
             title: "iDock Mirror".to_string(),
             ios_logical_size: ScreenSize::new(393, 852),
             right_click_action: RightClickAction::EdgeSwipeBack,
             enable_clipboard_sync: true,
+            clipboard_guard: None,
             default_height: 840.0,
             always_on_top: false,
             present_policy: PresentModePolicy::LowLatencyMailbox,

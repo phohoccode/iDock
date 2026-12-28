@@ -116,6 +116,7 @@ pub(crate) fn run_demo_session(
             ),
             streaming_profile: config.streaming_profile,
             av_sync: None,
+            ..Default::default()
         },
         frame_rx,
         shutdown_tx,
@@ -199,6 +200,7 @@ pub(crate) fn run_device_mirror(
                 ),
                 streaming_profile: config.streaming_profile,
                 av_sync: None,
+                ..Default::default()
             },
             frame_rx,
             shutdown_tx,
@@ -482,6 +484,7 @@ pub(crate) fn run_device_mirror(
             ),
             streaming_profile: config.streaming_profile,
             av_sync: None,
+            ..Default::default()
         },
         frame_rx,
         shutdown_tx,
@@ -565,6 +568,7 @@ pub(crate) fn launch_coredevice_window(
             ),
             streaming_profile: config.streaming_profile,
             av_sync: Some(shared_av_sync),
+            ..Default::default()
         },
         frame_rx,
         shutdown_tx.clone(),

@@ -6,7 +6,7 @@ struct Uniforms {
     body_rect: vec4<f32>,    // (x0, y0, x1, y1)
     screen_rect: vec4<f32>,  // (x0, y0, x1, y1)
     flags: vec4<f32>,        // x = premultiplied_alpha, y = framed_mode, z = hover_btn (0=none,1=vol+,2=vol-,3=pwr,4=mute), w = pressed_btn
-    extra: vec4<f32>,        // x = orient_mode (0=portrait, 1=landscape_left, 2=landscape_right), y = video_is_landscape (0/1), z = is_limited_range (0=420f full, 1=420v limited)
+    extra: vec4<f32>,        // x = orient_mode (0=portrait, 1=landscape_left, 2=landscape_right), y = video_is_landscape (0/1), z = is_limited_range (0=420f full, 1=420v limited), w = is_android (0=iOS, 1=Android)
 };
 
 @group(0) @binding(0) var t_rgba: texture_2d<f32>;
@@ -251,7 +251,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let prs = u.flags.w;
     let aa_btn = 0.0014;
 
-    let btn_mute   = render_side_button(p, body_left_x,  0.188, 0.0145, 0.0038, true,  true,  hov > 3.5 && hov < 4.5, prs > 3.5 && prs < 4.5, aa_btn);
+    let is_android = u.extra.w > 0.5;
+    let btn_mute   = select(
+        render_side_button(p, body_left_x,  0.188, 0.0145, 0.0038, true,  true,  hov > 3.5 && hov < 4.5, prs > 3.5 && prs < 4.5, aa_btn),
+        vec4<f32>(0.0, 0.0, 0.0, 0.0),
+        is_android,
+    );
     let btn_vol_up = render_side_button(p, body_left_x,  0.258, 0.0315, 0.0044, true,  false, hov > 0.5 && hov < 1.5, prs > 0.5 && prs < 1.5, aa_btn);
     let btn_vol_dn = render_side_button(p, body_left_x,  0.340, 0.0315, 0.0044, true,  false, hov > 1.5 && hov < 2.5, prs > 1.5 && prs < 2.5, aa_btn);
     let btn_power  = render_side_button(p, body_right_x, 0.296, 0.0490, 0.0044, false, false, hov > 2.5 && hov < 3.5, prs > 2.5 && prs < 3.5, aa_btn);

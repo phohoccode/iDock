@@ -44,6 +44,8 @@ pub enum IosIcon {
     Star,
     ArrowLeft,
     Check,
+    VolumeDown,
+    ScreenOff,
 }
 
 impl IosIcon {
@@ -88,6 +90,8 @@ impl IosIcon {
             Self::Star => LucideIcon::Star,
             Self::ArrowLeft => LucideIcon::ArrowLeft,
             Self::Check => LucideIcon::Check,
+            Self::VolumeDown => LucideIcon::Volume1,
+            Self::ScreenOff => LucideIcon::MonitorOff,
         }
     }
 }

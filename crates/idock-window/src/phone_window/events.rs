@@ -1,8 +1,8 @@
-use super::{PhoneWindow, PressState};
+use super::{PhoneWindow, PhoneWindowEventOutcome, PressState};
 use crate::input_dispatch::InputCommand;
 use crate::layout::{ChassisHit, PhoneOrientation};
 use idock_core::config::RightClickAction;
-use idock_core::{ClockAnchor, HardwareButton, KeyAction, Point, RenderOutcome};
+use idock_core::{ClockAnchor, DevicePlatform, HardwareButton, KeyAction, Point, RenderOutcome};
 use idock_input::DesktopClipboard;
 use std::time::{Duration, Instant};
 use tracing::warn;
@@ -12,12 +12,13 @@ use winit::window::CursorIcon;
 
 impl PhoneWindow {
     /// Handles a `WindowEvent` directed at this phone window.
-    /// Returns `true` if the user requested closing this phone window.
-    pub(crate) fn handle_event(&mut self, event: WindowEvent) -> bool {
+    pub(crate) fn handle_event(&mut self, event: WindowEvent) -> PhoneWindowEventOutcome {
+        let mut outcome = PhoneWindowEventOutcome::default();
         match event {
             WindowEvent::CloseRequested => {
                 self.shutdown();
-                return true;
+                outcome.closed = true;
+                return outcome;
             }
             WindowEvent::Resized(new_size) => {
                 self.gpu.resize(new_size.width, new_size.height);
@@ -27,8 +28,11 @@ impl PhoneWindow {
             WindowEvent::Moved(_) => {
                 self.refresh_monitor_refresh_rate();
             }
+            WindowEvent::Focused(true) => {
+                outcome.focused = true;
+            }
             WindowEvent::Focused(false) => {
-                // Release any active press when window loses focus so iPhone touch never sticks (T04)
+                // Release any active press when window loses focus so touch never sticks (T04)
                 if let Some(press) = self.left_press.take() {
                     if press.live_touch_active {
                         let pt = self.window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1);
@@ -93,13 +97,14 @@ impl PhoneWindow {
                 (MouseButton::Left, ElementState::Pressed) => {
                     if self.modifiers.alt_key() {
                         let _ = self.window.drag_window();
-                        return false;
+                        return outcome;
                     }
 
                     match self.hit_test(self.cursor_pos.0, self.cursor_pos.1) {
                         ChassisHit::CloseButton => {
                             self.shutdown();
-                            return true;
+                            outcome.closed = true;
+                            return outcome;
                         }
                         ChassisHit::MuteSwitch => {
                             self.pressed_button = 4.0;
@@ -188,19 +193,31 @@ impl PhoneWindow {
                     }
                 }
                 (MouseButton::Right, ElementState::Pressed) => {
-                    let h = self.options.ios_logical_size.height as f64;
-                    match self.options.right_click_action {
-                        RightClickAction::EdgeSwipeBack => {
-                            self.input_dispatcher.send(InputCommand::Drag {
-                                from: Point::new(4.0, h * 0.5),
-                                to: Point::new(180.0, h * 0.5),
-                                duration_ms: 140,
-                            });
+                    if self.options.platform == DevicePlatform::Android {
+                        match self.options.right_click_action {
+                            RightClickAction::EdgeSwipeBack => {
+                                self.press_hardware_button(HardwareButton::Back);
+                            }
+                            RightClickAction::Home => {
+                                self.press_hardware_button(HardwareButton::Home);
+                            }
+                            RightClickAction::None => {}
                         }
-                        RightClickAction::Home => {
-                            self.press_hardware_button(HardwareButton::Home);
+                    } else {
+                        let h = self.options.ios_logical_size.height as f64;
+                        match self.options.right_click_action {
+                            RightClickAction::EdgeSwipeBack => {
+                                self.input_dispatcher.send(InputCommand::Drag {
+                                    from: Point::new(4.0, h * 0.5),
+                                    to: Point::new(180.0, h * 0.5),
+                                    duration_ms: 140,
+                                });
+                            }
+                            RightClickAction::Home => {
+                                self.press_hardware_button(HardwareButton::Home);
+                            }
+                            RightClickAction::None => {}
                         }
-                        RightClickAction::None => {}
                     }
                 }
                 (MouseButton::Middle, ElementState::Pressed) => {
@@ -220,6 +237,18 @@ impl PhoneWindow {
                             center,
                             scale,
                             velocity: 1.0,
+                        });
+                    } else if self.input.supports_native_scroll() {
+                        let (h_sc, v_sc) = match delta {
+                            MouseScrollDelta::LineDelta(x, y) => (x, y),
+                            MouseScrollDelta::PixelDelta(pos) => {
+                                ((pos.x / 45.0) as f32, (pos.y / 75.0) as f32)
+                            }
+                        };
+                        self.input_dispatcher.send(InputCommand::Scroll {
+                            center,
+                            h_scroll: h_sc.clamp(-16.0, 16.0),
+                            v_scroll: v_sc.clamp(-16.0, 16.0),
                         });
                     } else {
                         let (ios_dx, ios_dy) = match self.orientation {
@@ -265,20 +294,21 @@ impl PhoneWindow {
                     match &event.logical_key {
                         Key::Character(c) if c.eq_ignore_ascii_case("q") => {
                             self.shutdown();
-                            return true;
+                            outcome.closed = true;
+                            return outcome;
                         }
                         Key::Character(c) if c == "=" || c == "+" => {
                             self.apply_phone_scale(70.0);
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c == "-" => {
                             self.apply_phone_scale(-70.0);
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("a") => {
                             self.input_dispatcher
                                 .send(InputCommand::KeyAction(KeyAction::SelectAll));
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("x") => {
                             if self.options.enable_clipboard_sync {
@@ -288,17 +318,17 @@ impl PhoneWindow {
                                 self.input_dispatcher
                                     .send(InputCommand::KeyAction(KeyAction::Cut));
                             }
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("z") => {
                             self.input_dispatcher
                                 .send(InputCommand::KeyAction(KeyAction::Undo));
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("y") => {
                             self.input_dispatcher
                                 .send(InputCommand::KeyAction(KeyAction::Redo));
-                            return false;
+                            return outcome;
                         }
                         _ => {}
                     }
@@ -308,44 +338,54 @@ impl PhoneWindow {
                     match &event.logical_key {
                         Key::Character(c) if c.eq_ignore_ascii_case("r") => {
                             self.rotate_next();
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("t") => {
                             self.toggle_always_on_top();
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("f") => {
                             self.toggle_hud_overlay();
-                            return false;
+                            return outcome;
+                        }
+                        Key::Character(c) if c.eq_ignore_ascii_case("b") => {
+                            self.press_hardware_button(HardwareButton::Back);
+                            return outcome;
+                        }
+                        Key::Character(c) if c.eq_ignore_ascii_case("o") => {
+                            if self.options.platform == DevicePlatform::Android {
+                                self.toggle_display_power();
+                            }
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("h") => {
                             self.press_hardware_button(HardwareButton::Home);
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("a") => {
                             self.press_hardware_button(HardwareButton::AppSwitcher);
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("l") => {
                             self.press_hardware_button(HardwareButton::Lock);
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("s") => {
                             self.save_screenshot();
-                            return false;
+                            return outcome;
                         }
                         Key::Character(c) if c.eq_ignore_ascii_case("z") => {
                             self.input_dispatcher
                                 .send(InputCommand::KeyAction(KeyAction::Redo));
-                            return false;
+                            return outcome;
                         }
                         Key::Named(NamedKey::ArrowUp) => {
                             self.press_hardware_button(HardwareButton::VolumeUp);
-                            return false;
+                            return outcome;
                         }
                         Key::Named(NamedKey::ArrowDown) => {
                             self.press_hardware_button(HardwareButton::VolumeDown);
-                            return false;
+                            return outcome;
                         }
                         _ => {}
                     }
@@ -356,14 +396,14 @@ impl PhoneWindow {
                         if c.eq_ignore_ascii_case("c") && self.input.supports_clipboard() {
                             self.input_dispatcher
                                 .send(InputCommand::ClipboardCopyFromPhone);
-                            return false;
+                            return outcome;
                         } else if c.eq_ignore_ascii_case("v") {
                             if let Ok(text) = DesktopClipboard::get_text() {
                                 self.telemetry.record_typing_input();
                                 self.input_dispatcher
                                     .send(InputCommand::ClipboardPasteToPhone(text));
                             }
-                            return false;
+                            return outcome;
                         }
                     }
                 }
@@ -404,7 +444,11 @@ impl PhoneWindow {
                             .send(InputCommand::KeyAction(KeyAction::ArrowDown));
                     }
                     Key::Named(NamedKey::Escape) => {
-                        self.press_hardware_button(HardwareButton::Home);
+                        if self.options.platform == DevicePlatform::Android {
+                            self.press_hardware_button(HardwareButton::Back);
+                        } else {
+                            self.press_hardware_button(HardwareButton::Home);
+                        }
                     }
                     Key::Named(NamedKey::F3) => {
                         self.press_hardware_button(HardwareButton::AppSwitcher);
@@ -423,6 +467,11 @@ impl PhoneWindow {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if let Some(min_dt) = self.min_present_interval {
+                    if self.last_present_at.elapsed() < min_dt {
+                        return outcome;
+                    }
+                }
                 self.poll_latest_frame();
                 self.refresh_title();
 
@@ -433,6 +482,7 @@ impl PhoneWindow {
                     None
                 };
                 let scale_factor = self.window.scale_factor() as f32;
+                let is_android = self.options.platform == DevicePlatform::Android;
                 match self.gpu.render(
                     self.layout,
                     self.orientation,
@@ -443,13 +493,15 @@ impl PhoneWindow {
                     self.last_uploaded_id.is_some(),
                     hud_lines,
                     scale_factor,
+                    is_android,
                 ) {
-                    Ok(outcome) => {
+                    Ok(render_outcome) => {
                         let present_done = Instant::now();
+                        self.last_present_at = present_done;
                         let present_ms =
                             present_done.duration_since(present_t0).as_secs_f32() * 1000.0;
                         let mut source_dt_ms: Option<f32> = None;
-                        if let RenderOutcome::NewFrameSubmitted(media_id) = outcome {
+                        if let RenderOutcome::NewFrameSubmitted(media_id) = render_outcome {
                             self.frame_pacer.on_presented(present_done);
                             if let Some((cur_ts, cur_hz)) = self.pending_present_source_ts.take() {
                                 if let Some((prev_ts, prev_hz)) = self.last_presented_source_ts {
@@ -490,7 +542,7 @@ impl PhoneWindow {
                             self.pending_present_id = None;
                         }
                         self.telemetry.record_render_outcome_with_source_dt(
-                            outcome,
+                            render_outcome,
                             present_ms,
                             source_dt_ms,
                         );
@@ -502,6 +554,6 @@ impl PhoneWindow {
             }
             _ => {}
         }
-        false
+        outcome
     }
 }

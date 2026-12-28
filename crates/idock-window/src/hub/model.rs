@@ -1,8 +1,8 @@
 use crate::MirrorWindowOptions;
 use idock_core::{
-    ConnectionType, FileBridgeOverview, HardwareButton, IdockConfig, IdockError, InputBackend,
-    MediaFilter, MediaItem, RemoteFileEntry, Result, TelemetryTracker, TransferProgress,
-    TransferSummary, VideoFrame,
+    AudioControlState, ConnectionType, DevicePlatform, FileBridgeOverview, HardwareButton,
+    IdockConfig, IdockError, InputBackend, MediaFilter, MediaItem, RemoteFileEntry, ResourceLease,
+    Result, SessionId, TelemetryTracker, TransferProgress, TransferSummary, VideoFrame,
 };
 use idock_diagnostics::{DiagnosticReport, FixAction};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -12,10 +12,16 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::watch;
 
-/// Enriched device card discovered over USB or Wi-Fi.
+/// Enriched device card discovered over USB or Wi-Fi (iOS or Android).
 #[derive(Debug, Clone)]
 pub struct HubDeviceEntry {
     pub udid: String,
+    pub platform: DevicePlatform,
+    /// Canonical hardware identifier used to deduplicate USB and Wi-Fi transports for the same
+    /// physical phone (iOS UDID, or Android `ro.serialno` / hardware serial).
+    pub physical_id: String,
+    /// Transport-specific endpoint identifier (e.g. ADB USB serial or `192.168.1.42:37219`).
+    pub transport_id: String,
     pub device_id: Option<u32>,
     pub name: String,
     pub model: String,
@@ -27,12 +33,17 @@ pub struct HubDeviceEntry {
     pub ddi_mounted: bool,
     pub wifi_paired: bool,
     pub ready_zero_wda: bool,
+    pub android_unauthorized: bool,
 }
 
-/// Deduplicated Hero iPhone combining USB + Wi-Fi links for the same physical UDID.
+/// Deduplicated physical phone combining USB + Wi-Fi transports for the same physical device.
 #[derive(Debug, Clone)]
 pub(crate) struct MergedDevice {
     pub(crate) udid: String,
+    pub(crate) platform: DevicePlatform,
+    pub(crate) physical_id: String,
+    pub(crate) usb_transport_id: Option<String>,
+    pub(crate) wifi_transport_id: Option<String>,
     pub(crate) name: String,
     pub(crate) model: String,
     pub(crate) ios_version: String,
@@ -44,13 +55,58 @@ pub(crate) struct MergedDevice {
     pub(crate) ddi_mounted: bool,
     pub(crate) wifi_paired: bool,
     pub(crate) ready_zero_wda: bool,
+    pub(crate) android_unauthorized: bool,
+}
+
+impl MergedDevice {
+    pub(crate) fn os_subtitle(&self) -> String {
+        match self.platform {
+            DevicePlatform::Ios => format!("{} · iOS {}", self.model, self.ios_version),
+            DevicePlatform::Android => format!("{} · Android {}", self.model, self.ios_version),
+        }
+    }
+
+    pub(crate) fn preferred_transport_id(&self, pref_conn: ConnectionType) -> String {
+        match pref_conn {
+            ConnectionType::Usb => self
+                .usb_transport_id
+                .clone()
+                .or_else(|| self.wifi_transport_id.clone())
+                .unwrap_or_else(|| self.udid.clone()),
+            ConnectionType::Wifi => self
+                .wifi_transport_id
+                .clone()
+                .or_else(|| self.usb_transport_id.clone())
+                .unwrap_or_else(|| self.udid.clone()),
+            ConnectionType::Mock => self.udid.clone(),
+        }
+    }
 }
 
 pub(super) fn merge_devices_by_udid(raw: &[HubDeviceEntry]) -> Vec<MergedDevice> {
-    let mut map: BTreeMap<String, MergedDevice> = BTreeMap::new();
+    let mut map: BTreeMap<(u8, String), MergedDevice> = BTreeMap::new();
     for d in raw {
-        let entry = map.entry(d.udid.clone()).or_insert_with(|| MergedDevice {
+        let canonical = if d.physical_id.trim().is_empty() {
+            d.udid.clone()
+        } else {
+            d.physical_id.clone()
+        };
+        let plat_ord = match d.platform {
+            DevicePlatform::Ios => 0u8,
+            DevicePlatform::Android => 1u8,
+        };
+        let key = (plat_ord, canonical.clone());
+        let transport = if d.transport_id.trim().is_empty() {
+            d.udid.clone()
+        } else {
+            d.transport_id.clone()
+        };
+        let entry = map.entry(key).or_insert_with(|| MergedDevice {
             udid: d.udid.clone(),
+            platform: d.platform,
+            physical_id: canonical,
+            usb_transport_id: None,
+            wifi_transport_id: None,
             name: d.name.clone(),
             model: d.model.clone(),
             ios_version: d.ios_version.clone(),
@@ -62,10 +118,13 @@ pub(super) fn merge_devices_by_udid(raw: &[HubDeviceEntry]) -> Vec<MergedDevice>
             ddi_mounted: d.ddi_mounted,
             wifi_paired: d.wifi_paired,
             ready_zero_wda: d.ready_zero_wda,
+            android_unauthorized: d.android_unauthorized,
         });
         match d.connection {
             ConnectionType::Usb => {
                 entry.has_usb = true;
+                entry.usb_transport_id = Some(transport);
+                entry.udid = d.udid.clone();
                 entry.name = d.name.clone();
                 entry.model = d.model.clone();
                 entry.ios_version = d.ios_version.clone();
@@ -76,10 +135,15 @@ pub(super) fn merge_devices_by_udid(raw: &[HubDeviceEntry]) -> Vec<MergedDevice>
                     entry.developer_mode = d.developer_mode;
                 }
                 entry.ddi_mounted = entry.ddi_mounted || d.ddi_mounted;
+                entry.android_unauthorized = d.android_unauthorized;
             }
             ConnectionType::Wifi => {
                 entry.has_wifi = true;
+                entry.wifi_transport_id = Some(transport);
                 entry.wifi_ip = Some(d.address.clone());
+                if entry.battery_percent.is_none() && d.battery_percent.is_some() {
+                    entry.battery_percent = d.battery_percent;
+                }
             }
             ConnectionType::Mock => {}
         }
@@ -89,11 +153,39 @@ pub(super) fn merge_devices_by_udid(raw: &[HubDeviceEntry]) -> Vec<MergedDevice>
     map.into_values().collect()
 }
 
+/// Snapshot of one currently open floating mirror session passed to Hub views.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub(crate) struct LiveSessionSummary {
+    pub(crate) session_id: SessionId,
+    pub(crate) physical_id: String,
+    pub(crate) udid: String,
+    pub(crate) platform: DevicePlatform,
+    pub(crate) title: String,
+    pub(crate) fps: f32,
+    pub(crate) decode_ms: f32,
+    pub(crate) bitrate_kbps: u32,
+    pub(crate) backend: String,
+    pub(crate) always_on_top: bool,
+    pub(crate) is_landscape: bool,
+    pub(crate) display_power_on: bool,
+    pub(crate) audio_enabled: bool,
+    pub(crate) audio_muted: bool,
+    pub(crate) audio_volume: f32,
+    pub(crate) has_audio_ctrl: bool,
+    pub(crate) can_retry_wifi: bool,
+    pub(crate) recovery_note: Option<String>,
+    pub(crate) snap: idock_core::TelemetrySnapshot,
+}
+
 #[derive(Debug, Clone)]
 pub enum HubMirrorRequest {
     AutoBest,
     Device {
         udid: String,
+        platform: DevicePlatform,
+        physical_id: String,
+        transport_id: Option<String>,
         connection: ConnectionType,
         ip: Option<String>,
     },
@@ -101,6 +193,10 @@ pub enum HubMirrorRequest {
 }
 
 pub struct HubMirrorLaunch {
+    pub session_id: SessionId,
+    pub udid: String,
+    pub physical_id: String,
+    pub platform: DevicePlatform,
     pub options: MirrorWindowOptions,
     pub frame_rx: watch::Receiver<Option<VideoFrame>>,
     pub shutdown_tx: watch::Sender<bool>,
@@ -108,6 +204,7 @@ pub struct HubMirrorLaunch {
     pub telemetry: TelemetryTracker,
     pub retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
     pub audio_ctrl: Option<idock_core::LiveAudioController>,
+    pub resource_lease: Option<ResourceLease>,
 }
 
 #[derive(Debug, Clone)]
@@ -351,6 +448,11 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
     fn mount_ddi(&self, config: &IdockConfig) -> Result<String>;
     fn wifi_pair(&self, config: &IdockConfig) -> Result<String>;
     fn reveal_developer_mode(&self, config: &IdockConfig) -> Result<String>;
+    fn android_enable_wifi(&self, _serial: &str, _config: &IdockConfig) -> Result<String> {
+        Err(IdockError::Other(
+            "Android Wi-Fi setup backend is not attached.".into(),
+        ))
+    }
     fn run_doctor(&self, config: &IdockConfig) -> HubDoctorSummary;
     fn apply_doctor_fix(&self, action: &FixAction) -> Result<String>;
     fn list_audio_devices(&self) -> Vec<String> {
@@ -514,11 +616,14 @@ pub trait HubBackendCallbacks: Send + Sync + 'static {
 }
 
 pub(super) enum HubEvent {
-    PhoneFrameReady,
+    PhoneFrameReady(SessionId),
     HubRepaint,
     HubAnimTick,
     DevicesLoaded(Vec<HubDeviceEntry>),
-    MirrorStarted(std::result::Result<HubMirrorLaunch, String>),
+    MirrorStarted {
+        request_key: String,
+        result: std::result::Result<HubMirrorLaunch, String>,
+    },
     ActionFinished {
         ok: bool,
         message: String,
@@ -572,20 +677,33 @@ pub(crate) enum UiIntent {
     CloseApp,
     RescanDevices,
     StartMirror(HubMirrorRequest),
-    StopMirror,
-    RetryWifiNow,
+    StopMirror(SessionId),
+    FocusSession(SessionId),
+    SelectActiveControlSession(SessionId),
+    RetryWifiNow(SessionId),
     DismissConnectError,
     OpenDoctorTab,
     MountDdi,
     WifiPair,
+    AndroidEnableWifi(String),
     RevealDeveloperMode,
     RunDoctor,
     ApplyDoctorFix(FixAction),
-    PhoneButton(HardwareButton),
-    PhoneScreenshot,
-    PhoneToggleTop,
-    PhoneRotate,
-    PhoneScale(f64),
+    PhoneButton {
+        session_id: SessionId,
+        button: HardwareButton,
+    },
+    PhoneScreenshot(SessionId),
+    PhoneToggleTop(SessionId),
+    PhoneRotate(SessionId),
+    PhoneScale {
+        session_id: SessionId,
+        delta: f64,
+    },
+    SetSessionAudio {
+        session_id: SessionId,
+        state: AudioControlState,
+    },
     ToggleMiniMode,
     RefreshAudioDevices,
     SaveConfig,
@@ -621,4 +739,105 @@ pub(crate) enum UiIntent {
     },
     CancelTransfer,
     DismissTransferSummary,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges_android_usb_and_wifi_by_physical_id_while_keeping_multiple_phones_separate() {
+        let entries = vec![
+            HubDeviceEntry {
+                udid: "00008120-IPHONE1".into(),
+                platform: DevicePlatform::Ios,
+                physical_id: "00008120-IPHONE1".into(),
+                transport_id: "00008120-IPHONE1".into(),
+                device_id: Some(1),
+                name: "iPhone 15 Pro".into(),
+                model: "iPhone 15 Pro".into(),
+                ios_version: "18.3".into(),
+                battery_percent: Some(88),
+                connection: ConnectionType::Usb,
+                address: "127.0.0.1 (USB)".into(),
+                developer_mode: Some(true),
+                ddi_mounted: true,
+                wifi_paired: true,
+                ready_zero_wda: true,
+                android_unauthorized: false,
+            },
+            HubDeviceEntry {
+                udid: "R58M123456A".into(),
+                platform: DevicePlatform::Android,
+                physical_id: "R58M123456A".into(),
+                transport_id: "R58M123456A".into(),
+                device_id: None,
+                name: "Pixel 9 Pro".into(),
+                model: "Pixel 9 Pro".into(),
+                ios_version: "15".into(),
+                battery_percent: Some(74),
+                connection: ConnectionType::Usb,
+                address: "ADB USB".into(),
+                developer_mode: Some(true),
+                ddi_mounted: true,
+                wifi_paired: false,
+                ready_zero_wda: true,
+                android_unauthorized: false,
+            },
+            // Same physical Android phone simultaneously connected over Wireless Debugging!
+            HubDeviceEntry {
+                udid: "192.168.1.42:37219".into(),
+                platform: DevicePlatform::Android,
+                physical_id: "R58M123456A".into(),
+                transport_id: "192.168.1.42:37219".into(),
+                device_id: None,
+                name: "Pixel 9 Pro".into(),
+                model: "Pixel 9 Pro".into(),
+                ios_version: "15".into(),
+                battery_percent: Some(74),
+                connection: ConnectionType::Wifi,
+                address: "192.168.1.42:37219".into(),
+                developer_mode: Some(true),
+                ddi_mounted: true,
+                wifi_paired: true,
+                ready_zero_wda: true,
+                android_unauthorized: false,
+            },
+            // Second distinct Android phone
+            HubDeviceEntry {
+                udid: "RFCW999999B".into(),
+                platform: DevicePlatform::Android,
+                physical_id: "RFCW999999B".into(),
+                transport_id: "RFCW999999B".into(),
+                device_id: None,
+                name: "Galaxy S24".into(),
+                model: "SM-S921B".into(),
+                ios_version: "14".into(),
+                battery_percent: Some(55),
+                connection: ConnectionType::Usb,
+                address: "ADB USB".into(),
+                developer_mode: Some(true),
+                ddi_mounted: true,
+                wifi_paired: false,
+                ready_zero_wda: true,
+                android_unauthorized: false,
+            },
+        ];
+
+        let merged = merge_devices_by_udid(&entries);
+        assert_eq!(merged.len(), 3, "Expected 1 iPhone + 2 distinct Androids");
+
+        let pixel = merged
+            .iter()
+            .find(|d| d.physical_id == "R58M123456A")
+            .unwrap();
+        assert_eq!(pixel.platform, DevicePlatform::Android);
+        assert!(pixel.has_usb && pixel.has_wifi);
+        assert_eq!(pixel.usb_transport_id.as_deref(), Some("R58M123456A"));
+        assert_eq!(
+            pixel.wifi_transport_id.as_deref(),
+            Some("192.168.1.42:37219")
+        );
+        assert_eq!(pixel.os_subtitle(), "Pixel 9 Pro · Android 15");
+    }
 }

@@ -1,15 +1,16 @@
 use crate::gpu::SHADER_WGSL;
 use crate::hub::{
     configure_vietnamese_fonts, draw_ios_control_hub, FileBridgeSubTab, FileBridgeUiState,
-    HubDoctorSummary, HubTab, MergedDevice, UiIntent,
+    HubDoctorSummary, HubTab, LiveSessionSummary, MergedDevice, UiIntent,
 };
 use crate::ios_ui::{apply_ios_visuals, IosPalette};
 use crate::layout::PhoneFrameLayout;
 use bytemuck::{Pod, Zeroable};
 use chrono::Utc;
 use idock_core::config::UiThemeMode;
-use idock_core::IdockConfig;
+use idock_core::{DevicePlatform, IdockConfig, SessionId, TelemetryTracker};
 use idock_diagnostics::{CheckLayer, CheckStatus, DiagnosticCheck, DiagnosticReport, FixAction};
+use std::collections::HashSet;
 use std::path::Path;
 use wgpu::util::DeviceExt;
 
@@ -128,7 +129,7 @@ fn render_hub_shot(
     theme: UiThemeMode,
     mut tab: HubTab,
     devices: &[MergedDevice],
-    phone_live: Option<&(String, f32, f32, u32, String, bool, bool)>,
+    live_sessions: &[LiveSessionSummary],
     doctor: Option<&HubDoctorSummary>,
     mut files_state: FileBridgeUiState,
     out_path: &Path,
@@ -159,6 +160,8 @@ fn render_hub_shot(
 
     // Run 3 layout passes so egui settles widths & uploads its font atlas on pass #1
     let mut full_output = egui::FullOutput::default();
+    let empty_connecting = HashSet::new();
+    let active_sid = live_sessions.first().map(|s| s.session_id);
     for _ in 0..3 {
         let mut intents: Vec<UiIntent> = Vec::new();
         full_output = ctx.run(raw_input.clone(), |ctx| {
@@ -169,14 +172,13 @@ fn render_hub_shot(
                 &mut tab,
                 false,
                 devices,
+                &empty_connecting,
                 false,
                 None,
                 None,
-                phone_live,
+                live_sessions,
+                active_sid,
                 None,
-                None,
-                None,
-                false,
                 doctor,
                 false,
                 &mut files_state,
@@ -526,6 +528,10 @@ fn capture_readme_screenshots() {
 
     let demo_device = vec![MergedDevice {
         udid: "00008120-001234567890201E".to_string(),
+        platform: DevicePlatform::Ios,
+        physical_id: "00008120-001234567890201E".to_string(),
+        usb_transport_id: Some("00008120-001234567890201E".to_string()),
+        wifi_transport_id: Some("192.168.2.88".to_string()),
         name: "Phở".to_string(),
         model: "iPhone 14 Pro".to_string(),
         ios_version: "27.3".to_string(),
@@ -537,17 +543,30 @@ fn capture_readme_screenshots() {
         ddi_mounted: true,
         wifi_paired: true,
         ready_zero_wda: true,
+        android_unauthorized: false,
     }];
 
-    let live_tuple = (
-        "iDock — Phở [Auto USB/Wi-Fi]".to_string(),
-        60.0_f32,
-        5.8_f32,
-        4120_u32,
-        "Wi-Fi Zero-WDA HEVC".to_string(),
-        true,
-        false,
-    );
+    let live_sessions = vec![LiveSessionSummary {
+        session_id: SessionId::next(),
+        physical_id: "00008120-001234567890201E".to_string(),
+        udid: "00008120-001234567890201E".to_string(),
+        platform: DevicePlatform::Ios,
+        title: "iDock — Phở [Auto USB/Wi-Fi]".to_string(),
+        fps: 60.0_f32,
+        decode_ms: 5.8_f32,
+        bitrate_kbps: 4120_u32,
+        backend: "Wi-Fi Zero-WDA HEVC".to_string(),
+        always_on_top: true,
+        is_landscape: false,
+        display_power_on: true,
+        audio_enabled: true,
+        audio_muted: false,
+        audio_volume: 0.90,
+        has_audio_ctrl: true,
+        can_retry_wifi: false,
+        recovery_note: None,
+        snap: TelemetryTracker::new().snapshot(),
+    }];
 
     let doctor = HubDoctorSummary {
         report: DiagnosticReport {
@@ -634,7 +653,7 @@ fn capture_readme_screenshots() {
         UiThemeMode::Dark,
         HubTab::Devices,
         &demo_device,
-        Some(&live_tuple),
+        &live_sessions,
         None,
         FileBridgeUiState::new(),
         &out_dir.join("control-hub-devices.png"),
@@ -650,7 +669,7 @@ fn capture_readme_screenshots() {
         UiThemeMode::Light,
         HubTab::Doctor,
         &demo_device,
-        Some(&live_tuple),
+        &live_sessions,
         Some(&doctor),
         FileBridgeUiState::new(),
         &out_dir.join("control-hub-diagnostics.png"),
@@ -666,7 +685,7 @@ fn capture_readme_screenshots() {
         UiThemeMode::Dark,
         HubTab::Settings,
         &demo_device,
-        Some(&live_tuple),
+        &live_sessions,
         None,
         FileBridgeUiState::new(),
         &out_dir.join("control-hub-settings.png"),
@@ -808,7 +827,7 @@ fn capture_readme_screenshots() {
         UiThemeMode::Light,
         HubTab::Files,
         &demo_device,
-        Some(&live_tuple),
+        &live_sessions,
         None,
         files_media_state,
         &out_dir.join("control-hub-files-media.png"),
@@ -872,7 +891,7 @@ fn capture_readme_screenshots() {
         UiThemeMode::Light,
         HubTab::Files,
         &demo_device,
-        Some(&live_tuple),
+        &live_sessions,
         None,
         files_apps_state,
         &out_dir.join("control-hub-files-apps.png"),

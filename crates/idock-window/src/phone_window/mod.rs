@@ -8,9 +8,9 @@ use crate::layout::{ChassisHit, PhoneFrameLayout, PhoneOrientation};
 use crate::scheduler::{FramePacer, FrameReadyNotifier};
 use crate::MirrorWindowOptions;
 use idock_core::{
-    AvSyncTracker, HardwareButton, HostAdaptiveController, IdockError, InputBackend, MediaId,
-    Point, Result, RollingPressureSignals, ScreenSize, SessionMode, TelemetryTracker,
-    TimestampProvenance, VideoFrame, VietnameseInputMode,
+    AvSyncTracker, DevicePlatform, HardwareButton, HostAdaptiveController, IdockError,
+    InputBackend, MediaId, Point, Result, RollingPressureSignals, ScreenSize, SessionMode,
+    TelemetryTracker, TimestampProvenance, VideoFrame, VietnameseInputMode,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,8 +33,15 @@ pub(super) struct PressState {
     pub(super) live_touch_active: bool,
 }
 
-/// Reusable Floating Transparent iPhone Pro Window (shared by standalone CLI mirror and
-/// multi-window iDock Control Hub GUI).
+/// Result of handling a `winit::event::WindowEvent` on a `PhoneWindow`.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PhoneWindowEventOutcome {
+    pub(crate) closed: bool,
+    pub(crate) focused: bool,
+}
+
+/// Reusable Floating Transparent Phone Window (shared by standalone CLI mirror and
+/// multi-window iDock Control Hub GUI for both iPhone and Android).
 pub(crate) struct PhoneWindow {
     pub(crate) options: MirrorWindowOptions,
     pub(super) layout: PhoneFrameLayout,
@@ -68,15 +75,19 @@ pub(crate) struct PhoneWindow {
     pub(super) modifiers: ModifiersState,
     left_press: Option<PressState>,
     pub(crate) always_on_top: bool,
+    pub(crate) display_power_on: bool,
     pub(crate) orientation: PhoneOrientation,
     pub(super) last_frame_landscape: bool,
     pub(super) frame_portrait_size: ScreenSize,
+    pub(super) current_video_size: ScreenSize,
     pub(super) long_edge_logical: f64,
     pub(super) hover_close: f32,
     pub(super) hover_button: f32,
     pub(super) pressed_button: f32,
     pub(super) hud_overlay_enabled: bool,
     pub(super) hud_lines: Vec<String>,
+    pub(super) min_present_interval: Option<Duration>,
+    pub(super) last_present_at: Instant,
 }
 
 impl PhoneWindow {
@@ -133,20 +144,31 @@ impl PhoneWindow {
             sync.set_present_video_clock_active(true);
         }
         let frame_pacer = FramePacer::new(options.streaming_profile, refresh_hz);
-        let adaptive_ctrl =
-            HostAdaptiveController::new(SessionMode::CoreDeviceUsb, telemetry.session_epoch());
-        let input_dispatcher = OrderedInputDispatcher::spawn(
+        let session_mode = match options.platform {
+            DevicePlatform::Ios => SessionMode::CoreDeviceUsb,
+            DevicePlatform::Android => SessionMode::AndroidUsb,
+        };
+        let adaptive_ctrl = HostAdaptiveController::new(session_mode, telemetry.session_epoch());
+        let input_dispatcher = OrderedInputDispatcher::spawn_for_session(
             &rt_handle,
+            options.session_id,
             Arc::clone(&input),
             telemetry.clone(),
             shutdown_tx.subscribe(),
+            options.clipboard_guard.clone(),
         );
         win.request_redraw();
-        info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+Shift+F FPS HUD, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)");
+        info!(
+            "Floating {} phone window ready (session={}, drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+Shift+F FPS HUD, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)",
+            options.platform.label(),
+            options.session_id
+        );
 
         let init_title = options.title.clone();
+        let initial_video_size = options.ios_logical_size;
         Ok(Self {
             always_on_top: options.always_on_top,
+            display_power_on: true,
             orientation,
             last_frame_landscape: false,
             frame_portrait_size: ScreenSize::new(
@@ -159,6 +181,7 @@ impl PhoneWindow {
                     .width
                     .max(options.ios_logical_size.height),
             ),
+            current_video_size: initial_video_size,
             long_edge_logical: init_long,
             options,
             layout: PhoneFrameLayout::new(),
@@ -196,6 +219,8 @@ impl PhoneWindow {
             pressed_button: 0.0,
             hud_overlay_enabled: false,
             hud_lines: Vec::new(),
+            min_present_interval: None,
+            last_present_at: Instant::now() - Duration::from_secs(1),
         })
     }
 
@@ -207,11 +232,35 @@ impl PhoneWindow {
         self.window.request_redraw();
     }
 
-    pub(crate) fn shutdown(&self) {
-        let _ = self.shutdown_tx.send(true);
+    pub(crate) fn focus_window(&self) {
+        self.window.focus_window();
     }
 
-    pub(crate) fn press_hardware_button(&self, button: HardwareButton) {
+    pub(crate) fn set_target_fps_budget(&mut self, target_fps: u32) {
+        if target_fps >= 60 {
+            self.min_present_interval = None;
+        } else {
+            let hz = target_fps.clamp(15, 59) as f64;
+            self.min_present_interval = Some(Duration::from_secs_f64(1.0 / hz));
+        }
+    }
+
+    pub(crate) fn toggle_display_power(&mut self) -> bool {
+        self.display_power_on = !self.display_power_on;
+        self.input_dispatcher
+            .send(InputCommand::SetDisplayPower(self.display_power_on));
+        self.display_power_on
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let _ = self.shutdown_tx.send_replace(true);
+    }
+
+    pub(crate) fn press_hardware_button(&mut self, button: HardwareButton) {
+        if button == HardwareButton::ToggleDisplayPower {
+            self.toggle_display_power();
+            return;
+        }
         self.input_dispatcher
             .send(InputCommand::PressButton(button));
     }
@@ -294,32 +343,42 @@ impl PhoneWindow {
 
     pub(super) fn window_to_ios(&self, wx: f64, wy: f64) -> Option<Point> {
         let sz = self.window.inner_size();
-        self.layout.window_to_ios(
+        self.layout.window_to_device(
             wx,
             wy,
             sz.width,
             sz.height,
             self.options.ios_logical_size,
+            self.current_video_size,
             self.orientation,
+            self.options.touch_space,
         )
     }
 
     pub(super) fn window_to_ios_clamped(&self, wx: f64, wy: f64) -> Point {
         let sz = self.window.inner_size();
-        self.layout.window_to_ios_clamped(
+        self.layout.window_to_device_clamped(
             wx,
             wy,
             sz.width,
             sz.height,
             self.options.ios_logical_size,
+            self.current_video_size,
             self.orientation,
+            self.options.touch_space,
         )
     }
 
     pub(super) fn hit_test(&self, wx: f64, wy: f64) -> ChassisHit {
         let sz = self.window.inner_size();
-        self.layout
-            .hit_test(wx, wy, sz.width, sz.height, self.orientation)
+        self.layout.hit_test_for_platform(
+            wx,
+            wy,
+            sz.width,
+            sz.height,
+            self.orientation,
+            self.options.platform,
+        )
     }
 
     pub(super) fn refresh_title(&mut self) {
@@ -541,6 +600,11 @@ impl PhoneWindow {
                 );
             }
             let frame_is_landscape = frame.width > frame.height;
+            let frame_sz = ScreenSize::new(frame.width.max(2), frame.height.max(2));
+            if self.current_video_size != frame_sz {
+                self.current_video_size = frame_sz;
+                self.input.update_video_dimensions(frame_sz);
+            }
 
             // Keep chassis aspect ratio locked 1:1 to exact cropped incoming video proportions
             // so AirPlay / CoreDevice frames fill the OLED cutout with zero stretching or margins.
@@ -660,7 +724,7 @@ impl ApplicationHandler<()> for StandaloneMirrorApp {
         event: WindowEvent,
     ) {
         if let Some(phone) = &mut self.phone {
-            if phone.id() == window_id && phone.handle_event(event) {
+            if phone.id() == window_id && phone.handle_event(event).closed {
                 event_loop.exit();
             }
         }
