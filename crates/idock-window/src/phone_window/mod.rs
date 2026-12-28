@@ -344,7 +344,7 @@ impl PhoneWindow {
         {
             self.last_perf_log = Instant::now();
             info!(
-                "PhoneWindow perf: req={} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1} raw={:.1}) | ft_act(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | ft_raw(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | pres_p95={:.1}ms | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} occ={:.1}ms | av={}({:?}ms, {:?}ppm) | mode={:?}",
+                "PhoneWindow perf: req={} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1} raw={:.1}) | ft_act(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | ft_raw(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | age(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | pres_p95={:.1}ms | hid(q95={:.1} wq95={:.1} mv={:.1}/{:.1}/{:.1}ms h2s={} ro={} rtx={} i2p={:?}ms) | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} occ={:.1}ms | av={}({:?}ms, {:?}ppm) | mode={:?}",
                 snap.requested_fps,
                 snap.negotiated_fps,
                 snap.source_fps,
@@ -362,7 +362,19 @@ impl PhoneWindow {
                 snap.raw_frame_time_p95_ms,
                 snap.raw_frame_time_p99_ms,
                 snap.decode_p95_ms,
+                snap.frame_age_p50_ms,
+                snap.frame_age_p95_ms,
+                snap.frame_age_p99_ms,
                 snap.present_p95_ms,
+                snap.hid_queue_p95_ms,
+                snap.hid_worker_queue_p95_ms,
+                snap.hid_move_send_p50_ms,
+                snap.hid_move_send_p95_ms,
+                snap.hid_move_send_p99_ms,
+                snap.hid_http2_stalls,
+                snap.hid_reopen_count,
+                snap.tunnel_retransmits,
+                snap.input_to_photon_est_ms.map(|v| (v * 10.0).round() / 10.0),
                 snap.duplicate_presents,
                 snap.compressed_drops,
                 snap.decoded_drops,
@@ -433,6 +445,17 @@ impl PhoneWindow {
                     cpu_s,
                     snap.audio_underruns,
                     snap.audio_overruns
+                ),
+                format!(
+                    "HID  q95 {:.1}/{:.1}ms | mv {:.1}/{:.1}/{:.1}ms | h2s {} ro {} rtx {}",
+                    snap.hid_queue_p95_ms,
+                    snap.hid_worker_queue_p95_ms,
+                    snap.hid_move_send_p50_ms,
+                    snap.hid_move_send_p95_ms,
+                    snap.hid_move_send_p99_ms,
+                    snap.hid_http2_stalls,
+                    snap.hid_reopen_count,
+                    snap.tunnel_retransmits,
                 ),
                 format!(
                     "AV   {} ({}, {})  [Ctrl+Shift+F]",

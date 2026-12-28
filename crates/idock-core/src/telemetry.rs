@@ -86,12 +86,51 @@ pub struct TelemetrySnapshot {
     pub queue_wait_ms: f32,
     pub queue_wait_p95_ms: f32,
     pub frame_age_ms: f32,
+    #[serde(default)]
+    pub frame_age_p50_ms: f32,
     pub frame_age_p95_ms: f32,
+    #[serde(default)]
+    pub frame_age_p99_ms: f32,
     pub present_ms: f32,
     pub present_p95_ms: f32,
     pub hid_queue_ms: f32,
     pub hid_queue_p95_ms: f32,
+    #[serde(default)]
+    pub hid_queue_p99_ms: f32,
+    #[serde(default)]
+    pub hid_worker_queue_ms: f32,
+    #[serde(default)]
+    pub hid_worker_queue_p95_ms: f32,
+    #[serde(default)]
+    pub hid_worker_queue_p99_ms: f32,
+    #[serde(default)]
+    pub hid_send_ms: f32,
+    #[serde(default)]
+    pub hid_send_p50_ms: f32,
+    #[serde(default)]
+    pub hid_send_p95_ms: f32,
+    #[serde(default)]
+    pub hid_send_p99_ms: f32,
+    #[serde(default)]
+    pub hid_move_send_p50_ms: f32,
+    #[serde(default)]
+    pub hid_move_send_p95_ms: f32,
+    #[serde(default)]
+    pub hid_move_send_p99_ms: f32,
+    #[serde(default)]
+    pub hid_http2_stalls: u64,
+    #[serde(default)]
+    pub hid_http2_stall_ms_total: f32,
+    #[serde(default)]
+    pub hid_reopen_count: u64,
+    #[serde(default)]
+    pub tunnel_retransmits: u64,
     pub input_rtt_ms: f32,
+    /// Software-estimated lower bound for input-to-photon latency (`hid_queue_p50 +
+    /// hid_worker_queue_p50 + hid_send_p50 + frame_age_p50`), excluding optical scanout &
+    /// remote iOS composition time. `None` until both HID send and video frame age are observed.
+    #[serde(default)]
+    pub input_to_photon_est_ms: Option<f32>,
     pub bitrate_kbps: u32,
     pub frame_width: u32,
     pub frame_height: u32,
@@ -223,12 +262,30 @@ impl Default for TelemetrySnapshot {
             queue_wait_ms: 0.0,
             queue_wait_p95_ms: 0.0,
             frame_age_ms: 0.0,
+            frame_age_p50_ms: 0.0,
             frame_age_p95_ms: 0.0,
+            frame_age_p99_ms: 0.0,
             present_ms: 0.0,
             present_p95_ms: 0.0,
             hid_queue_ms: 0.0,
             hid_queue_p95_ms: 0.0,
+            hid_queue_p99_ms: 0.0,
+            hid_worker_queue_ms: 0.0,
+            hid_worker_queue_p95_ms: 0.0,
+            hid_worker_queue_p99_ms: 0.0,
+            hid_send_ms: 0.0,
+            hid_send_p50_ms: 0.0,
+            hid_send_p95_ms: 0.0,
+            hid_send_p99_ms: 0.0,
+            hid_move_send_p50_ms: 0.0,
+            hid_move_send_p95_ms: 0.0,
+            hid_move_send_p99_ms: 0.0,
+            hid_http2_stalls: 0,
+            hid_http2_stall_ms_total: 0.0,
+            hid_reopen_count: 0,
+            tunnel_retransmits: 0,
             input_rtt_ms: 0.0,
+            input_to_photon_est_ms: None,
             bitrate_kbps: 0,
             frame_width: 0,
             frame_height: 0,
@@ -305,6 +362,9 @@ struct InnerTelemetry {
     frame_age_samples_ms: VecDeque<f32>,
     present_samples_ms: VecDeque<f32>,
     hid_queue_samples_ms: VecDeque<f32>,
+    hid_worker_queue_samples_ms: VecDeque<f32>,
+    hid_send_samples_ms: VecDeque<f32>,
+    hid_move_send_samples_ms: VecDeque<f32>,
     last_cpu_sample: Option<(Instant, u64)>,
 }
 
@@ -319,6 +379,10 @@ pub struct TelemetryTracker {
     discontinuities_atomic: Arc<AtomicU64>,
     input_pointer_events_atomic: Arc<AtomicU64>,
     input_typing_events_atomic: Arc<AtomicU64>,
+    hid_http2_stalls_atomic: Arc<AtomicU64>,
+    hid_http2_stall_us_atomic: Arc<AtomicU64>,
+    hid_reopen_count_atomic: Arc<AtomicU64>,
+    tunnel_retransmits_atomic: Arc<AtomicU64>,
     is_landscape_atomic: Arc<AtomicBool>,
     origin: Instant,
     last_pointer_ms_atomic: Arc<AtomicU64>,
@@ -358,6 +422,9 @@ impl TelemetryTracker {
                 frame_age_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 present_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 hid_queue_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                hid_worker_queue_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                hid_send_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
+                hid_move_send_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 last_cpu_sample: sample_process_cpu_time_100ns().map(|t| (now, t)),
             })),
             session_epoch_atomic: Arc::new(AtomicU64::new(0)),
@@ -368,6 +435,10 @@ impl TelemetryTracker {
             discontinuities_atomic: Arc::new(AtomicU64::new(0)),
             input_pointer_events_atomic: Arc::new(AtomicU64::new(0)),
             input_typing_events_atomic: Arc::new(AtomicU64::new(0)),
+            hid_http2_stalls_atomic: Arc::new(AtomicU64::new(0)),
+            hid_http2_stall_us_atomic: Arc::new(AtomicU64::new(0)),
+            hid_reopen_count_atomic: Arc::new(AtomicU64::new(0)),
+            tunnel_retransmits_atomic: Arc::new(AtomicU64::new(0)),
             is_landscape_atomic: Arc::new(AtomicBool::new(false)),
             origin: now,
             last_pointer_ms_atomic: Arc::new(AtomicU64::new(0)),
@@ -777,6 +848,49 @@ impl TelemetryTracker {
         }
     }
 
+    pub fn record_hid_worker_queue_delay(&self, delay_ms: f32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.hid_worker_queue_ms =
+                ewma(guard.snapshot.hid_worker_queue_ms, delay_ms, 0.25);
+            push_sample(&mut guard.hid_worker_queue_samples_ms, delay_ms);
+        }
+    }
+
+    pub fn record_hid_send(&self, send_ms: f32, is_move: bool) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.snapshot.hid_send_ms = ewma(guard.snapshot.hid_send_ms, send_ms, 0.25);
+            push_sample(&mut guard.hid_send_samples_ms, send_ms);
+            if is_move {
+                push_sample(&mut guard.hid_move_send_samples_ms, send_ms);
+            }
+        }
+    }
+
+    #[inline]
+    pub fn record_hid_http2_stall(&self, stall_us: u64) {
+        self.hid_http2_stalls_atomic.fetch_add(1, Ordering::Relaxed);
+        self.hid_http2_stall_us_atomic
+            .fetch_add(stall_us, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn record_hid_reopen(&self) {
+        self.hid_reopen_count_atomic.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn record_tunnel_retransmit(&self) {
+        self.tunnel_retransmits_atomic
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Returns a lock-free atomic handle that transport layers (`jktcp`) can increment on
+    /// inner TCP retransmissions without coupling to `TelemetryTracker`.
+    #[inline]
+    pub fn tunnel_retransmits_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.tunnel_retransmits_atomic)
+    }
+
     /// Records the exact typed GPU render pass outcome (T01 / T05 / S03).
     /// Surface reconfigurations NEVER increment `frames_presented` or `unique_frames_presented`,
     /// and repeated UI redraws NEVER inflate `unique_frames_presented`.
@@ -949,9 +1063,34 @@ impl TelemetryTracker {
         snap.decode_max_ms = dmax;
         snap.gpu_upload_p95_ms = compute_quantile(&guard.upload_samples_ms, 0.95);
         snap.queue_wait_p95_ms = compute_quantile(&guard.queue_wait_samples_ms, 0.95);
-        snap.frame_age_p95_ms = compute_quantile(&guard.frame_age_samples_ms, 0.95);
+        let (fa50, fa95, fa99, _) = compute_quantiles(&guard.frame_age_samples_ms);
+        snap.frame_age_p50_ms = fa50;
+        snap.frame_age_p95_ms = fa95;
+        snap.frame_age_p99_ms = fa99;
         snap.present_p95_ms = compute_quantile(&guard.present_samples_ms, 0.95);
-        snap.hid_queue_p95_ms = compute_quantile(&guard.hid_queue_samples_ms, 0.95);
+        let (hq50, hq95, hq99, _) = compute_quantiles(&guard.hid_queue_samples_ms);
+        snap.hid_queue_p95_ms = hq95;
+        snap.hid_queue_p99_ms = hq99;
+        let (hwq50, hwq95, hwq99, _) = compute_quantiles(&guard.hid_worker_queue_samples_ms);
+        snap.hid_worker_queue_p95_ms = hwq95;
+        snap.hid_worker_queue_p99_ms = hwq99;
+        let (hs50, hs95, hs99, _) = compute_quantiles(&guard.hid_send_samples_ms);
+        snap.hid_send_p50_ms = hs50;
+        snap.hid_send_p95_ms = hs95;
+        snap.hid_send_p99_ms = hs99;
+        let (hm50, hm95, hm99, _) = compute_quantiles(&guard.hid_move_send_samples_ms);
+        snap.hid_move_send_p50_ms = hm50;
+        snap.hid_move_send_p95_ms = hm95;
+        snap.hid_move_send_p99_ms = hm99;
+        snap.hid_http2_stalls = self.hid_http2_stalls_atomic.load(Ordering::Relaxed);
+        snap.hid_http2_stall_ms_total =
+            self.hid_http2_stall_us_atomic.load(Ordering::Relaxed) as f32 / 1000.0;
+        snap.hid_reopen_count = self.hid_reopen_count_atomic.load(Ordering::Relaxed);
+        snap.tunnel_retransmits = self.tunnel_retransmits_atomic.load(Ordering::Relaxed);
+        if !guard.hid_send_samples_ms.is_empty() && !guard.frame_age_samples_ms.is_empty() {
+            snap.input_to_photon_est_ms = Some(hq50 + hwq50 + hs50 + fa50);
+            snap.input_to_photon_confidence = MetricConfidence::Estimated;
+        }
         let (ft50, ft95, ft99, _) = compute_quantiles(&guard.frame_time_samples_ms);
         snap.frame_time_p50_ms = ft50;
         snap.frame_time_p95_ms = ft95;
@@ -1248,5 +1387,38 @@ mod tests {
             snap_after_stutter.frame_time_p95_ms
         );
         assert!(snap_after_stutter.raw_fps_1pct_low > 0.0);
+    }
+
+    #[test]
+    fn tracks_hid_control_quantiles_http2_stalls_reopens_retransmits_and_input_to_photon_est() {
+        let tel = TelemetryTracker::new();
+        for i in 1..=20 {
+            tel.record_hid_queue_delay(0.5);
+            tel.record_hid_worker_queue_delay(1.0);
+            tel.record_hid_send(i as f32, i % 2 == 0);
+            tel.record_frame_age(10.0);
+        }
+        tel.record_hid_http2_stall(14_500);
+        tel.record_hid_reopen();
+        tel.record_tunnel_retransmit();
+        tel.tunnel_retransmits_counter()
+            .fetch_add(2, Ordering::Relaxed);
+
+        let snap = tel.snapshot();
+        assert!((snap.hid_send_p50_ms - 10.0).abs() < 0.01);
+        assert!((snap.hid_send_p95_ms - 19.0).abs() < 0.01);
+        assert!((snap.hid_send_p99_ms - 20.0).abs() < 0.01);
+        assert!((snap.hid_move_send_p50_ms - 10.0).abs() < 0.01);
+        assert!((snap.hid_move_send_p95_ms - 20.0).abs() < 0.01);
+        assert!((snap.hid_worker_queue_p95_ms - 1.0).abs() < 0.01);
+        assert!((snap.frame_age_p50_ms - 10.0).abs() < 0.01);
+        assert!((snap.frame_age_p99_ms - 10.0).abs() < 0.01);
+        assert_eq!(snap.hid_http2_stalls, 1);
+        assert!((snap.hid_http2_stall_ms_total - 14.5).abs() < 0.01);
+        assert_eq!(snap.hid_reopen_count, 1);
+        assert_eq!(snap.tunnel_retransmits, 3);
+        assert_eq!(snap.input_to_photon_confidence, MetricConfidence::Estimated);
+        // 0.5 + 1.0 + 10.0 + 10.0 = 21.5 ms
+        assert!((snap.input_to_photon_est_ms.unwrap_or(0.0) - 21.5).abs() < 0.05);
     }
 }

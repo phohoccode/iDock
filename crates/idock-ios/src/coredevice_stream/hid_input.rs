@@ -130,7 +130,7 @@ impl InputBackend for CoreDeviceInputBackend {
             return Err(IdockError::Input("HID session closed".into()));
         }
         self.touch_tx
-            .send(LiveTouchCmd::Down(point))
+            .send(LiveTouchCmd::Down(point, Instant::now()))
             .map_err(|_| IdockError::Input("live touch worker stopped".into()))
     }
 
@@ -139,7 +139,7 @@ impl InputBackend for CoreDeviceInputBackend {
             return Err(IdockError::Input("HID session closed".into()));
         }
         self.touch_tx
-            .send(LiveTouchCmd::Move(point))
+            .send(LiveTouchCmd::Move(point, Instant::now()))
             .map_err(|_| IdockError::Input("live touch worker stopped".into()))
     }
 
@@ -148,7 +148,7 @@ impl InputBackend for CoreDeviceInputBackend {
             return Err(IdockError::Input("HID session closed".into()));
         }
         self.touch_tx
-            .send(LiveTouchCmd::Up(point))
+            .send(LiveTouchCmd::Up(point, Instant::now()))
             .map_err(|_| IdockError::Input("live touch worker stopped".into()))
     }
 

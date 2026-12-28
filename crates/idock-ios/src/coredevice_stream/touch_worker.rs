@@ -109,6 +109,7 @@ fn classify_edge_drag(edge: DigitizerEdge, start: Point, cur: Point) -> EdgeDisa
 async fn send_uhid_touch(
     uhid_w: &UhidSlot,
     reconnector: &HidChannelReconnector,
+    tel_w: &TelemetryTracker,
     hid_stop_rx: &mut watch::Receiver<bool>,
     op_timeout: Duration,
     sz: ScreenSize,
@@ -116,26 +117,36 @@ async fn send_uhid_touch(
     state: u8,
     stage: &'static str,
     retry_stage: Option<&'static str>,
+    is_move: bool,
 ) -> bool {
+    let t_send = Instant::now();
     let (x, y) = CoreDeviceInputBackend::to_hid_xy_with_size(sz, pt);
     let ok = match lock_hid(uhid_w, hid_stop_rx, stage).await {
-        Ok(mut u) => run_hid_op(
-            hid_stop_rx,
-            op_timeout,
-            stage,
-            u.send_touchscreen(state, x, y, None),
-        )
-        .await
-        .is_ok(),
+        Ok(mut u) => {
+            let _scope = reconnector.uhid_probe().enter_send();
+            run_hid_op(
+                hid_stop_rx,
+                op_timeout,
+                stage,
+                u.send_touchscreen(state, x, y, None),
+            )
+            .await
+            .is_ok()
+        }
         Err(_) => false,
     };
-    if ok || *hid_stop_rx.borrow() {
-        return ok;
+    if ok {
+        tel_w.record_hid_send(t_send.elapsed().as_secs_f32() * 1000.0, is_move);
+        return true;
+    }
+    if *hid_stop_rx.borrow() {
+        return false;
     }
     if reconnector.reopen_uhid(uhid_w, hid_stop_rx).await {
         if let Some(r_stage) = retry_stage {
             if let Ok(mut u) = lock_hid(uhid_w, hid_stop_rx, r_stage).await {
-                return run_hid_op(
+                let _scope = reconnector.uhid_probe().enter_send();
+                let retried = run_hid_op(
                     hid_stop_rx,
                     op_timeout,
                     r_stage,
@@ -143,6 +154,10 @@ async fn send_uhid_touch(
                 )
                 .await
                 .is_ok();
+                if retried {
+                    tel_w.record_hid_send(t_send.elapsed().as_secs_f32() * 1000.0, is_move);
+                }
+                return retried;
             }
         }
     }
@@ -153,16 +168,20 @@ async fn send_uhid_touch(
 async fn send_indigo_edge(
     indigo_w: &IndigoSlot,
     reconnector: &HidChannelReconnector,
+    tel_w: &TelemetryTracker,
     hid_stop_rx: &mut watch::Receiver<bool>,
     op_timeout: Duration,
     norm: (f64, f64),
     event_type: DigitizerEventType,
     edge: DigitizerEdge,
     stage: &'static str,
+    is_move: bool,
 ) -> bool {
+    let t_send = Instant::now();
     let mut ok = false;
     if let Ok(mut guard) = lock_hid(indigo_w, hid_stop_rx, stage).await {
         if let Some(ind) = guard.as_mut() {
+            let _scope = reconnector.indigo_probe().enter_send();
             ok = run_hid_op(
                 hid_stop_rx,
                 op_timeout,
@@ -173,7 +192,9 @@ async fn send_indigo_edge(
             .is_ok();
         }
     }
-    if !ok && !*hid_stop_rx.borrow() {
+    if ok {
+        tel_w.record_hid_send(t_send.elapsed().as_secs_f32() * 1000.0, is_move);
+    } else if !*hid_stop_rx.borrow() {
         reconnector.reopen_indigo(indigo_w, hid_stop_rx).await;
     }
     ok
@@ -241,6 +262,7 @@ pub(super) fn spawn_live_touch_worker(
                         let ok = send_uhid_touch(
                             &uhid_w,
                             &reconnector,
+                            &tel_w,
                             &mut hid_stop_rx,
                             op_timeout,
                             sz,
@@ -248,6 +270,7 @@ pub(super) fn spawn_live_touch_worker(
                             TOUCHSCREEN_STATE_CONTACT,
                             "touch_down_hold",
                             Some("touch_down_retry"),
+                            false,
                         )
                         .await;
                         down_active = ok;
@@ -279,7 +302,10 @@ pub(super) fn spawn_live_touch_worker(
                 break;
             }
             match cmd {
-                LiveTouchCmd::Down(pt) => {
+                LiveTouchCmd::Down(pt, enqueued_at) => {
+                    tel_w.record_hid_worker_queue_delay(
+                        enqueued_at.elapsed().as_secs_f32() * 1000.0,
+                    );
                     let t0 = Instant::now();
                     last_pt = pt;
                     pending_edge = None;
@@ -304,6 +330,7 @@ pub(super) fn spawn_live_touch_worker(
                     down_active = send_uhid_touch(
                         &uhid_w,
                         &reconnector,
+                        &tel_w,
                         &mut hid_stop_rx,
                         op_timeout,
                         sz,
@@ -311,23 +338,28 @@ pub(super) fn spawn_live_touch_worker(
                         TOUCHSCREEN_STATE_CONTACT,
                         "touch_down",
                         Some("touch_down_retry"),
+                        false,
                     )
                     .await;
                     last_move_sent_at = Instant::now();
                     tel_w.record_input_rtt(t0.elapsed().as_secs_f32() * 1000.0);
                 }
-                LiveTouchCmd::Move(mut pt) => {
+                LiveTouchCmd::Move(mut pt, mut enqueued_at) => {
                     // Coalesce move backlog while preserving any trailing Up/Down edge event
                     let mut deferred_up: Option<Point> = None;
                     while let Ok(next) = touch_rx.try_recv() {
                         match next {
-                            LiveTouchCmd::Move(newer) => pt = newer,
-                            LiveTouchCmd::Up(up_pt) => {
+                            LiveTouchCmd::Move(newer, ts) => {
+                                pt = newer;
+                                enqueued_at = ts;
+                            }
+                            LiveTouchCmd::Up(up_pt, _) => {
                                 deferred_up = Some(up_pt);
                                 break;
                             }
-                            LiveTouchCmd::Down(d_pt) => {
+                            LiveTouchCmd::Down(d_pt, ts) => {
                                 pt = d_pt;
+                                enqueued_at = ts;
                                 break;
                             }
                         }
@@ -347,12 +379,14 @@ pub(super) fn spawn_live_touch_worker(
                                 let ok = send_indigo_edge(
                                     &indigo_w,
                                     &reconnector,
+                                    &tel_w,
                                     &mut hid_stop_rx,
                                     op_timeout,
                                     start_norm,
                                     DigitizerEventType::Start,
                                     edge,
                                     "touch_down_edge",
+                                    false,
                                 )
                                 .await;
                                 down_active = ok;
@@ -370,6 +404,7 @@ pub(super) fn spawn_live_touch_worker(
                                 let ok = send_uhid_touch(
                                     &uhid_w,
                                     &reconnector,
+                                    &tel_w,
                                     &mut hid_stop_rx,
                                     op_timeout,
                                     sz,
@@ -377,6 +412,7 @@ pub(super) fn spawn_live_touch_worker(
                                     TOUCHSCREEN_STATE_CONTACT,
                                     "touch_down_direct",
                                     Some("touch_down_retry"),
+                                    false,
                                 )
                                 .await;
                                 down_active = ok;
@@ -396,6 +432,7 @@ pub(super) fn spawn_live_touch_worker(
                                     if send_uhid_touch(
                                         &uhid_w,
                                         &reconnector,
+                                        &tel_w,
                                         &mut hid_stop_rx,
                                         op_timeout,
                                         sz,
@@ -403,6 +440,7 @@ pub(super) fn spawn_live_touch_worker(
                                         TOUCHSCREEN_STATE_CONTACT,
                                         "touch_tap_down",
                                         Some("touch_down_retry"),
+                                        false,
                                     )
                                     .await
                                     {
@@ -410,6 +448,7 @@ pub(super) fn spawn_live_touch_worker(
                                         let _ = send_uhid_touch(
                                             &uhid_w,
                                             &reconnector,
+                                            &tel_w,
                                             &mut hid_stop_rx,
                                             op_timeout,
                                             sz,
@@ -417,6 +456,7 @@ pub(super) fn spawn_live_touch_worker(
                                             TOUCHSCREEN_STATE_RELEASE,
                                             "touch_tap_up",
                                             Some("touch_up_retry"),
+                                            false,
                                         )
                                         .await;
                                     }
@@ -450,13 +490,17 @@ pub(super) fn spawn_live_touch_worker(
                                 }
                                 maybe = touch_rx.recv() => {
                                     match maybe {
-                                        Some(LiveTouchCmd::Move(newer)) => pt = newer,
-                                        Some(LiveTouchCmd::Up(up_pt)) => {
+                                        Some(LiveTouchCmd::Move(newer, ts)) => {
+                                            pt = newer;
+                                            enqueued_at = ts;
+                                        }
+                                        Some(LiveTouchCmd::Up(up_pt, _)) => {
                                             deferred_up = Some(up_pt);
                                             break;
                                         }
-                                        Some(LiveTouchCmd::Down(d_pt)) => {
+                                        Some(LiveTouchCmd::Down(d_pt, ts)) => {
                                             pt = d_pt;
+                                            enqueued_at = ts;
                                             break;
                                         }
                                         None => break,
@@ -467,6 +511,10 @@ pub(super) fn spawn_live_touch_worker(
                         }
                     }
 
+                    tel_w.record_hid_worker_queue_delay(
+                        enqueued_at.elapsed().as_secs_f32() * 1000.0,
+                    );
+
                     if down_active {
                         last_pt = pt;
                         if active_edge != DigitizerEdge::None {
@@ -474,12 +522,14 @@ pub(super) fn spawn_live_touch_worker(
                             if !send_indigo_edge(
                                 &indigo_w,
                                 &reconnector,
+                                &tel_w,
                                 &mut hid_stop_rx,
                                 op_timeout,
                                 norm,
                                 DigitizerEventType::Position,
                                 active_edge,
                                 "touch_move_edge",
+                                true,
                             )
                             .await
                             {
@@ -489,6 +539,7 @@ pub(super) fn spawn_live_touch_worker(
                         } else if !send_uhid_touch(
                             &uhid_w,
                             &reconnector,
+                            &tel_w,
                             &mut hid_stop_rx,
                             op_timeout,
                             sz,
@@ -496,6 +547,7 @@ pub(super) fn spawn_live_touch_worker(
                             TOUCHSCREEN_STATE_CONTACT,
                             "touch_move",
                             None,
+                            true,
                         )
                         .await
                         {
@@ -512,18 +564,21 @@ pub(super) fn spawn_live_touch_worker(
                                 let _ = send_indigo_edge(
                                     &indigo_w,
                                     &reconnector,
+                                    &tel_w,
                                     &mut hid_stop_rx,
                                     op_timeout,
                                     norm,
                                     DigitizerEventType::End,
                                     active_edge,
                                     "touch_up_edge",
+                                    false,
                                 )
                                 .await;
                             } else {
                                 let _ = send_uhid_touch(
                                     &uhid_w,
                                     &reconnector,
+                                    &tel_w,
                                     &mut hid_stop_rx,
                                     op_timeout,
                                     sz,
@@ -531,6 +586,7 @@ pub(super) fn spawn_live_touch_worker(
                                     TOUCHSCREEN_STATE_RELEASE,
                                     "touch_up",
                                     Some("touch_up_retry"),
+                                    false,
                                 )
                                 .await;
                             }
@@ -539,7 +595,10 @@ pub(super) fn spawn_live_touch_worker(
                         active_edge = DigitizerEdge::None;
                     }
                 }
-                LiveTouchCmd::Up(pt) => {
+                LiveTouchCmd::Up(pt, enqueued_at) => {
+                    tel_w.record_hid_worker_queue_delay(
+                        enqueued_at.elapsed().as_secs_f32() * 1000.0,
+                    );
                     if let Some(pending) = pending_edge.take() {
                         match classify_edge_drag(pending.edge, pending.start_pt, pt) {
                             EdgeDisambiguation::CommitEdge(edge) => {
@@ -549,24 +608,28 @@ pub(super) fn spawn_live_touch_worker(
                                 if send_indigo_edge(
                                     &indigo_w,
                                     &reconnector,
+                                    &tel_w,
                                     &mut hid_stop_rx,
                                     op_timeout,
                                     start_norm,
                                     DigitizerEventType::Start,
                                     edge,
                                     "touch_down_edge",
+                                    false,
                                 )
                                 .await
                                 {
                                     let _ = send_indigo_edge(
                                         &indigo_w,
                                         &reconnector,
+                                        &tel_w,
                                         &mut hid_stop_rx,
                                         op_timeout,
                                         end_norm,
                                         DigitizerEventType::End,
                                         edge,
                                         "touch_up_edge",
+                                        false,
                                     )
                                     .await;
                                 }
@@ -581,6 +644,7 @@ pub(super) fn spawn_live_touch_worker(
                                 if send_uhid_touch(
                                     &uhid_w,
                                     &reconnector,
+                                    &tel_w,
                                     &mut hid_stop_rx,
                                     op_timeout,
                                     sz,
@@ -588,6 +652,7 @@ pub(super) fn spawn_live_touch_worker(
                                     TOUCHSCREEN_STATE_CONTACT,
                                     "touch_tap_down",
                                     Some("touch_down_retry"),
+                                    false,
                                 )
                                 .await
                                 {
@@ -595,6 +660,7 @@ pub(super) fn spawn_live_touch_worker(
                                     let _ = send_uhid_touch(
                                         &uhid_w,
                                         &reconnector,
+                                        &tel_w,
                                         &mut hid_stop_rx,
                                         op_timeout,
                                         sz,
@@ -602,6 +668,7 @@ pub(super) fn spawn_live_touch_worker(
                                         TOUCHSCREEN_STATE_RELEASE,
                                         "touch_tap_up",
                                         Some("touch_up_retry"),
+                                        false,
                                     )
                                     .await;
                                 }
@@ -624,18 +691,21 @@ pub(super) fn spawn_live_touch_worker(
                             let _ = send_indigo_edge(
                                 &indigo_w,
                                 &reconnector,
+                                &tel_w,
                                 &mut hid_stop_rx,
                                 op_timeout,
                                 norm,
                                 DigitizerEventType::End,
                                 active_edge,
                                 "touch_up_edge",
+                                false,
                             )
                             .await;
                         } else {
                             let _ = send_uhid_touch(
                                 &uhid_w,
                                 &reconnector,
+                                &tel_w,
                                 &mut hid_stop_rx,
                                 op_timeout,
                                 sz,
@@ -643,6 +713,7 @@ pub(super) fn spawn_live_touch_worker(
                                 TOUCHSCREEN_STATE_RELEASE,
                                 "touch_up",
                                 Some("touch_up_retry"),
+                                false,
                             )
                             .await;
                         }

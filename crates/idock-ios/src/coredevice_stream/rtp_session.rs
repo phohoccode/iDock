@@ -6,8 +6,9 @@ use super::offer::{
 };
 use super::rtp_loop::spawn_rtp_av_pump;
 use super::touch_worker::spawn_live_touch_worker;
-use super::{LiveTouchCmd, MAX_COMPRESSED_QUEUE_UNITS};
+use super::{HidFlowProbe, InstrumentedHidStream, LiveTouchCmd, MAX_COMPRESSED_QUEUE_UNITS};
 use crate::inspect::make_usbmuxd_provider;
+use idevice::provider::RsdProvider;
 use idevice::services::core_device::display_stream::{
     build_screen_audio_offer, build_start_audio_parameters, build_start_video_parameters,
     parse_answer_media_blob, CallInfoBlob, DisplayServiceClient,
@@ -16,7 +17,7 @@ use idevice::services::core_device::hid::{IndigoHidClient, UniversalHidServiceCl
 use idevice::services::core_device::PasteboardServiceClient;
 use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::rsd::RsdHandshake;
-use idevice::{IdeviceService, RsdService};
+use idevice::{IdeviceService, ReadWrite, RemoteXpcClient, RsdService};
 use idock_core::{
     AvSyncTracker, CompressedAccessUnit, CoreDeviceAudioPacket, IdockError, Result, ScreenSize,
     TelemetryTracker, VietnameseInputMode,
@@ -367,13 +368,49 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
     let initial_peer_port = extract_sender_port(&video_resp);
 
     // 3. Connect authenticated HID channels (`UniversalHidServiceClient` + `IndigoHidClient`)
-    let mut uhid = tokio::time::timeout(
-        Duration::from_secs(4),
-        UniversalHidServiceClient::connect_rsd(&mut handle, &mut handshake),
-    )
-    .await
-    .map_err(|_| IdockError::Input("UniversalHidServiceClient connect timed out".into()))?
-    .map_err(|e| IdockError::Input(format!("UniversalHidServiceClient connect failed: {e}")))?;
+    //    wrapped with transparent flow-control stall instrumentation (Phase 0).
+    let uhid_probe = Arc::new(HidFlowProbe::default());
+    let indigo_probe = Arc::new(HidFlowProbe::default());
+
+    let mut uhid = {
+        let svc_name = UniversalHidServiceClient::<Box<dyn ReadWrite>>::rsd_service_name();
+        let port = handshake
+            .services
+            .get(svc_name.as_ref())
+            .map(|s| s.port)
+            .ok_or_else(|| IdockError::Input(format!("RSD service {svc_name} not found")))?;
+        let raw_stream =
+            tokio::time::timeout(Duration::from_secs(4), handle.connect_to_service_port(port))
+                .await
+                .map_err(|_| {
+                    IdockError::Input("UniversalHidServiceClient connect timed out".into())
+                })?
+                .map_err(|e| {
+                    IdockError::Input(format!("UniversalHidServiceClient connect failed: {e}"))
+                })?;
+        let stream: Box<dyn ReadWrite> = Box::new(InstrumentedHidStream::new(
+            raw_stream,
+            Arc::clone(&uhid_probe),
+            telemetry.clone(),
+        ));
+        let mut xpc = tokio::time::timeout(Duration::from_secs(3), RemoteXpcClient::new(stream))
+            .await
+            .map_err(|_| IdockError::Input("UniversalHidServiceClient XPC init timed out".into()))?
+            .map_err(|e| {
+                IdockError::Input(format!("UniversalHidServiceClient XPC init failed: {e}"))
+            })?;
+        tokio::time::timeout(Duration::from_secs(3), xpc.do_handshake())
+            .await
+            .map_err(|_| {
+                IdockError::Input("UniversalHidServiceClient XPC handshake timed out".into())
+            })?
+            .map_err(|e| {
+                IdockError::Input(format!(
+                    "UniversalHidServiceClient XPC handshake failed: {e}"
+                ))
+            })?;
+        UniversalHidServiceClient::new(xpc)
+    };
 
     match tokio::time::timeout(Duration::from_secs(2), uhid.list_connected_services()).await {
         Ok(Ok(surfaces)) if !surfaces.is_empty() => {
@@ -407,23 +444,25 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
 
     // Give IndigoHidClient a generous 4s timeout + 1 brief retry so keyboard/buttons/edge-swipes
     // never silently degrade to `None` during a Wi-Fi hot-swap.
-    let mut indigo = tokio::time::timeout(
+    let mut indigo = connect_indigo_instrumented(
+        &mut handle,
+        &handshake,
+        Arc::clone(&indigo_probe),
+        telemetry.clone(),
         Duration::from_secs(4),
-        IndigoHidClient::connect_rsd(&mut handle, &mut handshake),
     )
-    .await
-    .ok()
-    .and_then(|r| r.ok());
+    .await;
     if indigo.is_none() {
         warn!("IndigoHidClient initial connect failed/timed out; retrying once after 200ms...");
         tokio::time::sleep(Duration::from_millis(200)).await;
-        indigo = tokio::time::timeout(
+        indigo = connect_indigo_instrumented(
+            &mut handle,
+            &handshake,
+            Arc::clone(&indigo_probe),
+            telemetry.clone(),
             Duration::from_secs(3),
-            IndigoHidClient::connect_rsd(&mut handle, &mut handshake),
         )
-        .await
-        .ok()
-        .and_then(|r| r.ok());
+        .await;
     }
     let pasteboard = tokio::time::timeout(
         Duration::from_secs(3),
@@ -456,6 +495,9 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
         handshake,
         is_wifi_tunnel,
         stop_tx.clone(),
+        telemetry.clone(),
+        uhid_probe,
+        indigo_probe,
     ));
 
     spawn_live_touch_worker(
@@ -527,6 +569,33 @@ pub async fn start_coredevice_mirror_over_tunnel_with_mode(
         force_fir,
         stop_tx,
     })
+}
+
+async fn connect_indigo_instrumented(
+    handle: &mut idevice::tcp::handle::AdapterHandle,
+    handshake: &RsdHandshake,
+    probe: Arc<HidFlowProbe>,
+    tel: TelemetryTracker,
+    dur: Duration,
+) -> Option<IndigoHidClient<Box<dyn ReadWrite>>> {
+    let port = handshake
+        .services
+        .get(IndigoHidClient::<Box<dyn ReadWrite>>::rsd_service_name().as_ref())
+        .map(|s| s.port)?;
+    let raw = tokio::time::timeout(dur, handle.connect_to_service_port(port))
+        .await
+        .ok()?
+        .ok()?;
+    let stream: Box<dyn ReadWrite> = Box::new(InstrumentedHidStream::new(raw, probe, tel));
+    let mut xpc = tokio::time::timeout(Duration::from_secs(2), RemoteXpcClient::new(stream))
+        .await
+        .ok()?
+        .ok()?;
+    tokio::time::timeout(Duration::from_secs(2), xpc.do_handshake())
+        .await
+        .ok()?
+        .ok()?;
+    Some(IndigoHidClient::new(xpc))
 }
 
 fn log_negotiated_answer(kind: &str, resp: &plist::Value) {
