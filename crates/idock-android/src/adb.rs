@@ -341,6 +341,14 @@ impl AdbClient {
         Ok(reply)
     }
 
+    /// Disconnects a stale wireless ADB endpoint (`host:disconnect:<endpoint>`).
+    /// MUST ONLY be called for endpoints explicitly owned/connected by iDock after verifying
+    /// they are currently `offline` (never disconnect Android Studio or external ADB endpoints).
+    pub async fn disconnect_wifi(&self, endpoint: &str) -> Result<String> {
+        self.host_query(&format!("host:disconnect:{endpoint}"))
+            .await
+    }
+
     /// Pairs with an Android 11+ Wireless Debugging pairing service (`<ip>:<pair_port>` + 6-digit code).
     /// MUST ONLY be called when explicitly initiated by the user.
     pub async fn pair_wireless(&self, pair_endpoint: &str, pairing_code: &str) -> Result<String> {

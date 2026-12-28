@@ -3,8 +3,11 @@
 //! attached over both USB and Wi-Fi never duplicates in the UI.
 
 use crate::adb::{AdbClient, AdbDeviceEntry, AdbDeviceState};
+use crate::wireless::{owned_wifi_endpoints, OwnedWifiEndpointRegistry};
 use idock_core::{ConnectionType, DeviceInfo, DevicePlatform, DeviceState, IdockConfig};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 use tracing::debug;
 
 /// Parsed Android display refresh-rate capabilities from `dumpsys display`.
@@ -83,24 +86,151 @@ pub async fn discover_android_devices(config: &IdockConfig) -> Vec<AndroidDevice
         return Vec::new();
     };
 
-    let mut handles = Vec::with_capacity(entries.len());
-    for entry in entries {
+    let (active_entries, stale_owned_to_disconnect) =
+        filter_adb_entries_with_ownership(entries, owned_wifi_endpoints(), Instant::now());
+
+    // Prune ONLY debounced offline Wi-Fi endpoints explicitly owned by iDock (never touch
+    // Android Studio or external ADB endpoints).
+    for stale_ep in stale_owned_to_disconnect {
+        let client = adb.clone();
+        tokio::spawn(async move {
+            match client.disconnect_wifi(&stale_ep).await {
+                Ok(msg) => {
+                    owned_wifi_endpoints().remove(&stale_ep);
+                    debug!("Pruned stale iDock-owned offline ADB Wi-Fi endpoint {stale_ep}: {msg}");
+                }
+                Err(e) => {
+                    debug!("Deferred cleanup of stale ADB Wi-Fi endpoint {stale_ep}: {e}");
+                }
+            }
+        });
+    }
+
+    let mut handles = Vec::with_capacity(active_entries.len());
+    for entry in active_entries {
         let client = adb.clone();
         handles.push(tokio::spawn(async move {
             enrich_android_entry(&client, entry).await
         }));
     }
 
-    let mut out = Vec::with_capacity(handles.len());
+    let mut raw_devices = Vec::with_capacity(handles.len());
     for h in handles {
-        if let Ok(info) = h.await {
-            out.push(info);
+        if let Ok(Some(info)) = h.await {
+            raw_devices.push(info);
         }
     }
+    deduplicate_android_transports(raw_devices)
+}
+
+/// Filters raw `adb devices -l` entries to eliminate stale `offline` ghost cards (e.g. rotated
+/// Android 11+ Wireless Debugging ports) and computes the ownership-verified cleanup list.
+pub(crate) fn filter_adb_entries_with_ownership(
+    entries: Vec<AdbDeviceEntry>,
+    registry: &OwnedWifiEndpointRegistry,
+    now: Instant,
+) -> (Vec<AdbDeviceEntry>, Vec<String>) {
+    let online_wifi_ips: HashSet<String> = entries
+        .iter()
+        .filter(|e| e.state == AdbDeviceState::Device && e.connection == ConnectionType::Wifi)
+        .filter_map(|e| extract_ip_from_serial(&e.serial))
+        .collect();
+
+    let mut keep = Vec::with_capacity(entries.len());
+    let mut to_disconnect = Vec::new();
+
+    for entry in entries {
+        match entry.state {
+            AdbDeviceState::Device => {
+                if entry.connection == ConnectionType::Wifi {
+                    registry.mark_online(&entry.serial);
+                }
+                keep.push(entry);
+            }
+            AdbDeviceState::Offline | AdbDeviceState::Other => {
+                // Never show stale offline ghost cards (`CPH2251 · Android ?`).
+                // Only prune via `host:disconnect` if iDock itself owns this Wi-Fi endpoint
+                // and it has remained offline across the debounce window.
+                if entry.connection == ConnectionType::Wifi
+                    && registry.record_offline_and_should_cleanup(&entry.serial, now)
+                {
+                    to_disconnect.push(entry.serial);
+                }
+            }
+            AdbDeviceState::Unauthorized => {
+                // Suppress stale unauthorized Wi-Fi ghosts if the same IP already has a ready
+                // online session (e.g. rotated port). Always surface USB unauthorized devices so
+                // the user sees the "Allow USB Debugging" prompt.
+                if entry.connection == ConnectionType::Wifi {
+                    if let Some(ip) = extract_ip_from_serial(&entry.serial) {
+                        if online_wifi_ips.contains(&ip) {
+                            continue;
+                        }
+                    }
+                }
+                keep.push(entry);
+            }
+        }
+    }
+
+    (keep, to_disconnect)
+}
+
+/// Deduplicates multiple online Wi-Fi aliases pointing to the exact same physical Android phone
+/// (e.g. mDNS `adb-<serial>-..._adb-tls-connect._tcp` alongside `192.168.x.y:<port>`), while
+/// preserving distinct USB + Wi-Fi transports of the same phone and keeping multiple distinct
+/// Android phones on the same LAN completely separate.
+pub(crate) fn deduplicate_android_transports(
+    devices: Vec<AndroidDeviceInfo>,
+) -> Vec<AndroidDeviceInfo> {
+    let mut best_by_key: HashMap<(String, ConnectionType), AndroidDeviceInfo> = HashMap::new();
+    for dev in devices {
+        let key = (dev.physical_serial.clone(), dev.connection);
+        match best_by_key.get(&key) {
+            None => {
+                best_by_key.insert(key, dev);
+            }
+            Some(existing) => {
+                let new_score = transport_preference_score(&dev);
+                let old_score = transport_preference_score(existing);
+                if new_score > old_score {
+                    best_by_key.insert(key, dev);
+                }
+            }
+        }
+    }
+    let mut out: Vec<AndroidDeviceInfo> = best_by_key.into_values().collect();
+    out.sort_by(|a, b| {
+        a.physical_serial
+            .cmp(&b.physical_serial)
+            .then_with(|| match (a.connection, b.connection) {
+                (ConnectionType::Usb, ConnectionType::Wifi) => std::cmp::Ordering::Less,
+                (ConnectionType::Wifi, ConnectionType::Usb) => std::cmp::Ordering::Greater,
+                _ => a.transport_serial.cmp(&b.transport_serial),
+            })
+    });
     out
 }
 
-async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> AndroidDeviceInfo {
+fn transport_preference_score(dev: &AndroidDeviceInfo) -> u8 {
+    let mut score = 0u8;
+    if dev.state == DeviceState::Ready && !dev.unauthorized {
+        score += 10;
+    }
+    if extract_ip_from_serial(&dev.transport_serial).is_some() {
+        // Prefer direct `ip:port` over `_adb-tls-connect._tcp` mDNS alias
+        score += 4;
+    }
+    if dev.battery_percent.is_some() {
+        score += 2;
+    }
+    if dev.android_version != "?" {
+        score += 1;
+    }
+    score
+}
+
+async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Option<AndroidDeviceInfo> {
     let fallback_model = entry
         .model
         .clone()
@@ -108,12 +238,11 @@ async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Android
     let ip_guess = extract_ip_from_serial(&entry.serial);
 
     if entry.state != AdbDeviceState::Device {
-        let (state, unauth) = match entry.state {
-            AdbDeviceState::Unauthorized => (DeviceState::Unauthorized, true),
-            AdbDeviceState::Offline => (DeviceState::Offline, false),
-            _ => (DeviceState::Discovered, false),
-        };
-        return AndroidDeviceInfo {
+        if entry.state != AdbDeviceState::Unauthorized {
+            return None;
+        }
+        return Some(AndroidDeviceInfo {
+            // For USB unauthorized, the USB serial IS the hardware serial.
             physical_serial: entry.serial.clone(),
             transport_serial: entry.serial,
             display_name: fallback_model.clone(),
@@ -125,9 +254,9 @@ async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Android
             display_modes: AndroidDisplayModes::default(),
             connection: entry.connection,
             ip_address: ip_guess,
-            state,
-            unauthorized: unauth,
-        };
+            state: DeviceState::Unauthorized,
+            unauthorized: true,
+        });
     }
 
     // Single fast shell invocation fetching all immutable props + battery + display modes in 1 round trip!
@@ -142,17 +271,42 @@ async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Android
         "dumpsys battery 2>/dev/null | grep -m1 'level:';",
         "dumpsys display 2>/dev/null | grep -E 'mActiveModeId|mActiveSfDisplayMode|DisplayModeRecord|supportedModes|DisplayDeviceInfo' | head -n 16"
     );
-    let raw = adb
-        .shell(&entry.serial, probe_cmd)
-        .await
-        .unwrap_or_default();
+    let raw = match adb.shell(&entry.serial, probe_cmd).await {
+        Ok(out) => out,
+        Err(e) => {
+            // If a Wi-Fi endpoint died mid-scan (e.g. rotated port went offline right after
+            // `host:devices-l`), drop it cleanly instead of emitting a ghost `Android ?` card!
+            if entry.connection == ConnectionType::Wifi {
+                debug!(
+                    "Dropping unresponsive Android Wi-Fi endpoint {} during probe: {e}",
+                    entry.serial
+                );
+                return None;
+            }
+            String::new()
+        }
+    };
     let parsed = parse_android_probe(&raw);
 
-    let physical_serial = parsed
+    // Never fall back to a transient `ip:port` as long-term PhysicalDeviceId if the shell probe
+    // returned no real identity on Wi-Fi.
+    let hardware_serial = parsed
         .serial
         .or(parsed.boot_serial)
         .filter(|s| !s.is_empty() && s != "unknown")
-        .unwrap_or_else(|| entry.serial.clone());
+        .or_else(|| extract_mdns_hardware_serial(&entry.serial));
+
+    let physical_serial = match hardware_serial {
+        Some(hw) => hw,
+        None if entry.connection == ConnectionType::Usb => entry.serial.clone(),
+        None => {
+            debug!(
+                "Skipping Android Wi-Fi endpoint {} because hardware ro.serialno could not be read",
+                entry.serial
+            );
+            return None;
+        }
+    };
 
     let model = parsed
         .market_name
@@ -170,7 +324,7 @@ async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Android
         model.clone()
     };
 
-    AndroidDeviceInfo {
+    Some(AndroidDeviceInfo {
         transport_serial: entry.serial,
         physical_serial,
         display_name,
@@ -184,6 +338,18 @@ async fn enrich_android_entry(adb: &AdbClient, entry: AdbDeviceEntry) -> Android
         ip_address: ip_guess,
         state: DeviceState::Ready,
         unauthorized: false,
+    })
+}
+
+/// Extracts hardware serial from Android 11+ ADB mDNS serials such as
+/// `adb-MZ4D8TSGCQ6LKFLR-aBcDeF._adb-tls-connect._tcp`.
+pub(crate) fn extract_mdns_hardware_serial(serial: &str) -> Option<String> {
+    let rest = serial.strip_prefix("adb-")?;
+    let (hw, _) = rest.split_once('-')?;
+    if !hw.is_empty() && !hw.contains(':') {
+        Some(hw.to_string())
+    } else {
+        None
     }
 }
 
@@ -474,5 +640,105 @@ SDK=35
         assert_eq!(m_sam.max_refresh_hz, Some(120));
         assert_eq!(m_sam.min_refresh_hz, Some(24));
         assert!(m_sam.is_dynamic_refresh);
+    }
+
+    #[test]
+    fn filters_offline_wifi_ghosts_protects_external_adb_and_deduplicates_mdns_aliases() {
+        let reg = OwnedWifiEndpointRegistry::new();
+        let t0 = Instant::now();
+        // iDock owns rotated port 34699; Android Studio owns external port 5555!
+        reg.register("192.168.2.194:34699");
+
+        let make_entry =
+            |serial: &str, state: AdbDeviceState, conn: ConnectionType| AdbDeviceEntry {
+                serial: serial.to_string(),
+                state,
+                connection: conn,
+                model: Some("CPH2251".to_string()),
+                device_codename: None,
+                product: None,
+                transport_id: None,
+            };
+
+        let raw_entries = vec![
+            make_entry(
+                "192.168.2.194:5555",
+                AdbDeviceState::Offline,
+                ConnectionType::Wifi,
+            ),
+            make_entry(
+                "192.168.2.194:34699",
+                AdbDeviceState::Offline,
+                ConnectionType::Wifi,
+            ),
+            make_entry(
+                "192.168.2.194:39383",
+                AdbDeviceState::Device,
+                ConnectionType::Wifi,
+            ),
+        ];
+
+        // Scan 1: hides BOTH offline ghosts, does NOT disconnect yet (debounce)
+        let (kept1, clean1) = filter_adb_entries_with_ownership(raw_entries.clone(), &reg, t0);
+        assert_eq!(kept1.len(), 1);
+        assert_eq!(kept1[0].serial, "192.168.2.194:39383");
+        assert!(clean1.is_empty());
+
+        // Scan 2 after 6s: prunes ONLY iDock-owned 34699, NEVER touches external 5555!
+        let (kept2, clean2) = filter_adb_entries_with_ownership(
+            raw_entries,
+            &reg,
+            t0 + std::time::Duration::from_secs(6),
+        );
+        assert_eq!(kept2.len(), 1);
+        assert_eq!(clean2, vec!["192.168.2.194:34699".to_string()]);
+
+        // Deduplicate mDNS alias + ip:port for same physical phone while preserving USB + second phone
+        let make_dev = |phys: &str, transport: &str, conn: ConnectionType| AndroidDeviceInfo {
+            transport_serial: transport.to_string(),
+            physical_serial: phys.to_string(),
+            display_name: "OPPO CPH2251".into(),
+            model: "CPH2251".into(),
+            manufacturer: "OPPO".into(),
+            android_version: "13".into(),
+            sdk_int: Some(33),
+            battery_percent: Some(100),
+            display_modes: AndroidDisplayModes::default(),
+            connection: conn,
+            ip_address: extract_ip_from_serial(transport),
+            state: DeviceState::Ready,
+            unauthorized: false,
+        };
+
+        let deduped = deduplicate_android_transports(vec![
+            make_dev(
+                "MZ4D8TSGCQ6LKFLR",
+                "adb-MZ4D8TSGCQ6LKFLR-xyz._adb-tls-connect._tcp",
+                ConnectionType::Wifi,
+            ),
+            make_dev(
+                "MZ4D8TSGCQ6LKFLR",
+                "192.168.2.194:39383",
+                ConnectionType::Wifi,
+            ),
+            make_dev("MZ4D8TSGCQ6LKFLR", "MZ4D8TSGCQ6LKFLR", ConnectionType::Usb),
+            make_dev("R58M999999B", "192.168.2.210:41234", ConnectionType::Wifi),
+        ]);
+        assert_eq!(deduped.len(), 3); // OPPO USB + OPPO Wi-Fi (ip:port preferred) + Samsung Wi-Fi
+        assert!(deduped
+            .iter()
+            .any(|d| d.physical_serial == "MZ4D8TSGCQ6LKFLR"
+                && d.connection == ConnectionType::Wifi
+                && d.transport_serial == "192.168.2.194:39383"));
+        assert!(deduped.iter().any(
+            |d| d.physical_serial == "MZ4D8TSGCQ6LKFLR" && d.connection == ConnectionType::Usb
+        ));
+        assert!(deduped
+            .iter()
+            .any(|d| d.physical_serial == "R58M999999B" && d.connection == ConnectionType::Wifi));
+        assert_eq!(
+            extract_mdns_hardware_serial("adb-MZ4D8TSGCQ6LKFLR-aBcDeF._adb-tls-connect._tcp"),
+            Some("MZ4D8TSGCQ6LKFLR".to_string())
+        );
     }
 }

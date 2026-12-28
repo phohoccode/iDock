@@ -12,8 +12,91 @@ use idock_core::{IdockConfig, IdockError, Result};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tracing::{debug, info};
+
+#[derive(Debug, Clone)]
+struct OwnedEndpointState {
+    first_offline_at: Option<Instant>,
+    offline_observations: u32,
+}
+
+/// Process-local ownership registry of wireless ADB endpoints explicitly connected by iDock.
+///
+/// Safety invariant (Phase 6A): iDock MUST NEVER disconnect wireless endpoints owned by
+/// Android Studio, emulators, or external user CLI sessions. Only endpoints registered here
+/// AND observed `offline` across the debounce window (`>= 5s` and `>= 2` scans) are eligible
+/// for automatic `host:disconnect`.
+#[derive(Debug, Default)]
+pub struct OwnedWifiEndpointRegistry {
+    endpoints: Mutex<HashMap<String, OwnedEndpointState>>,
+}
+
+impl OwnedWifiEndpointRegistry {
+    const OFFLINE_CLEANUP_DEBOUNCE: Duration = Duration::from_secs(5);
+    const OFFLINE_MIN_OBSERVATIONS: u32 = 2;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&self, endpoint: &str) {
+        let ep = endpoint.trim();
+        if ep.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.endpoints.lock() {
+            guard.entry(ep.to_string()).or_insert(OwnedEndpointState {
+                first_offline_at: None,
+                offline_observations: 0,
+            });
+        }
+    }
+
+    pub fn is_owned(&self, endpoint: &str) -> bool {
+        self.endpoints
+            .lock()
+            .map(|g| g.contains_key(endpoint.trim()))
+            .unwrap_or(false)
+    }
+
+    pub fn mark_online(&self, endpoint: &str) {
+        if let Ok(mut guard) = self.endpoints.lock() {
+            if let Some(st) = guard.get_mut(endpoint.trim()) {
+                st.first_offline_at = None;
+                st.offline_observations = 0;
+            }
+        }
+    }
+
+    /// Records an `offline` observation for `endpoint`. Returns `true` iff `endpoint` is owned
+    /// by iDock AND has stayed offline across the debounce threshold, making it safe to prune.
+    pub fn record_offline_and_should_cleanup(&self, endpoint: &str, now: Instant) -> bool {
+        let Ok(mut guard) = self.endpoints.lock() else {
+            return false;
+        };
+        let Some(st) = guard.get_mut(endpoint.trim()) else {
+            // Not owned by iDock -> NEVER disconnect (could belong to Android Studio / user CLI).
+            return false;
+        };
+        st.offline_observations = st.offline_observations.saturating_add(1);
+        let first = *st.first_offline_at.get_or_insert(now);
+        st.offline_observations >= Self::OFFLINE_MIN_OBSERVATIONS
+            && now.saturating_duration_since(first) >= Self::OFFLINE_CLEANUP_DEBOUNCE
+    }
+
+    pub fn remove(&self, endpoint: &str) {
+        if let Ok(mut guard) = self.endpoints.lock() {
+            guard.remove(endpoint.trim());
+        }
+    }
+}
+
+pub fn owned_wifi_endpoints() -> &'static OwnedWifiEndpointRegistry {
+    static REGISTRY: OnceLock<OwnedWifiEndpointRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(OwnedWifiEndpointRegistry::new)
+}
 
 pub const ADB_TLS_CONNECT_SERVICE: &str = "_adb-tls-connect._tcp.local.";
 pub const ADB_TLS_PAIRING_SERVICE: &str = "_adb-tls-pairing._tcp.local.";
@@ -116,6 +199,7 @@ pub async fn connect_discovered_wireless_debugging(
         let ep = svc.endpoint();
         match adb.connect_wifi(&ep).await {
             Ok(_) => {
+                owned_wifi_endpoints().register(&ep);
                 debug!("Connected Android 11+ Wireless Debugging endpoint {ep}");
                 connected.push(ep);
             }
@@ -159,6 +243,7 @@ pub async fn enable_android_wifi_tcpip(usb_serial: &str, config: &IdockConfig) -
         tokio::time::sleep(Duration::from_millis(if attempt == 0 { 900 } else { 500 })).await;
         match adb.connect_wifi(&endpoint).await {
             Ok(_) => {
+                owned_wifi_endpoints().register(&endpoint);
                 info!("Android Wi-Fi TCP/IP ready at {endpoint}");
                 return Ok(format!(
                     "Đã bật và kết nối Android Wi-Fi tại {endpoint}. Bạn có thể rút cáp USB."
@@ -205,6 +290,7 @@ pub async fn pair_android_wireless_debugging(
         if pair_ip.is_none() || pair_ip == Some(svc.ip) {
             let ep = svc.endpoint();
             if adb.connect_wifi(&ep).await.is_ok() {
+                owned_wifi_endpoints().register(&ep);
                 return Ok(format!(
                     "Đã ghép đôi và kết nối Android Wireless Debugging tại {ep}."
                 ));
@@ -231,5 +317,33 @@ mod tests {
             pick_preferred_ip(&set),
             Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 55)))
         );
+    }
+
+    #[test]
+    fn ownership_registry_never_cleans_external_endpoints_and_debounces_owned_offline() {
+        let reg = OwnedWifiEndpointRegistry::new();
+        let t0 = Instant::now();
+
+        // External endpoint (e.g. Android Studio / emulator) is NEVER eligible for cleanup
+        assert!(!reg.record_offline_and_should_cleanup("192.168.1.99:5555", t0));
+        assert!(!reg
+            .record_offline_and_should_cleanup("192.168.1.99:5555", t0 + Duration::from_secs(60)));
+
+        // Owned endpoint requires >=2 offline scans spanning >=5s debounce
+        reg.register("192.168.2.194:34699");
+        assert!(!reg.record_offline_and_should_cleanup("192.168.2.194:34699", t0));
+        assert!(!reg
+            .record_offline_and_should_cleanup("192.168.2.194:34699", t0 + Duration::from_secs(3)));
+        // Coming back online resets debounce streak cleanly
+        reg.mark_online("192.168.2.194:34699");
+        assert!(!reg.record_offline_and_should_cleanup(
+            "192.168.2.194:34699",
+            t0 + Duration::from_secs(10)
+        ));
+        // After 5s+ offline on 2nd observation -> eligible for safe cleanup
+        assert!(reg.record_offline_and_should_cleanup(
+            "192.168.2.194:34699",
+            t0 + Duration::from_secs(16)
+        ));
     }
 }
