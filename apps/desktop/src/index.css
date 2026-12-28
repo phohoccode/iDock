@@ -2,18 +2,19 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --font-apple: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
       "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
 
     /* Light Frosted Liquid Glass Tokens */
-    --shell-bg: rgba(244, 245, 250, 0.94);
+    --shell-bg: rgba(245, 246, 250, 0.985);
     --shell-gradient: radial-gradient(
         110% 65% at 50% -10%,
-        rgba(0, 122, 255, 0.09) 0%,
-        rgba(94, 92, 230, 0.04) 42%,
+        rgba(0, 122, 255, 0.085) 0%,
+        rgba(94, 92, 230, 0.035) 42%,
         transparent 72%
       ),
-      linear-gradient(180deg, rgba(248, 249, 253, 0.96) 0%, rgba(238, 240, 246, 0.94) 100%);
+      linear-gradient(180deg, rgba(248, 249, 253, 0.988) 0%, rgba(239, 241, 247, 0.985) 100%);
     --shell-border: rgba(15, 23, 42, 0.11);
     --shell-specular: rgba(255, 255, 255, 0.92);
 
@@ -59,15 +60,16 @@
   }
 
   html.dark {
+    color-scheme: dark;
     /* Dark OLED Liquid Glass Tokens */
-    --shell-bg: rgba(13, 14, 20, 0.93);
+    --shell-bg: rgba(13, 14, 20, 0.98);
     --shell-gradient: radial-gradient(
         110% 65% at 50% -12%,
         rgba(10, 132, 255, 0.14) 0%,
         rgba(94, 92, 230, 0.07) 40%,
         transparent 70%
       ),
-      linear-gradient(180deg, rgba(16, 18, 26, 0.95) 0%, rgba(11, 12, 18, 0.95) 100%);
+      linear-gradient(180deg, rgba(16, 18, 26, 0.985) 0%, rgba(11, 12, 18, 0.985) 100%);
     --shell-border: rgba(255, 255, 255, 0.11);
     --shell-specular: rgba(255, 255, 255, 0.14);
 
@@ -130,6 +132,16 @@
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  select option {
+    background-color: #ffffff;
+    color: #111319;
+  }
+
+  html.dark select option {
+    background-color: #1c1f2b;
+    color: #f5f7fc;
   }
 }
 

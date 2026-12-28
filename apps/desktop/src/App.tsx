@@ -112,7 +112,11 @@ export function App() {
   // Doctor tab state
   const [doctorSummary, setDoctorSummary] = useState<DoctorSummary | null>(null);
   const [doctorLoading, setDoctorLoading] = useState(false);
+  const [doctorAttempted, setDoctorAttempted] = useState(false);
   const [fixingId, setFixingId] = useState<string | null>(null);
+
+  // Request sequence counter to ignore stale File Bridge responses when switching modes rapidly
+  const fileReqIdRef = useRef(0);
 
   // Dynamic Island Toast
   const [toast, setToast] = useState<ToastNotice | null>(null);
@@ -172,16 +176,21 @@ export function App() {
       invalidate = false,
     ) => {
       if (!isTauriEnv()) return;
+      const reqId = ++fileReqIdRef.current;
       setFileLoading(true);
       setFileError(null);
       try {
         const res = await api.loadFileOverview({ physicalId, transportMode }, invalidate);
+        if (fileReqIdRef.current !== reqId) return;
         setFileOverview(res);
       } catch (e) {
+        if (fileReqIdRef.current !== reqId) return;
         setFileError(String(e));
         setFileOverview(null);
       } finally {
-        setFileLoading(false);
+        if (fileReqIdRef.current === reqId) {
+          setFileLoading(false);
+        }
       }
     },
     [],
@@ -190,6 +199,7 @@ export function App() {
   // Run Doctor
   const runDoctor = useCallback(async () => {
     if (!isTauriEnv()) return;
+    setDoctorAttempted(true);
     setDoctorLoading(true);
     try {
       const res = await api.runDoctor();
@@ -241,7 +251,10 @@ export function App() {
     [config.file_bridge_transport, fileDeviceKey, fileOverview, showToast, strings.emptyFolder],
   );
 
-  // Bootstrap & Tauri real-time event listeners
+  const handleDropUploadRef = useRef(handleDropUpload);
+  handleDropUploadRef.current = handleDropUpload;
+
+  // Bootstrap & Tauri real-time event listeners (run strictly once on mount)
   useEffect(() => {
     if (!isTauriEnv()) return;
     let alive = true;
@@ -277,14 +290,14 @@ export function App() {
       },
       onFilesDropped: (ev) => {
         setDragHovering(false);
-        void handleDropUpload(ev.paths, ev.physicalId);
+        void handleDropUploadRef.current(ev.paths, ev.physicalId);
       },
       onWindowDragHover: (hovering) => {
         setDragHovering(hovering);
       },
       onWindowFilesDropped: (paths) => {
         setDragHovering(false);
-        void handleDropUpload(paths, null);
+        void handleDropUploadRef.current(paths, null);
       },
     }).then((fn) => {
       if (alive) unsub = fn;
@@ -295,25 +308,27 @@ export function App() {
       alive = false;
       unsub?.();
     };
-  }, [handleDropUpload, runScan, showToast]);
+  }, [runScan, showToast]);
 
-  // Lazy-load Files or Doctor when switching to those tabs
+  // Lazy-load Files or Doctor when switching to those tabs (never loop on errors)
   useEffect(() => {
-    if (tab === "files" && !fileOverview && !fileLoading && devices.length > 0) {
+    if (tab === "files" && !fileOverview && !fileLoading && !fileError && devices.length > 0) {
       void loadFiles(fileDeviceKey, config.file_bridge_transport, false);
     }
-    if (tab === "doctor" && !doctorSummary && !doctorLoading) {
+    if (tab === "doctor" && !doctorSummary && !doctorLoading && !doctorAttempted) {
       void runDoctor();
     }
   }, [
     tab,
     fileOverview,
     fileLoading,
+    fileError,
     devices.length,
     fileDeviceKey,
     config.file_bridge_transport,
     doctorSummary,
     doctorLoading,
+    doctorAttempted,
     loadFiles,
     runDoctor,
   ]);
@@ -737,6 +752,8 @@ export function App() {
                   connectingKey={connectingKey}
                   busyAction={busyAction}
                   connectError={connectError}
+                  audioOutputDevice={config.audio_output_device}
+                  autoMutePhoneOnConnect={config.auto_mute_iphone_on_connect}
                   strings={strings}
                   onRescan={() => void runScan()}
                   onConnectDevice={(d, c) => void handleConnectDevice(d, c)}
@@ -851,6 +868,12 @@ export function App() {
                   version={version}
                   strings={strings}
                   onUpdateConfig={(patch) => void updateConfig(patch)}
+                  onRefreshAudioDevices={() => {
+                    void api
+                      .listAudioDevices()
+                      .then(setAudioDevices)
+                      .catch((e) => showToast(String(e), true));
+                  }}
                   onResetConfig={() => void handleResetConfig()}
                 />
               </motion.div>

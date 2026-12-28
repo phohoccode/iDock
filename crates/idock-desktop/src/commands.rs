@@ -933,10 +933,14 @@ pub async fn save_config(
     if let Ok(mut guard) = state.config.lock() {
         *guard = config.clone();
     }
-    // Propagate Vietnamese input mode live to all open native mirror windows
+    // Propagate Vietnamese input mode & audio output settings live to all open mirror sessions
     if let Ok(map) = state.sessions.lock() {
-        for sid in map.keys() {
+        for (sid, meta) in map.iter() {
             state.mirror_mgr.set_vietnamese_input_mode(*sid, vn_mode);
+            if let Some(ref ctrl) = meta.audio_ctrl {
+                ctrl.set_device(config.audio_output_device.clone());
+                ctrl.set_auto_mute_iphone_on_connect(config.auto_mute_iphone_on_connect);
+            }
         }
     }
     Ok(config)

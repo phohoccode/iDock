@@ -101,6 +101,7 @@ export function MiniBar({
       {/* Top Drag Row */}
       <div
         onMouseDown={(e) => {
+          if (e.button !== 0) return;
           if ((e.target as HTMLElement).closest("button")) return;
           void startWindowDrag();
         }}

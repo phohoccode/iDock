@@ -1,4 +1,5 @@
-import { ExternalLink, RotateCcw } from "lucide-react";
+import { ExternalLink, RefreshCw, RotateCcw } from "lucide-react";
+import { useEffect, useState } from "react";
 import { GlassCard, SectionHeader } from "../components/apple/GlassCard";
 import { IosButton } from "../components/apple/IosButton";
 import { IosSegmented } from "../components/apple/IosSegmented";
@@ -20,6 +21,7 @@ interface SettingsViewProps {
   version: string;
   strings: UiStrings;
   onUpdateConfig: (patch: Partial<IdockConfig>) => void;
+  onRefreshAudioDevices: () => void;
   onResetConfig: () => void;
 }
 
@@ -44,8 +46,22 @@ export function SettingsView({
   version,
   strings,
   onUpdateConfig,
+  onRefreshAudioDevices,
   onResetConfig,
 }: SettingsViewProps) {
+  const [heightDraft, setHeightDraft] = useState(() => Math.round(config.default_phone_height));
+
+  useEffect(() => {
+    setHeightDraft(Math.round(config.default_phone_height));
+  }, [config.default_phone_height]);
+
+  useEffect(() => {
+    if (heightDraft === Math.round(config.default_phone_height)) return;
+    const t = window.setTimeout(() => {
+      onUpdateConfig({ default_phone_height: heightDraft });
+    }, 240);
+    return () => window.clearTimeout(t);
+  }, [heightDraft, config.default_phone_height, onUpdateConfig]);
   const androidFpsKey =
     config.android_target_fps === "auto"
       ? "auto"
@@ -91,27 +107,42 @@ export function SettingsView({
           <SettingRow
             label={strings.audioOutputDevice}
             control={
-              <select
-                value={config.audio_output_device ?? ""}
-                onChange={(e) =>
-                  onUpdateConfig({
-                    audio_output_device: e.target.value ? e.target.value : null,
-                  })
-                }
-                className="h-8 max-w-[205px] cursor-pointer rounded-full px-3 text-[12px] font-medium outline-none"
-                style={{
-                  backgroundColor: "var(--surface-subtle)",
-                  color: "var(--text-primary)",
-                  border: "1px solid var(--card-border)",
-                }}
-              >
-                <option value="">{strings.audioDefaultDevice}</option>
-                {audioDevices.map((dev) => (
-                  <option key={dev} value={dev}>
-                    {dev}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={config.audio_output_device ?? ""}
+                  onChange={(e) =>
+                    onUpdateConfig({
+                      audio_output_device: e.target.value ? e.target.value : null,
+                    })
+                  }
+                  className="h-8 max-w-[180px] cursor-pointer rounded-full px-3 text-[12px] font-medium outline-none"
+                  style={{
+                    backgroundColor: "var(--surface-subtle)",
+                    color: "var(--text-primary)",
+                    border: "1px solid var(--card-border)",
+                  }}
+                >
+                  <option value="">{strings.audioDefaultDevice}</option>
+                  {audioDevices.map((dev) => (
+                    <option key={dev} value={dev}>
+                      {dev}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  title={strings.tooltipRefreshAudio}
+                  onClick={onRefreshAudioDevices}
+                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:brightness-110"
+                  style={{
+                    backgroundColor: "var(--surface-subtle)",
+                    border: "1px solid var(--card-border)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <RefreshCw className="h-3 w-3" />
+                </button>
+              </div>
             }
           />
         </GlassCard>
@@ -174,7 +205,7 @@ export function SettingsView({
                 {strings.defaultHeightLabel}
               </span>
               <span className="text-[12px] font-semibold tabular-nums text-[var(--accent)]">
-                {Math.round(config.default_phone_height)} px
+                {heightDraft} px
               </span>
             </div>
             <input
@@ -182,15 +213,13 @@ export function SettingsView({
               min={540}
               max={1080}
               step={20}
-              value={Math.round(config.default_phone_height)}
-              onChange={(e) => onUpdateConfig({ default_phone_height: Number(e.target.value) })}
+              value={heightDraft}
+              onChange={(e) => setHeightDraft(Number(e.target.value))}
               className="apple-slider w-full"
               style={{
                 background: `linear-gradient(to right, var(--accent) ${
-                  ((config.default_phone_height - 540) / (1080 - 540)) * 100
-                }%, var(--surface-active) ${
-                  ((config.default_phone_height - 540) / (1080 - 540)) * 100
-                }%)`,
+                  ((heightDraft - 540) / (1080 - 540)) * 100
+                }%, var(--surface-active) ${((heightDraft - 540) / (1080 - 540)) * 100}%)`,
               }}
             />
           </div>

@@ -113,6 +113,13 @@ export function FilesView({
     [overviewData?.target.physicalId, selectedDeviceKey, transportMode],
   );
 
+  // Reset transient selections & lightbox when target device or transport changes
+  useEffect(() => {
+    setSelectedPaths(new Set());
+    setPreviewIndex(null);
+    setConfirmDelete(null);
+  }, [overviewData?.target.physicalId, transportMode]);
+
   // Auto-select default shareable app when overview loads
   useEffect(() => {
     const apps = overviewData?.overview.apps ?? [];
@@ -120,10 +127,11 @@ export function FilesView({
       setSelectedBundle("");
       return;
     }
+    const defaultRoot = overviewData?.target.platform === "android" ? "/" : "/Documents/iDock";
     if (!selectedBundle || !apps.some((a) => a.bundle_id === selectedBundle)) {
       const first = apps[0];
       setSelectedBundle(first.bundle_id);
-      setCurrentDir(overviewData?.target.platform === "android" ? "/" : "/Documents/iDock");
+      setCurrentDir(defaultRoot);
     }
   }, [overviewData, selectedBundle]);
 
@@ -411,11 +419,28 @@ export function FilesView({
         </GlassCard>
       ) : error && !overviewData ? (
         <GlassCard className="space-y-3 py-6 text-center">
-          <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">{error}</p>
-          <IosButton variant="primary" size="sm" onClick={() => onRefresh(true)}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            {strings.btnRescan}
-          </IosButton>
+          <p className="mx-auto max-w-[360px] text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+            {error}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {transportMode !== "auto" && (
+              <IosButton
+                variant="primary"
+                size="sm"
+                onClick={() => onChangeTransportMode("auto")}
+              >
+                {strings.btnSwitchToAuto}
+              </IosButton>
+            )}
+            <IosButton
+              variant={transportMode === "auto" ? "primary" : "secondary"}
+              size="sm"
+              onClick={() => onRefresh(true)}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              {strings.btnRescan}
+            </IosButton>
+          </div>
         </GlassCard>
       ) : overviewData ? (
         <>
@@ -588,15 +613,22 @@ export function FilesView({
                 </div>
               </div>
 
-              <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={skipExisting}
-                  onChange={(e) => setSkipExisting(e.target.checked)}
-                  className="accent-[var(--accent)]"
-                />
+              <button
+                type="button"
+                onClick={() => setSkipExisting((v) => !v)}
+                className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+              >
+                <span
+                  className="flex h-4 w-4 items-center justify-center rounded-[5px] transition-colors"
+                  style={{
+                    backgroundColor: skipExisting ? "var(--accent)" : "transparent",
+                    border: `1.5px solid ${skipExisting ? "var(--accent)" : "var(--text-tertiary)"}`,
+                  }}
+                >
+                  {skipExisting && <Check className="h-2.5 w-2.5 text-white" strokeWidth={3} />}
+                </span>
                 {strings.skipExistingLabel}
-              </label>
+              </button>
 
               {/* Virtualized 4-Column Apple Photos Grid or List */}
               {filteredMedia.length === 0 ? (
@@ -714,14 +746,21 @@ export function FilesView({
                                 <button
                                   type="button"
                                   onClick={() => setPreviewIndex(absIndex)}
-                                  className="h-full w-full cursor-pointer"
+                                  className="relative flex h-full w-full cursor-pointer items-center justify-center"
                                 >
+                                  <span className="pointer-events-none flex flex-col items-center justify-center gap-1 text-[var(--text-tertiary)]">
+                                    {item.kind === "video" ? (
+                                      <Film className="h-5 w-5 opacity-65" />
+                                    ) : (
+                                      <ImageIcon className="h-5 w-5 opacity-55" />
+                                    )}
+                                  </span>
                                   <img
                                     src={thumbSrc}
                                     alt={item.name}
                                     loading="lazy"
                                     decoding="async"
-                                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                                    className="absolute inset-0 h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                                     onError={(e) => {
                                       (e.currentTarget as HTMLImageElement).style.display = "none";
                                     }}

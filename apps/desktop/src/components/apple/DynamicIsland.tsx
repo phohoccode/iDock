@@ -54,7 +54,7 @@ export function DynamicIsland({
       layout
       transition={SPRING_ISLAND}
       onClick={onClick}
-      className="relative flex h-[32px] max-w-[290px] cursor-pointer items-center justify-center gap-2 overflow-hidden rounded-full px-3.5 text-[12px] font-medium select-none"
+      className="relative flex h-[32px] max-w-[235px] sm:max-w-[290px] cursor-pointer items-center justify-center gap-2 overflow-hidden rounded-full px-3.5 text-[12px] font-medium select-none"
       style={{
         backgroundColor: "var(--island-bg)",
         color: "var(--island-text)",

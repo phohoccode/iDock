@@ -41,6 +41,7 @@ export function WindowShell({
       {/* Frameless Apple Title Bar + Dynamic Island */}
       <header
         onMouseDown={(e) => {
+          if (e.button !== 0) return;
           if ((e.target as HTMLElement).closest("button")) return;
           void startWindowDrag();
         }}

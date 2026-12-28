@@ -47,6 +47,8 @@ interface DevicesViewProps {
   connectingKey: string | null;
   busyAction: string | null;
   connectError: LocalizedError | null;
+  audioOutputDevice: string | null;
+  autoMutePhoneOnConnect: boolean;
   strings: UiStrings;
   onRescan: () => void;
   onConnectDevice: (device: MergedDevice, preferConn: "usb" | "wifi") => void;
@@ -77,6 +79,8 @@ export function DevicesView({
   connectingKey,
   busyAction,
   connectError,
+  audioOutputDevice,
+  autoMutePhoneOnConnect,
   strings,
   onRescan,
   onConnectDevice,
@@ -358,8 +362,8 @@ export function DevicesView({
                               : needsDdi
                                 ? strings.hintDdiNeeded
                                 : canPairWifi
-                                  ? strings.badgeWifi
-                                  : strings.badgeWifi}
+                                  ? strings.hintPairWifiIos
+                                  : strings.hintEnableWifiAndroid}
                         </span>
                         <div className="flex items-center gap-1.5">
                           {needsDevMode && (
@@ -630,8 +634,8 @@ export function DevicesView({
                             enabled: activeSession.audioEnabled,
                             volume: activeSession.audioVolume,
                             muted: !activeSession.audioMuted,
-                            deviceName: null,
-                            autoMuteIphoneOnConnect: true,
+                            deviceName: audioOutputDevice,
+                            autoMuteIphoneOnConnect: autoMutePhoneOnConnect,
                           })
                         }
                         className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors"
@@ -663,8 +667,8 @@ export function DevicesView({
                           enabled,
                           volume: activeSession.audioVolume,
                           muted: activeSession.audioMuted,
-                          deviceName: null,
-                          autoMuteIphoneOnConnect: true,
+                          deviceName: audioOutputDevice,
+                          autoMuteIphoneOnConnect: autoMutePhoneOnConnect,
                         })
                       }
                     />
@@ -684,8 +688,8 @@ export function DevicesView({
                             enabled: true,
                             volume: v,
                             muted: v === 0,
-                            deviceName: null,
-                            autoMuteIphoneOnConnect: true,
+                            deviceName: audioOutputDevice,
+                            autoMuteIphoneOnConnect: autoMutePhoneOnConnect,
                           });
                         }}
                         className="apple-slider flex-1"

@@ -38,6 +38,8 @@ export interface UiStrings {
   hintAndroidUnauthorized: string;
   hintDeveloperModeOff: string;
   hintDdiNeeded: string;
+  hintPairWifiIos: string;
+  hintEnableWifiAndroid: string;
 
   // Multi-session & Controls
   sectionQuickControls: string;
@@ -83,6 +85,8 @@ export interface UiStrings {
   exportFolderLabel: string;
   btnChangeFolder: string;
   btnOpenFolder: string;
+  btnSwitchToAuto: string;
+  tooltipRefreshAudio: string;
   subTabPhotos: string;
   subTabIdockFolder: string;
   filterAll: string;
@@ -203,6 +207,8 @@ const VI: UiStrings = {
   hintAndroidUnauthorized: "Hãy bấm Cho phép Gỡ lỗi USB trên màn hình điện thoại Android.",
   hintDeveloperModeOff: "Cần bật Chế độ nhà phát triển trong Cài đặt trên iPhone.",
   hintDdiNeeded: "Cần kích hoạt kết nối một lần để điều khiển mượt bằng chuột & bàn phím.",
+  hintPairWifiIos: "Ghép Wi-Fi một lần qua cáp để lần sau chiếu không cần dây.",
+  hintEnableWifiAndroid: "Bật kết nối Wi-Fi để sử dụng Android không cần cắm cáp.",
 
   sectionQuickControls: "ĐIỀU KHIỂN NHANH",
   activeSessionLabel: "Đang điều khiển",
@@ -244,6 +250,8 @@ const VI: UiStrings = {
   exportFolderLabel: "Lưu về",
   btnChangeFolder: "Đổi",
   btnOpenFolder: "Mở",
+  btnSwitchToAuto: "Chuyển sang Tự động",
+  tooltipRefreshAudio: "Làm mới danh sách thiết bị âm thanh",
   subTabPhotos: "Ảnh & Video",
   subTabIdockFolder: "Thư mục iDock",
   filterAll: "Tất cả",
@@ -365,6 +373,8 @@ const EN: UiStrings = {
   hintAndroidUnauthorized: "Tap Allow on the USB Debugging prompt on your Android phone.",
   hintDeveloperModeOff: "Turn on Developer Mode in iPhone Settings to enable full control.",
   hintDdiNeeded: "One-time activation is required for smooth mouse & keyboard control.",
+  hintPairWifiIos: "Pair Wi-Fi once over USB to mirror wirelessly next time.",
+  hintEnableWifiAndroid: "Enable Wi-Fi mode to mirror and transfer files without a cable.",
 
   sectionQuickControls: "QUICK CONTROLS",
   activeSessionLabel: "Controlling",
@@ -406,6 +416,8 @@ const EN: UiStrings = {
   exportFolderLabel: "Export to",
   btnChangeFolder: "Change",
   btnOpenFolder: "Open",
+  btnSwitchToAuto: "Switch to Auto",
+  tooltipRefreshAudio: "Refresh audio output devices",
   subTabPhotos: "Photos & Videos",
   subTabIdockFolder: "iDock Folder",
   filterAll: "All",

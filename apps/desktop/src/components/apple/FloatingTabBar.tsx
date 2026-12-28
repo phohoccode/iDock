@@ -42,7 +42,7 @@ export function FloatingTabBar({
               key={tab.id}
               type="button"
               onClick={() => onSelect(tab.id)}
-              className="relative z-10 flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-150 select-none"
+              className="relative z-10 flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 sm:px-3.5 py-2 text-[12px] sm:text-[12.5px] font-medium transition-colors duration-150 select-none"
               style={{
                 color: active ? "var(--accent)" : "var(--text-secondary)",
               }}
