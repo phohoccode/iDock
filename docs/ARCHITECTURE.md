@@ -2,7 +2,7 @@
 
 **iDock** is an open-source (`MIT OR Apache-2.0`), Windows-first Rust workspace for local mobile screen mirroring, remote control, PC audio, and direct file transfer.
 
-This document describes the **active `v0.7.1` architecture on `main`** and clearly separates the **in-development Android & multi-device architecture** on branch `feat/android-multi-device`.
+This document describes the **active `main` architecture** (iOS USB/Wi-Fi/AirPlay, Android USB/Wi-Fi via pure-Rust ADB + pinned `scrcpy-server v3.2`, Tauri v2 Desktop App, and multi-device resource budgeting) along with the **Architecture & Maintainability Guardrails** enforced across the repository.
 
 ---
 
@@ -137,27 +137,50 @@ stateDiagram-v2
 
 ---
 
-## 4. In-Development Architecture (`feat/android-multi-device` — Not in `v0.7.1`)
-
-The unmerged `feat/android-multi-device` branch introduces planned support for Android devices and simultaneous multi-device mirroring:
+## 4. Android, Tauri Desktop & Multi-Device Architecture (`main`)
 
 ```mermaid
 flowchart LR
-    subgraph PLANNED["In Development (feat/android-multi-device)"]
-        MGR["N-Device Session Manager<br/>(idock-core::multi_device)"]
-        MW["Multi-Window Host<br/>(independent lifecycles)"]
+    subgraph DESKTOP["Tauri Desktop & Multi-Device"]
+        UI["Tauri Desktop UI<br/>(apps/desktop — React + Vite)"]
+        SHELL["idock-desktop<br/>(Tauri v2 IPC Commands & State)"]
+        MGR["Session & Resource Budget<br/>(idock-core::multi_device)"]
+        MW["Mirror Manager & Phone Windows<br/>(idock-window::mirror_manager)"]
         ADB["idock-android<br/>Pure-Rust ADB Client (127.0.0.1:5037)"]
         SCR["Pinned scrcpy-server v3.2<br/>(SHA-256 verified, /data/local/tmp)"]
         ANNEX["WmfAnnexBVideoSource<br/>(idock-video::annex_b)"]
-        CHECK["Optional ADB Check<br/>(idock-diagnostics)"]
     end
 
+    UI --> SHELL
+    SHELL --> MGR
     MGR --> MW
     MGR --> ADB
     ADB --> SCR
     SCR --> ANNEX
     ANNEX --> MW
-    CHECK --> ADB
 ```
 
-This architecture is **not** part of the `v0.7.1` release and remains under active development (including wireless ADB and reconnect flows).
+---
+
+## 5. Architecture & Maintainability Guardrails
+
+To keep the workspace maintainable without compromising low-latency streaming or hardware decode performance, all contributions follow these structural rules:
+
+1. **Single Responsibility & High Cohesion:** Group code by cohesive domain boundary rather than letting single files accumulate unrelated concerns (e.g., splitting transport framing, protocol parsing, state transitions, and UI views into focused submodules).
+2. **Explicit Layer Separation:** Keep **UI / presentation**, **state**, **business logic**, **transport / protocol**, and **tests** cleanly separated. Large test suites for performance-sensitive modules should live in sibling `*_tests.rs` files via `#[cfg(test)] #[path = "..._tests.rs"] mod tests;` so production code remains concise without altering runtime behavior.
+3. **Clean Module Boundaries:** Avoid circular dependencies between sibling modules and avoid unnecessary multi-hop `pub use` chains. Export only the minimal stable API surface from each module's `mod.rs` / `lib.rs`.
+4. **File-Size Thresholds (Advisory CI Check):**
+   - **> 800 lines:** Review threshold — evaluate whether the file mixes distinct responsibilities and split along natural boundaries when it improves clarity.
+   - **> 1,000 lines:** Requires an explicit justification if kept intact (such as a Red List hot-path, benchmark harness, diagnostic probe, generated code, or cohesive static lookup table).
+   - **No mechanical splitting:** Never break apart tightly coupled logic purely to satisfy a line limit, and do not introduce out-of-scope architectural rewrites or extra dependencies.
+   - CI executes `.\scripts\check-file-sizes.ps1` in **advisory warning mode** (`::warning::`), with explicit exemptions for Red List hot-paths, generated code, and benchmarks.
+5. **Hot-Path Protection (Red List):** The following latency- and throughput-critical files are protected against speculative refactoring; changes require profiling evidence and `--release` regression verification:
+   - `crates/idock-video/src/wmf/decoder_win.rs` (WMF H.264/HEVC decode loop)
+   - `crates/idock-video/src/wmf/d3d11_dxva.rs` (D3D11/DXVA hardware surface management)
+   - `crates/idock-video/src/audio/wasapi.rs` (WASAPI audio render loop & device hot-plug)
+   - `crates/idock-video/src/audio/ring_buffer.rs` (lock-free audio ring buffer)
+   - `crates/idock-video/src/audio/resampler.rs` (real-time PCM resampling)
+   - `crates/idock-ios/src/coredevice_stream/rtp_loop.rs` (inbound RTP depacketizer & control queue)
+   - `crates/idock-ios/src/coredevice_stream/touch_worker.rs` (HID touch pacing & gesture worker)
+   - `crates/idock-ios/src/coredevice_stream/hid_input.rs` (HID report encoding & coordinate mapping)
+   - `crates/idock-window/src/gpu.rs` (`wgpu` render pipeline & frame upload)

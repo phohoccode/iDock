@@ -70,6 +70,10 @@ jobs:
         shell: pwsh
         run: cargo fmt --all -- --check
 
+      - name: Advisory maintainability file-size guardrail
+        shell: pwsh
+        run: .\scripts\check-file-sizes.ps1
+
       - name: Static analysis (clippy)
         shell: pwsh
         run: cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-gnu
