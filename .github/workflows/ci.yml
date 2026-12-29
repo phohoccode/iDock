@@ -43,7 +43,7 @@ jobs:
         run: .\scripts\install-ci-windows-tools.ps1
 
       - name: Setup Node.js 22 for Desktop UI (apps/desktop)
-        uses: actions/setup-node@39370e3970a6d050fd481d890b2ea34778fd09d6 # v4.1.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: 'npm'
