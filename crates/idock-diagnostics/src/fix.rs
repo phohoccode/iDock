@@ -45,6 +45,71 @@ pub fn build_firewall_netsh_preview(rtsp_port: u16) -> String {
     format!("netsh {}", formatted.join(" "))
 }
 
+#[cfg(target_os = "windows")]
+fn ps_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Runs a vetted Windows administrative command directly first; if elevation is required,
+/// automatically prompts Windows UAC (`Start-Process -Verb RunAs -Wait -PassThru`) so 1-click
+/// Auto-Fix works cleanly from a standard non-elevated desktop session.
+#[cfg(target_os = "windows")]
+fn run_windows_admin_command(program: &str, args: &[String]) -> std::result::Result<(), String> {
+    match Command::new(program).args(args).output() {
+        Ok(out) if out.status.success() => return Ok(()),
+        Ok(_) | Err(_) => {}
+    }
+
+    let arg_list = args
+        .iter()
+        .map(|a| {
+            // Double-quote arguments containing spaces inside the PowerShell single-quoted array item
+            if a.contains(' ') {
+                ps_single_quote(&format!("\"{a}\""))
+            } else {
+                ps_single_quote(a)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let ps_script = format!(
+        "try {{ $p = Start-Process -FilePath {} -ArgumentList @({}) -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode }} catch {{ Write-Error $_.Exception.Message; exit 1223 }}",
+        ps_single_quote(program),
+        arg_list
+    );
+
+    match Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &ps_script,
+        ])
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) if out.status.code() == Some(1223) => Err(
+            "Bạn đã hủy hộp thoại cấp quyền Quản trị viên (UAC). Hãy bấm Có khi Windows hỏi xác nhận."
+                .to_string(),
+        ),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if err.is_empty() {
+                Err(format!(
+                    "Không thể thực thi lệnh quản trị (mã thoát {:?}).",
+                    out.status.code()
+                ))
+            } else {
+                Err(err)
+            }
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Executes a vetted, non-destructive FixAction after explicit user confirmation.
 pub fn apply_fix(action: &FixAction) -> FixExecutionResult {
     if action.id == "install_scrcpy_server" {
@@ -66,7 +131,7 @@ pub fn apply_fix(action: &FixAction) -> FixExecutionResult {
                 action_id: action.id.clone(),
                 succeeded: true,
                 message: format!(
-                    "Đã tải và xác minh SHA-256 cho scrcpy-server v{} ({}).",
+                    "Đã tải và xác minh SHA-256 cho bộ hỗ trợ Android v{} ({}).",
                     idock_android::SCRCPY_SERVER_VERSION,
                     path.display()
                 ),
@@ -82,27 +147,21 @@ pub fn apply_fix(action: &FixAction) -> FixExecutionResult {
     if action.id == "start_amds" {
         #[cfg(target_os = "windows")]
         {
-            return match Command::new("sc.exe")
-                .args(["start", "Apple Mobile Device Service"])
-                .output()
-            {
-                Ok(out) if out.status.success() => FixExecutionResult {
+            let args = vec![
+                "start".to_string(),
+                "Apple Mobile Device Service".to_string(),
+            ];
+            return match run_windows_admin_command("sc.exe", &args) {
+                Ok(()) => FixExecutionResult {
                     action_id: action.id.clone(),
                     succeeded: true,
-                    message: "Started Apple Mobile Device Service.".into(),
+                    message: "Đã khởi động dịch vụ kết nối iPhone (Apple Mobile Device Service)."
+                        .into(),
                 },
-                Ok(out) => FixExecutionResult {
+                Err(msg) => FixExecutionResult {
                     action_id: action.id.clone(),
                     succeeded: false,
-                    message: format!(
-                        "Failed (may require Administrator terminal): {}",
-                        String::from_utf8_lossy(&out.stdout).trim()
-                    ),
-                },
-                Err(e) => FixExecutionResult {
-                    action_id: action.id.clone(),
-                    succeeded: false,
-                    message: e.to_string(),
+                    message: msg,
                 },
             };
         }
@@ -137,26 +196,18 @@ pub fn apply_fix(action: &FixAction) -> FixExecutionResult {
         #[cfg(target_os = "windows")]
         {
             let args = build_firewall_netsh_args(port);
-            return match Command::new("netsh").args(&args).output() {
-                Ok(out) if out.status.success() => FixExecutionResult {
+            return match run_windows_admin_command("netsh.exe", &args) {
+                Ok(()) => FixExecutionResult {
                     action_id: action.id.clone(),
                     succeeded: true,
                     message: format!(
-                        "Added scoped Private/LocalSubnet Windows Firewall rule 'iDock AirPlay' (TCP {port})."
+                        "Đã mở tường lửa Windows cho AirPlay (cổng TCP {port}, chỉ trong mạng nội bộ)."
                     ),
                 },
-                Ok(out) => FixExecutionResult {
+                Err(msg) => FixExecutionResult {
                     action_id: action.id.clone(),
                     succeeded: false,
-                    message: format!(
-                        "Failed (run PowerShell as Administrator to add Firewall rule): {}",
-                        String::from_utf8_lossy(&out.stdout).trim()
-                    ),
-                },
-                Err(e) => FixExecutionResult {
-                    action_id: action.id.clone(),
-                    succeeded: false,
-                    message: e.to_string(),
+                    message: msg,
                 },
             };
         }

@@ -34,6 +34,7 @@ export function formatSessionLabel(title: string, isAirplay = false): string {
   if (isAirplay) return "AirPlay";
   let cleaned = title
     .replace(/^iDock\s*[—–\-·:]\s*/i, "")
+    .replace(/\s*\[[^\]]*\]\s*$/g, "")
     .replace(/\s*\([^)]*\)\s*$/g, "")
     .trim();
   if (/^airplay\b/i.test(cleaned)) return "AirPlay";

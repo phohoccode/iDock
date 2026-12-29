@@ -530,6 +530,8 @@ export function App() {
       const saved = await api.phoneScreenshot(activeSession.sessionId);
       if (saved) {
         showToast(strings.toastScreenshotSaved(basenameOf(saved)));
+      } else {
+        showToast(strings.toastNoFrameForShot, true);
       }
     } catch (e) {
       showToast(String(e), true);
@@ -729,7 +731,6 @@ export function App() {
               activeTab={tab}
               onSelect={setTab}
               strings={strings}
-              version={version}
               doctorIssues={doctorSummary?.failCount ?? 0}
             />
           }
@@ -853,6 +854,7 @@ export function App() {
                   summary={doctorSummary}
                   loading={doctorLoading}
                   fixingId={fixingId}
+                  lang={lang}
                   strings={strings}
                   onRunDoctor={() => void runDoctor()}
                   onApplyFix={(a) => void handleApplyDoctorFix(a)}

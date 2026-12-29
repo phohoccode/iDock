@@ -489,135 +489,205 @@ export function DevicesView({
                   </div>
                 )}
 
-                <div className="grid grid-cols-4 gap-2">
-                  {[
-                    {
-                      id: "back",
-                      icon: ArrowLeft,
-                      label: strings.ctrlBack,
-                      onClick: () => onButton("back"),
-                      active: false,
-                    },
-                    {
-                      id: "home",
-                      icon: Home,
-                      label: strings.ctrlHome,
-                      onClick: () => onButton("home"),
-                      active: false,
-                    },
-                    {
-                      id: "apps",
-                      icon: LayoutGrid,
-                      label: strings.ctrlApps,
-                      onClick: () => onButton("app_switcher"),
-                      active: false,
-                    },
-                    {
-                      id: "rotate",
-                      icon: RotateCw,
-                      label: strings.ctrlRotate,
-                      onClick: onRotate,
-                      active: activeSession.isLandscape,
-                    },
-                    {
-                      id: "volDown",
-                      icon: Volume1,
-                      label: strings.ctrlVolDown,
-                      onClick: () => onButton("volume_down"),
-                      active: false,
-                    },
-                    {
-                      id: "volUp",
-                      icon: Volume2,
-                      label: strings.ctrlVolUp,
-                      onClick: () => onButton("volume_up"),
-                      active: false,
-                    },
-                    {
-                      id: "screenshot",
-                      icon: Camera,
-                      label: strings.ctrlScreenshot,
-                      onClick: onScreenshot,
-                      active: false,
-                    },
-                    {
-                      id: "pin",
-                      icon: Pin,
-                      label: activeSession.alwaysOnTop ? strings.ctrlPinned : strings.ctrlPin,
-                      onClick: onToggleTop,
-                      active: activeSession.alwaysOnTop,
-                    },
-                    {
-                      id: "smaller",
-                      icon: ZoomOut,
-                      label: strings.ctrlSmaller,
-                      onClick: () => onScale(-0.1),
-                      active: false,
-                    },
-                    {
-                      id: "larger",
-                      icon: ZoomIn,
-                      label: strings.ctrlLarger,
-                      onClick: () => onScale(0.1),
-                      active: false,
-                    },
-                    activeSession.platform === "android"
-                      ? {
-                          id: "screen",
-                          icon: Power,
-                          label: activeSession.displayPowerOn
-                            ? strings.ctrlScreenOff
-                            : strings.ctrlScreenOn,
-                          onClick: () => onButton("toggle_display_power"),
-                          active: !activeSession.displayPowerOn,
-                        }
-                      : {
-                          id: "lock",
-                          icon: Lock,
-                          label: strings.ctrlLock,
-                          onClick: () => onButton("lock"),
+                {activeSession.isAirplay ? (
+                  <div className="space-y-2.5">
+                    <p className="px-0.5 text-[11.5px] leading-snug text-[var(--text-secondary)]">
+                      {strings.airplayViewOnlyHint}
+                    </p>
+                    <div className="grid grid-cols-5 gap-2">
+                      {[
+                        {
+                          id: "rotate",
+                          icon: RotateCw,
+                          label: strings.ctrlRotate,
+                          onClick: onRotate,
+                          active: activeSession.isLandscape,
+                        },
+                        {
+                          id: "screenshot",
+                          icon: Camera,
+                          label: strings.ctrlScreenshot,
+                          onClick: onScreenshot,
                           active: false,
                         },
-                    activeSession.platform === "android"
-                      ? {
-                          id: "notif",
-                          icon: Bell,
-                          label: strings.ctrlNotif,
-                          onClick: () => onButton("expand_notifications"),
-                          active: false,
-                        }
-                      : {
-                          id: "mute",
-                          icon: VolumeX,
-                          label: strings.audioMute,
-                          onClick: () => onButton("mute"),
+                        {
+                          id: "pin",
+                          icon: Pin,
+                          label: activeSession.alwaysOnTop ? strings.ctrlPinned : strings.ctrlPin,
+                          onClick: onToggleTop,
+                          active: activeSession.alwaysOnTop,
+                        },
+                        {
+                          id: "smaller",
+                          icon: ZoomOut,
+                          label: strings.ctrlSmaller,
+                          onClick: () => onScale(-65),
                           active: false,
                         },
-                  ].map((ctrl) => {
-                    const Icon = ctrl.icon;
-                    return (
-                      <motion.button
-                        key={ctrl.id}
-                        type="button"
-                        whileTap={{ scale: 0.95 }}
-                        transition={SPRING_SNAPPY}
-                        onClick={ctrl.onClick}
-                        className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
-                        style={{
-                          backgroundColor: ctrl.active
-                            ? "var(--accent-soft)"
-                            : "var(--surface-subtle)",
-                          color: ctrl.active ? "var(--accent)" : "var(--text-primary)",
-                        }}
-                      >
-                        <Icon className="h-[15px] w-[15px] shrink-0" strokeWidth={1.9} />
-                        <span className="w-full truncate text-center leading-tight">
-                          {ctrl.label}
-                        </span>
-                      </motion.button>
-                    );
-                  })}
-                </div>
+                        {
+                          id: "larger",
+                          icon: ZoomIn,
+                          label: strings.ctrlLarger,
+                          onClick: () => onScale(65),
+                          active: false,
+                        },
+                      ].map((ctrl) => {
+                        const Icon = ctrl.icon;
+                        return (
+                          <motion.button
+                            key={ctrl.id}
+                            type="button"
+                            whileTap={{ scale: 0.95 }}
+                            transition={SPRING_SNAPPY}
+                            onClick={ctrl.onClick}
+                            className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
+                            style={{
+                              backgroundColor: ctrl.active
+                                ? "var(--accent-soft)"
+                                : "var(--surface-subtle)",
+                              color: ctrl.active ? "var(--accent)" : "var(--text-primary)",
+                            }}
+                          >
+                            <Icon className="h-[15px] w-[15px] shrink-0" strokeWidth={1.9} />
+                            <span className="w-full truncate text-center leading-tight">
+                              {ctrl.label}
+                            </span>
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-4 gap-2">
+                    {[
+                      {
+                        id: "back",
+                        icon: ArrowLeft,
+                        label: strings.ctrlBack,
+                        onClick: () => onButton("back"),
+                        active: false,
+                      },
+                      {
+                        id: "home",
+                        icon: Home,
+                        label: strings.ctrlHome,
+                        onClick: () => onButton("home"),
+                        active: false,
+                      },
+                      {
+                        id: "apps",
+                        icon: LayoutGrid,
+                        label: strings.ctrlApps,
+                        onClick: () => onButton("app_switcher"),
+                        active: false,
+                      },
+                      {
+                        id: "rotate",
+                        icon: RotateCw,
+                        label: strings.ctrlRotate,
+                        onClick: onRotate,
+                        active: activeSession.isLandscape,
+                      },
+                      {
+                        id: "volDown",
+                        icon: Volume1,
+                        label: strings.ctrlVolDown,
+                        onClick: () => onButton("volume_down"),
+                        active: false,
+                      },
+                      {
+                        id: "volUp",
+                        icon: Volume2,
+                        label: strings.ctrlVolUp,
+                        onClick: () => onButton("volume_up"),
+                        active: false,
+                      },
+                      {
+                        id: "screenshot",
+                        icon: Camera,
+                        label: strings.ctrlScreenshot,
+                        onClick: onScreenshot,
+                        active: false,
+                      },
+                      {
+                        id: "pin",
+                        icon: Pin,
+                        label: activeSession.alwaysOnTop ? strings.ctrlPinned : strings.ctrlPin,
+                        onClick: onToggleTop,
+                        active: activeSession.alwaysOnTop,
+                      },
+                      {
+                        id: "smaller",
+                        icon: ZoomOut,
+                        label: strings.ctrlSmaller,
+                        onClick: () => onScale(-65),
+                        active: false,
+                      },
+                      {
+                        id: "larger",
+                        icon: ZoomIn,
+                        label: strings.ctrlLarger,
+                        onClick: () => onScale(65),
+                        active: false,
+                      },
+                      activeSession.platform === "android"
+                        ? {
+                            id: "screen",
+                            icon: Power,
+                            label: activeSession.displayPowerOn
+                              ? strings.ctrlScreenOff
+                              : strings.ctrlScreenOn,
+                            onClick: () => onButton("toggle_display_power"),
+                            active: !activeSession.displayPowerOn,
+                          }
+                        : {
+                            id: "lock",
+                            icon: Lock,
+                            label: strings.ctrlLock,
+                            onClick: () => onButton("lock"),
+                            active: false,
+                          },
+                      activeSession.platform === "android"
+                        ? {
+                            id: "notif",
+                            icon: Bell,
+                            label: strings.ctrlNotif,
+                            onClick: () => onButton("expand_notifications"),
+                            active: false,
+                          }
+                        : {
+                            id: "mute",
+                            icon: VolumeX,
+                            label: strings.audioMute,
+                            onClick: () => onButton("mute"),
+                            active: false,
+                          },
+                    ].map((ctrl) => {
+                      const Icon = ctrl.icon;
+                      return (
+                        <motion.button
+                          key={ctrl.id}
+                          type="button"
+                          whileTap={{ scale: 0.95 }}
+                          transition={SPRING_SNAPPY}
+                          onClick={ctrl.onClick}
+                          className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
+                          style={{
+                            backgroundColor: ctrl.active
+                              ? "var(--accent-soft)"
+                              : "var(--surface-subtle)",
+                            color: ctrl.active ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          <Icon className="h-[15px] w-[15px] shrink-0" strokeWidth={1.9} />
+                          <span className="w-full truncate text-center leading-tight">
+                            {ctrl.label}
+                          </span>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                )}
               </GlassCard>
             </section>
 

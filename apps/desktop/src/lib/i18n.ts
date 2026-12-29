@@ -76,6 +76,7 @@ export interface UiStrings {
   airplayDesc: string;
   airplayBtn: string;
   airplayRunning: string;
+  airplayViewOnlyHint: string;
 
   // Files View
   sectionFiles: string;
@@ -131,8 +132,11 @@ export interface UiStrings {
   doctorPass: string;
   doctorWarn: string;
   doctorFail: string;
+  doctorSkipped: string;
+  doctorTechDetails: string;
   btnAutoFix: string;
   fixing: string;
+  toastNoFrameForShot: string;
 
   // Settings View
   settingsAudioTitle: string;
@@ -245,6 +249,7 @@ const VI: UiStrings = {
   airplayDesc: "Không cần cáp · Chỉ xem & nghe",
   airplayBtn: "Mở AirPlay",
   airplayRunning: "Đang bật",
+  airplayViewOnlyHint: "AirPlay chỉ hỗ trợ xem màn hình & nghe âm thanh, dùng các nút cửa sổ bên dưới.",
 
   sectionFiles: "TỆP TIN & ẢNH",
   transportAuto: "Tự động",
@@ -301,8 +306,11 @@ const VI: UiStrings = {
   doctorPass: "Đạt",
   doctorWarn: "Lưu ý",
   doctorFail: "Cần sửa",
+  doctorSkipped: "Chưa áp dụng",
+  doctorTechDetails: "Chi tiết kỹ thuật",
   btnAutoFix: "Tự động sửa",
   fixing: "Đang sửa…",
+  toastNoFrameForShot: "Chưa có hình ảnh màn hình để chụp",
 
   settingsAudioTitle: "Âm thanh",
   settingsAppearanceTitle: "Giao diện & Cửa sổ",
@@ -414,6 +422,7 @@ const EN: UiStrings = {
   airplayDesc: "Cable-free · View & listen only",
   airplayBtn: "Start AirPlay",
   airplayRunning: "Active",
+  airplayViewOnlyHint: "AirPlay supports viewing & audio only; use the window controls below.",
 
   sectionFiles: "FILES & PHOTOS",
   transportAuto: "Auto",
@@ -468,10 +477,13 @@ const EN: UiStrings = {
   btnRunCheck: "Re-run Checks",
   checkingEnv: "Checking connection, drivers, and hardware acceleration…",
   doctorPass: "Passed",
-  doctorWarn: "Warnings",
-  doctorFail: "Issues",
+  doctorWarn: "Notice",
+  doctorFail: "Action Needed",
+  doctorSkipped: "Not Applicable",
+  doctorTechDetails: "Technical details",
   btnAutoFix: "Auto-Fix",
   fixing: "Fixing…",
+  toastNoFrameForShot: "No screen frame ready to capture yet",
 
   settingsAudioTitle: "Audio",
   settingsAppearanceTitle: "Appearance & Window",

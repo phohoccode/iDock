@@ -8,7 +8,6 @@ interface FloatingTabBarProps {
   activeTab: HubTab;
   onSelect: (tab: HubTab) => void;
   strings: UiStrings;
-  version: string;
   doctorIssues?: number;
 }
 
@@ -16,7 +15,6 @@ export function FloatingTabBar({
   activeTab,
   onSelect,
   strings,
-  version,
   doctorIssues = 0,
 }: FloatingTabBarProps) {
   const tabs: { id: HubTab; label: string; icon: typeof Smartphone; badge?: number }[] = [
@@ -32,7 +30,7 @@ export function FloatingTabBar({
   ];
 
   return (
-    <footer className="apple-tabbar shrink-0 px-3 pt-2 pb-2.5">
+    <footer className="apple-tabbar shrink-0 px-3 py-2.5">
       <nav className="grid grid-cols-4 gap-1">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -71,9 +69,6 @@ export function FloatingTabBar({
           );
         })}
       </nav>
-      <div className="mt-1 text-center text-[10px] font-medium text-[var(--text-tertiary)]">
-        iDock v{version}
-      </div>
     </footer>
   );
 }

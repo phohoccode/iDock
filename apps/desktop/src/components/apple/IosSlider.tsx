@@ -99,12 +99,13 @@ export function IosSlider({
 
       {/* Crisp Apple Thumb */}
       <span
-        className="pointer-events-none absolute top-1/2 h-[18px] w-[18px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white transition-transform duration-100"
+        className={`pointer-events-none absolute top-1/2 h-[18px] w-[18px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white transition-transform duration-100 ${
+          dragging ? "scale-110" : "scale-100"
+        }`}
         style={{
           left: `${pct}%`,
           border: "1px solid rgba(0, 0, 0, 0.14)",
           boxShadow: "0 1px 3px rgba(0, 0, 0, 0.22)",
-          transform: `translate(-50%, -50%) scale(${dragging ? 1.12 : 1})`,
         }}
       />
     </div>
