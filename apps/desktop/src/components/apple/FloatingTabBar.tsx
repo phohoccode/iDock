@@ -31,7 +31,7 @@ export function FloatingTabBar({
 
   return (
     <footer className="apple-tabbar shrink-0 px-3 py-2.5">
-      <nav className="grid grid-cols-4 gap-1">
+      <nav className="mx-auto grid max-w-[540px] grid-cols-4 gap-1">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;

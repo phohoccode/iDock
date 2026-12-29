@@ -240,6 +240,9 @@ impl PhoneWindow {
     }
 
     pub(crate) fn focus_window(&self) {
+        if self.window.is_minimized().unwrap_or(false) {
+            self.window.set_minimized(false);
+        }
         self.window.focus_window();
     }
 

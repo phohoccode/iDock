@@ -538,6 +538,7 @@ pub async fn set_session_audio(
 pub async fn set_mini_mode(app: AppHandle, mini: bool) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         if mini {
+            let _ = win.unmaximize();
             let _ = win.set_min_size(Some(Size::Logical(LogicalSize::new(400.0, 144.0))));
             let _ = win.set_size(Size::Logical(LogicalSize::new(460.0, 152.0)));
             let _ = win.set_always_on_top(true);

@@ -1,4 +1,5 @@
 import { ExternalLink, RefreshCw, RotateCcw } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { GlassCard, SectionHeader } from "../components/apple/GlassCard";
 import { IosButton } from "../components/apple/IosButton";
@@ -7,6 +8,7 @@ import { IosSelect } from "../components/apple/IosSelect";
 import { IosSlider } from "../components/apple/IosSlider";
 import { IosSwitch } from "../components/apple/IosSwitch";
 import type { UiStrings } from "../lib/i18n";
+import { SPRING_SNAPPY } from "../lib/motion";
 import { api } from "../lib/tauri";
 import type {
   AppLanguage,
@@ -23,7 +25,7 @@ interface SettingsViewProps {
   version: string;
   strings: UiStrings;
   onUpdateConfig: (patch: Partial<IdockConfig>) => void;
-  onRefreshAudioDevices: () => void;
+  onRefreshAudioDevices: () => Promise<void> | void;
   onResetConfig: () => void;
 }
 
@@ -54,6 +56,20 @@ export function SettingsView({
   onResetConfig,
 }: SettingsViewProps) {
   const [heightDraft, setHeightDraft] = useState(() => Math.round(config.default_phone_height));
+  const [refreshingAudio, setRefreshingAudio] = useState(false);
+
+  const handleRefreshAudio = async () => {
+    if (refreshingAudio) return;
+    setRefreshingAudio(true);
+    try {
+      await Promise.all([
+        Promise.resolve(onRefreshAudioDevices()),
+        new Promise((resolve) => window.setTimeout(resolve, 420)),
+      ]);
+    } finally {
+      setRefreshingAudio(false);
+    }
+  };
 
   useEffect(() => {
     setHeightDraft(Math.round(config.default_phone_height));
@@ -141,18 +157,19 @@ export function SettingsView({
                     })
                   }
                 />
-                <button
+                <motion.button
                   type="button"
                   title={strings.tooltipRefreshAudio}
-                  onClick={onRefreshAudioDevices}
-                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] transition-colors hover:bg-[var(--surface-hover)]"
-                  style={{
-                    backgroundColor: "var(--surface-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
+                  disabled={refreshingAudio}
+                  whileTap={refreshingAudio ? undefined : { scale: 0.92 }}
+                  transition={SPRING_SNAPPY}
+                  onClick={() => void handleRefreshAudio()}
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] bg-[var(--surface-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-wait disabled:opacity-70"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </button>
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${refreshingAudio ? "animate-spin text-[var(--accent)]" : ""}`}
+                  />
+                </motion.button>
               </div>
             }
           />

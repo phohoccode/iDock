@@ -7,7 +7,14 @@ import { WindowShell } from "./components/apple/WindowShell";
 import { basenameOf } from "./lib/format";
 import { getStrings } from "./lib/i18n";
 import { EASE_APPLE } from "./lib/motion";
-import { api, isTauriEnv, subscribeEvents } from "./lib/tauri";
+import {
+  api,
+  isTauriEnv,
+  isWindowMaximized,
+  listenWindowResized,
+  subscribeEvents,
+  toggleMaximizeWindow,
+} from "./lib/tauri";
 import type {
   ActionResult,
   AudioStatePayload,
@@ -91,6 +98,7 @@ export function App() {
 
   const [tab, setTab] = useState<HubTab>("devices");
   const [miniMode, setMiniMode] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [connectingKey, setConnectingKey] = useState<string | null>(null);
   const [isSwitchingDevice, setIsSwitchingDevice] = useState(false);
@@ -374,6 +382,20 @@ export function App() {
     [config, showToast],
   );
 
+  const handleRefreshAudioDevices = useCallback(async () => {
+    if (!isTauriEnv()) {
+      showToast(strings.toastAudioDevicesRefreshed(audioDevices.length), false, 2200);
+      return;
+    }
+    try {
+      const list = await api.listAudioDevices();
+      setAudioDevices(list);
+      showToast(strings.toastAudioDevicesRefreshed(list.length), false, 2200);
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  }, [audioDevices.length, showToast, strings]);
+
   const handleResetConfig = useCallback(async () => {
     if (!isTauriEnv()) {
       setConfig(DEFAULT_CONFIG);
@@ -461,6 +483,18 @@ export function App() {
       setIsSwitchingDevice(false);
     }
   }, [connectingKey, sessions, showToast]);
+
+  const handleFocusSession = useCallback(
+    async (sessionId: number) => {
+      try {
+        await api.focusSession(sessionId);
+        showToast(strings.toastWindowFocused, false, 1800);
+      } catch (e) {
+        showToast(String(e), true);
+      }
+    },
+    [showToast, strings.toastWindowFocused],
+  );
 
   const handleStopSession = useCallback(
     async (sessionId: number) => {
@@ -556,8 +590,45 @@ export function App() {
     [handleStartAirPlay, runDoctor, runScan, runSetupAction],
   );
 
+  // Sync window maximized state on mount & resize (handles snap/maximize/restore)
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let active = true;
+    const syncMax = () => {
+      void isWindowMaximized()
+        .then((m) => {
+          if (active) setIsMaximized(m);
+        })
+        .catch(() => {});
+    };
+    syncMax();
+    let unlisten: (() => void) | null = null;
+    void listenWindowResized(syncMax).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  const handleToggleMaximize = useCallback(async () => {
+    if (!isTauriEnv()) {
+      setIsMaximized((prev) => !prev);
+      return;
+    }
+    try {
+      const next = await toggleMaximizeWindow();
+      setIsMaximized(next);
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  }, [showToast]);
+
   const toggleMiniMode = useCallback(async () => {
     const next = !miniMode;
+    if (next) setIsMaximized(false);
     setMiniMode(next);
     if (isTauriEnv()) {
       await api.setMiniMode(next);
@@ -750,13 +821,14 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="h-full w-full p-1">
+      <div className={`h-full w-full ${isMaximized ? "p-0" : "p-1"}`}>
         <WindowShell
           sessions={sessions}
           activeSession={activeSession}
           scanning={scanning}
           connecting={connectingKey !== null}
           switching={isSwitchingDevice}
+          isMaximized={isMaximized}
           toast={toast}
           strings={strings}
           onRescan={() => {
@@ -769,9 +841,10 @@ export function App() {
             }
           }}
           onMiniMode={() => void toggleMiniMode()}
+          onToggleMaximize={() => void handleToggleMaximize()}
           onIslandClick={() => {
             if (activeSession) {
-              void api.focusSession(activeSession.sessionId);
+              void handleFocusSession(activeSession.sessionId);
             } else {
               void runScan();
             }
@@ -800,6 +873,7 @@ export function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={EASE_APPLE}
+                className="mx-auto w-full max-w-[720px]"
               >
                 <DevicesView
                   devices={devices}
@@ -817,7 +891,7 @@ export function App() {
                   onConnectDevice={(d, c) => void handleConnectDevice(d, c)}
                   onStartAirPlay={() => void handleStartAirPlay()}
                   onStopSession={(id) => void handleStopSession(id)}
-                  onFocusSession={(id) => void api.focusSession(id)}
+                  onFocusSession={(id) => void handleFocusSession(id)}
                   onSelectSession={(id) => void api.selectActiveSession(id)}
                   onRetryWifi={(id) => void api.retryWifiNow(id)}
                   onMountDdi={() => void runSetupAction("ddi", () => api.mountDdi(), true)}
@@ -901,6 +975,7 @@ export function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={EASE_APPLE}
+                className="mx-auto w-full max-w-[720px]"
               >
                 <DoctorView
                   summary={doctorSummary}
@@ -922,6 +997,7 @@ export function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={EASE_APPLE}
+                className="mx-auto w-full max-w-[720px]"
               >
                 <SettingsView
                   config={config}
@@ -929,12 +1005,7 @@ export function App() {
                   version={version}
                   strings={strings}
                   onUpdateConfig={(patch) => void updateConfig(patch)}
-                  onRefreshAudioDevices={() => {
-                    void api
-                      .listAudioDevices()
-                      .then(setAudioDevices)
-                      .catch((e) => showToast(String(e), true));
-                  }}
+                  onRefreshAudioDevices={handleRefreshAudioDevices}
                   onResetConfig={() => void handleResetConfig()}
                 />
               </motion.div>

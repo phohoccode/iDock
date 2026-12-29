@@ -12,6 +12,8 @@ export interface UiStrings {
   tooltipMiniMode: string;
   tooltipExpandMode: string;
   tooltipMinimize: string;
+  tooltipMaximize: string;
+  tooltipRestore: string;
   tooltipClose: string;
   islandReady: string;
   islandScanning: string;
@@ -30,6 +32,8 @@ export interface UiStrings {
   btnSwitching: string;
   btnDisconnect: string;
   btnShowWindow: string;
+  tooltipShowWindow: string;
+  toastWindowFocused: string;
   btnEnableWifi: string;
   btnEnablingWifi: string;
   btnWorking: string;
@@ -189,6 +193,7 @@ export interface UiStrings {
   toastSaved: string;
   toastScreenshotSaved: (name: string) => string;
   toastResetDone: string;
+  toastAudioDevicesRefreshed: (count: number) => string;
 }
 
 const VI: UiStrings = {
@@ -201,6 +206,8 @@ const VI: UiStrings = {
   tooltipMiniMode: "Thu gọn thành thanh điều khiển nổi",
   tooltipExpandMode: "Mở rộng cửa sổ đầy đủ",
   tooltipMinimize: "Thu nhỏ",
+  tooltipMaximize: "Phóng to",
+  tooltipRestore: "Khôi phục kích thước",
   tooltipClose: "Đóng iDock",
   islandReady: "iDock · Sẵn sàng",
   islandScanning: "Đang quét thiết bị…",
@@ -219,6 +226,8 @@ const VI: UiStrings = {
   btnSwitching: "Đang chuyển…",
   btnDisconnect: "Ngắt",
   btnShowWindow: "Hiện cửa sổ",
+  tooltipShowWindow: "Đưa cửa sổ chiếu màn hình lên trên",
+  toastWindowFocused: "Đã hiện cửa sổ chiếu",
   btnEnableWifi: "Bật Wi-Fi",
   btnEnablingWifi: "Đang bật…",
   btnWorking: "Đang xử lý…",
@@ -375,6 +384,8 @@ const VI: UiStrings = {
   toastSaved: "Đã lưu cài đặt",
   toastScreenshotSaved: (name) => `Đã lưu ảnh chụp: ${name}`,
   toastResetDone: "Đã khôi phục cài đặt mặc định",
+  toastAudioDevicesRefreshed: (count) =>
+    count > 0 ? `Đã cập nhật ${count} thiết bị phát` : "Không tìm thấy thiết bị phát nào",
 };
 
 const EN: UiStrings = {
@@ -387,6 +398,8 @@ const EN: UiStrings = {
   tooltipMiniMode: "Switch to floating Mini Bar",
   tooltipExpandMode: "Expand full Control Hub",
   tooltipMinimize: "Minimize",
+  tooltipMaximize: "Maximize",
+  tooltipRestore: "Restore Size",
   tooltipClose: "Close iDock",
   islandReady: "iDock · Ready",
   islandScanning: "Scanning devices…",
@@ -404,7 +417,9 @@ const EN: UiStrings = {
   btnSwitchDevice: "Switch",
   btnSwitching: "Switching…",
   btnDisconnect: "Stop",
-  btnShowWindow: "Focus Window",
+  btnShowWindow: "Show Window",
+  tooltipShowWindow: "Bring the mirror window to the front",
+  toastWindowFocused: "Showing mirror window",
   btnEnableWifi: "Enable Wi-Fi",
   btnEnablingWifi: "Enabling…",
   btnWorking: "Working…",
@@ -561,6 +576,10 @@ const EN: UiStrings = {
   toastSaved: "Settings saved",
   toastScreenshotSaved: (name) => `Saved screenshot: ${name}`,
   toastResetDone: "Restored default settings",
+  toastAudioDevicesRefreshed: (count) =>
+    count > 0
+      ? `Updated ${count} audio output device${count > 1 ? "s" : ""}`
+      : "No audio output devices found",
 };
 
 export function getStrings(lang: ResolvedLanguage): UiStrings {

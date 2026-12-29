@@ -170,16 +170,51 @@ export function FilesView({
   const isSavedLocally = (item: MediaItem) =>
     localExported[item.name] !== undefined && localExported[item.name] === item.size_bytes;
 
-  // Virtualizer for 4-column Apple Photos Grid
+  // Responsive Virtualizer for Apple Photos Grid (4 → 5/6/8/10 columns by width)
   const gridParentRef = useRef<HTMLDivElement | null>(null);
+  const [gridContainerWidth, setGridContainerWidth] = useState(460);
+
+  useEffect(() => {
+    const el = gridParentRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const next = el.clientWidth;
+      if (next > 0) setGridContainerWidth(next);
+    };
+    updateWidth();
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mediaViewMode, subTab, filteredMedia.length]);
+
+  const gridCols =
+    gridContainerWidth >= 1280
+      ? 10
+      : gridContainerWidth >= 1020
+        ? 8
+        : gridContainerWidth >= 780
+          ? 6
+          : gridContainerWidth >= 580
+            ? 5
+            : 4;
+
+  const gridRowHeight = Math.max(
+    104,
+    Math.min(168, Math.floor((gridContainerWidth - (gridCols - 1) * 6) / gridCols) + 6),
+  );
+
   const rowCount =
-    mediaViewMode === "grid" ? Math.ceil(filteredMedia.length / 4) : filteredMedia.length;
+    mediaViewMode === "grid" ? Math.ceil(filteredMedia.length / gridCols) : filteredMedia.length;
   const rowVirtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => gridParentRef.current,
-    estimateSize: () => (mediaViewMode === "grid" ? 112 : 48),
+    estimateSize: () => (mediaViewMode === "grid" ? gridRowHeight : 48),
     overscan: 3,
   });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [rowVirtualizer, gridCols, gridRowHeight, mediaViewMode]);
 
   // Keyboard navigation in Lightbox
   useEffect(() => {
@@ -646,13 +681,16 @@ export function FilesView({
                 {strings.skipExistingLabel}
               </button>
 
-              {/* Virtualized 4-Column Apple Photos Grid or List */}
+              {/* Virtualized Responsive Apple Photos Grid or List */}
               {filteredMedia.length === 0 ? (
                 <div className="py-10 text-center text-[12.5px] text-[var(--text-tertiary)]">
                   {strings.emptyMedia}
                 </div>
               ) : (
-                <div ref={gridParentRef} className="apple-scroll h-[288px] rounded-[12px] pr-1">
+                <div
+                  ref={gridParentRef}
+                  className="apple-scroll h-[clamp(288px,calc(100vh-370px),720px)] rounded-[12px] pr-1"
+                >
                   <div
                     className="relative w-full"
                     style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
@@ -721,9 +759,9 @@ export function FilesView({
                         );
                       }
 
-                      // 4-column Photo Grid Row
-                      const startIdx = vRow.index * 4;
-                      const slice = filteredMedia.slice(startIdx, startIdx + 4);
+                      // Responsive Photo Grid Row
+                      const startIdx = vRow.index * gridCols;
+                      const slice = filteredMedia.slice(startIdx, startIdx + gridCols);
                       return (
                         <div
                           key={vRow.key}
@@ -734,8 +772,9 @@ export function FilesView({
                             width: "100%",
                             height: `${vRow.size}px`,
                             transform: `translateY(${vRow.start}px)`,
+                            gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))`,
                           }}
-                          className="grid grid-cols-4 gap-1.5 pb-1.5"
+                          className="grid gap-1.5 pb-1.5"
                         >
                           {slice.map((item, colIdx) => {
                             const absIndex = startIdx + colIdx;
@@ -1027,7 +1066,7 @@ export function FilesView({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => setPreviewIndex(null)}
-            className="fixed inset-0 z-50 flex flex-col items-center justify-center rounded-[22px] bg-black/80 p-4 backdrop-blur-md"
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 p-4 backdrop-blur-md"
           >
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
@@ -1035,7 +1074,7 @@ export function FilesView({
               exit={{ scale: 0.96, opacity: 0 }}
               transition={SPRING_SMOOTH}
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-full w-full max-w-[460px] flex-col overflow-hidden rounded-[18px] border border-white/15 bg-[#15171e] shadow-2xl"
+              className="flex max-h-full w-full max-w-[min(92vw,860px)] flex-col overflow-hidden rounded-[18px] border border-white/15 bg-[#15171e] shadow-2xl"
             >
               <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
                 <div className="min-w-0">
@@ -1069,7 +1108,7 @@ export function FilesView({
                       previewItem.remote_path,
                     )}
                     alt={previewItem.name}
-                    className="max-h-[340px] max-w-full rounded-xl object-contain"
+                    className="max-h-[min(70vh,680px)] max-w-full rounded-xl object-contain"
                   />
                 )}
 
