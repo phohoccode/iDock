@@ -134,6 +134,13 @@ export interface UiStrings {
   doctorFail: string;
   doctorSkipped: string;
   doctorTechDetails: string;
+  doctorFilterAll: string;
+  doctorFilterAndroid: string;
+  doctorFilterIos: string;
+  doctorFilterHost: string;
+  doctorGroupAndroid: string;
+  doctorGroupIos: string;
+  doctorGroupHost: string;
   btnAutoFix: string;
   fixing: string;
   toastNoFrameForShot: string;
@@ -308,6 +315,13 @@ const VI: UiStrings = {
   doctorFail: "Cần sửa",
   doctorSkipped: "Chưa áp dụng",
   doctorTechDetails: "Chi tiết kỹ thuật",
+  doctorFilterAll: "Tất cả",
+  doctorFilterAndroid: "Android",
+  doctorFilterIos: "iPhone",
+  doctorFilterHost: "Máy tính",
+  doctorGroupAndroid: "ANDROID",
+  doctorGroupIos: "IPHONE",
+  doctorGroupHost: "MÁY TÍNH & MẠNG",
   btnAutoFix: "Tự động sửa",
   fixing: "Đang sửa…",
   toastNoFrameForShot: "Chưa có hình ảnh màn hình để chụp",
@@ -481,6 +495,13 @@ const EN: UiStrings = {
   doctorFail: "Action Needed",
   doctorSkipped: "Not Applicable",
   doctorTechDetails: "Technical details",
+  doctorFilterAll: "All",
+  doctorFilterAndroid: "Android",
+  doctorFilterIos: "iPhone",
+  doctorFilterHost: "This PC",
+  doctorGroupAndroid: "ANDROID",
+  doctorGroupIos: "IPHONE",
+  doctorGroupHost: "PC & NETWORK",
   btnAutoFix: "Auto-Fix",
   fixing: "Fixing…",
   toastNoFrameForShot: "No screen frame ready to capture yet",

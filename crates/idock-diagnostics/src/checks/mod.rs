@@ -3,7 +3,7 @@ mod media;
 mod network;
 mod usb_ios;
 
-use android_adb::check_android_adb;
+use android_adb::check_android_suite;
 use media::{project_gpu_check, project_media_foundation_check};
 use network::{check_local_network, check_mdns_and_firewall, check_wda_endpoint};
 use usb_ios::{
@@ -79,9 +79,9 @@ pub async fn run_diagnostics_with_registry(
     checks.push(project_gpu_check(&host_snap));
     checks.push(project_media_foundation_check(&host_snap));
 
-    // Optional Android ADB + scrcpy-server readiness (strictly Skipped/Optional when unused by iOS-only users)
-    let (android_check, android_adb_cap) = check_android_adb(config).await;
-    checks.push(android_check);
+    // Android ADB + scrcpy-server + device + audio/OEM readiness (non-intrusive for iOS-only users)
+    let (android_checks, android_adb_cap) = check_android_suite(config).await;
+    checks.extend(android_checks);
 
     // Combine host + live device/service capabilities into one unified CapabilitySnapshot
     let mut all_caps = host_snap.results;

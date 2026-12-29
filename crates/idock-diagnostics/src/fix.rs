@@ -112,6 +112,42 @@ fn run_windows_admin_command(program: &str, args: &[String]) -> std::result::Res
 
 /// Executes a vetted, non-destructive FixAction after explicit user confirmation.
 pub fn apply_fix(action: &FixAction) -> FixExecutionResult {
+    if action.id == "start_adb_server" {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                return FixExecutionResult {
+                    action_id: action.id.clone(),
+                    succeeded: false,
+                    message: format!("Runtime init failed: {e}"),
+                };
+            }
+        };
+        let cfg = idock_core::IdockConfig::load_or_default();
+        let adb = idock_android::AdbClient::new(idock_android::DEFAULT_ADB_ADDR, cfg.adb_path);
+        return match rt.block_on(adb.ensure_server_if_installed()) {
+            Ok(true) => FixExecutionResult {
+                action_id: action.id.clone(),
+                succeeded: true,
+                message: "Đã khởi chạy dịch vụ kết nối Android (ADB server) thành công.".into(),
+            },
+            Ok(false) => FixExecutionResult {
+                action_id: action.id.clone(),
+                succeeded: false,
+                message: "Không tìm thấy adb.exe trên máy tính. Hãy cài Android Platform-Tools."
+                    .into(),
+            },
+            Err(e) => FixExecutionResult {
+                action_id: action.id.clone(),
+                succeeded: false,
+                message: e.to_string(),
+            },
+        };
+    }
+
     if action.id == "install_scrcpy_server" {
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()

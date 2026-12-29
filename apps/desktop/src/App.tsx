@@ -852,6 +852,7 @@ export function App() {
               >
                 <DoctorView
                   summary={doctorSummary}
+                  devices={devices}
                   loading={doctorLoading}
                   fixingId={fixingId}
                   lang={lang}
