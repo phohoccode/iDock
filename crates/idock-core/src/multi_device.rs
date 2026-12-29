@@ -14,6 +14,14 @@ use tokio::sync::watch;
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
+/// Maximum number of concurrent active mirror/control sessions allowed by default.
+///
+/// Kept at `1` during single-device stabilization so the active phone gets 100% of the
+/// render loop, GPU decode, WASAPI audio, and transport bandwidth while preserving all
+/// multi-session primitives (`SessionId`, `SessionGeneration`, `MultiDeviceResourceBudget`,
+/// `ClipboardLoopGuard`) for future multi-device re-enablement.
+pub const MAX_CONCURRENT_SESSIONS: usize = 1;
+
 /// Globally unique identifier for a single active mirror/control session instance.
 /// Distinct from `PhysicalDeviceId` and `TransportId` so reconnecting or hot-swapping
 /// never confuses session ownership or stale events.
@@ -699,5 +707,28 @@ mod tests {
         // Back to single Android session -> focus restores 120 FPS
         budget.set_focused(a1);
         assert_eq!(l_a1.allocation().target_fps, 120);
+    }
+
+    #[test]
+    fn single_session_policy_grants_full_budget_without_throttling() {
+        assert_eq!(MAX_CONCURRENT_SESSIONS, 1);
+        let android_alloc = MultiDeviceResourceBudget::compute_allocation_for_platform(
+            DevicePlatform::Android,
+            MAX_CONCURRENT_SESSIONS,
+            true,
+            120,
+            16,
+        );
+        assert_eq!(android_alloc.target_fps, 120);
+        assert_eq!(android_alloc.android_bitrate_mbps, 16);
+
+        let ios_alloc = MultiDeviceResourceBudget::compute_allocation_for_platform(
+            DevicePlatform::Ios,
+            MAX_CONCURRENT_SESSIONS,
+            true,
+            60,
+            16,
+        );
+        assert_eq!(ios_alloc.target_fps, 60);
     }
 }

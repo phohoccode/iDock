@@ -21,7 +21,7 @@ use crate::{spawn_frame_wakeup, wake_proxy, PhoneWindow};
 use idock_core::{
     default_file_bridge_export_dir, AudioControlState, ClipboardLoopGuard, DevicePlatform,
     HardwareButton, IdockConfig, IdockError, MediaItem, MultiDeviceResourceBudget, ResourceLease,
-    Result, SessionId, SessionState, TransferDirection,
+    Result, SessionId, SessionState, TransferDirection, MAX_CONCURRENT_SESSIONS,
 };
 use idock_diagnostics::FixAction;
 use std::collections::{HashMap, HashSet};
@@ -157,7 +157,7 @@ struct ActivePhoneSession {
 }
 
 impl ActivePhoneSession {
-    fn shutdown(self) {
+    fn shutdown(mut self) {
         self.window.shutdown();
         // `_resource_lease` drops here, immediately rebalancing MultiDeviceResourceBudget!
     }
@@ -330,8 +330,13 @@ impl ControlHubApp {
             return;
         }
 
-        if self.connecting_keys.contains(&request_key) {
+        // Global single-transition lock: prevent concurrent connect/switch races
+        if !self.connecting_keys.is_empty() {
             return;
+        }
+        let had_active = !self.phones.is_empty();
+        if MAX_CONCURRENT_SESSIONS <= 1 && had_active {
+            self.shutdown_all_phones();
         }
         self.connecting_keys.insert(request_key.clone());
         self.toast = None;
@@ -339,9 +344,18 @@ impl ControlHubApp {
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
-        let active_sessions_after_launch = self.phones.len().saturating_add(1);
+        let active_sessions_after_launch = if MAX_CONCURRENT_SESSIONS <= 1 {
+            1
+        } else {
+            self.phones.len().saturating_add(1)
+        };
         let clip_guard = Some(self.clipboard_guard.clone());
         std::thread::spawn(move || {
+            if MAX_CONCURRENT_SESSIONS <= 1 && had_active {
+                // Allow WASAPI audio, AirPlay ports, scrcpy-server, and CoreDevice tunnel
+                // to settle cleanly before opening the replacement device.
+                std::thread::sleep(Duration::from_millis(180));
+            }
             let res = cb
                 .start_mirror_with_context(req, &cfg, active_sessions_after_launch, clip_guard)
                 .map_err(|e| e.to_string());
@@ -1747,6 +1761,9 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                 self.rebalance_window_budgets();
                             }
                             return;
+                        }
+                        if MAX_CONCURRENT_SESSIONS <= 1 && !self.phones.is_empty() {
+                            self.shutdown_all_phones();
                         }
                         let sid = launch.session_id;
                         let shutdown_on_err = launch.shutdown_tx.clone();

@@ -29,6 +29,7 @@ pub struct Strings {
     // Mini bar & quick controls
     pub mini_not_connected: &'static str,
     pub btn_connect: &'static str,
+    pub btn_switch: &'static str,
     pub btn_disconnect: &'static str,
     pub btn_close: &'static str,
     pub btn_cancel: &'static str,
@@ -265,6 +266,7 @@ pub const VI: Strings = Strings {
 
     mini_not_connected: "Chưa kết nối iPhone",
     btn_connect: "Kết nối",
+    btn_switch: "Chuyển",
     btn_disconnect: "Ngắt",
     btn_close: "Đóng",
     btn_cancel: "Hủy",
@@ -511,6 +513,7 @@ pub const EN: Strings = Strings {
 
     mini_not_connected: "No iPhone connected",
     btn_connect: "Connect",
+    btn_switch: "Switch",
     btn_disconnect: "Disconnect",
     btn_close: "Close",
     btn_cancel: "Cancel",

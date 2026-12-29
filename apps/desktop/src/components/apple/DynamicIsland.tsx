@@ -10,6 +10,7 @@ interface DynamicIslandProps {
   activeSession: LiveSession | null;
   scanning: boolean;
   connecting: boolean;
+  switching?: boolean;
   toast: ToastNotice | null;
   strings: UiStrings;
   onClick?: () => void;
@@ -20,6 +21,7 @@ export function DynamicIsland({
   activeSession,
   scanning,
   connecting,
+  switching = false,
   toast,
   strings,
   onClick,
@@ -105,7 +107,7 @@ export function DynamicIsland({
             className="flex items-center gap-1.5 whitespace-nowrap"
           >
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0a84ff]" />
-            <span>{strings.islandConnecting}</span>
+            <span>{switching ? strings.islandSwitching : strings.islandConnecting}</span>
           </motion.div>
         )}
 

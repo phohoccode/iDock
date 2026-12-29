@@ -52,7 +52,7 @@ pub use input::{HardwareButton, InputBackend, KeyAction, Point, ScreenSize, Touc
 pub use multi_device::{
     ClipboardLoopGuard, ClipboardOrigin, MultiDeviceResourceBudget, PhysicalDeviceId,
     ResourceLease, SessionBudgetAllocation, SessionCancellation, SessionGeneration, SessionId,
-    SessionLifecycle, TransportId,
+    SessionLifecycle, TransportId, MAX_CONCURRENT_SESSIONS,
 };
 pub use network_stats::{
     classify_network_health, NetworkHealthClass, RtcpReportMetrics, RtpNetworkStats,

@@ -13,7 +13,9 @@ use crate::layout::PhoneOrientation;
 use crate::phone_window::PhoneWindow;
 use crate::scheduler::FrameReadyNotifier;
 use crate::{spawn_frame_wakeup, wake_proxy, HubMirrorLaunch};
-use idock_core::{HardwareButton, IdockError, Result, SessionId, VietnameseInputMode};
+use idock_core::{
+    HardwareButton, IdockError, Result, SessionId, VietnameseInputMode, MAX_CONCURRENT_SESSIONS,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,10 +65,16 @@ pub enum MirrorWindowNotification {
 enum MirrorManagerEvent {
     OpenSession {
         launch: Box<HubMirrorLaunch>,
+        reply: Option<oneshot::Sender<Result<()>>>,
     },
     PhoneFrameReady(SessionId),
-    CloseSession(SessionId),
-    CloseAll,
+    CloseSession {
+        session_id: SessionId,
+        reply: Option<oneshot::Sender<bool>>,
+    },
+    CloseAll {
+        reply: Option<oneshot::Sender<usize>>,
+    },
     FocusSession(SessionId),
     PressButton {
         session_id: SessionId,
@@ -174,18 +182,67 @@ impl PhoneWindowManagerHandle {
         self.proxy
             .send_event(MirrorManagerEvent::OpenSession {
                 launch: Box::new(launch),
+                reply: None,
             })
             .map_err(|_| IdockError::Window("Mirror window manager is closed".into()))
     }
 
+    /// Opens a floating mirror window on the dedicated OS thread and awaits actual
+    /// `PhoneWindow::create` completion (so failures roll back cleanly before UI updates).
+    pub async fn open_session_and_wait(&self, launch: HubMirrorLaunch) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.proxy
+            .send_event(MirrorManagerEvent::OpenSession {
+                launch: Box::new(launch),
+                reply: Some(tx),
+            })
+            .map_err(|_| IdockError::Window("Mirror window manager is closed".into()))?;
+        rx.await
+            .map_err(|_| IdockError::Window("Mirror window thread stopped during open".into()))?
+    }
+
     pub fn close_session(&self, session_id: SessionId) {
-        let _ = self
+        let _ = self.proxy.send_event(MirrorManagerEvent::CloseSession {
+            session_id,
+            reply: None,
+        });
+    }
+
+    /// Closes a specific session and waits until its `PhoneWindow` (`wgpu::Surface` + `winit::Window`)
+    /// is completely dropped and `shutdown_tx` has fired.
+    pub async fn close_session_and_wait(&self, session_id: SessionId) -> bool {
+        let (tx, rx) = oneshot::channel();
+        if self
             .proxy
-            .send_event(MirrorManagerEvent::CloseSession(session_id));
+            .send_event(MirrorManagerEvent::CloseSession {
+                session_id,
+                reply: Some(tx),
+            })
+            .is_err()
+        {
+            return false;
+        }
+        rx.await.unwrap_or(false)
     }
 
     pub fn close_all(&self) {
-        let _ = self.proxy.send_event(MirrorManagerEvent::CloseAll);
+        let _ = self
+            .proxy
+            .send_event(MirrorManagerEvent::CloseAll { reply: None });
+    }
+
+    /// Closes every active mirror window and awaits full teardown completion, returning how many
+    /// windows were closed. Used as a race-free barrier before switching devices.
+    pub async fn close_all_and_wait(&self) -> usize {
+        let (tx, rx) = oneshot::channel();
+        if self
+            .proxy
+            .send_event(MirrorManagerEvent::CloseAll { reply: Some(tx) })
+            .is_err()
+        {
+            return 0;
+        }
+        rx.await.unwrap_or(0)
     }
 
     pub fn focus_session(&self, session_id: SessionId) {
@@ -303,27 +360,33 @@ impl MirrorManagerApp {
             .find(|p| p.session_id == session_id)
     }
 
-    fn close_by_session(&mut self, session_id: SessionId) {
+    fn close_by_session(&mut self, session_id: SessionId) -> bool {
         let wid = self
             .phones
             .iter()
             .find(|(_, p)| p.session_id == session_id)
             .map(|(w, _)| *w);
         if let Some(w) = wid {
-            if let Some(managed) = self.phones.remove(&w) {
+            if let Some(mut managed) = self.phones.remove(&w) {
                 managed.window.shutdown();
+                drop(managed);
                 (self.on_notify)(MirrorWindowNotification::SessionClosed { session_id });
+                return true;
             }
         }
+        false
     }
 
-    fn shutdown_all(&mut self) {
+    fn shutdown_all(&mut self) -> usize {
         let drained: Vec<_> = self.phones.drain().map(|(_, p)| p).collect();
-        for p in drained {
+        let count = drained.len();
+        for mut p in drained {
             let sid = p.session_id;
             p.window.shutdown();
+            drop(p);
             (self.on_notify)(MirrorWindowNotification::SessionClosed { session_id: sid });
         }
+        count
     }
 
     fn flush_pending_drops(&mut self) {
@@ -350,7 +413,16 @@ impl ApplicationHandler<MirrorManagerEvent> for MirrorManagerApp {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: MirrorManagerEvent) {
         match event {
-            MirrorManagerEvent::OpenSession { launch } => {
+            MirrorManagerEvent::OpenSession { launch, reply } => {
+                // Enforce single-active-session invariant inside the dedicated render loop so
+                // two `wgpu` swapchains never contend on the same OS thread.
+                if MAX_CONCURRENT_SESSIONS <= 1 && !self.phones.is_empty() {
+                    let closed = self.shutdown_all();
+                    info!(
+                        closed,
+                        "Enforced MAX_CONCURRENT_SESSIONS=1 before opening new mirror window"
+                    );
+                }
                 let mut launch = *launch;
                 let sid = launch.session_id;
                 let phys = launch.physical_id.clone();
@@ -399,6 +471,9 @@ impl ApplicationHandler<MirrorManagerEvent> for MirrorManagerApp {
                                 last_reported_landscape: is_landscape,
                             },
                         );
+                        if let Some(tx) = reply {
+                            let _ = tx.send(Ok(()));
+                        }
                         (self.on_notify)(MirrorWindowNotification::SessionOpened {
                             session_id: sid,
                             always_on_top,
@@ -409,9 +484,13 @@ impl ApplicationHandler<MirrorManagerEvent> for MirrorManagerApp {
                     Err(e) => {
                         let _ = shutdown_on_err.send_replace(true);
                         warn!("Dedicated mirror thread failed creating PhoneWindow: {e}");
+                        let err_msg = e.to_string();
+                        if let Some(tx) = reply {
+                            let _ = tx.send(Err(e));
+                        }
                         (self.on_notify)(MirrorWindowNotification::SessionOpenFailed {
                             session_id: sid,
-                            error: e.to_string(),
+                            error: err_msg,
                         });
                     }
                 }
@@ -444,11 +523,17 @@ impl ApplicationHandler<MirrorManagerEvent> for MirrorManagerApp {
                     });
                 }
             }
-            MirrorManagerEvent::CloseSession(session_id) => {
-                self.close_by_session(session_id);
+            MirrorManagerEvent::CloseSession { session_id, reply } => {
+                let closed = self.close_by_session(session_id);
+                if let Some(tx) = reply {
+                    let _ = tx.send(closed);
+                }
             }
-            MirrorManagerEvent::CloseAll => {
-                self.shutdown_all();
+            MirrorManagerEvent::CloseAll { reply } => {
+                let closed = self.shutdown_all();
+                if let Some(tx) = reply {
+                    let _ = tx.send(closed);
+                }
             }
             MirrorManagerEvent::FocusSession(session_id) => {
                 if let Some(managed) = self.find_by_session_mut(session_id) {
@@ -613,7 +698,7 @@ impl ApplicationHandler<MirrorManagerEvent> for MirrorManagerApp {
         };
 
         if outcome.closed {
-            if let Some(removed) = self.phones.remove(&window_id) {
+            if let Some(mut removed) = self.phones.remove(&window_id) {
                 removed.window.shutdown();
             }
             (self.on_notify)(MirrorWindowNotification::SessionClosed { session_id: sid });

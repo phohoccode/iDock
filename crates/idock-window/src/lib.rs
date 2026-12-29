@@ -117,7 +117,7 @@ pub fn run_mirror_window(
         .run_app(&mut app)
         .map_err(|e| IdockError::Window(e.to_string()))?;
 
-    if let Some(phone) = app.phone.take() {
+    if let Some(mut phone) = app.phone.take() {
         phone.shutdown();
     }
     Ok(())

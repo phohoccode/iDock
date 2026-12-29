@@ -44,6 +44,9 @@ pub struct DesktopAppState {
     pub sessions: Mutex<HashMap<SessionId, ActiveSessionMeta>>,
     pub active_session_id: Mutex<Option<SessionId>>,
     pub connecting_keys: Mutex<HashSet<String>>,
+    /// Serializes connect / auto-switch / disconnect transitions so rapid user clicks never
+    /// race teardown against a new mirror launch.
+    pub session_transition_lock: tokio::sync::Mutex<()>,
     pub transfer_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub thumb_semaphore: Arc<Semaphore>,
 }
@@ -87,6 +90,41 @@ impl DesktopAppState {
 
     pub fn active_session_count(&self) -> usize {
         self.sessions.lock().map(|s| s.len()).unwrap_or(0)
+    }
+
+    /// Removes a closed/failed session from state maps, clears its clipboard loop guard entry,
+    /// and updates `active_session_id` cleanly.
+    pub fn cleanup_session_meta(&self, sid: SessionId) {
+        self.clipboard_guard.remove_session(sid);
+        if let Ok(mut map) = self.sessions.lock() {
+            map.remove(&sid);
+        }
+        if let Ok(mut active) = self.active_session_id.lock() {
+            if *active == Some(sid) {
+                *active = self
+                    .sessions
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.keys().next().copied());
+            }
+        }
+    }
+
+    /// Clears all tracked session metadata and clipboard guard entries (used before auto-switching
+    /// in single-active-session mode). Returns the removed `SessionId`s.
+    pub fn drain_all_session_meta(&self) -> Vec<SessionId> {
+        let removed: Vec<SessionId> = self
+            .sessions
+            .lock()
+            .map(|mut map| map.drain().map(|(sid, _)| sid).collect())
+            .unwrap_or_default();
+        for sid in &removed {
+            self.clipboard_guard.remove_session(*sid);
+        }
+        if let Ok(mut active) = self.active_session_id.lock() {
+            *active = None;
+        }
+        removed
     }
 
     /// Recomputes and broadcasts per-session resource & presentation FPS budgets across all live

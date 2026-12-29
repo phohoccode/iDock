@@ -5,7 +5,7 @@ use crate::dto::{
 use crate::state::{ActiveSessionMeta, DesktopAppState};
 use idock_core::{
     AudioControlState, ConnectionType, DevicePlatform, HardwareButton, IdockConfig, MediaItem,
-    RemoteFileEntry, SessionId, TransferSummary,
+    RemoteFileEntry, SessionId, TransferSummary, MAX_CONCURRENT_SESSIONS,
 };
 use idock_diagnostics::{CheckStatus, FixAction};
 use idock_window::{
@@ -93,6 +93,10 @@ pub async fn start_mirror(
     state: State<'_, Arc<DesktopAppState>>,
     req: StartMirrorRequestDto,
 ) -> Result<SessionsPayloadDto, Box<ActionResultDto>> {
+    // Serialize every connect / auto-switch / disconnect transition so clicking across devices
+    // rapidly can never spawn concurrent windows or race teardown.
+    let _transition_guard = state.session_transition_lock.lock().await;
+
     let req_key = if req.kind == "airplay" {
         "__airplay__".to_string()
     } else {
@@ -124,7 +128,7 @@ pub async fn start_mirror(
         return Ok(state.sessions_payload());
     }
 
-    // Guard against double-click launch races on the same device
+    // Guard against concurrent launches while a transition is in progress
     {
         let mut connecting = state.connecting_keys.lock().map_err(|e| {
             Box::new(ActionResultDto {
@@ -133,8 +137,19 @@ pub async fn start_mirror(
                 error: None,
             })
         })?;
-        if !connecting.insert(req_key.clone()) {
+        if !connecting.is_empty() || !connecting.insert(req_key.clone()) {
             return Ok(state.sessions_payload());
+        }
+    }
+
+    // Single-Active-Session Auto-Switch: cleanly close any existing mirror window and wait for
+    // full teardown + resource settle before starting the newly selected device.
+    if MAX_CONCURRENT_SESSIONS <= 1 && state.active_session_count() > 0 {
+        let _removed = state.drain_all_session_meta();
+        emit_sessions(&app, &state);
+        let closed_windows = state.mirror_mgr.close_all_and_wait().await;
+        if closed_windows > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(180)).await;
         }
     }
 
@@ -153,7 +168,11 @@ pub async fn start_mirror(
 
     let st = state.inner().clone();
     let cfg = st.config_clone();
-    let active_count = st.active_session_count();
+    let active_count = if MAX_CONCURRENT_SESSIONS <= 1 {
+        1
+    } else {
+        st.active_session_count().saturating_add(1)
+    };
     let clipboard_guard = st.clipboard_guard.clone();
 
     let launch_res = tokio::task::spawn_blocking(move || {
@@ -209,6 +228,9 @@ pub async fn start_mirror(
 
     // Register session metadata before opening the native winit/wgpu window
     if let Ok(mut map) = state.sessions.lock() {
+        if MAX_CONCURRENT_SESSIONS <= 1 {
+            map.clear();
+        }
         map.insert(
             session_id,
             ActiveSessionMeta {
@@ -232,12 +254,11 @@ pub async fn start_mirror(
         *active = Some(session_id);
     }
 
-    // Open native GPU floating mirror window on dedicated OS thread
-    let open_res = state.mirror_mgr.open_session(launch);
+    // Open native GPU floating mirror window on dedicated OS thread and await actual creation
+    let open_res = state.mirror_mgr.open_session_and_wait(launch).await;
     if let Err(err) = open_res {
-        if let Ok(mut map) = state.sessions.lock() {
-            map.remove(&session_id);
-        }
+        state.cleanup_session_meta(session_id);
+        emit_sessions(&app, &state);
         let loc = state.localize_err(&err.to_string());
         return Err(Box::new(ActionResultDto {
             ok: false,
@@ -257,20 +278,10 @@ pub async fn stop_mirror(
     state: State<'_, Arc<DesktopAppState>>,
     session_id: u64,
 ) -> Result<SessionsPayloadDto, String> {
+    let _transition_guard = state.session_transition_lock.lock().await;
     let sid = SessionId(session_id);
-    state.mirror_mgr.close_session(sid);
-    if let Ok(mut map) = state.sessions.lock() {
-        map.remove(&sid);
-    }
-    if let Ok(mut active) = state.active_session_id.lock() {
-        if *active == Some(sid) {
-            *active = state
-                .sessions
-                .lock()
-                .ok()
-                .and_then(|m| m.keys().next().copied());
-        }
-    }
+    let _ = state.mirror_mgr.close_session_and_wait(sid).await;
+    state.cleanup_session_meta(sid);
     state.rebalance_budgets();
     emit_sessions(&app, &state);
     Ok(state.sessions_payload())

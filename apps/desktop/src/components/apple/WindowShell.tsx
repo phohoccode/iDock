@@ -15,6 +15,7 @@ interface WindowShellProps {
   activeSession: LiveSession | null;
   scanning: boolean;
   connecting: boolean;
+  switching?: boolean;
   toast: ToastNotice | null;
   strings: UiStrings;
   onRescan: () => void;
@@ -30,6 +31,7 @@ export function WindowShell({
   activeSession,
   scanning,
   connecting,
+  switching = false,
   toast,
   strings,
   onRescan,
@@ -71,6 +73,7 @@ export function WindowShell({
             activeSession={activeSession}
             scanning={scanning}
             connecting={connecting}
+            switching={switching}
             toast={toast}
             strings={strings}
             onClick={onIslandClick}

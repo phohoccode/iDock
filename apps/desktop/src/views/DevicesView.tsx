@@ -47,6 +47,7 @@ interface DevicesViewProps {
   activeSession: LiveSession | null;
   scanning: boolean;
   connectingKey: string | null;
+  isSwitching?: boolean;
   busyAction: string | null;
   connectError: LocalizedError | null;
   audioOutputDevice: string | null;
@@ -79,6 +80,7 @@ export function DevicesView({
   activeSession,
   scanning,
   connectingKey,
+  isSwitching = false,
   busyAction,
   connectError,
   audioOutputDevice,
@@ -111,6 +113,8 @@ export function DevicesView({
 
   const airplaySession = sessions.find((s) => s.isAirplay) ?? null;
   const isAirplayConnecting = connectingKey === "airplay";
+  const anyConnecting = connectingKey !== null;
+  const hasAnyActiveSession = sessions.length > 0;
 
   return (
     <div className="space-y-4">
@@ -310,6 +314,7 @@ export function DevicesView({
                           <IosButton
                             variant="tinted"
                             size="xs"
+                            disabled={anyConnecting}
                             title={strings.btnShowWindow}
                             onClick={() => onFocusSession(live.sessionId)}
                           >
@@ -318,6 +323,7 @@ export function DevicesView({
                           <IosButton
                             variant="danger"
                             size="xs"
+                            disabled={anyConnecting}
                             onClick={() => onStopSession(live.sessionId)}
                           >
                             <Square className="h-2.5 w-2.5 fill-current" />
@@ -326,20 +332,26 @@ export function DevicesView({
                         </div>
                       ) : (
                         <IosButton
-                          variant="primary"
+                          variant={hasAnyActiveSession ? "secondary" : "primary"}
                           size="sm"
-                          disabled={isConnecting || dev.androidUnauthorized}
+                          disabled={anyConnecting || dev.androidUnauthorized}
                           onClick={() => onConnectDevice(dev, preferConn)}
                         >
                           {isConnecting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                          {isConnecting ? strings.btnConnecting : strings.btnConnect}
+                          {isConnecting
+                            ? isSwitching
+                              ? strings.btnSwitching
+                              : strings.btnConnecting
+                            : hasAnyActiveSession
+                              ? strings.btnSwitchDevice
+                              : strings.btnConnect}
                         </IosButton>
                       )}
 
                       {!live && dev.hasUsb && dev.hasWifi && (
                         <button
                           type="button"
-                          disabled={isConnecting}
+                          disabled={anyConnecting}
                           onClick={() => onConnectDevice(dev, "wifi")}
                           className="cursor-pointer text-[11px] font-semibold text-[var(--accent)] hover:underline disabled:opacity-45"
                         >
@@ -835,6 +847,7 @@ export function DevicesView({
               <IosButton
                 variant="tinted"
                 size="xs"
+                disabled={anyConnecting}
                 title={strings.btnShowWindow}
                 onClick={() => onFocusSession(airplaySession.sessionId)}
               >
@@ -843,6 +856,7 @@ export function DevicesView({
               <IosButton
                 variant="danger"
                 size="xs"
+                disabled={anyConnecting}
                 onClick={() => onStopSession(airplaySession.sessionId)}
               >
                 <Square className="h-2.5 w-2.5 fill-current" />
@@ -853,11 +867,17 @@ export function DevicesView({
             <IosButton
               variant="secondary"
               size="xs"
-              disabled={isAirplayConnecting}
+              disabled={anyConnecting}
               onClick={onStartAirPlay}
             >
               {isAirplayConnecting && <Loader2 className="h-3 w-3 animate-spin" />}
-              {isAirplayConnecting ? strings.btnConnecting : strings.airplayBtn}
+              {isAirplayConnecting
+                ? isSwitching
+                  ? strings.btnSwitching
+                  : strings.btnConnecting
+                : hasAnyActiveSession
+                  ? strings.airplaySwitchBtn
+                  : strings.airplayBtn}
             </IosButton>
           )}
         </div>

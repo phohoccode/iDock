@@ -70,27 +70,14 @@ fn main() {
                 MirrorWindowNotification::SessionOpenFailed { session_id, error } => {
                     error!(session_id = session_id.0, %error, "Native PhoneWindow failed to open");
                     if let (Some(app), Some(st)) = (app_opt, state_opt) {
-                        if let Ok(mut map) = st.sessions.lock() {
-                            map.remove(&session_id);
-                        }
+                        st.cleanup_session_meta(session_id);
                         st.rebalance_budgets();
                         let _ = app.emit("idock://sessions-changed", &st.sessions_payload());
                     }
                 }
                 MirrorWindowNotification::SessionClosed { session_id } => {
                     if let (Some(app), Some(st)) = (app_opt, state_opt) {
-                        if let Ok(mut map) = st.sessions.lock() {
-                            map.remove(&session_id);
-                        }
-                        if let Ok(mut active) = st.active_session_id.lock() {
-                            if *active == Some(session_id) {
-                                *active = st
-                                    .sessions
-                                    .lock()
-                                    .ok()
-                                    .and_then(|m| m.keys().next().copied());
-                            }
-                        }
+                        st.cleanup_session_meta(session_id);
                         st.rebalance_budgets();
                         let _ = app.emit("idock://sessions-changed", &st.sessions_payload());
                     }
@@ -166,6 +153,7 @@ fn main() {
         sessions: Mutex::new(HashMap::new()),
         active_session_id: Mutex::new(None),
         connecting_keys: Mutex::new(HashSet::new()),
+        session_transition_lock: tokio::sync::Mutex::new(()),
         transfer_cancel: Mutex::new(None),
         thumb_semaphore: Arc::new(Semaphore::new(4)),
     });

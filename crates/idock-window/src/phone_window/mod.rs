@@ -259,7 +259,24 @@ impl PhoneWindow {
         self.display_power_on
     }
 
-    pub(crate) fn shutdown(&self) {
+    /// Releases any active live touch or pinch gesture immediately so closing, switching,
+    /// or losing window focus never leaves a stuck touch on iPhone or Android.
+    pub(crate) fn release_active_touch(&mut self) {
+        if let Some(press) = self.left_press.take() {
+            if press.live_touch_active {
+                let pt = self.window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1);
+                self.input_dispatcher.send(InputCommand::TouchUp(pt));
+            } else if press.live_pinch_active {
+                self.input_dispatcher.send(InputCommand::PinchEnd {
+                    center: press.ios_start,
+                    radius: press.pinch_last_radius,
+                });
+            }
+        }
+    }
+
+    pub(crate) fn shutdown(&mut self) {
+        self.release_active_touch();
         let _ = self.shutdown_tx.send_replace(true);
     }
 

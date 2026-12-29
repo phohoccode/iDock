@@ -974,17 +974,20 @@ impl CliHubCallbacks {
         };
         ensure_host_preflight(&self.registry, mode)?;
         let telemetry = TelemetryTracker::new();
+        let effective_sessions = active_sessions.max(1);
         let budget = MultiDeviceResourceBudget::compute_allocation_for_platform(
             DevicePlatform::Android,
-            active_sessions,
+            effective_sessions,
             true,
             config.android_target_fps.budget_request_fps(),
             config.android_budget_bitrate_ceiling_mbps(),
         );
+        let clipboard_active = Arc::new(std::sync::atomic::AtomicBool::new(true));
         type ClipboardSink = Arc<dyn Fn(&str) + Send + Sync>;
         let on_device_clipboard: Option<ClipboardSink> = if config.enable_clipboard_sync {
-            Some(Arc::new(|text: &str| {
-                if !text.is_empty() {
+            let active_flag = Arc::clone(&clipboard_active);
+            Some(Arc::new(move |text: &str| {
+                if !text.is_empty() && active_flag.load(std::sync::atomic::Ordering::Acquire) {
                     let _ = DesktopClipboard::set_text(text);
                 }
             }))
@@ -1003,6 +1006,18 @@ impl CliHubCallbacks {
                 on_device_clipboard,
                 telemetry.clone(),
             ))?;
+        {
+            let mut stop_rx = sess.shutdown_tx.subscribe();
+            let active_flag = Arc::clone(&clipboard_active);
+            self.rt_handle.spawn(async move {
+                while !*stop_rx.borrow() {
+                    if stop_rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+                active_flag.store(false, std::sync::atomic::Ordering::Release);
+            });
+        }
 
         let conn_lbl = if is_wifi { "Wi-Fi" } else { "USB" };
         let title = format!("iDock — {} [Android {conn_lbl}]", sess.device_name);

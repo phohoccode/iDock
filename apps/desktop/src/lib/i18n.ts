@@ -16,6 +16,7 @@ export interface UiStrings {
   islandReady: string;
   islandScanning: string;
   islandConnecting: string;
+  islandSwitching: string;
   islandScreensActive: (n: number) => string;
 
   // Devices View
@@ -25,6 +26,8 @@ export interface UiStrings {
   btnRescan: string;
   btnConnect: string;
   btnConnecting: string;
+  btnSwitchDevice: string;
+  btnSwitching: string;
   btnDisconnect: string;
   btnShowWindow: string;
   btnEnableWifi: string;
@@ -78,6 +81,7 @@ export interface UiStrings {
   airplayTitle: string;
   airplayDesc: string;
   airplayBtn: string;
+  airplaySwitchBtn: string;
   airplayRunning: string;
   airplayViewOnlyHint: string;
 
@@ -201,6 +205,7 @@ const VI: UiStrings = {
   islandReady: "iDock · Sẵn sàng",
   islandScanning: "Đang quét thiết bị…",
   islandConnecting: "Đang kết nối màn hình…",
+  islandSwitching: "Đang chuyển thiết bị…",
   islandScreensActive: (n) => `${n} màn hình đang bật`,
 
   sectionDevices: "THIẾT BỊ CỦA BẠN",
@@ -210,6 +215,8 @@ const VI: UiStrings = {
   btnRescan: "Quét lại",
   btnConnect: "Chiếu màn hình",
   btnConnecting: "Đang mở…",
+  btnSwitchDevice: "Chuyển sang",
+  btnSwitching: "Đang chuyển…",
   btnDisconnect: "Ngắt",
   btnShowWindow: "Hiện cửa sổ",
   btnEnableWifi: "Bật Wi-Fi",
@@ -260,6 +267,7 @@ const VI: UiStrings = {
   airplayTitle: "Chiếu nhanh AirPlay",
   airplayDesc: "Không cần cáp · Chỉ xem & nghe",
   airplayBtn: "Mở AirPlay",
+  airplaySwitchBtn: "Chuyển AirPlay",
   airplayRunning: "Đang bật",
   airplayViewOnlyHint: "AirPlay chỉ hỗ trợ xem màn hình & nghe âm thanh, dùng các nút cửa sổ bên dưới.",
 
@@ -383,6 +391,7 @@ const EN: UiStrings = {
   islandReady: "iDock · Ready",
   islandScanning: "Scanning devices…",
   islandConnecting: "Connecting screen…",
+  islandSwitching: "Switching device…",
   islandScreensActive: (n) => `${n} active screens`,
 
   sectionDevices: "YOUR DEVICES",
@@ -392,6 +401,8 @@ const EN: UiStrings = {
   btnRescan: "Rescan",
   btnConnect: "Mirror Screen",
   btnConnecting: "Opening…",
+  btnSwitchDevice: "Switch",
+  btnSwitching: "Switching…",
   btnDisconnect: "Stop",
   btnShowWindow: "Focus Window",
   btnEnableWifi: "Enable Wi-Fi",
@@ -442,6 +453,7 @@ const EN: UiStrings = {
   airplayTitle: "Quick AirPlay",
   airplayDesc: "Cable-free · View & listen only",
   airplayBtn: "Start AirPlay",
+  airplaySwitchBtn: "Switch to AirPlay",
   airplayRunning: "Active",
   airplayViewOnlyHint: "AirPlay supports viewing & audio only; use the window controls below.",
 

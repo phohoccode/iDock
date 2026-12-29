@@ -93,6 +93,7 @@ export function App() {
   const [miniMode, setMiniMode] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [connectingKey, setConnectingKey] = useState<string | null>(null);
+  const [isSwitchingDevice, setIsSwitchingDevice] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<LocalizedError | null>(null);
 
@@ -387,9 +388,19 @@ export function App() {
     }
   }, [showToast, strings.toastResetDone]);
 
-  // Mirroring actions
+  // Mirroring actions (single-active-session auto-switch with global transition lock)
   const handleConnectDevice = useCallback(
     async (dev: MergedDevice, preferConn: "usb" | "wifi") => {
+      if (connectingKey !== null) return;
+      const alreadyLive = sessions.find(
+        (s) => !s.isAirplay && (s.physicalId === dev.physicalId || s.udid === dev.udid),
+      );
+      if (alreadyLive) {
+        await api.focusSession(alreadyLive.sessionId);
+        return;
+      }
+      const switching = sessions.length > 0;
+      setIsSwitchingDevice(switching);
       setConnectingKey(dev.physicalId);
       setConnectError(null);
       try {
@@ -417,9 +428,10 @@ export function App() {
         }
       } finally {
         setConnectingKey(null);
+        setIsSwitchingDevice(false);
       }
     },
-    [showToast],
+    [connectingKey, sessions, showToast],
   );
 
   const handleStartAirPlay = useCallback(async () => {
@@ -428,7 +440,9 @@ export function App() {
       await api.focusSession(existing.sessionId);
       return;
     }
-    if (connectingKey === "airplay") return;
+    if (connectingKey !== null) return;
+    const switching = sessions.length > 0;
+    setIsSwitchingDevice(switching);
     setConnectingKey("airplay");
     setConnectError(null);
     try {
@@ -444,6 +458,7 @@ export function App() {
       }
     } finally {
       setConnectingKey(null);
+      setIsSwitchingDevice(false);
     }
   }, [connectingKey, sessions, showToast]);
 
@@ -741,6 +756,7 @@ export function App() {
           activeSession={activeSession}
           scanning={scanning}
           connecting={connectingKey !== null}
+          switching={isSwitchingDevice}
           toast={toast}
           strings={strings}
           onRescan={() => {
@@ -791,6 +807,7 @@ export function App() {
                   activeSession={activeSession}
                   scanning={scanning}
                   connectingKey={connectingKey}
+                  isSwitching={isSwitchingDevice}
                   busyAction={busyAction}
                   connectError={connectError}
                   audioOutputDevice={config.audio_output_device}

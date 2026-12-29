@@ -33,17 +33,7 @@ impl PhoneWindow {
             }
             WindowEvent::Focused(false) => {
                 // Release any active press or live pinch when window loses focus so touch never sticks (T04)
-                if let Some(press) = self.left_press.take() {
-                    if press.live_touch_active {
-                        let pt = self.window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1);
-                        self.input_dispatcher.send(InputCommand::TouchUp(pt));
-                    } else if press.live_pinch_active {
-                        self.input_dispatcher.send(InputCommand::PinchEnd {
-                            center: press.ios_start,
-                            radius: press.pinch_last_radius,
-                        });
-                    }
-                }
+                self.release_active_touch();
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();

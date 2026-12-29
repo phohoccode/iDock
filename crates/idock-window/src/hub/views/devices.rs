@@ -294,39 +294,56 @@ pub(super) fn draw_ios_devices_tab(
                                 intents.push(UiIntent::StopMirror(sess.session_id));
                             }
                         } else {
-                            ui.add_enabled_ui(!is_global_busy && !dev.android_unauthorized, |ui| {
-                                if ios_button(
-                                    ui,
-                                    s.btn_connect,
-                                    None,
-                                    IosButtonStyle::Primary,
-                                    Some(right_w),
-                                    34.0,
-                                    pal,
-                                )
-                                .on_hover_text(if dev.has_usb {
-                                    s.tooltip_connect_usb
-                                } else {
-                                    s.tooltip_connect_wifi
-                                })
-                                .clicked()
-                                {
-                                    let pref_conn = if dev.has_usb {
-                                        ConnectionType::Usb
+                            let has_other_live = !live_sessions.is_empty();
+                            let any_connecting = !connecting_keys.is_empty();
+                            let cta_label = if has_other_live {
+                                s.btn_switch
+                            } else {
+                                s.btn_connect
+                            };
+                            let cta_style = if has_other_live {
+                                IosButtonStyle::Secondary
+                            } else {
+                                IosButtonStyle::Primary
+                            };
+                            ui.add_enabled_ui(
+                                !is_global_busy && !any_connecting && !dev.android_unauthorized,
+                                |ui| {
+                                    if ios_button(
+                                        ui,
+                                        cta_label,
+                                        None,
+                                        cta_style,
+                                        Some(right_w),
+                                        34.0,
+                                        pal,
+                                    )
+                                    .on_hover_text(if dev.has_usb {
+                                        s.tooltip_connect_usb
                                     } else {
-                                        ConnectionType::Wifi
-                                    };
-                                    let transport_id = dev.preferred_transport_id(pref_conn);
-                                    intents.push(UiIntent::StartMirror(HubMirrorRequest::Device {
-                                        udid: dev.udid.clone(),
-                                        platform: dev.platform,
-                                        physical_id: dev.physical_id.clone(),
-                                        transport_id: Some(transport_id),
-                                        connection: pref_conn,
-                                        ip: dev.wifi_ip.clone(),
-                                    }));
-                                }
-                            });
+                                        s.tooltip_connect_wifi
+                                    })
+                                    .clicked()
+                                    {
+                                        let pref_conn = if dev.has_usb {
+                                            ConnectionType::Usb
+                                        } else {
+                                            ConnectionType::Wifi
+                                        };
+                                        let transport_id = dev.preferred_transport_id(pref_conn);
+                                        intents.push(UiIntent::StartMirror(
+                                            HubMirrorRequest::Device {
+                                                udid: dev.udid.clone(),
+                                                platform: dev.platform,
+                                                physical_id: dev.physical_id.clone(),
+                                                transport_id: Some(transport_id),
+                                                connection: pref_conn,
+                                                ip: dev.wifi_ip.clone(),
+                                            },
+                                        ));
+                                    }
+                                },
+                            );
                         }
                     });
                 });
