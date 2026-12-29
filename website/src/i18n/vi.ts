@@ -4,14 +4,14 @@ export const vi: Dictionary = {
   locale: 'vi',
   htmlLang: 'vi',
   meta: {
-    title: 'iDock — Dùng iPhone ngay trên máy tính Windows',
+    title: 'iDock — Dùng iPhone & Android ngay trên máy tính Windows',
     description:
-      'Xem màn hình iPhone trên Windows, dùng chuột và bàn phím, nghe âm thanh và chuyển ảnh gốc. Tải iDock miễn phí.',
-    ogTitle: 'iDock — Điều khiển iPhone ngay trên Windows',
+      'Xem và điều khiển iPhone, Android trên Windows bằng chuột, bàn phím, nghe âm thanh máy tính và chuyển ảnh gốc. Miễn phí.',
+    ogTitle: 'iDock — Điều khiển iPhone & Android ngay trên Windows',
     ogDescription:
-      'Điều khiển iPhone, nghe qua loa máy tính và chuyển tệp bằng cáp hoặc Wi-Fi.',
+      'Điều khiển iPhone và Android, nghe qua loa máy tính và chuyển tệp bằng cáp USB hoặc Wi-Fi.',
     keywords:
-      'iDock, điều khiển iPhone trên Windows, chiếu màn hình iPhone lên máy tính, truyền ảnh iPhone sang Windows, kéo thả tệp iPhone, âm thanh iPhone trên máy tính, AirPlay Windows, USB Wi-Fi',
+      'iDock, điều khiển iPhone trên Windows, điều khiển Android trên Windows, chiếu màn hình điện thoại lên máy tính, truyền ảnh iPhone Android, kéo thả tệp, âm thanh điện thoại trên máy tính, AirPlay Windows, USB Wi-Fi',
   },
   nav: {
     features: 'Tính năng',
@@ -29,20 +29,20 @@ export const vi: Dictionary = {
   },
   hero: {
     badge: 'Miễn phí · Mã nguồn mở · Windows 10 và 11, 64 bit',
-    titleLine1: 'Điều khiển iPhone',
+    titleLine1: 'Điều khiển điện thoại',
     titleLine2: 'ngay trên Windows.',
     subtitle:
-      'Dùng chuột và bàn phím, nghe âm thanh, chuyển ảnh và tệp giữa iPhone với máy tính.',
+      'Dùng chuột và bàn phím, nghe âm thanh, chuyển ảnh và tệp cho cả iPhone lẫn Android.',
     primaryCta: 'Tải cho Windows',
     secondaryCta: 'Dùng thử',
-    laptopCaption: 'Bảng điều khiển và cửa sổ iPhone trên Windows',
-    simNotice: 'Bạn đang dùng thử với dữ liệu mẫu. Không cần kết nối iPhone.',
+    laptopCaption: 'Bảng điều khiển iDock và cửa sổ điện thoại trên Windows',
+    simNotice: 'Bạn đang dùng thử với dữ liệu mẫu — thử chuyển giữa iPhone và Android.',
     simResetBtn: 'Đặt lại',
     stats: [
-      { value: 'Hình ảnh', label: 'Xem mượt mà trên màn hình lớn' },
-      { value: 'Âm thanh', label: 'Nghe qua loa máy tính' },
-      { value: 'Ảnh và tệp', label: 'Giữ nguyên chất lượng ảnh' },
-      { value: 'Riêng tư', label: 'Kết nối trực tiếp' },
+      { value: 'iPhone & Android', label: 'Một ứng dụng gọn nhẹ cho cả hai' },
+      { value: 'Âm thanh', label: 'Nghe trực tiếp qua loa máy tính' },
+      { value: 'Ảnh và tệp', label: 'Lưu ảnh gốc, kéo thả hai chiều' },
+      { value: 'Riêng tư', label: 'Kết nối trực tiếp, không qua máy chủ' },
     ],
   },
   features: {
@@ -56,49 +56,49 @@ export const vi: Dictionary = {
         icon: 'mirror',
         preset: 'display',
         num: '01',
-        title: 'Xem màn hình iPhone',
-        body: 'Xoay ngang để xem video hoặc xoay dọc để đọc tin nhắn.',
-        scopeNote: 'Dùng cáp USB, Wi-Fi hoặc AirPlay để xem',
+        title: 'Xem màn hình sắc nét',
+        body: 'Chiếu mượt iPhone và Android, xoay ngang xem video, ghim nổi hoặc tắt màn hình Android khi chiếu.',
+        scopeNote: 'Hỗ trợ USB, Wi-Fi cho iPhone & Android, kèm AirPlay trên iPhone',
       },
       {
         icon: 'control',
         preset: 'input',
         num: '02',
-        title: 'Điều khiển bằng chuột và bàn phím',
-        body: 'Bấm để mở ứng dụng, gõ tiếng Việt và sao chép nội dung giữa hai thiết bị.',
-        scopeNote: 'Trên iOS 17 trở lên, hãy bật Chế độ nhà phát triển',
+        title: 'Điều khiển chuột và bàn phím',
+        body: 'Bấm mở ứng dụng, gõ tiếng Việt và sao chép văn bản hai chiều trên iPhone lẫn Android.',
+        scopeNote: 'iPhone iOS 17+ cần Chế độ nhà phát triển; Android cần Gỡ lỗi USB',
       },
       {
         icon: 'audio',
         preset: 'audio',
         num: '03',
-        title: 'Nghe qua máy tính',
-        body: 'Nghe nhạc và xem video bằng loa hoặc tai nghe đang kết nối với máy tính.',
-        scopeNote: 'Dùng được qua USB, Wi-Fi và AirPlay',
+        title: 'Nghe qua loa máy tính',
+        body: 'Nghe nhạc và video từ điện thoại bằng loa hoặc tai nghe Windows, đổi thiết bị phát ngay trong cài đặt.',
+        scopeNote: 'Hỗ trợ iPhone (USB, Wi-Fi, AirPlay) và từ Android 11 trở lên',
       },
       {
         icon: 'photos',
         preset: 'photos',
         num: '04',
-        title: 'Lưu ảnh và video',
-        body: 'Chọn nhiều ảnh và video cùng lúc, rồi lưu bản gốc về máy tính.',
-        scopeNote: 'Dùng cáp USB để lưu ảnh mà không cần bật Chế độ nhà phát triển',
+        title: 'Lưu ảnh và video gốc',
+        body: 'Duyệt lưới ảnh tự giãn rộng khi phóng to cửa sổ, rồi lưu bản gốc về máy tính.',
+        scopeNote: 'Hỗ trợ iPhone và Android qua USB hoặc Wi-Fi, không nén ảnh',
       },
       {
         icon: 'files',
         preset: 'files',
         num: '05',
         title: 'Chuyển tệp hai chiều',
-        body: 'Kéo tài liệu vào thư mục iDock trên iPhone hoặc kéo tệp về máy tính.',
-        scopeNote: 'Chỉ truy cập thư mục iDock và ứng dụng cho phép chia sẻ tệp',
+        body: 'Kéo thả tài liệu giữa Windows với thư mục iDock trên cả iPhone lẫn Android.',
+        scopeNote: 'Truy cập an toàn trong thư mục iDock và ứng dụng chia sẻ tệp',
       },
       {
         icon: 'connect',
         preset: 'handoff',
         num: '06',
-        title: 'Dùng cáp hoặc Wi-Fi',
-        body: 'Sau lần thiết lập đầu tiên, rút cáp để chuyển sang Wi-Fi và cắm lại để dùng USB.',
-        scopeNote: 'Ghép đôi bằng cáp một lần, rồi dùng chung mạng Wi-Fi',
+        title: 'USB, Wi-Fi và chuyển nhanh',
+        body: 'Rút cáp dùng Wi-Fi không dây và chuyển nhanh giữa nhiều điện thoại ngay trong một cửa sổ.',
+        scopeNote: 'Ghép đôi qua cáp một lần rồi dùng chung Wi-Fi nội bộ',
       },
     ],
     connectivity: {
@@ -109,79 +109,79 @@ export const vi: Dictionary = {
         {
           id: 'usb',
           flowLabel: 'USB',
-          badge: 'Có dây',
+          badge: 'Có dây · iPhone & Android',
           title: 'Dùng cáp USB',
-          summary: 'Cài Apple Devices để Windows nhận ra iPhone khi bạn cắm cáp.',
-          requirement: 'Chép ảnh và tệp qua cáp không cần bật Chế độ nhà phát triển.',
+          summary: 'Cắm cáp để chiếu hình, điều khiển, nghe tiếng và lưu ảnh nhanh cho cả iPhone lẫn Android.',
+          requirement: 'iPhone cần Apple Devices; Android chỉ cần bật Gỡ lỗi USB.',
         },
         {
           id: 'wifi',
           flowLabel: 'Wi-Fi',
-          badge: 'Không dây',
+          badge: 'Không dây · iPhone & Android',
           title: 'Dùng Wi-Fi',
-          summary: 'Ghép đôi bằng cáp một lần để điều khiển iPhone và chuyển tệp qua Wi-Fi.',
-          requirement: 'Dùng chung Wi-Fi. Để điều khiển trên iOS 17 trở lên, hãy bật Chế độ nhà phát triển.',
+          summary: 'Thiết lập một lần qua cáp để điều khiển điện thoại và chuyển tệp hoàn toàn không dây.',
+          requirement: 'Dùng chung mạng Wi-Fi. Android 11+ hỗ trợ thêm Gỡ lỗi không dây.',
         },
         {
           id: 'airplay',
           flowLabel: 'AirPlay',
-          badge: 'Không cần cáp',
+          badge: 'Không cần cáp · iPhone',
           title: 'Chỉ xem và nghe',
-          summary: 'AirPlay là tính năng có sẵn trên iPhone để chiếu hình và phát tiếng qua Wi-Fi.',
-          requirement: 'Dùng chung Wi-Fi. Không cần Chế độ nhà phát triển. Không điều khiển được bằng chuột hoặc bàn phím.',
+          summary: 'Dùng tính năng AirPlay có sẵn trên iPhone để chiếu màn hình và phát tiếng qua Wi-Fi.',
+          requirement: 'Dùng chung Wi-Fi. Không cần Chế độ nhà phát triển. Không điều khiển bằng chuột.',
         },
       ],
     },
   },
   useCases: {
     eyebrow: 'Ứng dụng hằng ngày',
-    title: 'Dùng iPhone khi đang làm việc',
-    subtitle: 'Trả lời tin nhắn, lấy ảnh hoặc hướng dẫn người khác ngay trên màn hình máy tính.',
+    title: 'Dùng điện thoại khi đang làm việc',
+    subtitle: 'Trả lời tin nhắn, lấy ảnh gốc hoặc làm việc dài giờ ngay trên màn hình máy tính.',
     items: [
       {
         icon: 'work',
         category: 'Công việc',
-        title: 'Trả lời tin nhắn',
-        benefit: 'Gõ câu trả lời bằng bàn phím máy tính khi đang làm việc.',
+        title: 'Trả lời tin nhắn nhanh',
+        benefit: 'Gõ tiếng Việt bằng bàn phím máy tính cho cả iPhone và Android.',
       },
       {
         icon: 'photos',
         category: 'Ảnh và tài liệu',
         title: 'Lấy ảnh cho bài thuyết trình',
-        benefit: 'Chọn ảnh trên iPhone rồi lưu bản gốc để đưa vào bài thuyết trình.',
+        benefit: 'Phóng to lưới ảnh, chọn nhanh nhiều ảnh rồi lưu bản gốc về máy.',
       },
       {
         icon: 'present',
         category: 'Họp và học tập',
         title: 'Hướng dẫn từng bước',
-        benefit: 'Chiếu màn hình iPhone để người xem làm theo từng thao tác của bạn.',
+        benefit: 'Chiếu màn hình điện thoại rõ nét để người xem dễ theo dõi mọi thao tác.',
       },
       {
         icon: 'media',
-        category: 'Giải trí',
-        title: 'Xem video trên màn hình lớn',
-        benefit: 'Phát video từ iPhone và nghe qua loa máy tính.',
-        note: 'Một số nội dung được bảo vệ bản quyền có thể không trình chiếu được.',
+        category: 'Giải trí & tiết kiệm pin',
+        title: 'Xem video hoặc tắt màn hình máy',
+        benefit: 'Nghe qua loa máy tính và có thể tắt màn hình Android thật khi đang chiếu.',
+        note: 'Một số nội dung bảo vệ bản quyền có thể không trình chiếu được.',
       },
       {
         icon: 'dev',
-        category: 'Ứng dụng',
-        title: 'Thử một ứng dụng',
-        benefit: 'Mở ứng dụng trên iPhone và dùng chuột thử các nút ngay trên Windows.',
+        category: 'Kiểm thử ứng dụng',
+        title: 'Chuyển nhanh iPhone và Android',
+        benefit: 'Thử ứng dụng trên cả hai hệ điều hành ngay trên một máy tính Windows.',
       },
     ],
   },
   performance: {
     eyebrow: 'Khi dùng iDock',
     title: 'Hình ảnh, âm thanh và quyền riêng tư',
-    subtitle: 'iDock tự điều chỉnh hình ảnh và âm thanh theo kết nối giữa iPhone và máy tính.',
+    subtitle: 'iDock tự điều chỉnh hình ảnh và âm thanh theo kết nối giữa điện thoại và máy tính.',
     kpis: [
       {
         value: '60',
         counterTarget: '60',
         unit: 'FPS',
         label: 'Hình ảnh mượt mà',
-        detail: 'Chuyển động tự nhiên, phản hồi nhanh.',
+        detail: '60 FPS trên iPhone và tùy chọn đến 120 FPS trên Android.',
       },
       {
         value: '0',
@@ -206,36 +206,36 @@ export const vi: Dictionary = {
       },
     ],
     conditionFootnote:
-      'Kết quả kiểm thử trên iPhone 14 Pro và Windows 11 (Intel Core i5-11400H) trong 5 phút. Kết quả tùy thiết bị và mạng.',
+      'Số liệu KPI đo trên iPhone 14 Pro và Windows 11 (Intel Core i5-11400H) trong 5 phút. Android hỗ trợ cấu hình 60/90/120 FPS tùy thiết bị và mạng.',
     trustEyebrow: 'Điều bạn cần biết',
     pillars: [
       {
         icon: 'local',
         badge: 'Kết nối trực tiếp',
         title: 'Dữ liệu đi đâu?',
-        description: 'iDock chuyển hình ảnh, âm thanh và tệp giữa hai thiết bị qua cáp hoặc mạng Wi-Fi của bạn.',
+        description: 'iDock truyền hình ảnh, âm thanh và tệp trực tiếp giữa điện thoại và máy tính qua cáp hoặc Wi-Fi.',
       },
       {
         icon: 'open',
         badge: 'Mã nguồn mở',
         title: 'Dùng miễn phí',
-        description: 'Bạn không cần tạo tài khoản. Mọi người đều có thể xem mã nguồn iDock trên GitHub.',
+        description: 'Bạn không cần tạo tài khoản hay cài app lên điện thoại. Mã nguồn công khai trên GitHub.',
       },
       {
         icon: 'verified',
         badge: 'Kết quả thử nghiệm',
         title: 'Máy của tôi chạy thế nào?',
-        description: 'Độ mượt phụ thuộc vào iPhone, máy tính và chất lượng kết nối. Bạn có thể xem cách chúng tôi đo bên dưới.',
+        description: 'Độ mượt phụ thuộc vào điện thoại, máy tính và chất lượng mạng. Xem cách chúng tôi đo bên dưới.',
       },
     ],
     detailsToggle: 'Xem kết quả kiểm thử chi tiết',
-    detailsSubtitle: 'Xem thiết bị đã dùng, cách đo và kết quả trong lần thử kéo dài 5 phút.',
-    pipelineTitle: '4 bước đưa iPhone lên Windows',
+    detailsSubtitle: 'Xem thiết bị đã dùng, cách đo và khả năng hỗ trợ trên từng nền tảng.',
+    pipelineTitle: '4 bước đưa điện thoại lên Windows',
     pipelineSteps: [
       {
         stage: '1. Truyền trực tiếp',
         tech: 'USB hoặc Wi-Fi nội bộ',
-        detail: 'Kết nối thẳng giữa iPhone và máy tính, không qua máy chủ trung gian.',
+        detail: 'Kết nối thẳng giữa iPhone hoặc Android với máy tính, không qua máy chủ trung gian.',
       },
       {
         stage: '2. Xử lý hình ảnh',
@@ -245,7 +245,7 @@ export const vi: Dictionary = {
       {
         stage: '3. Tự thích nghi',
         tech: 'Điều chỉnh theo kết nối',
-        detail: 'Tự cân chỉnh nhịp hiển thị và hỗ trợ giữ ổn định khi dùng Wi-Fi.',
+        detail: 'Tự cân chỉnh nhịp hiển thị, tự phục hồi khi Wi-Fi gián đoạn và tùy chỉnh độ nét trên Android.',
       },
       {
         stage: '4. Âm thanh đồng bộ',
@@ -253,33 +253,40 @@ export const vi: Dictionary = {
         detail: 'Phát trực tiếp ra loa máy tính và tự nối lại khi bạn đổi tai nghe.',
       },
     ],
-    tableTitle: 'Tóm tắt kết quả thử nghiệm (iPhone 14 Pro · Windows 11)',
-    tableSubtitle: 'Máy thử nghiệm: Intel Core i5-11400H, đồ họa tích hợp Intel UHD.',
+    tableTitle: 'Tóm tắt kết quả thử nghiệm & chế độ vận hành',
+    tableSubtitle: 'Máy thử nghiệm iPhone: Intel Core i5-11400H, đồ họa tích hợp Intel UHD.',
     tableHeaders: ['Chế độ thử nghiệm', 'Hình ảnh', 'Độ ổn định', 'Tài nguyên máy', 'Âm thanh'],
     tableRows: [
       {
-        scenario: 'USB · Chất lượng cao (5 phút)',
+        scenario: 'iPhone USB · Chất lượng cao (5 phút)',
         dxvaP95: 'Mượt, rõ chữ',
         drops: '0 khung hình rơi',
         resources: 'Nhẹ CPU · ~158 MB RAM',
         audioSync: 'Ổn định, không ngắt tiếng',
       },
       {
-        scenario: 'Wi-Fi nội bộ ổn định (5 phút)',
+        scenario: 'iPhone Wi-Fi nội bộ ổn định (5 phút)',
         dxvaP95: 'Mượt, rõ chữ',
         drops: '0 khung hình rơi',
         resources: 'Nhẹ CPU · Bộ nhớ ổn định',
         audioSync: 'Ổn định, không ngắt tiếng',
       },
       {
-        scenario: 'Cửa sổ hiển thị 60 FPS (USB)',
+        scenario: 'iPhone cửa sổ 60 FPS (USB)',
         dxvaP95: 'Đạt mức 60 FPS',
         drops: '0 khung hình rơi',
         resources: 'Khoảng 1–3% CPU',
         audioSync: 'Đồng bộ hình và tiếng',
       },
       {
-        scenario: 'AirPlay Chỉ xem (Wi-Fi)',
+        scenario: 'Android USB & Wi-Fi',
+        dxvaP95: 'Tùy chọn Auto / 60 / 90 / 120 FPS',
+        drops: 'Hỗ trợ tắt màn hình máy',
+        resources: 'Tùy chỉnh độ phân giải & băng thông',
+        audioSync: 'Âm thanh PC từ Android 11+',
+      },
+      {
+        scenario: 'iPhone AirPlay Chỉ xem (Wi-Fi)',
         dxvaP95: 'Hiển thị trực tiếp',
         drops: 'Hoạt động ổn định',
         resources: 'Không chạy tiến trình phụ',
@@ -287,9 +294,9 @@ export const vi: Dictionary = {
       },
     ],
     methodologyNote:
-      'Mỗi lần thử kéo dài tối đa 5 phút trên cùng một máy tính với mạng ổn định. Chúng tôi chưa đo khi chạy liên tục nhiều giờ.',
+      'Bài đo số liệu iPhone chạy 5 phút trên cùng một máy tính với mạng ổn định. Chưa đo liên tục nhiều giờ hay độ trễ quang học trên từng máy Android.',
     limitationsNote:
-      'Hiệu suất thực tế phụ thuộc vào đời iPhone, cáp USB, cấu hình máy tính và chất lượng Wi-Fi của bạn.',
+      'Hiệu suất thực tế phụ thuộc vào đời điện thoại, cáp USB, cấu hình máy tính và chất lượng Wi-Fi của bạn.',
     methodologyLinkText: 'Xem báo cáo kiểm thử chi tiết',
     architectureLinkText: 'Tìm hiểu cách iDock hoạt động',
   },
@@ -297,7 +304,7 @@ export const vi: Dictionary = {
     label: 'Giao diện thực tế iDock',
     eyebrow: 'Giao diện trên Windows',
     title: 'Xem trước iDock',
-    subtitle: 'Chọn một màn hình để xem các nút và cách dùng.',
+    subtitle: 'Chọn một màn hình để xem giao diện Desktop mới và cách dùng.',
     tabs: {
       gui: { label: 'Ứng dụng' },
       cli: {
@@ -320,21 +327,21 @@ export const vi: Dictionary = {
           {
             id: 'doctor',
             command: 'idock doctor',
-            summary: 'Tìm nguyên nhân iPhone không kết nối và xem cách sửa',
+            summary: 'Kiểm tra sẵn sàng kết nối cho cả iPhone, Android và máy tính',
             output: [
               { delayMs: 0, lines: ['Báo cáo kiểm tra sẵn sàng iDock (Windows)'] },
-              { delayMs: 95, lines: ['[PASS] Ứng dụng Apple Devices trên Windows'] },
-              { delayMs: 110, lines: ['[WARN] Kết nối USB: chưa thấy iPhone đang cắm cáp'] },
+              { delayMs: 95, lines: ['[PASS] Ứng dụng Apple Devices trên Windows (iPhone)'] },
+              { delayMs: 110, lines: ['[PASS] Dịch vụ kết nối Android qua USB & Wi-Fi'] },
               { delayMs: 110, lines: ['[PASS] Mạng Wi-Fi nội bộ sẵn sàng'] },
-              { delayMs: 130, lines: ['[WARN] Tường lửa Windows: nên cho phép tìm iPhone qua Wi-Fi'] },
+              { delayMs: 130, lines: ['[WARN] Tường lửa Windows: nên cho phép tìm điện thoại qua Wi-Fi'] },
               { delayMs: 145, lines: ['[PASS] Hình ảnh & âm thanh trên Windows sẵn sàng'] },
-              { delayMs: 120, lines: ['', 'Tóm tắt: Máy tính đã sẵn sàng kết nối iPhone.'] },
+              { delayMs: 120, lines: ['', 'Tóm tắt: Máy tính đã sẵn sàng kết nối iPhone và Android.'] },
             ],
           },
           {
             id: 'wifi-pair',
             command: 'idock wifi-pair',
-            summary: 'Ghép đôi qua cáp để lần sau dùng Wi-Fi',
+            summary: 'Ghép đôi iPhone qua cáp để lần sau dùng Wi-Fi',
             output: [
               { delayMs: 0, lines: ['[INFO] Đang tìm iPhone cắm qua cáp USB…'] },
               { delayMs: 280, lines: ['[OK]   Đã nhận iPhone qua USB', '[INFO] Đang thiết lập kết nối Wi-Fi không dây…'] },
@@ -346,11 +353,11 @@ export const vi: Dictionary = {
           {
             id: 'connect',
             command: 'idock connect --wifi',
-            summary: 'Kết nối với iPhone qua Wi-Fi sau khi ghép đôi',
+            summary: 'Kết nối không dây qua Wi-Fi sau khi thiết lập',
             output: [
-              { delayMs: 0, lines: ['[INFO] Đang tìm iPhone đã ghép đôi trên cùng mạng Wi-Fi…'] },
-              { delayMs: 360, lines: ['[OK]   Đã tìm thấy iPhone', '[INFO] Đang mở hình ảnh, điều khiển và âm thanh máy tính…'] },
-              { delayMs: 300, lines: ['[OK]   Kết nối Wi-Fi thành công!', '[INFO] Cửa sổ iPhone đã sẵn sàng (nhấn Ctrl+Shift+F để xem tốc độ).'] },
+              { delayMs: 0, lines: ['[INFO] Đang tìm điện thoại đã ghép đôi trên cùng mạng Wi-Fi…'] },
+              { delayMs: 360, lines: ['[OK]   Đã tìm thấy điện thoại', '[INFO] Đang mở hình ảnh, điều khiển và âm thanh máy tính…'] },
+              { delayMs: 300, lines: ['[OK]   Kết nối Wi-Fi thành công!', '[INFO] Cửa sổ điện thoại đã sẵn sàng (nhấn Ctrl+Shift+F để xem tốc độ).'] },
               { delayMs: 450, lines: ['[INFO] Đã đóng cửa sổ chiếu màn hình.'] },
             ],
           },
@@ -359,21 +366,21 @@ export const vi: Dictionary = {
             command: 'idock probe-stream --seconds 10 --prod-audio',
             summary: 'Kiểm tra hình và tiếng qua cáp trong 10 giây',
             output: [
-              { delayMs: 0, lines: ['[INFO] Đang kết nối iPhone qua cáp USB…'] },
+              { delayMs: 0, lines: ['[INFO] Đang kết nối điện thoại qua cáp USB…'] },
               { delayMs: 280, lines: ['[INFO] Đang kiểm tra độ mượt và âm thanh trong 10 giây…'], progress: 25 },
               { delayMs: 395, lines: [], progress: 70 },
               { delayMs: 330, lines: [], progress: 100 },
               { delayMs: 230, lines: ['Kết quả minh họa (10 giây, USB):', '  Độ mượt hình ảnh : 60 hình/giây', '  Khung hình rơi   : 0', '  Âm thanh máy tính: Ổn định, không ngắt tiếng'] },
-              { delayMs: 190, lines: ['[INFO] Cắm iPhone và chạy lệnh này để tự đo trên máy của bạn.'] },
+              { delayMs: 190, lines: ['[INFO] Cắm điện thoại và chạy lệnh này để tự đo trên máy của bạn.'] },
             ],
           },
           {
             id: 'demo',
             command: 'idock demo',
-            summary: 'Thử iDock khi chưa có iPhone',
+            summary: 'Thử iDock khi chưa có điện thoại',
             output: [
               { delayMs: 0, lines: ['[INFO] Đang mở chế độ dùng thử iDock…'] },
-              { delayMs: 320, lines: ['[OK]   Đã mở cửa sổ iPhone giả lập.'] },
+              { delayMs: 320, lines: ['[OK]   Đã mở cửa sổ điện thoại giả lập.'] },
               { delayMs: 410, lines: ['[INFO] Đã đóng cửa sổ dùng thử.'] },
             ],
           },
@@ -391,11 +398,11 @@ export const vi: Dictionary = {
     shortcuts: [
       { keys: 'Bấm hoặc kéo', action: 'Chạm hoặc vuốt' },
       { keys: 'Ctrl + Cuộn', action: 'Thu phóng 2 ngón' },
-      { keys: 'Bấm chuột phải', action: 'Quay lại' },
+      { keys: 'Bấm chuột phải', action: 'Quay lại hoặc Trang chính' },
       { keys: 'Ctrl + Shift + R', action: 'Xoay ngang 90°' },
       { keys: 'Ctrl + Shift + T', action: 'Ghim trên cùng' },
       { keys: 'Ctrl + Shift + S', action: 'Chụp màn hình' },
-      { keys: 'Ctrl + Shift + H', action: 'Nút Home' },
+      { keys: 'Ctrl + Shift + H', action: 'Nút Trang chính' },
       { keys: 'Ctrl + Shift + F', action: 'Xem thông số kết nối' },
       { keys: 'Kéo thả tệp', action: 'Gửi vào Thư mục iDock' },
     ],
@@ -408,64 +415,76 @@ export const vi: Dictionary = {
     items: [
       {
         q: 'iDock có miễn phí không?',
-        a: 'Có. Bạn có thể dùng iDock mà không cần tạo tài khoản hay trả phí.'
+        a: 'Có. Bạn có thể dùng iDock cho cả iPhone và Android mà không cần tạo tài khoản hay trả phí.',
       },
       {
-        q: 'Tôi cần cài gì trên iPhone?',
-        a: 'Với iOS 17 trở lên, bạn không cần cài thêm ứng dụng. Để điều khiển trên iOS 15 hoặc 16, bạn cần ứng dụng hỗ trợ.'
+        q: 'iDock có hỗ trợ Android không?',
+        a: 'Có. iDock hỗ trợ chiếu màn hình, điều khiển chuột phím, chuyển ảnh tệp qua USB/Wi-Fi và âm thanh từ Android 11 trở lên.',
       },
       {
-        q: 'Khi nào cần bật Chế độ nhà phát triển?',
-        a: 'Trên iOS 17 trở lên, tùy chọn này cho phép dùng chuột và bàn phím. AirPlay và chép tệp qua cáp không cần bật.'
+        q: 'Tôi cần bật gì trên điện thoại Android?',
+        a: 'Mở Tùy chọn nhà phát triển rồi bật Gỡ lỗi USB. Khi cắm cáp lần đầu, chạm Cho phép trên màn hình Android.',
+      },
+      {
+        q: 'Có tắt được màn hình điện thoại khi đang chiếu không?',
+        a: 'Trên Android, bạn có thể bấm Tắt màn trong Điều khiển nhanh hoặc bật tự tắt màn hình trong Cài đặt. iPhone hiện chưa hỗ trợ.',
+      },
+      {
+        q: 'Tôi cần cài gì trên điện thoại?',
+        a: 'Với iOS 17+ và Android, bạn không cần cài thêm ứng dụng hay root, jailbreak. Chỉ iOS 15–16 cần ứng dụng hỗ trợ.',
+      },
+      {
+        q: 'Khi nào cần bật Chế độ nhà phát triển trên iPhone?',
+        a: 'Trên iOS 17 trở lên, tùy chọn này cho phép dùng chuột và bàn phím. AirPlay và chép tệp qua cáp không cần bật.',
       },
       {
         q: 'Tôi có thể dùng mà không cần cáp không?',
-        a: 'Để điều khiển qua Wi-Fi, ghép đôi bằng cáp lần đầu. Nếu chỉ xem và nghe, dùng AirPlay ngay trên iPhone.'
+        a: 'Với iPhone và Android, thiết lập Wi-Fi một lần qua cáp để dùng không dây. Trên iPhone, bạn cũng có thể chiếu nhanh bằng AirPlay.',
       },
       {
         q: 'Tôi gõ tiếng Việt bằng cách nào?',
-        a: 'Trong Cài đặt, chọn kiểu gõ tiếng Việt bạn thường dùng, Telex hoặc VNI. Sau đó gõ bằng bàn phím máy tính.'
+        a: 'Trong Cài đặt, chọn kiểu gõ tiếng Việt bạn thường dùng, Telex hoặc VNI. Sau đó gõ bằng bàn phím máy tính.',
       },
       {
-        q: 'Làm sao đổi ngôn ngữ iDock?',
-        a: 'Vào Cài đặt, tìm Ngôn ngữ rồi chọn Tiếng Việt hoặc English. Chọn Tự động để dùng ngôn ngữ theo Windows.'
+        q: 'Làm sao đổi ngôn ngữ và kích thước cửa sổ iDock?',
+        a: 'Vào Cài đặt chọn Tiếng Việt, English hoặc Tự động. Bạn có thể phóng to toàn màn hình để xem lưới ảnh rộng hơn hoặc thu gọn thanh Mini.',
       },
       {
         q: 'Ảnh lưu về máy tính có bị giảm chất lượng không?',
-        a: 'iDock lưu bản gốc của ảnh và video bạn chọn trong thư viện iPhone.'
+        a: 'iDock lưu bản gốc của ảnh và video bạn chọn từ thư viện trên iPhone hoặc Android.',
       },
       {
-        q: 'Tôi có thể gửi tài liệu sang iPhone không?',
-        a: 'Kéo tài liệu vào thư mục iDock hoặc ứng dụng hỗ trợ chia sẻ tệp. Trên iPhone, mở Tệp rồi chọn Trên iPhone và iDock.'
+        q: 'Tôi có thể gửi tài liệu sang điện thoại không?',
+        a: 'Kéo tài liệu vào cửa sổ iDock để gửi vào thư mục iDock trên cả iPhone lẫn Android, rồi mở trực tiếp trong ứng dụng Tệp.',
       },
       {
-        q: 'Máy tính không nhận iPhone qua cáp thì làm sao?',
-        a: 'Cài Apple Devices để Windows nhận ra iPhone. Cắm cáp, mở khóa iPhone và chọn Tin cậy nếu đây là máy tính của bạn.'
+        q: 'Máy tính không nhận điện thoại qua cáp thì làm sao?',
+        a: 'Với iPhone hãy cài Apple Devices và chọn Tin cậy. Với Android hãy bật Gỡ lỗi USB và bấm Cho phép trên điện thoại.',
       },
       {
-        q: 'Vì sao tôi không tìm thấy iPhone qua Wi-Fi?',
-        a: 'Kiểm tra hai thiết bị có dùng chung Wi-Fi không. Nếu chưa ghép đôi, hãy cắm cáp và thiết lập Wi-Fi trong iDock.'
+        q: 'Vì sao tôi không tìm thấy điện thoại qua Wi-Fi?',
+        a: 'Kiểm tra hai thiết bị có dùng chung Wi-Fi không. Nếu chưa thiết lập, hãy cắm cáp và bật Wi-Fi ngay trong thẻ thiết bị.',
       },
       {
         q: 'Đã kết nối nhưng màn hình vẫn đen?',
-        a: 'Mở mục Kiểm tra trong iDock. Nếu Windows thiếu tiện ích phát video, xem hướng dẫn trong phần So sánh các chế độ.'
+        a: 'Mở mục Kiểm tra trong iDock. Nếu Windows thiếu tiện ích phát video, xem hướng dẫn trong phần So sánh các chế độ.',
       },
       {
         q: 'Vì sao tôi không nghe thấy âm thanh?',
-        a: 'Bật âm thanh iPhone trong iDock và kiểm tra âm lượng. Trong Cài đặt, chọn đúng loa hoặc tai nghe.'
+        a: 'Bật phát âm thanh sang loa máy tính, chọn đúng loa rồi bấm làm mới thiết bị phát. Trên Android cần Android 11 trở lên.',
       },
       {
         q: 'Vì sao tôi chỉ xem được mà không bấm được?',
-        a: 'AirPlay chỉ cho phép xem và nghe. Hãy chọn điều khiển qua cáp hoặc Wi-Fi và kiểm tra Chế độ nhà phát triển.'
+        a: 'AirPlay trên iPhone chỉ cho phép xem và nghe. Hãy kết nối qua USB hoặc Wi-Fi và kiểm tra Chế độ nhà phát triển.',
       },
       {
         q: 'Dữ liệu của tôi có đi qua máy chủ khác không?',
-        a: 'iDock truyền hình ảnh, âm thanh và tệp trực tiếp giữa iPhone và máy tính qua cáp hoặc Wi-Fi.'
+        a: 'iDock truyền hình ảnh, âm thanh và tệp trực tiếp giữa điện thoại và máy tính qua cáp hoặc Wi-Fi.',
       },
       {
         q: 'Windows cảnh báo khi mở ứng dụng, tôi nên làm gì?',
-        a: 'Windows SmartScreen giúp cảnh báo về ứng dụng lạ. Chỉ tải từ trang iDock chính thức trên GitHub và dừng lại nếu chưa chắc chắn.'
-      }
+        a: 'Windows SmartScreen cảnh báo về ứng dụng lạ. Chỉ tải từ trang iDock chính thức trên GitHub và dừng lại nếu chưa chắc chắn.',
+      },
     ],
   },
   download: {
@@ -526,7 +545,7 @@ export const vi: Dictionary = {
         subtitle: 'Giải nén rồi mở để sử dụng',
         bullets: [
           'Bấm chuột phải vào tệp vừa tải và chọn Giải nén tất cả.',
-          'Mở thư mục vừa giải nén và chạy idock.exe.',
+          'Mở thư mục vừa giải nén và chạy iDock.',
         ],
       },
       {
@@ -541,8 +560,8 @@ export const vi: Dictionary = {
     ],
   },
   footer: {
-    tagline: 'Điều khiển iPhone và chuyển tệp ngay trên Windows.',
-    privacyNote: 'iDock kết nối trực tiếp với iPhone. Trang web không dùng cookie để theo dõi bạn.',
+    tagline: 'Điều khiển iPhone & Android và chuyển tệp ngay trên Windows.',
+    privacyNote: 'iDock kết nối trực tiếp với điện thoại của bạn. Trang web không dùng cookie theo dõi.',
     productCol: 'Sản phẩm',
     resourcesCol: 'Tài liệu',
     communityCol: 'Mã nguồn mở',
@@ -562,7 +581,7 @@ export const vi: Dictionary = {
       issues: 'Báo lỗi và góp ý',
       releases: 'Các phiên bản đã phát hành',
     },
-    copyright: '© 2026 phohoccode · Mã nguồn mở (MIT / Apache-2.0), không trực thuộc Apple Inc. hay Microsoft Corp.',
+    copyright: '© 2026 phohoccode · Mã nguồn mở (MIT / Apache-2.0), không trực thuộc Apple Inc., Google LLC hay Microsoft Corp.',
   },
   pwa: {
     updateReady: 'Đã có bản mới của trang web',

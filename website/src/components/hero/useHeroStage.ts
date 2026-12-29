@@ -4,6 +4,7 @@ import type FloatingPhoneWindow from './FloatingPhoneWindow';
 import type {
   ActivePhoneApp,
   DoctorCheckItem,
+  DoctorFilter,
   FileTransportPref,
   FilesSubTab,
   HeroSimCopy,
@@ -13,6 +14,7 @@ import type {
   PhoneApp,
   SimFolderItem,
   SimMediaItem,
+  SimPlatform,
   TransportChannel,
 } from './types';
 import { musicAudioEngine, SIM_TRACKS } from './webAudioSynth';
@@ -23,13 +25,20 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
   vi: {
     deviceName: 'iPhone của tôi',
     deviceSubtitle: 'iPhone 16 Pro · iOS 18',
+    androidDeviceName: 'Android của tôi',
+    androidDeviceSubtitle: 'Android 14 · Không dây',
     disconnect: 'Ngắt',
-    connect: 'Kết nối',
+    connect: 'Chiếu màn hình',
+    switchDevice: 'Chuyển sang',
+    showWindow: 'Hiện cửa sổ',
+    liveBadge: 'Đang chiếu',
     sectionControlCenter: 'ĐIỀU KHIỂN NHANH',
     tiles: {
       home: 'Home',
       switcher: 'Đa nhiệm',
       lock: 'Khóa máy',
+      screenOff: 'Tắt màn',
+      screenOn: 'Bật màn',
       screenshot: 'Chụp ảnh',
       pin: 'Ghim nổi',
       zoomOut: 'Thu nhỏ',
@@ -37,8 +46,17 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       rotate: 'Xoay 90°',
     },
     audioLabel: 'Âm thanh iPhone',
+    androidAudioLabel: 'Âm thanh Android',
+    refreshAudioLabel: 'Làm mới thiết bị phát',
     mute: 'Tắt tiếng',
     muted: 'Đã tắt tiếng',
+    doctorFilters: {
+      all: 'Tất cả',
+      ios: 'iPhone',
+      android: 'Android',
+      host: 'Máy tính',
+    },
+    androidScreenOffBanner: 'Màn hình máy thật đang tắt',
     quickSetup: 'THIẾT LẬP NHANH',
     devModeTitle: 'Chế độ nhà phát triển',
     devModeSub: 'Đã bật để dùng chuột và bàn phím',
@@ -176,18 +194,31 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       folderCreated: 'Đã tạo thư mục con mới',
       fileDownloaded: 'Đã lưu tệp về Windows',
       fileDeleted: 'Đã xóa khỏi Thư mục iDock',
+      windowFocused: 'Đã hiện cửa sổ chiếu',
+      switchedAndroid: 'Đã chuyển sang Android',
+      switchedIos: 'Đã chuyển sang iPhone',
+      screenOff: 'Đã tắt màn hình máy thật',
+      screenOn: 'Đã bật lại màn hình máy',
+      audioRefreshed: 'Đã cập nhật 3 thiết bị phát',
     },
   },
   en: {
     deviceName: 'My iPhone',
     deviceSubtitle: 'iPhone 16 Pro · iOS 18',
-    disconnect: 'Disconnect',
-    connect: 'Connect',
+    androidDeviceName: 'My Android',
+    androidDeviceSubtitle: 'Android 14 · Wireless',
+    disconnect: 'Stop',
+    connect: 'Mirror Screen',
+    switchDevice: 'Switch',
+    showWindow: 'Show Window',
+    liveBadge: 'Live',
     sectionControlCenter: 'QUICK CONTROLS',
     tiles: {
       home: 'Home',
       switcher: 'Switcher',
       lock: 'Lock',
+      screenOff: 'Screen Off',
+      screenOn: 'Screen On',
       screenshot: 'Capture',
       pin: 'Pin Top',
       zoomOut: 'Smaller',
@@ -195,8 +226,17 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       rotate: 'Rotate 90°',
     },
     audioLabel: 'iPhone Audio',
+    androidAudioLabel: 'Android Audio',
+    refreshAudioLabel: 'Refresh audio output devices',
     mute: 'Mute',
     muted: 'Muted',
+    doctorFilters: {
+      all: 'All',
+      ios: 'iPhone',
+      android: 'Android',
+      host: 'PC',
+    },
+    androidScreenOffBanner: 'Physical screen is off',
     quickSetup: 'QUICK SETUP',
     devModeTitle: 'Developer Mode',
     devModeSub: 'Ready for mouse and keyboard control',
@@ -334,6 +374,12 @@ export const HERO_SIM_COPY: Record<'en' | 'vi', HeroSimCopy> = {
       folderCreated: 'Created new subfolder',
       fileDownloaded: 'Saved file to Windows',
       fileDeleted: 'Removed from iDock folder',
+      windowFocused: 'Showing mirror window',
+      switchedAndroid: 'Switched to Android',
+      switchedIos: 'Switched to iPhone',
+      screenOff: 'Phone screen turned off',
+      screenOn: 'Phone screen turned on',
+      audioRefreshed: 'Updated 3 audio output devices',
     },
   },
 };
@@ -343,25 +389,29 @@ function initialChecks(locale: 'en' | 'vi'): DoctorCheckItem[] {
   return [
     {
       id: 'amds',
-      title: isVi ? 'Kết nối qua cáp' : 'USB connection',
-      summary: isVi ? 'Ứng dụng hỗ trợ kết nối iPhone của Apple đang chạy bình thường.' : 'Apple Devices is ready to connect your iPhone.',
+      platform: 'ios',
+      title: isVi ? 'Kết nối iPhone qua cáp' : 'iPhone USB connection',
+      summary: isVi ? 'Apple Devices đang chạy bình thường.' : 'Apple Devices is ready to connect your iPhone.',
+      status: 'pass',
+    },
+    {
+      id: 'android-usb',
+      platform: 'android',
+      title: isVi ? 'Kết nối Android (Gỡ lỗi USB)' : 'Android USB & Wi-Fi',
+      summary: isVi ? 'Sẵn sàng chiếu màn hình, âm thanh và tệp tin cho Android.' : 'Ready to mirror screen, audio and files for Android.',
       status: 'pass',
     },
     {
       id: 'devmode',
+      platform: 'ios',
       title: isVi ? 'Chế độ nhà phát triển' : 'Developer Mode',
       summary: isVi ? 'Đã bật — sẵn sàng điều khiển chuột và bàn phím từ máy tính.' : 'Enabled — ready for mouse and keyboard control.',
       status: 'pass',
     },
     {
-      id: 'control',
-      title: isVi ? 'Quyền điều khiển iPhone' : 'iPhone Control Permission',
-      summary: isVi ? 'iPhone đã sẵn sàng truyền hình ảnh và nhận thao tác trực tiếp.' : 'iPhone is ready for live display and direct input.',
-      status: 'pass',
-    },
-    {
       id: 'firewall',
-      title: isVi ? 'Tìm iPhone qua Wi-Fi' : 'Find iPhone over Wi-Fi',
+      platform: 'host',
+      title: isVi ? 'Tìm điện thoại qua Wi-Fi' : 'Find phones over Wi-Fi',
       summary: isVi ? 'Tường lửa Windows có thể đang chặn kết nối Wi-Fi hoặc AirPlay.' : 'Windows Firewall may be blocking Wi-Fi or AirPlay.',
       hint: isVi ? 'Bấm Sửa ngay để tự động mở quyền cho iDock.' : 'Click Fix Now to allow iDock in Windows Firewall.',
       status: 'warn',
@@ -369,8 +419,9 @@ function initialChecks(locale: 'en' | 'vi'): DoctorCheckItem[] {
     },
     {
       id: 'gpu',
+      platform: 'host',
       title: isVi ? 'Hiển thị hình ảnh' : 'Video playback',
-      summary: isVi ? 'Máy tính có thể hiển thị video từ iPhone.' : 'Your computer can display video from your iPhone.',
+      summary: isVi ? 'Máy tính có thể hiển thị video mượt từ điện thoại.' : 'Your computer can display smooth video from your phone.',
       status: 'pass',
     },
   ];
@@ -419,6 +470,11 @@ export function useHeroStage({
   const speakers = isVi
     ? ['Mặc định hệ thống', 'Loa Realtek Audio', 'Tai nghe USB']
     : ['System Default', 'Realtek Speakers', 'USB Headset'];
+
+  const [platform, setPlatform] = useState<SimPlatform>('ios');
+  const [androidScreenOff, setAndroidScreenOff] = useState(false);
+  const [doctorFilter, setDoctorFilter] = useState<DoctorFilter>('all');
+  const [refreshingAudio, setRefreshingAudio] = useState(false);
 
   const [channel, setChannel] = useState<TransportChannel>('wifi');
   const [connected, setConnected] = useState(true);
@@ -841,6 +897,48 @@ export function useHeroStage({
     flashToast(isVi ? 'Đã làm mới danh sách tệp' : 'Refreshed files list');
   };
 
+  const handleSwitchPlatform = (target: SimPlatform) => {
+    setHasInteracted(true);
+    setPlatform(target);
+    setConnected(true);
+    setLocked(false);
+    setAppSwitcher(false);
+    setAndroidScreenOff(false);
+    if (target === 'android' && channel === 'airplay') {
+      setChannel('wifi');
+    }
+    const msg = target === 'android' ? copy.toasts.switchedAndroid : copy.toasts.switchedIos;
+    flashToast(msg);
+    flashPhoneToast(msg);
+  };
+
+  const handleFocusWindow = () => {
+    setHasInteracted(true);
+    flashToast(copy.toasts.windowFocused);
+    flashPhoneToast(copy.toasts.windowFocused);
+  };
+
+  const handleToggleAndroidScreenOff = () => {
+    setHasInteracted(true);
+    setAndroidScreenOff((prev) => {
+      const next = !prev;
+      const msg = next ? copy.toasts.screenOff : copy.toasts.screenOn;
+      flashToast(msg);
+      flashPhoneToast(msg);
+      return next;
+    });
+  };
+
+  const handleRefreshAudio = () => {
+    if (refreshingAudio) return;
+    setHasInteracted(true);
+    setRefreshingAudio(true);
+    window.setTimeout(() => {
+      setRefreshingAudio(false);
+      flashToast(copy.toasts.audioRefreshed);
+    }, 420);
+  };
+
   const controlHubProps: ComponentProps<typeof ControlHubWindow> = {
     copy,
     locale: hubLocale,
@@ -851,6 +949,10 @@ export function useHeroStage({
       setHubToast(null);
       setHasInteracted(true);
     },
+    platform,
+    androidScreenOff,
+    doctorFilter,
+    refreshingAudio,
     channel,
     connected,
     hubTab,
@@ -883,6 +985,14 @@ export function useHeroStage({
       setHubTab(t);
     },
     onToggleConnect: handleToggleConnect,
+    onSwitchPlatform: handleSwitchPlatform,
+    onFocusWindow: handleFocusWindow,
+    onToggleAndroidScreenOff: handleToggleAndroidScreenOff,
+    onSetDoctorFilter: (f) => {
+      setHasInteracted(true);
+      setDoctorFilter(f);
+    },
+    onRefreshAudio: handleRefreshAudio,
     onHome: handleHome,
     onSwitcher: handleSwitcher,
     onToggleLock: handleToggleLock,
@@ -967,6 +1077,8 @@ export function useHeroStage({
     copy: HERO_SIM_COPY[locale],
     locale,
     screenshotsBase,
+    platform,
+    androidScreenOff,
     channel,
     connected,
     pinned,
@@ -1063,6 +1175,10 @@ export function useHeroStage({
 
   const resetDemo = useCallback(() => {
     musicAudioEngine.stop();
+    setPlatform('ios');
+    setAndroidScreenOff(false);
+    setDoctorFilter('all');
+    setRefreshingAudio(false);
     setChannel('wifi');
     setConnected(true);
     setHubTab('devices');

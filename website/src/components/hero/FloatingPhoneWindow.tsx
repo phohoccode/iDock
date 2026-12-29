@@ -19,12 +19,14 @@ import { CameraApp, MusicApp, PhotosApp } from './apps/MediaWebApps';
 import { IosSettingsApp, SafariApp } from './apps/SystemApps';
 import FilesApp from './apps/FilesApp';
 import AppSwitcherOverlay from './apps/AppSwitcherOverlay';
-import type { ActivePhoneApp, HeroSimCopy, PhoneApp, SimFolderItem, TransportChannel } from './types';
+import type { ActivePhoneApp, HeroSimCopy, PhoneApp, SimFolderItem, SimPlatform, TransportChannel } from './types';
 
 interface FloatingPhoneWindowProps {
   copy: HeroSimCopy;
   locale: 'en' | 'vi';
   screenshotsBase: string;
+  platform: SimPlatform;
+  androidScreenOff: boolean;
   channel: TransportChannel;
   connected: boolean;
   pinned: boolean;
@@ -80,6 +82,8 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
     copy,
     locale,
     screenshotsBase,
+    platform,
+    androidScreenOff,
     channel,
     connected,
     pinned,
@@ -381,13 +385,30 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
               aria-hidden="true"
             >
               <div className="flex items-center justify-between font-semibold text-emerald-400">
-                <span>{channel === 'airplay' ? 'AirPlay' : channel === 'usb' ? 'USB · 60 FPS' : 'Wi-Fi · 60 FPS'}</span>
+                <span>
+                  {platform === 'android'
+                    ? channel === 'usb'
+                      ? 'Android · USB · 90 FPS'
+                      : 'Android · Wi-Fi · 90 FPS'
+                    : channel === 'airplay'
+                    ? 'AirPlay'
+                    : channel === 'usb'
+                    ? 'USB · 60 FPS'
+                    : 'Wi-Fi · 60 FPS'}
+                </span>
                 <span>{isVi ? 'Mẫu · 0 khung mất' : 'Sample · 0 drops'}</span>
               </div>
               <div className="mt-0.5 flex items-center justify-between text-slate-300">
                 <span>{isVi ? 'Giải mã' : 'Decode'}: 8.9 ms</span>
                 <span>{isVi ? 'Âm thanh' : 'Audio'}: {soundActive ? '48 kHz' : isVi ? 'Tắt' : 'Muted'}</span>
               </div>
+            </div>
+          )}
+
+          {/* Android Physical Screen-Off Status Pill */}
+          {platform === 'android' && androidScreenOff && connected && !hudToast && (
+            <div className="pointer-events-none absolute top-9 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-full border border-emerald-400/35 bg-black/85 px-2.5 py-0.5 text-[8.5px] font-medium text-emerald-300">
+              {copy.androidScreenOffBanner}
             </div>
           )}
 
@@ -398,29 +419,40 @@ export default function FloatingPhoneWindow(props: FloatingPhoneWindowProps) {
             </div>
           )}
 
-          {/* Floating Status Bar & Dynamic Island (always pinned over full-screen apps!) */}
+          {/* Floating Status Bar & Camera Cutout (Dynamic Island on iOS / Punch-hole on Android) */}
           <div className={`pointer-events-none absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 text-[9px] font-semibold ${landscape ? 'pt-1.5' : 'pt-2.5'}`}>
             <span className="tabular-nums drop-shadow">13:04</span>
-            <button
-              type="button"
-              disabled={!connected || locked || isAirPlay}
-              aria-label={`Dynamic Island · ${copy.phoneApps.music}`}
-              onClick={() => handleTileTap('music')}
-              className="pointer-events-auto flex h-[17px] min-w-[66px] items-center justify-between gap-1.5 rounded-full bg-black px-2 shadow-sm after:absolute after:inset-x-0 after:-inset-y-1.5 relative enabled:cursor-pointer enabled:hover:ring-1 enabled:hover:ring-white/50 focus-visible:outline-2 focus-visible:outline-white"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-slate-800 ring-1 ring-white/10" />
-              {connected && !locked && !isAirPlay && (
-                <Music className={musicPlaying ? 'size-3 text-rose-400' : 'size-2.5 text-white/75'} />
-              )}
-              {connected && (
-                <span className="flex items-center gap-1 font-mono text-[8px] text-slate-200">
-                  {silent ? <BellOff className="h-2.5 w-2.5 text-rose-400" /> : <span className="h-1.5 w-1.5 rounded-full bg-[#30d158]" />}
-                </span>
-              )}
-            </button>
+            {platform === 'android' ? (
+              <span
+                className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-black ring-1 ring-white/15"
+                aria-hidden="true"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-slate-800" />
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={!connected || locked || isAirPlay}
+                aria-label={`Dynamic Island · ${copy.phoneApps.music}`}
+                onClick={() => handleTileTap('music')}
+                className="pointer-events-auto flex h-[17px] min-w-[66px] items-center justify-between gap-1.5 rounded-full bg-black px-2 shadow-sm after:absolute after:inset-x-0 after:-inset-y-1.5 relative enabled:cursor-pointer enabled:hover:ring-1 enabled:hover:ring-white/50 focus-visible:outline-2 focus-visible:outline-white"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-slate-800 ring-1 ring-white/10" />
+                {connected && !locked && !isAirPlay && (
+                  <Music className={musicPlaying ? 'size-3 text-rose-400' : 'size-2.5 text-white/75'} />
+                )}
+                {connected && (
+                  <span className="flex items-center gap-1 font-mono text-[8px] text-slate-200">
+                    {silent ? <BellOff className="h-2.5 w-2.5 text-rose-400" /> : <span className="h-1.5 w-1.5 rounded-full bg-[#30d158]" />}
+                  </span>
+                )}
+              </button>
+            )}
             <div className="flex items-center gap-1 font-mono text-[8px] drop-shadow">
               <Wifi className="h-2.5 w-2.5" />
-              <span className="rounded bg-[#30d158] px-1 text-[7.5px] font-bold text-black">96</span>
+              <span className="rounded bg-[#30d158] px-1 text-[7.5px] font-bold text-black">
+                {platform === 'android' ? '88' : '96'}
+              </span>
             </div>
           </div>
 

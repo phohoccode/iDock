@@ -1,20 +1,22 @@
 import { lazy, Suspense } from 'react';
 import {
   Airplay,
+  AppWindow,
   Camera,
   Folder,
   Home,
   Layers,
   Lock,
-  Maximize2,
   Minimize2,
   Minus,
   Pin,
+  Power,
   RefreshCw,
   RotateCw,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Square,
   Usb,
   Volume2,
   VolumeX,
@@ -36,6 +38,7 @@ import type { HubPalette } from './ControlHubFilesTab';
 const ControlHubFilesTab = lazy(() => import('./ControlHubFilesTab'));
 import type {
   DoctorCheckItem,
+  DoctorFilter,
   FileTransportPref,
   FilesSubTab,
   HeroSimCopy,
@@ -44,6 +47,7 @@ import type {
   MediaViewMode,
   SimFolderItem,
   SimMediaItem,
+  SimPlatform,
   TransportChannel,
 } from './types';
 
@@ -56,6 +60,10 @@ interface ControlHubWindowProps {
   hubDark: boolean;
   language: 'auto' | 'vi' | 'en';
   onLanguageChange: (value: 'auto' | 'vi' | 'en') => void;
+  platform: SimPlatform;
+  androidScreenOff: boolean;
+  doctorFilter: DoctorFilter;
+  refreshingAudio: boolean;
   pinned: boolean;
   landscape: boolean;
   zoomLevel: 0 | 1 | 2;
@@ -81,6 +89,11 @@ interface ControlHubWindowProps {
   filesBanner: string | null;
   onSetHubTab: (tab: HubTab) => void;
   onToggleConnect: () => void;
+  onSwitchPlatform: (platform: SimPlatform) => void;
+  onFocusWindow: () => void;
+  onToggleAndroidScreenOff: () => void;
+  onSetDoctorFilter: (filter: DoctorFilter) => void;
+  onRefreshAudio: () => void;
   onHome: () => void;
   onSwitcher: () => void;
   onToggleLock: () => void;
@@ -122,6 +135,10 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
   const { release } = useRelease();
   const {
     copy,
+    platform,
+    androidScreenOff,
+    doctorFilter,
+    refreshingAudio,
     channel,
     connected,
     hubTab,
@@ -181,13 +198,15 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
         dockPill: '#e6f2ff',
       };
 
+  const isAndroid = platform === 'android';
+
   const islandText = toast
     ? toast.text
     : !connected
     ? 'iDock'
-    : channel === 'airplay'
+    : channel === 'airplay' && !isAndroid
     ? 'iDock · AirPlay'
-    : (props.locale === 'vi' ? 'Đã kết nối qua ' : 'Connected via ') + (channel === 'wifi' ? 'Wi-Fi' : 'USB');
+    : `${isAndroid ? copy.androidDeviceName : copy.deviceName} · ${channel === 'wifi' ? 'Wi-Fi' : 'USB'}`;
 
   const islandDot = toast
     ? toast.isError
@@ -195,14 +214,22 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
       : pal.green
     : !connected
     ? '#3b82f6'
-    : channel === 'airplay'
+    : channel === 'airplay' && !isAndroid
     ? pal.accent
     : pal.green;
 
   const tiles = [
     { id: 'home', label: copy.tiles.home, icon: Home, active: false, onClick: props.onHome },
     { id: 'switcher', label: copy.tiles.switcher, icon: Layers, active: false, onClick: props.onSwitcher },
-    { id: 'lock', label: copy.tiles.lock, icon: Lock, active: false, onClick: props.onToggleLock },
+    isAndroid
+      ? {
+          id: 'screenOff',
+          label: androidScreenOff ? copy.tiles.screenOn : copy.tiles.screenOff,
+          icon: Power,
+          active: androidScreenOff,
+          onClick: props.onToggleAndroidScreenOff,
+        }
+      : { id: 'lock', label: copy.tiles.lock, icon: Lock, active: false, onClick: props.onToggleLock },
     { id: 'shot', label: copy.tiles.screenshot, icon: Camera, active: false, onClick: props.onScreenshot },
     { id: 'pin', label: copy.tiles.pin, icon: Pin, active: pinned, onClick: props.onTogglePin },
     { id: 'zout', label: copy.tiles.zoomOut, icon: ZoomOut, active: zoomLevel === 0, onClick: props.onZoomOut },
@@ -211,6 +238,8 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
   ];
 
   const effectiveVol = pcAudioEnabled && !pcMuted ? pcVolume : 0;
+  const visibleChecks =
+    doctorFilter === 'all' ? checks : checks.filter((c) => c.platform === doctorFilter);
   const warnCount = checks.filter((c) => c.status === 'warn').length;
   const hubTone = hubDark ? 'dark' : 'light';
 
@@ -225,43 +254,58 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
         boxShadow: '0 22px 48px rgba(0,0,0,0.65)',
       }}
     >
-      {/* Top Bar + Dynamic Island */}
-      <div className="relative flex shrink-0 items-center justify-between px-3 pt-2.5 pb-1.5">
-        <UiButton
-          key={`rescan-${hubTone}`}
-          variant="solid"
-          size="sm"
-          onClick={props.onRescanDoctor}
-          title={copy.rescan}
-          aria-label={copy.rescan}
-          className="h-6 w-6 rounded-full border px-0 [&_svg]:size-3"
-          style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.text }}
-        >
-          <RefreshCw className={`h-3 w-3 ${doctorRunning ? 'animate-spin' : ''}`} />
-        </UiButton>
-
-        {/* Centered Dynamic Island (v0.6.0 exact styling) */}
-        <div
-          className="flex h-6 max-w-[190px] items-center gap-1.5 rounded-full bg-[#07090e] px-2.5 text-[10px] font-medium text-white transition-all"
-          style={{ border: `1px solid ${connected || toast ? `${islandDot}99` : 'rgba(255,255,255,0.16)'}` }}
-        >
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: islandDot }} />
-          <span className="truncate tabular-nums">{islandText}</span>
-        </div>
-
-        {/* Right Window Controls */}
-        <div className="flex items-center gap-1">
+      {/* Top Bar + Symmetric Centered Dynamic Island */}
+      <div className="grid shrink-0 grid-cols-[64px_minmax(0,1fr)_64px] items-center gap-1.5 px-3 pt-2.5 pb-1.5">
+        <div className="flex items-center gap-1 justify-self-start">
+          <UiButton
+            key={`rescan-${hubTone}`}
+            variant="solid"
+            size="sm"
+            onClick={props.onRescanDoctor}
+            title={copy.rescan}
+            aria-label={copy.rescan}
+            className="h-5 w-5 rounded-full border px-0 [&_svg]:size-2.5"
+            style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.text }}
+          >
+            <RefreshCw className={`h-2.5 w-2.5 ${doctorRunning ? 'animate-spin' : ''}`} />
+          </UiButton>
           <span
             className="flex h-5 w-5 items-center justify-center rounded-full border"
             style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.textSec }}
+            aria-hidden="true"
           >
-            {pinned ? <Minimize2 className="h-2.5 w-2.5" /> : <Maximize2 className="h-2.5 w-2.5" />}
+            <Minimize2 className="h-2.5 w-2.5" />
+          </span>
+        </div>
+
+        {/* Mathematically Centered Dynamic Island */}
+        <div className="flex w-full min-w-0 justify-center">
+          <button
+            type="button"
+            onClick={props.onFocusWindow}
+            className="flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full bg-[#07090e] px-2.5 text-[9.5px] font-medium text-white transition-all"
+            style={{ border: `1px solid ${connected || toast ? `${islandDot}99` : 'rgba(255,255,255,0.16)'}` }}
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: islandDot }} />
+            <span className="truncate tabular-nums">{islandText}</span>
+          </button>
+        </div>
+
+        {/* Right Window Controls (Minimize, Maximize, Close) */}
+        <div className="flex items-center gap-1 justify-self-end">
+          <span
+            className="flex h-5 w-5 items-center justify-center rounded-full border"
+            style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.textSec }}
+            aria-hidden="true"
+          >
+            <Minus className="h-2.5 w-2.5" />
           </span>
           <span
             className="flex h-5 w-5 items-center justify-center rounded-full border"
             style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: pal.textSec }}
+            aria-hidden="true"
           >
-            <Minus className="h-2.5 w-2.5" />
+            <Square className="h-2 w-2" />
           </span>
           <UiButton
             key={`close-${hubTone}`}
@@ -286,70 +330,134 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
       >
         {hubTab === 'devices' && (
           <>
-            {/* Hero iPhone Card (v0.6.0 exact styling) */}
-            <div
-              className="flex items-center justify-between gap-2 rounded-[14px] p-2.5"
-              style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex h-9 w-5 shrink-0 flex-col items-center justify-between rounded-[5px] border border-slate-400/70 bg-gradient-to-b from-sky-400 to-blue-600 p-0.5 shadow-inner">
-                  <span className="h-[2px] w-2 rounded-full bg-black/90" />
-                  <span className="h-[1.5px] w-2.5 rounded-full bg-white/80" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="truncate text-xs font-semibold">{copy.deviceName}</span>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold" style={{ color: pal.textSec }}>
-                      <span className="inline-flex h-2.5 w-4 items-center rounded-[2px] border border-current p-[1px]">
-                        <span className="h-full w-[90%] rounded-[1px]" style={{ backgroundColor: pal.green }} />
-                      </span>
-                      96%
-                    </span>
-                    {connected && (
-                      <span
-                        className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold"
-                        style={{
-                          backgroundColor: channel === 'airplay' ? `${pal.accent}24` : `${pal.green}24`,
-                          color: channel === 'airplay' ? pal.accent : pal.green,
-                          border: `1px solid ${channel === 'airplay' ? `${pal.accent}55` : `${pal.green}55`}`,
-                        }}
+            {/* Multi-Platform Device Cards (iPhone + Android with live switching) */}
+            <div className="space-y-1.5">
+              {(
+                [
+                  {
+                    id: 'ios' as const,
+                    name: copy.deviceName,
+                    subtitle: copy.deviceSubtitle,
+                    battery: 96,
+                    badge: 'iOS',
+                    badgeColor: pal.accent,
+                    glyph: 'from-sky-400 to-blue-600',
+                  },
+                  {
+                    id: 'android' as const,
+                    name: copy.androidDeviceName,
+                    subtitle: copy.androidDeviceSubtitle,
+                    battery: 88,
+                    badge: 'Android',
+                    badgeColor: pal.green,
+                    glyph: 'from-emerald-400 to-teal-600',
+                  },
+                ] as const
+              ).map((dev) => {
+                const isActive = platform === dev.id;
+                const isLive = isActive && connected;
+                return (
+                  <div
+                    key={dev.id}
+                    className="flex items-center justify-between gap-2 rounded-[14px] p-2"
+                    style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <div
+                        className={`flex h-8 w-4.5 shrink-0 flex-col items-center justify-between rounded-[5px] border border-slate-400/60 bg-gradient-to-b ${dev.glyph} p-0.5 shadow-inner`}
                       >
-                        {channel === 'usb' ? <Usb className="h-2.5 w-2.5" /> : <Wifi className="h-2.5 w-2.5" />}
-                        {channel === 'airplay' ? 'AirPlay' : channel === 'usb' ? 'USB' : 'Wi-Fi'}
-                      </span>
+                        <span
+                          className={
+                            dev.id === 'ios'
+                              ? 'h-[2px] w-2 rounded-full bg-black/90'
+                              : 'h-[2.5px] w-[2.5px] rounded-full bg-black/85'
+                          }
+                        />
+                        <span className="h-[1.5px] w-2 rounded-full bg-white/80" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[11px] font-semibold">{dev.name}</span>
+                          <span className="text-[9.5px] font-semibold tabular-nums" style={{ color: pal.textSec }}>
+                            {dev.battery}%
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                          <span
+                            className="rounded px-1 py-0.2 text-[8.5px] font-semibold"
+                            style={{ backgroundColor: `${dev.badgeColor}20`, color: dev.badgeColor }}
+                          >
+                            {dev.badge}
+                          </span>
+                          {isLive && (
+                            <span
+                              className="inline-flex items-center gap-0.5 rounded px-1 py-0.2 text-[8.5px] font-semibold"
+                              style={{ backgroundColor: `${pal.green}22`, color: pal.green }}
+                            >
+                              <span className="h-1 w-1 rounded-full" style={{ backgroundColor: pal.green }} />
+                              {copy.liveBadge}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isLive ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <UiButton
+                          key={`show-${dev.id}-${hubTone}`}
+                          variant="solid"
+                          size="sm"
+                          onClick={props.onFocusWindow}
+                          className="h-6 rounded-full px-2 text-[9px] font-semibold [&_svg]:size-2.5"
+                          style={{
+                            backgroundColor: `${pal.accent}1f`,
+                            color: pal.accent,
+                          }}
+                        >
+                          <AppWindow className="h-2.5 w-2.5" />
+                          <span className="hidden min-[330px]:inline">{copy.showWindow}</span>
+                        </UiButton>
+                        <UiButton
+                          key={`stop-${dev.id}-${hubTone}`}
+                          variant="solid"
+                          size="sm"
+                          onClick={props.onToggleConnect}
+                          className="h-6 rounded-full px-2 text-[9px] font-semibold"
+                          style={{
+                            backgroundColor: hubDark ? 'rgba(255, 69, 58, 0.24)' : 'rgba(220, 46, 38, 0.14)',
+                            color: hubDark ? '#ff8b84' : pal.red,
+                          }}
+                        >
+                          {copy.disconnect}
+                        </UiButton>
+                      </div>
+                    ) : (
+                      <UiButton
+                        key={`switch-${dev.id}-${hubTone}`}
+                        variant="solid"
+                        size="sm"
+                        onClick={() => (isActive ? props.onToggleConnect() : props.onSwitchPlatform(dev.id))}
+                        className="h-6 shrink-0 rounded-full px-2.5 text-[9.5px] font-semibold"
+                        style={
+                          !connected && isActive
+                            ? { backgroundColor: pal.accent, color: '#ffffff' }
+                            : {
+                                backgroundColor: pal.tile,
+                                color: pal.text,
+                                border: `1px solid ${pal.cardBorder}`,
+                              }
+                        }
+                      >
+                        {!connected && isActive ? copy.connect : copy.switchDevice}
+                      </UiButton>
                     )}
                   </div>
-                  <div className="mt-0.5 truncate text-[10px]" style={{ color: pal.textSec }}>
-                    {copy.deviceSubtitle}
-                  </div>
-                </div>
-              </div>
-
-              <UiButton
-                key={`connect-${hubTone}`}
-                variant="solid"
-                size="sm"
-                onClick={props.onToggleConnect}
-                className="h-6 shrink-0 rounded-full px-3 text-[10.5px] font-semibold"
-                style={
-                  connected
-                    ? {
-                        backgroundColor: hubDark ? 'rgba(255, 69, 58, 0.24)' : 'rgba(220, 46, 38, 0.14)',
-                        color: hubDark ? '#ff8b84' : pal.red,
-                        border: `1px solid ${hubDark ? 'rgba(255, 69, 58, 0.45)' : 'rgba(220, 46, 38, 0.35)'}`,
-                      }
-                    : {
-                        backgroundColor: pal.accent,
-                        color: '#ffffff',
-                        border: `1px solid ${pal.accent}`,
-                      }
-                }
-              >
-                {connected ? copy.disconnect : copy.connect}
-              </UiButton>
+                );
+              })}
             </div>
 
-            {/* ĐIỀU KHIỂN NHANH 4x2 Tile Grid (v0.6.0 exact label & tiles) */}
+            {/* ĐIỀU KHIỂN NHANH — Cardless Floating Tiles (Matches new Desktop UI) */}
             <div>
               <div className="mb-1.5 px-0.5 text-[9.5px] font-semibold uppercase tracking-wider" style={{ color: pal.textTer }}>
                 {copy.sectionControlCenter}
@@ -363,14 +471,14 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                       variant={tile.active ? 'solid' : 'outline'}
                       size="sm"
                       onClick={tile.onClick}
-                      className="!h-12 w-full rounded-[12px] border !px-0 !text-[9px] font-medium"
+                      className="!h-11 w-full rounded-[12px] border !px-0 !text-[8.8px] font-medium"
                       style={{
-                        backgroundColor: tile.active ? pal.accent : pal.tile,
-                        borderColor: tile.active ? '#60a5fa' : pal.cardBorder,
-                        color: tile.active ? '#ffffff' : pal.text,
+                        backgroundColor: tile.active ? `${pal.accent}24` : pal.card,
+                        borderColor: tile.active ? `${pal.accent}66` : pal.cardBorder,
+                        color: tile.active ? pal.accent : pal.text,
                       }}
                     >
-                      <span className="flex w-full flex-col items-center justify-center gap-1">
+                      <span className="flex w-full flex-col items-center justify-center gap-0.5">
                         <Icon className="h-3.5 w-3.5" />
                         <span className="max-w-full truncate px-0.5">{tile.label}</span>
                       </span>
@@ -380,7 +488,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
               </div>
             </div>
 
-            {/* Âm thanh iPhone Card (v0.6.0 exact layout with speaker icon) */}
+            {/* Audio Card */}
             <div
               className="rounded-[14px] p-2.5"
               style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
@@ -392,7 +500,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                   ) : (
                     <VolumeX className="h-3.5 w-3.5" style={{ color: pal.textTer }} />
                   )}
-                  <span>{copy.audioLabel}</span>
+                  <span>{isAndroid ? copy.androidAudioLabel : copy.audioLabel}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <UiButton
@@ -548,12 +656,29 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
               </span>
             </div>
 
+            {/* Platform Filter Pills (Matches new 4-layer Diagnostics) */}
+            <UiTabs<DoctorFilter>
+              aria-label={copy.doctorTitle}
+              value={doctorFilter}
+              onValueChange={props.onSetDoctorFilter}
+              size="sm"
+              tone={hubTone}
+              highlightClassName={hubDark ? 'bg-[#252b3b]' : 'bg-[#007aff]'}
+              className="w-full rounded-lg p-0.5 [&_button]:h-6 [&_button]:flex-1 [&_button]:rounded-md [&_button]:px-1 [&_button]:text-[9px] [&_button[aria-checked=true]]:text-white"
+              options={[
+                { value: 'all', label: copy.doctorFilters.all },
+                { value: 'ios', label: copy.doctorFilters.ios },
+                { value: 'android', label: copy.doctorFilters.android },
+                { value: 'host', label: copy.doctorFilters.host },
+              ]}
+            />
+
             {/* Grouped Diagnostics List */}
             <div
               className="space-y-2 rounded-[14px] p-2.5"
               style={{ backgroundColor: pal.card, border: `1px solid ${pal.cardBorder}` }}
             >
-              {checks.map((c, idx) => (
+              {visibleChecks.map((c, idx) => (
                 <div key={c.id}>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
@@ -590,7 +715,7 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                       {c.hint}
                     </p>
                   )}
-                  {idx + 1 < checks.length && <div className="mt-2 h-px" style={{ backgroundColor: pal.hairline }} />}
+                  {idx + 1 < visibleChecks.length && <div className="mt-2 h-px" style={{ backgroundColor: pal.hairline }} />}
                 </div>
               ))}
             </div>
@@ -665,14 +790,28 @@ export default function ControlHubWindow(props: ControlHubWindowProps) {
                 />
               </div>
               <div className="h-px" style={{ backgroundColor: pal.hairline }} />
-              <div>
-                <UiSelect
-                  label={copy.settings.speakerLabel}
-                  value={speakerName}
-                  onValueChange={props.onSpeakerChange}
-                  options={speakers}
-                  tone={hubTone}
-                />
+              <div className="flex items-end gap-1.5">
+                <div className="min-w-0 flex-1">
+                  <UiSelect
+                    label={copy.settings.speakerLabel}
+                    value={speakerName}
+                    onValueChange={props.onSpeakerChange}
+                    options={speakers}
+                    tone={hubTone}
+                  />
+                </div>
+                <UiButton
+                  key={`refresh-audio-${hubTone}`}
+                  variant="solid"
+                  size="sm"
+                  onClick={props.onRefreshAudio}
+                  title={copy.refreshAudioLabel}
+                  aria-label={copy.refreshAudioLabel}
+                  className="h-7 w-7 shrink-0 rounded-lg border px-0 [&_svg]:size-3"
+                  style={{ backgroundColor: pal.tile, borderColor: pal.cardBorder, color: refreshingAudio ? pal.accent : pal.textSec }}
+                >
+                  <RefreshCw className={`h-3 w-3 ${refreshingAudio ? 'animate-spin' : ''}`} />
+                </UiButton>
               </div>
             </div>
 

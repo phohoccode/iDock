@@ -24,7 +24,7 @@ const reqIcons = [Laptop, Smartphone, ShieldCheck, Volume2];
 export default function GettingStarted({ dict, compatibility }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [dialogMounted, setDialogMounted] = useState(false);
-  const [selectedGuideId, setSelectedGuideId] = useState<'coredevice' | 'airplay'>('coredevice');
+  const [selectedGuideId, setSelectedGuideId] = useState<'coredevice' | 'android' | 'airplay'>('coredevice');
 
   const openCompatibilityDialog = () => {
     if (dialogRef.current) {
@@ -36,6 +36,7 @@ export default function GettingStarted({ dict, compatibility }: Props) {
 
   const orderedGuides = [
     compatibility.guides.find((g) => g.id === 'coredevice'),
+    compatibility.guides.find((g) => g.id === 'android'),
     compatibility.guides.find((g) => g.id === 'airplay'),
   ].filter((g): g is Compatibility['guides'][number] => Boolean(g));
 
@@ -117,14 +118,14 @@ export default function GettingStarted({ dict, compatibility }: Props) {
 
         <div className="mt-10 border-t pt-8" style={{ borderColor: 'var(--divider)' }}>
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <UiTabs<'coredevice' | 'airplay'>
+            <UiTabs<'coredevice' | 'android' | 'airplay'>
               className="max-w-full max-sm:[&_button]:h-auto max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-0 max-sm:[&_button]:flex-1 max-sm:[&_button]:px-2 max-sm:[&_button]:text-xs max-sm:[&_button]:whitespace-normal"
               aria-label={dict.setupTabsLabel}
               value={selectedGuideId}
               onValueChange={setSelectedGuideId}
               size="md"
               options={orderedGuides.map((guide) => ({
-                value: guide.id as 'coredevice' | 'airplay',
+                value: guide.id as 'coredevice' | 'android' | 'airplay',
                 label: guide.badge,
               }))}
             />

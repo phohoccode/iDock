@@ -1,4 +1,6 @@
 export type TransportChannel = 'wifi' | 'usb' | 'airplay';
+export type SimPlatform = 'ios' | 'android';
+export type DoctorFilter = 'all' | 'ios' | 'android' | 'host';
 export type HubTab = 'devices' | 'files' | 'doctor' | 'settings';
 export type FilesSubTab = 'media' | 'folder';
 export type FileTransportPref = 'auto' | 'usb' | 'wifi';
@@ -21,6 +23,7 @@ export type CheckBadge = 'pass' | 'warn';
 
 export interface DoctorCheckItem {
   id: string;
+  platform: 'ios' | 'android' | 'host';
   title: string;
   summary: string;
   hint?: string;
@@ -48,13 +51,20 @@ export interface SimFolderItem {
 export interface HeroSimCopy {
   deviceName: string;
   deviceSubtitle: string;
+  androidDeviceName: string;
+  androidDeviceSubtitle: string;
   disconnect: string;
   connect: string;
+  switchDevice: string;
+  showWindow: string;
+  liveBadge: string;
   sectionControlCenter: string;
   tiles: {
     home: string;
     switcher: string;
     lock: string;
+    screenOff: string;
+    screenOn: string;
     screenshot: string;
     pin: string;
     zoomOut: string;
@@ -62,8 +72,17 @@ export interface HeroSimCopy {
     rotate: string;
   };
   audioLabel: string;
+  androidAudioLabel: string;
+  refreshAudioLabel: string;
   mute: string;
   muted: string;
+  doctorFilters: {
+    all: string;
+    ios: string;
+    android: string;
+    host: string;
+  };
+  androidScreenOffBanner: string;
   quickSetup: string;
   devModeTitle: string;
   devModeSub: string;
@@ -201,5 +220,11 @@ export interface HeroSimCopy {
     folderCreated: string;
     fileDownloaded: string;
     fileDeleted: string;
+    windowFocused: string;
+    switchedAndroid: string;
+    switchedIos: string;
+    screenOff: string;
+    screenOn: string;
+    audioRefreshed: string;
   };
 }

@@ -113,7 +113,7 @@ export default function MobileShowcaseStage({
             </span>
           </span>
           <span className="font-mono text-[10px] text-slate-400">
-            iPhone 16 Pro
+            {phoneWindowProps.platform === 'android' ? 'Android 14' : 'iPhone 16 Pro'}
           </span>
         </div>
 

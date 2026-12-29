@@ -88,12 +88,16 @@ for (const locale of ['vi', 'en']) {
     checkText(main);
   });
 
-  test(locale + ' retains setup names, download choices and advanced details', () => {
+  test(locale + ' retains setup names, Android coverage, download choices and advanced details', () => {
     const help = JSON.stringify([setup.requirements, setup.details, dict.faq]);
     for (const name of ['Apple Devices', 'HEVC Video Extensions', 'Media Feature Pack',
-      'SmartScreen', 'Telex', 'VNI', locale === 'vi' ? 'Chế độ nhà phát triển' : 'Developer Mode']) {
+      'SmartScreen', 'Telex', 'VNI', 'Android', locale === 'vi' ? 'Chế độ nhà phát triển' : 'Developer Mode']) {
       assert.ok(help.includes(name), name);
     }
+    assert.deepEqual(setup.guides.map(guide => guide.id), ['coredevice', 'android', 'airplay']);
+    assert.ok(setup.modes.some(mode => mode.id === 'android'));
+    assert.match(dict.hero.subtitle, /iPhone/i);
+    assert.match(dict.hero.subtitle, /Android/i);
     assert.deepEqual(download.packages.map(pkg => pkg.id), ['installer', 'portable', 'exe']);
     assert.match(download.checksumSub, /SHA-256/);
     assert.ok(performance.kpis.some(kpi => kpi.unit === 'FPS'));

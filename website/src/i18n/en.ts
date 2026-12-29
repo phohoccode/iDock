@@ -4,14 +4,14 @@ export const en: Dictionary = {
   locale: 'en',
   htmlLang: 'en',
   meta: {
-    title: 'iDock — Use Your iPhone Right on Windows',
+    title: 'iDock — Use iPhone & Android Right on Windows',
     description:
-      'View your iPhone on Windows, use a mouse and keyboard, listen to audio and save original photos. Download iDock for free.',
-    ogTitle: 'iDock — Control Your iPhone Right on Windows',
+      'Mirror and control iPhone and Android on Windows with mouse, keyboard, PC audio and original photo transfer. Free and open source.',
+    ogTitle: 'iDock — Control iPhone & Android Right on Windows',
     ogDescription:
-      'Control your iPhone, listen on your computer and move files over USB or Wi-Fi.',
+      'Control iPhone and Android, listen on PC speakers and move files over USB or Wi-Fi.',
     keywords:
-      'iDock, control iPhone on Windows, mirror iPhone screen to PC, transfer iPhone photos to Windows, drag drop iPhone files, iPhone audio on PC, AirPlay Windows, USB Wi-Fi',
+      'iDock, control iPhone on Windows, control Android on Windows, mirror phone screen to PC, transfer iPhone Android photos, drag drop files, phone audio on PC, AirPlay Windows, USB Wi-Fi',
   },
   nav: {
     features: 'Features',
@@ -29,20 +29,20 @@ export const en: Dictionary = {
   },
   hero: {
     badge: 'Free · Open source · 64-bit Windows 10 and 11',
-    titleLine1: 'Control your iPhone',
+    titleLine1: 'Control your phone',
     titleLine2: 'right on Windows.',
     subtitle:
-      'Use your mouse and keyboard, listen to iPhone audio and move photos and files between your iPhone and computer.',
+      'Use your mouse and keyboard, listen on PC speakers and move photos and files for both iPhone and Android.',
     primaryCta: 'Download for Windows',
     secondaryCta: 'Try it here',
-    laptopCaption: 'The control panel and iPhone window on Windows',
-    simNotice: 'This demo uses sample data. No iPhone needed.',
+    laptopCaption: 'The iDock control hub and floating phone window on Windows',
+    simNotice: 'This demo uses sample data — try switching between iPhone and Android.',
     simResetBtn: 'Reset',
     stats: [
-      { value: 'Display', label: 'Smooth viewing on a larger screen' },
-      { value: 'PC audio', label: 'Listen on your computer' },
-      { value: 'Photos and files', label: 'Keep original photo quality' },
-      { value: 'Privacy', label: 'Direct connection' },
+      { value: 'iPhone & Android', label: 'One clean desktop app for both' },
+      { value: 'PC audio', label: 'Listen directly on PC speakers' },
+      { value: 'Photos and files', label: 'Original quality, two-way transfer' },
+      { value: 'Privacy', label: 'Direct local connection, no cloud' },
     ],
   },
   features: {
@@ -56,49 +56,49 @@ export const en: Dictionary = {
         icon: 'mirror',
         preset: 'display',
         num: '01',
-        title: 'View your iPhone screen',
-        body: 'Rotate the screen to watch a video in landscape or read messages in portrait.',
-        scopeNote: 'Watch over USB, Wi-Fi or AirPlay',
+        title: 'View a crisp phone screen',
+        body: 'Mirror iPhone and Android smoothly, rotate for videos, pin on top or turn off your Android screen while mirroring.',
+        scopeNote: 'USB and Wi-Fi for iPhone & Android, plus AirPlay for iPhone',
       },
       {
         icon: 'control',
         preset: 'input',
         num: '02',
         title: 'Use your mouse and keyboard',
-        body: 'Click to open apps, type in Vietnamese and copy text between devices.',
-        scopeNote: 'On iOS 17 or later, turn on Developer Mode',
+        body: 'Click to open apps, type in Vietnamese and copy text both ways on iPhone and Android.',
+        scopeNote: 'iPhone iOS 17+ needs Developer Mode; Android needs USB Debugging',
       },
       {
         icon: 'audio',
         preset: 'audio',
         num: '03',
         title: 'Listen on your computer',
-        body: 'Play music and videos through the speakers or headphones connected to your computer.',
-        scopeNote: 'Works over USB, Wi-Fi and AirPlay',
+        body: 'Play phone music and videos through Windows speakers or headphones, with quick speaker refresh in settings.',
+        scopeNote: 'Works on iPhone (USB, Wi-Fi, AirPlay) and Android 11 or later',
       },
       {
         icon: 'photos',
         preset: 'photos',
         num: '04',
-        title: 'Save photos and videos',
-        body: 'Select multiple photos and videos and save the originals to your PC.',
-        scopeNote: 'Save over USB without turning on Developer Mode',
+        title: 'Save original photos and videos',
+        body: 'Browse a responsive photo grid that expands when maximized, then save uncompressed originals to your PC.',
+        scopeNote: 'Works on iPhone and Android over USB or Wi-Fi',
       },
       {
         icon: 'files',
         preset: 'files',
         num: '05',
         title: 'Move files both ways',
-        body: 'Drag documents into the iDock folder on your iPhone or copy them back to your computer.',
-        scopeNote: 'Access is limited to the iDock folder and apps that support file sharing',
+        body: 'Drag documents between Windows and the iDock folder on both iPhone and Android.',
+        scopeNote: 'Scoped cleanly to the iDock folder and supported file-sharing apps',
       },
       {
         icon: 'connect',
         preset: 'handoff',
         num: '06',
-        title: 'Use a cable or Wi-Fi',
-        body: 'After setup, unplug the cable to switch to Wi-Fi. Plug it back in to use USB.',
-        scopeNote: 'Pair once by cable, then use the same Wi-Fi network',
+        title: 'USB, Wi-Fi and fast switching',
+        body: 'Unplug to continue over Wi-Fi and switch smoothly between multiple phones from one Control Hub.',
+        scopeNote: 'Set up once over USB, then share the same local Wi-Fi network',
       },
     ],
     connectivity: {
@@ -109,25 +109,25 @@ export const en: Dictionary = {
         {
           id: 'usb',
           flowLabel: 'USB',
-          badge: 'Wired',
+          badge: 'Wired · iPhone & Android',
           title: 'Use a USB cable',
-          summary: 'Install Apple Devices so Windows recognises your iPhone when you plug it in.',
-          requirement: 'You can copy photos and files over USB without Developer Mode.',
+          summary: 'Plug in a cable to mirror, control, play audio and save photos for both iPhone and Android.',
+          requirement: 'iPhone needs Apple Devices; Android only needs USB Debugging turned on.',
         },
         {
           id: 'wifi',
           flowLabel: 'Wi-Fi',
-          badge: 'Wireless',
+          badge: 'Wireless · iPhone & Android',
           title: 'Use Wi-Fi',
-          summary: 'Pair once with a cable to control your iPhone and transfer files over Wi-Fi.',
-          requirement: 'Use the same Wi-Fi network. To control an iPhone running iOS 17 or later, turn on Developer Mode.',
+          summary: 'Set up once over USB to control your phone and transfer files completely wirelessly.',
+          requirement: 'Use the same Wi-Fi network. Android 11+ also supports Wireless Debugging.',
         },
         {
           id: 'airplay',
           flowLabel: 'AirPlay',
-          badge: 'No cable',
+          badge: 'No cable · iPhone',
           title: 'Watch and listen',
-          summary: 'AirPlay is built into your iPhone. It sends your screen and audio to your computer over Wi-Fi.',
+          summary: 'Use built-in AirPlay on iPhone to mirror your screen and play sound over Wi-Fi.',
           requirement: 'Use the same Wi-Fi network. No Developer Mode needed. Mouse and keyboard control is unavailable.',
         },
       ],
@@ -135,53 +135,53 @@ export const en: Dictionary = {
   },
   useCases: {
     eyebrow: 'Everyday Use Cases',
-    title: 'Keep your iPhone within reach',
-    subtitle: 'Reply to messages, save photos or show someone what to do from your computer.',
+    title: 'Keep your phone within reach',
+    subtitle: 'Reply to messages, save original photos or work hands-free right from your computer.',
     items: [
       {
         icon: 'work',
         category: 'Work',
-        title: 'Reply to messages',
-        benefit: 'Use your computer keyboard to reply while you work.',
+        title: 'Reply to messages faster',
+        benefit: 'Type on your computer keyboard for both iPhone and Android while working.',
       },
       {
         icon: 'photos',
         category: 'Photos and documents',
-        title: 'Add photos to a presentation',
-        benefit: 'Choose photos from your iPhone and save the originals for your slides.',
+        title: 'Grab photos for slides',
+        benefit: 'Maximize the photo grid, pick multiple shots and save originals straight to PC.',
       },
       {
         icon: 'present',
         category: 'Meetings and classes',
         title: 'Walk someone through a task',
-        benefit: 'Show your iPhone screen so others can follow each step.',
+        benefit: 'Show a crisp phone screen so everyone can follow every tap clearly.',
       },
       {
         icon: 'media',
-        category: 'Entertainment',
-        title: 'Watch on a larger screen',
-        benefit: 'Play a video on your iPhone and hear it through your computer speakers.',
+        category: 'Entertainment & battery',
+        title: 'Watch videos or rest your screen',
+        benefit: 'Listen on PC speakers and turn off your physical Android display while mirroring.',
         note: 'Some copyright-protected content may not be mirrorable.',
       },
       {
         icon: 'dev',
-        category: 'Apps',
-        title: 'Try an app',
-        benefit: 'Open an app on your iPhone and try its controls with your mouse on Windows.',
+        category: 'App testing',
+        title: 'Switch between iPhone and Android',
+        benefit: 'Test apps across both platforms cleanly from a single Windows desktop.',
       },
     ],
   },
   performance: {
     eyebrow: 'Using iDock',
     title: 'Picture, sound and privacy',
-    subtitle: 'iDock adjusts video and audio as the connection between your iPhone and computer changes.',
+    subtitle: 'iDock adjusts video and audio as the connection between your phone and computer changes.',
     kpis: [
       {
         value: '60',
         counterTarget: '60',
         unit: 'FPS',
         label: 'Smooth visuals',
-        detail: 'Natural motion and responsive control.',
+        detail: '60 FPS on iPhone and up to 120 FPS configurable on Android.',
       },
       {
         value: '0',
@@ -206,36 +206,36 @@ export const en: Dictionary = {
       },
     ],
     conditionFootnote:
-      'Measured on an iPhone 14 Pro and Windows 11 (Intel Core i5-11400H) in 5-minute runs. Real-world performance depends on your device and network.',
+      'KPI numbers measured on iPhone 14 Pro and Windows 11 (Intel Core i5-11400H) in 5-minute runs. Android supports 60/90/120 FPS depending on device and network.',
     trustEyebrow: 'What to know',
     pillars: [
       {
         icon: 'local',
         badge: 'Direct connection',
         title: 'Where does your data go?',
-        description: 'iDock sends video, audio and files directly between your devices over a cable or your Wi-Fi network.',
+        description: 'iDock sends video, audio and files directly between your phone and PC over USB or Wi-Fi.',
       },
       {
         icon: 'open',
         badge: 'Open source',
         title: 'Free to use',
-        description: 'You can use iDock without an account. Anyone can read its source code on GitHub.',
+        description: 'No account and no phone app required. Anyone can inspect the source code on GitHub.',
       },
       {
         icon: 'verified',
         badge: 'Test results',
         title: 'How will it run on my PC?',
-        description: 'Smoothness depends on your iPhone, computer and connection. See how we tested it below.',
+        description: 'Smoothness depends on your phone, computer and network quality. See how we tested below.',
       },
     ],
     detailsToggle: 'See detailed test results',
-    detailsSubtitle: 'See the devices, measurements and results from a five-minute test.',
-    pipelineTitle: '4 steps from iPhone to Windows',
+    detailsSubtitle: 'See the test devices, measurements and capabilities across platforms.',
+    pipelineTitle: '4 steps from phone to Windows',
     pipelineSteps: [
       {
         stage: '1. Direct Link',
         tech: 'USB or local Wi-Fi',
-        detail: 'Connects straight between your iPhone and PC without intermediate servers.',
+        detail: 'Connects straight between your iPhone or Android and PC without intermediate servers.',
       },
       {
         stage: '2. Video Processing',
@@ -245,7 +245,7 @@ export const en: Dictionary = {
       {
         stage: '3. Adaptive Tuning',
         tech: 'Adjusts to connection',
-        detail: 'Balances smoothness automatically and helps keep Wi-Fi sessions steady.',
+        detail: 'Balances smoothness automatically, recovers Wi-Fi stalls and lets you tune Android clarity.',
       },
       {
         stage: '4. Synced Audio',
@@ -253,33 +253,40 @@ export const en: Dictionary = {
         detail: 'Plays directly on PC speakers and follows automatically when switching headsets.',
       },
     ],
-    tableTitle: 'Test Run Summary (iPhone 14 Pro · Windows 11)',
-    tableSubtitle: 'Reference PC: Intel Core i5-11400H, integrated Intel UHD graphics.',
+    tableTitle: 'Test Run Summary & Platform Modes',
+    tableSubtitle: 'Reference iPhone PC: Intel Core i5-11400H, integrated Intel UHD graphics.',
     tableHeaders: ['Test Mode', 'Visuals', 'Stability', 'PC Resources', 'Audio'],
     tableRows: [
       {
-        scenario: 'USB · High quality (5 min)',
+        scenario: 'iPhone USB · High quality (5 min)',
         dxvaP95: 'Smooth, crisp text',
         drops: '0 dropped frames',
         resources: 'Low CPU · ~158 MB RAM',
         audioSync: 'Steady, zero dropouts',
       },
       {
-        scenario: 'Stable local Wi-Fi (5 min)',
+        scenario: 'iPhone stable local Wi-Fi (5 min)',
         dxvaP95: 'Smooth, crisp text',
         drops: '0 dropped frames',
         resources: 'Low CPU · Steady memory',
         audioSync: 'Steady, zero dropouts',
       },
       {
-        scenario: 'Live 60 FPS window (USB)',
+        scenario: 'iPhone live 60 FPS window (USB)',
         dxvaP95: 'Reaches 60 FPS',
         drops: '0 dropped frames',
         resources: 'Around 1–3% CPU',
         audioSync: 'Synced video and audio',
       },
       {
-        scenario: 'AirPlay View-Only (Wi-Fi)',
+        scenario: 'Android USB & Wi-Fi',
+        dxvaP95: 'Auto / 60 / 90 / 120 FPS options',
+        drops: 'Screen-off mirroring supported',
+        resources: 'Configurable resolution & bandwidth',
+        audioSync: 'PC audio on Android 11+',
+      },
+      {
+        scenario: 'iPhone AirPlay View-Only (Wi-Fi)',
         dxvaP95: 'Live screen mirroring',
         drops: 'Runs reliably',
         resources: 'No extra background apps',
@@ -287,9 +294,9 @@ export const en: Dictionary = {
       },
     ],
     methodologyNote:
-      'Each test ran for up to 5 minutes on one computer with a stable local network. We have yet to test sessions lasting several hours.',
+      'iPhone numeric runs lasted up to 5 minutes on one computer with a stable local network. Multi-hour soaks and per-Android optical latency are not measured yet.',
     limitationsNote:
-      'Actual performance varies by iPhone model, USB cable, PC hardware, and Wi-Fi quality.',
+      'Actual performance varies by phone model, USB cable, PC hardware, and Wi-Fi quality.',
     methodologyLinkText: 'View detailed test report',
     architectureLinkText: 'How iDock works',
   },
@@ -297,7 +304,7 @@ export const en: Dictionary = {
     label: 'Real iDock App Views',
     eyebrow: 'On Windows',
     title: 'Preview iDock',
-    subtitle: 'Choose a screen to see the controls and what they do.',
+    subtitle: 'Choose a screen to explore the new Desktop interface and controls.',
     tabs: {
       gui: { label: 'Desktop App' },
       cli: {
@@ -320,21 +327,21 @@ export const en: Dictionary = {
           {
             id: 'doctor',
             command: 'idock doctor',
-            summary: 'Find connection problems and see how to fix them',
+            summary: 'Check readiness for iPhone, Android and your Windows PC',
             output: [
               { delayMs: 0, lines: ['iDock PC Readiness Check (Windows)'] },
-              { delayMs: 95, lines: ['[PASS] Apple Devices service on Windows'] },
-              { delayMs: 110, lines: ['[WARN] USB check: no iPhone plugged in yet'] },
+              { delayMs: 95, lines: ['[PASS] Apple Devices service on Windows (iPhone)'] },
+              { delayMs: 110, lines: ['[PASS] Android USB & Wi-Fi connection tools ready'] },
               { delayMs: 110, lines: ['[PASS] Local Wi-Fi network ready'] },
-              { delayMs: 130, lines: ['[WARN] Windows Firewall: allow local Wi-Fi discovery'] },
+              { delayMs: 130, lines: ['[WARN] Windows Firewall: allow local Wi-Fi phone discovery'] },
               { delayMs: 145, lines: ['[PASS] Windows video & audio ready'] },
-              { delayMs: 120, lines: ['', 'Summary: Your PC is ready to connect an iPhone.'] },
+              { delayMs: 120, lines: ['', 'Summary: Your PC is ready to connect iPhone and Android.'] },
             ],
           },
           {
             id: 'wifi-pair',
             command: 'idock wifi-pair',
-            summary: 'Pair over USB so you can use Wi-Fi later',
+            summary: 'Pair iPhone over USB so you can use Wi-Fi later',
             output: [
               { delayMs: 0, lines: ['[INFO] Looking for your iPhone over USB…'] },
               { delayMs: 280, lines: ['[OK]   iPhone detected via USB', '[INFO] Setting up wireless Wi-Fi pairing…'] },
@@ -346,11 +353,11 @@ export const en: Dictionary = {
           {
             id: 'connect',
             command: 'idock connect --wifi',
-            summary: 'Connect to your paired iPhone over Wi-Fi',
+            summary: 'Connect wirelessly over Wi-Fi after setup',
             output: [
-              { delayMs: 0, lines: ['[INFO] Looking for your paired iPhone on Wi-Fi…'] },
-              { delayMs: 360, lines: ['[OK]   iPhone found', '[INFO] Starting screen, control, and PC audio…'] },
-              { delayMs: 300, lines: ['[OK]   Connected over Wi-Fi!', '[INFO] iPhone window ready (press Ctrl+Shift+F for live speed).'] },
+              { delayMs: 0, lines: ['[INFO] Looking for your paired phone on Wi-Fi…'] },
+              { delayMs: 360, lines: ['[OK]   Phone found', '[INFO] Starting screen, control, and PC audio…'] },
+              { delayMs: 300, lines: ['[OK]   Connected over Wi-Fi!', '[INFO] Phone window ready (press Ctrl+Shift+F for live speed).'] },
               { delayMs: 450, lines: ['[INFO] Mirror window closed.'] },
             ],
           },
@@ -359,21 +366,21 @@ export const en: Dictionary = {
             command: 'idock probe-stream --seconds 10 --prod-audio',
             summary: 'Check picture and sound over USB for 10 seconds',
             output: [
-              { delayMs: 0, lines: ['[INFO] Connecting to iPhone over USB…'] },
+              { delayMs: 0, lines: ['[INFO] Connecting to phone over USB…'] },
               { delayMs: 280, lines: ['[INFO] Checking smoothness and PC audio for 10 seconds…'], progress: 25 },
               { delayMs: 395, lines: [], progress: 70 },
               { delayMs: 330, lines: [], progress: 100 },
               { delayMs: 230, lines: ['Sample Check Summary (10s, USB):', '  Smoothness   : 60 fps', '  Frame Drops  : 0', '  PC Audio     : Steady, zero cuts'] },
-              { delayMs: 190, lines: ['[INFO] Plug in your iPhone and run this command to test your own PC.'] },
+              { delayMs: 190, lines: ['[INFO] Plug in your phone and run this command to test your own PC.'] },
             ],
           },
           {
             id: 'demo',
             command: 'idock demo',
-            summary: 'Try iDock without an iPhone',
+            summary: 'Try iDock without a phone',
             output: [
               { delayMs: 0, lines: ['[INFO] Opening iDock preview mode…'] },
-              { delayMs: 320, lines: ['[OK]   Simulated iPhone window opened.'] },
+              { delayMs: 320, lines: ['[OK]   Simulated phone window opened.'] },
               { delayMs: 410, lines: ['[INFO] Preview window closed.'] },
             ],
           },
@@ -391,7 +398,7 @@ export const en: Dictionary = {
     shortcuts: [
       { keys: 'Click or drag', action: 'Tap or swipe' },
       { keys: 'Ctrl + Scroll', action: 'Pinch zoom' },
-      { keys: 'Right-click', action: 'Go back' },
+      { keys: 'Right-click', action: 'Back or Home' },
       { keys: 'Ctrl + Shift + R', action: 'Rotate 90°' },
       { keys: 'Ctrl + Shift + T', action: 'Pin on top' },
       { keys: 'Ctrl + Shift + S', action: 'Screenshot' },
@@ -408,64 +415,76 @@ export const en: Dictionary = {
     items: [
       {
         q: 'Is iDock free?',
-        a: 'Yes. You can use iDock without paying or creating an account.'
+        a: 'Yes. You can use iDock for both iPhone and Android without paying or creating an account.',
       },
       {
-        q: 'Do I need to install anything on my iPhone?',
-        a: 'On iOS 17 or later, no extra app is needed. Control on iOS 15 or 16 requires a companion app.'
+        q: 'Does iDock support Android?',
+        a: 'Yes. iDock supports Android screen mirroring, mouse and keyboard control, USB/Wi-Fi photo and file transfer, and PC audio on Android 11+.',
       },
       {
-        q: 'When do I need Developer Mode?',
-        a: 'On iOS 17 or later, this setting lets you use a mouse and keyboard. AirPlay and USB file transfers work without it.'
+        q: 'What do I need to enable on my Android phone?',
+        a: 'Open Developer options on Android and turn on USB Debugging. When plugging in via USB, tap Allow on the phone prompt.',
+      },
+      {
+        q: 'Can I turn off my phone screen while mirroring?',
+        a: 'On Android, tap Screen Off in Quick Controls or enable auto screen-off in Settings. iPhone does not support this yet.',
+      },
+      {
+        q: 'Do I need to install anything on my phone?',
+        a: 'No companion app, root or jailbreak is needed on iOS 17+ or Android. Only iOS 15–16 requires a companion app.',
+      },
+      {
+        q: 'When do I need Developer Mode on iPhone?',
+        a: 'On iOS 17 or later, this setting lets you use a mouse and keyboard. AirPlay and USB file transfers work without it.',
       },
       {
         q: 'Can I use iDock without a cable?',
-        a: 'For wireless control, pair with a cable first. To watch and listen, use AirPlay directly from your iPhone.'
+        a: 'On iPhone and Android, enable Wi-Fi once over USB for wireless control. On iPhone, you can also mirror instantly with AirPlay.',
       },
       {
         q: 'How do I type in Vietnamese?',
-        a: 'In Settings, choose your preferred Vietnamese typing method, Telex or VNI. Then type on your computer keyboard.'
+        a: 'In Settings, choose your preferred Vietnamese typing method, Telex or VNI. Then type on your computer keyboard.',
       },
       {
-        q: 'How do I change the app language?',
-        a: 'Open Settings and choose English or Tiếng Việt under Language. Select Auto to follow Windows.'
+        q: 'How do I change the language or window size?',
+        a: 'Pick English, Tiếng Việt or Auto in Settings. You can also maximize for a wider photo grid or collapse into the floating Mini Bar.',
       },
       {
         q: 'Will saving photos reduce their quality?',
-        a: 'iDock saves the original photos and videos you select from your iPhone library.'
+        a: 'iDock saves the original photos and videos you select from your iPhone or Android library.',
       },
       {
-        q: 'Can I send documents to my iPhone?',
-        a: 'Drag documents into the iDock folder or a supported app. On your iPhone, open Files and choose On My iPhone, then iDock.'
+        q: 'Can I send documents to my phone?',
+        a: 'Drag documents into iDock to send them to the iDock folder on either iPhone or Android, then open them in your Files app.',
       },
       {
-        q: 'Why does my computer not see my iPhone over USB?',
-        a: 'Install Apple Devices so Windows can recognise your iPhone. Use a data cable, unlock your iPhone and tap Trust for your own computer.'
+        q: 'Why does my PC not see my phone over USB?',
+        a: 'For iPhone, install Apple Devices and tap Trust. For Android, enable USB Debugging and tap Allow on your phone screen.',
       },
       {
-        q: 'Why can’t I find my iPhone over Wi-Fi?',
-        a: 'Check that both devices use the same Wi-Fi network. If you haven’t paired them yet, connect the cable and set up Wi-Fi in iDock.'
+        q: 'Why can’t I find my phone over Wi-Fi?',
+        a: 'Check that both devices share the same Wi-Fi network. If not set up yet, plug in USB and enable Wi-Fi from the device card.',
       },
       {
         q: 'Why is the screen black after connecting?',
-        a: 'Open Checks in iDock. If Windows needs a video extension, see the help under Compare options.'
+        a: 'Open Diagnostics in iDock. If Windows needs a video extension, see the help under Compare options.',
       },
       {
         q: 'Why can’t I hear anything?',
-        a: 'Turn on iPhone audio in iDock and check the volume. In Settings, select the speakers or headphones you are using.'
+        a: 'Turn on PC audio in iDock, choose the right speaker and click Refresh output devices. Android audio requires Android 11 or later.',
       },
       {
         q: 'Why can I see the screen but not click anything?',
-        a: 'AirPlay only supports watching and listening. Choose control over USB or Wi-Fi and check Developer Mode.'
+        a: 'AirPlay on iPhone only supports watching and listening. Connect over USB or Wi-Fi and check Developer Mode.',
       },
       {
         q: 'Does my data go through another server?',
-        a: 'iDock sends your screen, sound and files directly between your iPhone and computer over USB or Wi-Fi.'
+        a: 'iDock sends your screen, sound and files directly between your phone and computer over USB or Wi-Fi.',
       },
       {
         q: 'What should I do if Windows shows a warning?',
-        a: 'Windows SmartScreen warns you about unfamiliar apps. Only download from the official iDock page on GitHub and stop if you are unsure.'
-      }
+        a: 'Windows SmartScreen warns you about unfamiliar apps. Only download from the official iDock page on GitHub and stop if you are unsure.',
+      },
     ],
   },
   download: {
@@ -526,7 +545,7 @@ export const en: Dictionary = {
         subtitle: 'Extract the folder and open the app',
         bullets: [
           'Right-click the downloaded file and choose Extract All.',
-          'Open the extracted folder and run idock.exe.',
+          'Open the extracted folder and launch iDock.',
         ],
       },
       {
@@ -541,8 +560,8 @@ export const en: Dictionary = {
     ],
   },
   footer: {
-    tagline: 'Control your iPhone and transfer files on Windows.',
-    privacyNote: 'iDock connects directly to your iPhone. This site does not use tracking cookies.',
+    tagline: 'Control iPhone & Android and transfer files on Windows.',
+    privacyNote: 'iDock connects directly to your phone. This site does not use tracking cookies.',
     productCol: 'Product',
     resourcesCol: 'Docs',
     communityCol: 'Open Source',
@@ -562,7 +581,7 @@ export const en: Dictionary = {
       issues: 'Report a problem',
       releases: 'All releases',
     },
-    copyright: '© 2026 phohoccode · Open source (MIT / Apache-2.0), not affiliated with Apple Inc. or Microsoft Corp.',
+    copyright: '© 2026 phohoccode · Open source (MIT / Apache-2.0), not affiliated with Apple Inc., Google LLC or Microsoft Corp.',
   },
   pwa: {
     updateReady: 'A website update is ready',

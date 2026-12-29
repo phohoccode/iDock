@@ -70,27 +70,35 @@ export default function CompatibilityDialog({ compatibility, dialogRef, autoOpen
             tabIndex={0}
             className="thin-scrollbar mt-3 overflow-x-auto overscroll-x-contain rounded-xl border border-[var(--border)] focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]"
           >
-            <table className="w-full min-w-[43rem] table-fixed border-separate border-spacing-0 text-left text-sm">
+            <table className="w-full min-w-[52rem] table-fixed border-separate border-spacing-0 text-left text-sm">
               <thead className="bg-[var(--bg-surface)]">
                 <tr>
-                  <th scope="col" className="sticky left-0 z-10 w-[8rem] border-b border-r border-[var(--divider)] bg-[var(--bg-surface)] px-3 py-3 align-top font-semibold md:w-[20%] md:px-4">
+                  <th scope="col" className="sticky left-0 z-10 w-[8rem] border-b border-r border-[var(--divider)] bg-[var(--bg-surface)] px-3 py-3 align-top font-semibold md:w-[19%] md:px-4">
                     {compatibility.feature}
                   </th>
-                  {compatibility.modes.map((mode) => (
-                    <th
-                      key={mode.id}
-                      scope="col"
-                      className={`border-b border-[var(--divider)] px-3 py-3 align-top md:px-4 ${mode.id === 'coredevice' ? 'bg-[var(--accent-soft)]' : ''}`}
-                    >
-                      <span className="block font-semibold">{mode.title}</span>
-                      <span className="mt-1 block text-xs font-normal leading-snug text-[var(--text-secondary)]">{mode.detail}</span>
-                      {mode.id === 'coredevice' && (
-                        <span className="mt-1.5 block text-xs font-semibold leading-snug text-[var(--accent-text)]">
-                          {compatibility.recommended}
-                        </span>
-                      )}
-                    </th>
-                  ))}
+                  {compatibility.modes.map((mode) => {
+                    const isPrimary = mode.id === 'coredevice' || mode.id === 'android';
+                    return (
+                      <th
+                        key={mode.id}
+                        scope="col"
+                        className={`border-b border-[var(--divider)] px-3 py-3 align-top md:px-4 ${isPrimary ? 'bg-[var(--accent-soft)]' : ''}`}
+                      >
+                        <span className="block font-semibold">{mode.title}</span>
+                        <span className="mt-1 block text-xs font-normal leading-snug text-[var(--text-secondary)]">{mode.detail}</span>
+                        {mode.id === 'coredevice' && (
+                          <span className="mt-1.5 block text-xs font-semibold leading-snug text-[var(--accent-text)]">
+                            {compatibility.recommended}
+                          </span>
+                        )}
+                        {mode.id === 'android' && (
+                          <span className="mt-1.5 block text-xs font-semibold leading-snug text-[var(--emerald)]">
+                            {compatibility.recommendedAndroid}
+                          </span>
+                        )}
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
@@ -101,10 +109,11 @@ export default function CompatibilityDialog({ compatibility, dialogRef, autoOpen
                     </th>
                     {row.cells.map(({ status, text }, index) => {
                       const icon = status && statusIcons[status];
-                      const highlighted = compatibility.modes[index].id === 'coredevice';
+                      const modeId = compatibility.modes[index].id;
+                      const highlighted = modeId === 'coredevice' || modeId === 'android';
 
                       return (
-                        <td key={compatibility.modes[index].id} className={`border-b border-[var(--divider)] px-3 py-2.5 text-[var(--text-secondary)] group-last:border-b-0 md:px-4 ${highlighted ? 'bg-[var(--accent-soft)]' : ''}`}>
+                        <td key={modeId} className={`border-b border-[var(--divider)] px-3 py-2.5 text-[var(--text-secondary)] group-last:border-b-0 md:px-4 ${highlighted ? 'bg-[var(--accent-soft)]' : ''}`}>
                           <span className="flex items-start gap-2">
                             {icon && <icon.Icon className="mt-0.5 size-4 shrink-0" style={{ color: icon.color }} aria-hidden="true" />}
                             {status && <span className="sr-only">{compatibility.status[status]} </span>}
