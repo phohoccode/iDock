@@ -20,6 +20,8 @@
   - `idock-window` — native `winit` + `wgpu` renderer, floating iPhone window, `Ctrl+Shift+F` HUD overlay, shortcuts.
   - `idock-tui` — `ratatui` terminal dashboard.
   - `idock-cli` — main binary (`idock.exe`); feature flag `experimental-libavcodec-static` forwards to `idock-video/experimental-libavcodec-static`.
+  - `idock-desktop` — Tauri v2 native desktop shell (`idock-desktop.exe`) hosting `apps/desktop/` (React + Vite + TypeScript UI).
+- `apps/desktop/` — Tauri v2 desktop frontend (React 19 + TypeScript + Vite; `npm run build` produces `apps/desktop/dist`).
 - `third_party/shairplay` — local patched AirPlay dependency (`[patch.crates-io]`).
 - `third_party/jktcp` — local patched userspace TCP/UDP CoreDevice tunnel stack (`[patch.crates-io]`) with starvation-free HID priority, zero-wait 16 KiB outbox batching, RFC 6298 adaptive RTO, and low-allocation inbound RTP framing.
 - `scripts/` — Windows build, CI parity, media probe, SBOM/compliance, packaging, and benchmark PowerShell scripts.
@@ -67,6 +69,25 @@
   - Always pass `--target x86_64-pc-windows-gnu` (or use the `.cargo/config.toml` aliases above) — never mix target-less `cargo` commands with `--target`, which compiles a duplicate copy in `target/debug/`.
   - Never run `cargo clean` casually, churn `RUSTFLAGS`, switch profiles unnecessarily, update `Cargo.lock` globally, or build the full workspace when only one crate changed.
   - Use `.\scripts\bench-build.ps1` with an isolated `-TargetDir` when benchmarking build performance.
+
+---
+
+## 3.6. Architecture & Maintainability Guardrails
+- **Design Principles:**
+  - Enforce **Single Responsibility** and **high cohesion**: each module should own one clear domain concern rather than accumulating unrelated responsibilities.
+  - Keep **module boundaries explicit**: separate **UI / presentation**, **state management**, **business logic**, **transport / protocol**, and **unit tests** (use `#[cfg(test)] #[path = "..._tests.rs"] mod tests;` when large test suites bloat production modules).
+  - Avoid **circular dependencies** and **unnecessary re-export chains** (`pub use` only at deliberate crate/module API facades to preserve compatibility).
+  - **No mechanical splitting:** never slice cohesive code purely to hit a line count, and **never** make out-of-scope architectural rewrites or add new dependencies without explicit approval.
+- **File-Size Policy (Advisory CI Check: `.\scripts\check-file-sizes.ps1`):**
+  - **> 800 lines:** Review threshold — inspect during PR/review and consider splitting along natural domain boundaries if cohesion is degrading.
+  - **> 1,000 lines:** Requires an explicit documented justification if kept intact (e.g., Red List hot-path, generated code, benchmark/probe harness, or cohesive static data table).
+  - CI runs `.\scripts\check-file-sizes.ps1` in **warning-only (advisory)** mode; exemptions are tracked explicitly in that script for Red List hot-paths, generated code, and benchmarks.
+- **Hot-Path Protection (Red List — Do Not Refactor Without Targeted Profiling & Benchmarks):**
+  - Video decode / DXVA: `crates/idock-video/src/wmf/decoder_win.rs`, `crates/idock-video/src/wmf/d3d11_dxva.rs`
+  - Audio output / ring buffer / resampler: `crates/idock-video/src/audio/wasapi.rs`, `crates/idock-video/src/audio/ring_buffer.rs`, `crates/idock-video/src/audio/resampler.rs`
+  - CoreDevice RTP & HID hot-paths: `crates/idock-ios/src/coredevice_stream/rtp_loop.rs`, `crates/idock-ios/src/coredevice_stream/touch_worker.rs`, `crates/idock-ios/src/coredevice_stream/hid_input.rs`
+  - GPU presentation: `crates/idock-window/src/gpu.rs`
+  - Any modification touching these files requires explicit performance justification and before/after `--release` verification.
 
 ---
 

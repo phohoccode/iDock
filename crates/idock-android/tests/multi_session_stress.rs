@@ -261,7 +261,9 @@ async fn high_refresh_120fps_pipeline_and_mixed_ios_android_budget_rebalancing()
 
     let l_a1 = budget.acquire(android1, DevicePlatform::Android, 120, 16, true);
     assert_eq!(l_a1.allocation().target_fps, 120);
-    assert_eq!(l_a1.allocation().compressed_queue_frames, 6);
+    // Commit 7ff73ba gives focused Android >= 75 FPS an 8-frame compressed queue cushion
+    // (matching the reconnect channel cap .clamp(3, 8)) while keeping <= 60 FPS and iOS at 6.
+    assert_eq!(l_a1.allocation().compressed_queue_frames, 8);
 
     let l_i1 = budget.acquire(ios1, DevicePlatform::Ios, 120, 16, false);
     assert_eq!(
@@ -270,15 +272,22 @@ async fn high_refresh_120fps_pipeline_and_mixed_ios_android_budget_rebalancing()
         "iOS must remain capped at 60 FPS"
     );
     assert_eq!(
+        l_i1.allocation().compressed_queue_frames,
+        6,
+        "iOS 60 FPS keeps the 6-frame compressed queue"
+    );
+    assert_eq!(
         l_a1.allocation().target_fps,
         120,
         "Focused Android retains 120 FPS at N=2"
     );
+    assert_eq!(l_a1.allocation().compressed_queue_frames, 8);
 
-    // Switching focus to iPhone drops unfocused Android to 60 FPS (not 120)
+    // Switching focus to iPhone drops unfocused Android to 60 FPS (not 120) and 6-frame queue
     budget.set_focused(ios1);
     assert_eq!(l_i1.allocation().target_fps, 60);
     assert_eq!(l_a1.allocation().target_fps, 60);
+    assert_eq!(l_a1.allocation().compressed_queue_frames, 6);
 
     // Connecting a 3rd device (Android 2) enforces N=3..4 budget (60 focused / 45 unfocused)
     let l_a2 = budget.acquire(android2, DevicePlatform::Android, 120, 16, true);
