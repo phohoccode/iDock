@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, CheckCircle2, Loader2, Radio } from "lucide-react";
+import { formatSessionLabel } from "../../lib/format";
 import type { UiStrings } from "../../lib/i18n";
 import { SPRING_ISLAND } from "../../lib/motion";
 import type { LiveSession, ToastNotice } from "../../lib/types";
@@ -43,10 +44,14 @@ export function DynamicIsland({
       : mode === "toast-ok"
         ? "rgba(48, 209, 88, 0.55)"
         : mode === "live" || mode === "multi"
-          ? "rgba(48, 209, 88, 0.42)"
+          ? "rgba(48, 209, 88, 0.40)"
           : mode === "connecting" || mode === "scanning"
-            ? "rgba(10, 132, 255, 0.48)"
+            ? "rgba(10, 132, 255, 0.45)"
             : "var(--island-border)";
+
+  const liveLabel = activeSession
+    ? formatSessionLabel(activeSession.title, activeSession.isAirplay)
+    : "";
 
   return (
     <motion.button
@@ -54,23 +59,22 @@ export function DynamicIsland({
       layout
       transition={SPRING_ISLAND}
       onClick={onClick}
-      className="relative flex h-[32px] max-w-[235px] sm:max-w-[290px] cursor-pointer items-center justify-center gap-2 overflow-hidden rounded-full px-3.5 text-[12px] font-medium select-none"
+      className="relative mx-auto flex h-[30px] max-w-full cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-full px-3 text-[11.5px] font-semibold whitespace-nowrap select-none"
       style={{
         backgroundColor: "var(--island-bg)",
         color: "var(--island-text)",
         border: `1px solid ${ringColor}`,
-        boxShadow: "0 4px 16px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255,255,255,0.08)",
       }}
     >
       <AnimatePresence mode="wait" initial={false}>
         {mode === "toast-error" && toast && (
           <motion.div
             key={`err-${toast.id}`}
-            initial={{ opacity: 0, y: 6, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.96 }}
-            transition={{ duration: 0.18 }}
-            className="flex items-center gap-1.5 truncate"
+            initial={{ opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -5 }}
+            transition={{ duration: 0.16 }}
+            className="flex min-w-0 items-center gap-1.5"
           >
             <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#ff453a]" />
             <span className="truncate">{toast.text}</span>
@@ -80,11 +84,11 @@ export function DynamicIsland({
         {mode === "toast-ok" && toast && (
           <motion.div
             key={`ok-${toast.id}`}
-            initial={{ opacity: 0, y: 6, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.96 }}
-            transition={{ duration: 0.18 }}
-            className="flex items-center gap-1.5 truncate"
+            initial={{ opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -5 }}
+            transition={{ duration: 0.16 }}
+            className="flex min-w-0 items-center gap-1.5"
           >
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#30d158]" />
             <span className="truncate">{toast.text}</span>
@@ -94,33 +98,33 @@ export function DynamicIsland({
         {mode === "connecting" && (
           <motion.div
             key="connecting"
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.16 }}
-            className="flex items-center gap-1.5"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="flex items-center gap-1.5 whitespace-nowrap"
           >
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0a84ff]" />
-            <span className="truncate">{strings.islandConnecting}</span>
+            <span>{strings.islandConnecting}</span>
           </motion.div>
         )}
 
         {mode === "multi" && (
           <motion.div
             key="multi"
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.16 }}
-            className="flex items-center gap-2 tabular-nums"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="flex items-center gap-1.5 whitespace-nowrap tabular-nums"
           >
-            <span className="relative flex h-2 w-2 shrink-0">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#30d158] opacity-65" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#30d158]" />
-            </span>
-            <span className="truncate">{strings.islandScreensActive(sessions.length)}</span>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#30d158]" />
+            <span>{strings.islandScreensActive(sessions.length)}</span>
             {activeSession && activeSession.fps > 0 && (
-              <span className="text-[11px] text-white/70">{activeSession.fps} FPS</span>
+              <>
+                <span className="text-white/35">·</span>
+                <span className="text-[#30d158]">{activeSession.fps} FPS</span>
+              </>
             )}
           </motion.div>
         )}
@@ -128,36 +132,39 @@ export function DynamicIsland({
         {mode === "live" && activeSession && (
           <motion.div
             key={`live-${activeSession.sessionId}`}
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.16 }}
-            className="flex items-center gap-2 tabular-nums"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums"
           >
-            <span className="relative flex h-2 w-2 shrink-0">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#30d158] opacity-60" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#30d158]" />
-            </span>
-            <span className="max-w-[110px] truncate">{activeSession.title.replace(/^iDock\s*·\s*/i, "")}</span>
-            <span className="text-white/40">·</span>
-            <span className="text-[11px] text-white/80">
-              {activeSession.isWifi ? "Wi-Fi" : "USB"}
-            </span>
-            <span className="text-white/40">·</span>
-            <span className="text-[11px] font-semibold text-[#30d158]">
-              {activeSession.fps} FPS
-            </span>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#30d158]" />
+            <span className="min-w-0 truncate">{liveLabel}</span>
+            {!activeSession.isAirplay && (
+              <>
+                <span className="shrink-0 text-white/35">·</span>
+                <span className="shrink-0 text-white/75">
+                  {activeSession.isWifi ? "Wi-Fi" : "USB"}
+                </span>
+              </>
+            )}
+            {activeSession.fps > 0 && (
+              <>
+                <span className="shrink-0 text-white/35">·</span>
+                <span className="shrink-0 text-[#30d158]">{activeSession.fps} FPS</span>
+              </>
+            )}
           </motion.div>
         )}
 
         {mode === "scanning" && (
           <motion.div
             key="scanning"
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.16 }}
-            className="flex items-center gap-1.5"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="flex items-center gap-1.5 whitespace-nowrap"
           >
             <Radio className="h-3.5 w-3.5 shrink-0 animate-pulse text-[#0a84ff]" />
             <span>{strings.islandScanning}</span>
@@ -170,10 +177,10 @@ export function DynamicIsland({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="flex items-center gap-1.5"
+            transition={{ duration: 0.15 }}
+            className="flex items-center gap-1.5 whitespace-nowrap"
           >
-            <span className="h-1.5 w-1.5 rounded-full bg-white/45" />
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white/45" />
             <span className="text-white/90">{strings.islandReady}</span>
           </motion.div>
         )}

@@ -99,9 +99,18 @@ impl DesktopAppState {
                     .map(|m| {
                         let snap = m.telemetry.snapshot();
                         let audio_st = m.audio_ctrl.as_ref().map(|c| c.snapshot());
-                        let is_wifi = snap.active_video_backend.to_lowercase().contains("wi-fi")
-                            || snap.active_video_backend.to_lowercase().contains("wifi")
-                            || snap.active_video_backend.to_lowercase().contains("airplay");
+                        let backend_lc = snap.active_video_backend.to_lowercase();
+                        let is_airplay = m.physical_id == "__airplay__" || m.udid == "__airplay__";
+                        let is_wifi = is_airplay
+                            || backend_lc.contains("wi-fi")
+                            || backend_lc.contains("wifi")
+                            || backend_lc.contains("airplay");
+                        let is_recovering = matches!(
+                            snap.state,
+                            idock_core::SessionState::Recovering | idock_core::SessionState::Error
+                        ) || backend_lc.contains("reconnect")
+                            || backend_lc.contains("recover")
+                            || backend_lc.contains("nối lại");
                         LiveSessionDto {
                             session_id: m.session_id.0,
                             physical_id: m.physical_id.clone(),
@@ -120,7 +129,9 @@ impl DesktopAppState {
                             audio_muted: audio_st.as_ref().map(|a| a.muted).unwrap_or(false),
                             audio_volume: audio_st.as_ref().map(|a| a.volume).unwrap_or(0.9),
                             has_audio_ctrl: m.audio_ctrl.is_some(),
-                            can_retry_wifi: m.retry_wifi_notify.is_some(),
+                            can_retry_wifi: is_recovering && m.retry_wifi_notify.is_some(),
+                            is_recovering,
+                            is_airplay,
                             recovery_note: snap.last_error.clone(),
                             is_wifi,
                         }

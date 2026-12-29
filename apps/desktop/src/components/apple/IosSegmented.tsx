@@ -23,14 +23,13 @@ export function IosSegmented<T extends string>({
   size = "sm",
   className = "",
 }: IosSegmentedProps<T>) {
-  const pad = size === "sm" ? "px-2.5 py-1 text-[12px]" : "px-3.5 py-1.5 text-[13px]";
+  const pad = size === "sm" ? "px-2.5 py-1 text-[11.5px]" : "px-3 py-1.5 text-[12.5px]";
 
   return (
     <div
-      className={`inline-flex items-center rounded-full p-[3px] ${className}`}
+      className={`inline-flex items-center rounded-[10px] p-[2.5px] ${className}`}
       style={{
         backgroundColor: "var(--surface-subtle)",
-        border: "1px solid var(--card-border)",
       }}
     >
       {options.map((opt) => {
@@ -40,7 +39,7 @@ export function IosSegmented<T extends string>({
             key={opt.value}
             type="button"
             onClick={() => onChange(opt.value)}
-            className={`relative z-10 cursor-pointer rounded-full font-medium transition-colors duration-150 ${pad}`}
+            className={`relative z-10 cursor-pointer rounded-[8px] font-semibold transition-colors duration-150 ${pad}`}
             style={{
               color: active ? "var(--text-primary)" : "var(--text-secondary)",
             }}
@@ -49,11 +48,10 @@ export function IosSegmented<T extends string>({
               <motion.span
                 layoutId={layoutId}
                 transition={SPRING_PILL}
-                className="absolute inset-0 -z-10 rounded-full"
+                className="absolute inset-0 -z-10 rounded-[8px]"
                 style={{
                   backgroundColor: "var(--card-bg-elevated)",
                   border: "1px solid var(--card-border)",
-                  boxShadow: "0 1px 4px rgba(0, 0, 0, 0.14)",
                 }}
               />
             )}

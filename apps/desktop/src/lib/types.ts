@@ -115,6 +115,8 @@ export interface LiveSession {
   audioVolume: number;
   hasAudioCtrl: boolean;
   canRetryWifi: boolean;
+  isRecovering: boolean;
+  isAirplay: boolean;
   recoveryNote: string | null;
   isWifi: boolean;
 }

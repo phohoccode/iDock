@@ -422,6 +422,12 @@ export function App() {
   );
 
   const handleStartAirPlay = useCallback(async () => {
+    const existing = sessions.find((s) => s.isAirplay);
+    if (existing) {
+      await api.focusSession(existing.sessionId);
+      return;
+    }
+    if (connectingKey === "airplay") return;
     setConnectingKey("airplay");
     setConnectError(null);
     try {
@@ -438,7 +444,7 @@ export function App() {
     } finally {
       setConnectingKey(null);
     }
-  }, [showToast]);
+  }, [connectingKey, sessions, showToast]);
 
   const handleStopSession = useCallback(
     async (sessionId: number) => {

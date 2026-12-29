@@ -29,7 +29,7 @@ export function DoctorView({
   onApplyFix,
 }: DoctorViewProps) {
   return (
-    <div className="space-y-3.5 pb-2">
+    <div className="space-y-3.5">
       <SectionHeader
         title={strings.sectionDoctor}
         right={
@@ -49,7 +49,7 @@ export function DoctorView({
         </GlassCard>
       ) : summary ? (
         <>
-          {/* Summary Pills */}
+          {/* Flat Summary Strip */}
           <div className="grid grid-cols-3 gap-2">
             <GlassCard className="flex flex-col items-center py-3 text-center">
               <span
@@ -86,8 +86,8 @@ export function DoctorView({
             </GlassCard>
           </div>
 
-          {/* Checks List */}
-          <GlassCard className="divide-y divide-[var(--divider)] p-0">
+          {/* Inset Grouped Checks List */}
+          <GlassCard padded={false} className="divide-y divide-[var(--divider)]">
             {summary.report.checks.map((chk) => {
               const Icon =
                 chk.status === "pass"
@@ -95,28 +95,43 @@ export function DoctorView({
                   : chk.status === "fail"
                     ? XCircle
                     : AlertTriangle;
-              const iconColor =
+              const statusColor =
                 chk.status === "pass"
                   ? "var(--green)"
                   : chk.status === "fail"
                     ? "var(--red)"
                     : "var(--amber)";
+              const statusBg =
+                chk.status === "pass"
+                  ? "var(--green-soft)"
+                  : chk.status === "fail"
+                    ? "var(--red-soft)"
+                    : "var(--amber-soft)";
+              const statusLabel =
+                chk.status === "pass"
+                  ? strings.doctorPass
+                  : chk.status === "fail"
+                    ? strings.doctorFail
+                    : strings.doctorWarn;
               const isFixing = fixingId === chk.fix_action?.id;
 
               return (
                 <div key={chk.code} className="p-3.5">
                   <div className="flex items-start gap-2.5">
-                    <Icon
-                      className="mt-0.5 h-4 w-4 shrink-0"
-                      style={{ color: iconColor }}
-                    />
+                    <Icon className="mt-0.5 h-4 w-4 shrink-0" style={{ color: statusColor }} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[13px] font-semibold text-[var(--text-primary)]">
                           {chk.title}
                         </span>
-                        <span className="font-mono text-[10.5px] text-[var(--text-tertiary)]">
-                          {chk.duration_ms}ms
+                        <span
+                          className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                          style={{
+                            backgroundColor: statusBg,
+                            color: statusColor,
+                          }}
+                        >
+                          {statusLabel}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-secondary)]">

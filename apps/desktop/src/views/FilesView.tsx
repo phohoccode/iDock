@@ -24,7 +24,9 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GlassCard, SectionHeader } from "../components/apple/GlassCard";
 import { IosButton } from "../components/apple/IosButton";
+import { IosInput } from "../components/apple/IosInput";
 import { IosSegmented } from "../components/apple/IosSegmented";
+import { IosSelect } from "../components/apple/IosSelect";
 import { formatBytes } from "../lib/format";
 import type { UiStrings } from "../lib/i18n";
 import { EASE_APPLE, SPRING_SMOOTH } from "../lib/motion";
@@ -170,11 +172,12 @@ export function FilesView({
 
   // Virtualizer for 4-column Apple Photos Grid
   const gridParentRef = useRef<HTMLDivElement | null>(null);
-  const rowCount = mediaViewMode === "grid" ? Math.ceil(filteredMedia.length / 4) : filteredMedia.length;
+  const rowCount =
+    mediaViewMode === "grid" ? Math.ceil(filteredMedia.length / 4) : filteredMedia.length;
   const rowVirtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => gridParentRef.current,
-    estimateSize: () => (mediaViewMode === "grid" ? 116 : 48),
+    estimateSize: () => (mediaViewMode === "grid" ? 112 : 48),
     overscan: 3,
   });
 
@@ -211,6 +214,15 @@ export function FilesView({
   const selectedAppName =
     overviewData?.overview.apps.find((a) => a.bundle_id === selectedBundle)?.display_name ??
     "iDock";
+
+  const appSelectOptions = useMemo(
+    () =>
+      (overviewData?.overview.apps ?? []).map((app) => ({
+        value: app.bundle_id,
+        label: app.display_name,
+      })),
+    [overviewData?.overview.apps],
+  );
 
   const handleCreateFolder = async () => {
     const trimmed = newFolderName.trim();
@@ -252,12 +264,13 @@ export function FilesView({
 
   const storage = overviewData?.overview.storage;
   const usedBytes = storage ? Math.max(0, storage.total_bytes - storage.free_bytes) : 0;
-  const usedPct = storage && storage.total_bytes > 0 ? Math.min(100, (usedBytes / storage.total_bytes) * 100) : 0;
+  const usedPct =
+    storage && storage.total_bytes > 0 ? Math.min(100, (usedBytes / storage.total_bytes) * 100) : 0;
 
-  const previewItem = previewIndex !== null ? filteredMedia[previewIndex] ?? null : null;
+  const previewItem = previewIndex !== null ? (filteredMedia[previewIndex] ?? null) : null;
 
   return (
-    <div className="space-y-3 pb-2">
+    <div className="space-y-3">
       {/* Header + Transport Selector */}
       <SectionHeader
         title={strings.sectionFiles}
@@ -277,10 +290,9 @@ export function FilesView({
               type="button"
               disabled={loading}
               onClick={() => onRefresh(true)}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors hover:brightness-110 disabled:opacity-45"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[9px] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45"
               style={{
                 backgroundColor: "var(--surface-subtle)",
-                border: "1px solid var(--card-border)",
                 color: "var(--text-primary)",
               }}
             >
@@ -290,7 +302,7 @@ export function FilesView({
         }
       />
 
-      {/* Multi-device switcher (when 2+ phones are connected) */}
+      {/* Multi-device switcher */}
       {devices.length > 1 && (
         <div className="flex flex-wrap items-center gap-1.5">
           {devices.map((d) => {
@@ -301,11 +313,10 @@ export function FilesView({
                 key={d.physicalId}
                 type="button"
                 onClick={() => onSelectDeviceKey(d.physicalId)}
-                className="cursor-pointer rounded-full px-3 py-1 text-[12px] font-medium transition-colors"
+                className="cursor-pointer rounded-full px-3 py-1 text-[12px] font-semibold transition-colors"
                 style={{
                   backgroundColor: active ? "var(--accent-soft)" : "var(--surface-subtle)",
                   color: active ? "var(--accent)" : "var(--text-secondary)",
-                  border: `1px solid ${active ? "var(--accent-border)" : "var(--card-border)"}`,
                 }}
               >
                 {d.name}
@@ -348,9 +359,12 @@ export function FilesView({
                   style={{
                     width: `${
                       transferProgress.bytes_total > 0
-                        ? Math.round((transferProgress.bytes_done / transferProgress.bytes_total) * 100)
+                        ? Math.round(
+                            (transferProgress.bytes_done / transferProgress.bytes_total) * 100,
+                          )
                         : Math.round(
-                            (transferProgress.files_done / Math.max(1, transferProgress.files_total)) *
+                            (transferProgress.files_done /
+                              Math.max(1, transferProgress.files_total)) *
                               100,
                           )
                     }%`,
@@ -370,12 +384,11 @@ export function FilesView({
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            className="flex items-center justify-between gap-2 rounded-[16px] px-3.5 py-2.5 text-[12px]"
+            className="flex items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-[12px]"
             style={{
               backgroundColor: transferSummary.cancelled
                 ? "var(--amber-soft)"
                 : "var(--green-soft)",
-              border: `1px solid ${transferSummary.cancelled ? "var(--amber-border)" : "var(--green-border)"}`,
               color: transferSummary.cancelled ? "var(--amber)" : "var(--green)",
             }}
           >
@@ -448,12 +461,12 @@ export function FilesView({
           <GlassCard className="space-y-2.5 p-3.5">
             {storage && (
               <div>
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                    <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    {overviewData.target.displayName}
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                    <HardDrive className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    <span className="truncate">{overviewData.target.displayName}</span>
                     <span
-                      className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase"
+                      className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase"
                       style={{
                         backgroundColor: overviewData.target.isWifi
                           ? "var(--green-soft)"
@@ -464,7 +477,7 @@ export function FilesView({
                       {overviewData.target.isWifi ? "Wi-Fi" : "USB"}
                     </span>
                   </span>
-                  <span className="tabular-nums text-[11px] text-[var(--text-secondary)]">
+                  <span className="shrink-0 tabular-nums text-[11px] text-[var(--text-secondary)]">
                     {strings.storageFree(formatBytes(storage.free_bytes))}
                   </span>
                 </div>
@@ -539,7 +552,7 @@ export function FilesView({
                   type="button"
                   title={strings.viewGrid}
                   onClick={() => onChangeMediaViewMode("grid")}
-                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full"
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[9px]"
                   style={{
                     backgroundColor:
                       mediaViewMode === "grid" ? "var(--accent-soft)" : "var(--surface-subtle)",
@@ -552,7 +565,7 @@ export function FilesView({
                   type="button"
                   title={strings.viewList}
                   onClick={() => onChangeMediaViewMode("list")}
-                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full"
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[9px]"
                   style={{
                     backgroundColor:
                       mediaViewMode === "list" ? "var(--accent-soft)" : "var(--surface-subtle)",
@@ -581,17 +594,20 @@ export function FilesView({
                   ]}
                 />
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      if (selectedItems.length === filteredMedia.length && filteredMedia.length > 0) {
+                      if (
+                        selectedItems.length === filteredMedia.length &&
+                        filteredMedia.length > 0
+                      ) {
                         setSelectedPaths(new Set());
                       } else {
                         setSelectedPaths(new Set(filteredMedia.map((m) => m.remote_path)));
                       }
                     }}
-                    className="cursor-pointer text-[11.5px] font-medium text-[var(--accent)] hover:underline"
+                    className="cursor-pointer text-[11.5px] font-semibold text-[var(--accent)] hover:underline"
                   >
                     {selectedItems.length > 0 ? strings.btnClearSelect : strings.btnSelectAll}
                   </button>
@@ -616,7 +632,7 @@ export function FilesView({
               <button
                 type="button"
                 onClick={() => setSkipExisting((v) => !v)}
-                className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                className="flex cursor-pointer items-center gap-2 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
               >
                 <span
                   className="flex h-4 w-4 items-center justify-center rounded-[5px] transition-colors"
@@ -636,10 +652,7 @@ export function FilesView({
                   {strings.emptyMedia}
                 </div>
               ) : (
-                <div
-                  ref={gridParentRef}
-                  className="apple-scroll h-[288px] rounded-[14px] pr-1"
-                >
+                <div ref={gridParentRef} className="apple-scroll h-[288px] rounded-[12px] pr-1">
                   <div
                     className="relative w-full"
                     style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
@@ -661,7 +674,7 @@ export function FilesView({
                               height: `${vRow.size}px`,
                               transform: `translateY(${vRow.start}px)`,
                             }}
-                            className="flex items-center gap-2.5 rounded-[12px] px-2 transition-colors hover:bg-[var(--surface-hover)]"
+                            className="flex items-center gap-2.5 rounded-[10px] px-2 transition-colors hover:bg-[var(--surface-subtle)]"
                           >
                             <button
                               type="button"
@@ -672,7 +685,9 @@ export function FilesView({
                                 border: `1.5px solid ${checked ? "var(--accent)" : "var(--text-tertiary)"}`,
                               }}
                             >
-                              {checked && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
+                              {checked && (
+                                <Check className="h-3 w-3 text-white" strokeWidth={3} />
+                              )}
                             </button>
                             {item.kind === "video" ? (
                               <Film className="h-4 w-4 shrink-0 text-[var(--accent)]" />
@@ -693,7 +708,7 @@ export function FilesView({
                             </button>
                             {saved && (
                               <span
-                                className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
                                 style={{
                                   backgroundColor: "var(--green-soft)",
                                   color: "var(--green)",
@@ -735,7 +750,7 @@ export function FilesView({
                             return (
                               <div
                                 key={item.remote_path}
-                                className="group relative h-full w-full overflow-hidden rounded-[12px]"
+                                className="group relative h-full w-full overflow-hidden rounded-[10px]"
                                 style={{
                                   backgroundColor: "var(--surface-subtle)",
                                   border: checked
@@ -792,7 +807,7 @@ export function FilesView({
                                 {/* Video / Saved badges */}
                                 <div className="pointer-events-none absolute right-1.5 bottom-1.5 left-1.5 flex items-center justify-between">
                                   {item.kind === "video" ? (
-                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-black/65 px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+                                    <span className="inline-flex items-center gap-0.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
                                       <Film className="h-2.5 w-2.5" />
                                       Video
                                     </span>
@@ -800,7 +815,7 @@ export function FilesView({
                                     <span />
                                   )}
                                   {saved && (
-                                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#30d158] text-white shadow">
+                                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#30d158] text-white">
                                       <Check className="h-2.5 w-2.5" strokeWidth={3} />
                                     </span>
                                   )}
@@ -820,30 +835,21 @@ export function FilesView({
           {/* SUB-TAB 2: iDOCK FOLDER */}
           {subTab === "apps" && (
             <GlassCard className="space-y-3 p-3">
-              {/* Location Picker & Actions */}
+              {/* Custom Location Picker & Actions */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                {overviewData.overview.apps.length > 0 && (
-                  <select
+                {appSelectOptions.length > 0 && (
+                  <IosSelect
+                    align="left"
+                    className="w-[180px]"
                     value={selectedBundle}
-                    onChange={(e) => {
-                      setSelectedBundle(e.target.value);
+                    options={appSelectOptions}
+                    onChange={(nextBundle) => {
+                      setSelectedBundle(nextBundle);
                       setCurrentDir(
                         overviewData.target.platform === "android" ? "/" : "/Documents/iDock",
                       );
                     }}
-                    className="h-8 max-w-[190px] cursor-pointer rounded-full px-3 text-[12px] font-medium outline-none"
-                    style={{
-                      backgroundColor: "var(--surface-subtle)",
-                      color: "var(--text-primary)",
-                      border: "1px solid var(--card-border)",
-                    }}
-                  >
-                    {overviewData.overview.apps.map((app) => (
-                      <option key={app.bundle_id} value={app.bundle_id}>
-                        {app.display_name}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 )}
 
                 <div className="flex items-center gap-1.5">
@@ -879,7 +885,7 @@ export function FilesView({
                 <span className="truncate font-mono text-[11px]">{currentDir}</span>
               </div>
 
-              {/* Inline New Folder Input */}
+              {/* Inline New Folder Input (Custom IosInput) */}
               <AnimatePresence>
                 {showNewFolder && (
                   <motion.div
@@ -888,18 +894,12 @@ export function FilesView({
                     exit={{ opacity: 0, height: 0 }}
                     className="flex items-center gap-1.5 overflow-hidden"
                   >
-                    <input
-                      type="text"
+                    <IosInput
+                      autoFocus
                       value={newFolderName}
-                      onChange={(e) => setNewFolderName(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && void handleCreateFolder()}
+                      onChange={setNewFolderName}
+                      onSubmit={() => void handleCreateFolder()}
                       placeholder={strings.newFolderPlaceholder}
-                      className="h-8 flex-1 rounded-full px-3 text-[12px] outline-none"
-                      style={{
-                        backgroundColor: "var(--surface-subtle)",
-                        color: "var(--text-primary)",
-                        border: "1px solid var(--card-border)",
-                      }}
                     />
                     <IosButton variant="primary" size="xs" onClick={() => void handleCreateFolder()}>
                       {strings.btnCreate}
@@ -925,7 +925,7 @@ export function FilesView({
                   {entries.map((entry) => (
                     <div
                       key={entry.path}
-                      className="flex items-center justify-between gap-2 rounded-[12px] px-2.5 py-2 transition-colors hover:bg-[var(--surface-hover)]"
+                      className="flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 transition-colors hover:bg-[var(--surface-subtle)]"
                     >
                       <button
                         type="button"
@@ -963,7 +963,7 @@ export function FilesView({
                             onClick={() =>
                               onDownloadAppFile(selectedBundle, entry.path, entry.size_bytes)
                             }
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-active)] hover:text-[var(--accent)]"
+                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--accent)]"
                           >
                             <Download className="h-3.5 w-3.5" />
                           </button>
@@ -989,7 +989,7 @@ export function FilesView({
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 4 }}
-                    className="flex items-center justify-between gap-2 rounded-[14px] px-3 py-2.5 text-[12px]"
+                    className="flex items-center justify-between gap-2 rounded-[12px] px-3 py-2.5 text-[12px]"
                     style={{
                       backgroundColor: "var(--red-soft)",
                       border: "1px solid var(--red-border)",
@@ -999,11 +999,7 @@ export function FilesView({
                       {strings.confirmDeleteTitle} ({confirmDelete.name})
                     </span>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <IosButton
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setConfirmDelete(null)}
-                      >
+                      <IosButton variant="ghost" size="xs" onClick={() => setConfirmDelete(null)}>
                         {strings.btnCancel}
                       </IosButton>
                       <IosButton
@@ -1031,15 +1027,15 @@ export function FilesView({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => setPreviewIndex(null)}
-            className="fixed inset-0 z-50 flex flex-col items-center justify-center rounded-[26px] bg-black/80 p-4 backdrop-blur-xl"
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center rounded-[22px] bg-black/80 p-4 backdrop-blur-md"
           >
             <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
+              initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
+              exit={{ scale: 0.96, opacity: 0 }}
               transition={SPRING_SMOOTH}
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-full w-full max-w-[460px] flex-col overflow-hidden rounded-[22px] border border-white/15 bg-[#12141c]/95 shadow-2xl"
+              className="flex max-h-full w-full max-w-[460px] flex-col overflow-hidden rounded-[18px] border border-white/15 bg-[#15171e] shadow-2xl"
             >
               <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
                 <div className="min-w-0">
@@ -1081,7 +1077,7 @@ export function FilesView({
                   <button
                     type="button"
                     onClick={() => setPreviewIndex(previewIndex - 1)}
-                    className="absolute left-2 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80"
+                    className="absolute left-2 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </button>
@@ -1090,7 +1086,7 @@ export function FilesView({
                   <button
                     type="button"
                     onClick={() => setPreviewIndex(previewIndex + 1)}
-                    className="absolute right-2 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80"
+                    className="absolute right-2 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </button>

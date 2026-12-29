@@ -93,11 +93,36 @@ pub async fn start_mirror(
     state: State<'_, Arc<DesktopAppState>>,
     req: StartMirrorRequestDto,
 ) -> Result<SessionsPayloadDto, Box<ActionResultDto>> {
-    let req_key = req
-        .physical_id
-        .clone()
-        .or_else(|| req.udid.clone())
-        .unwrap_or_else(|| req.kind.clone());
+    let req_key = if req.kind == "airplay" {
+        "__airplay__".to_string()
+    } else {
+        req.physical_id
+            .clone()
+            .or_else(|| req.udid.clone())
+            .unwrap_or_else(|| req.kind.clone())
+    };
+
+    // Idempotent guard: if AirPlay or this physical device already has an active mirror session,
+    // simply focus its existing window instead of spawning a duplicate session.
+    let existing_sid = state.sessions.lock().ok().and_then(|map| {
+        map.values()
+            .find(|m| {
+                if req.kind == "airplay" {
+                    m.physical_id == "__airplay__" || m.udid == "__airplay__"
+                } else {
+                    !req_key.is_empty() && (m.physical_id == req_key || m.udid == req_key)
+                }
+            })
+            .map(|m| m.session_id)
+    });
+    if let Some(sid) = existing_sid {
+        if let Ok(mut active) = state.active_session_id.lock() {
+            *active = Some(sid);
+        }
+        state.mirror_mgr.focus_session(sid);
+        emit_sessions(&app, &state);
+        return Ok(state.sessions_payload());
+    }
 
     // Guard against double-click launch races on the same device
     {

@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { motion } from "motion/react";
+import { formatSessionLabel } from "../../lib/format";
 import type { UiStrings } from "../../lib/i18n";
 import { SPRING_SNAPPY } from "../../lib/motion";
 import { closeWindow, startWindowDrag } from "../../lib/tauri";
@@ -126,7 +127,7 @@ export function MiniBar({
                       : "var(--text-secondary)",
                 }}
               >
-                {s.title.replace(/^iDock\s*·\s*/i, "").slice(0, 12)}
+                {formatSessionLabel(s.title, s.isAirplay)}
               </button>
             ))
           ) : (

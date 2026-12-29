@@ -1,8 +1,10 @@
 import { ExternalLink, RefreshCw, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { GlassCard, SectionHeader } from "../components/apple/GlassCard";
 import { IosButton } from "../components/apple/IosButton";
 import { IosSegmented } from "../components/apple/IosSegmented";
+import { IosSelect } from "../components/apple/IosSelect";
+import { IosSlider } from "../components/apple/IosSlider";
 import { IosSwitch } from "../components/apple/IosSwitch";
 import type { UiStrings } from "../lib/i18n";
 import { api } from "../lib/tauri";
@@ -33,8 +35,10 @@ function SettingRow({
   control: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-4 py-3">
-      <span className="text-[13px] font-medium text-[var(--text-primary)]">{label}</span>
+    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+      <span className="min-w-0 text-[12.5px] font-medium leading-snug text-[var(--text-primary)]">
+        {label}
+      </span>
       <div className="shrink-0">{control}</div>
     </div>
   );
@@ -62,6 +66,7 @@ export function SettingsView({
     }, 240);
     return () => window.clearTimeout(t);
   }, [heightDraft, config.default_phone_height, onUpdateConfig]);
+
   const androidFpsKey =
     config.android_target_fps === "auto"
       ? "auto"
@@ -78,8 +83,27 @@ export function SettingsView({
         ? "1280"
         : "1600";
 
+  const audioOptions = useMemo(
+    () => [
+      { value: "", label: strings.audioDefaultDevice },
+      ...audioDevices.map((dev) => ({ value: dev, label: dev })),
+    ],
+    [audioDevices, strings.audioDefaultDevice],
+  );
+
+  const profileOptions = useMemo(
+    () => [
+      { value: "auto" as StreamingProfile, label: strings.profileAuto },
+      { value: "low_latency" as StreamingProfile, label: strings.profileLowLatency },
+      { value: "balanced" as StreamingProfile, label: strings.profileBalanced },
+      { value: "high_quality" as StreamingProfile, label: strings.profileHighQuality },
+      { value: "ultra_smooth" as StreamingProfile, label: strings.profileUltraSmooth },
+    ],
+    [strings],
+  );
+
   return (
-    <div className="space-y-4 pb-2">
+    <div className="space-y-4">
       {/* 1. Audio */}
       <section>
         <SectionHeader title={strings.settingsAudioTitle} />
@@ -108,39 +132,27 @@ export function SettingsView({
             label={strings.audioOutputDevice}
             control={
               <div className="flex items-center gap-1.5">
-                <select
+                <IosSelect
+                  className="w-[180px]"
                   value={config.audio_output_device ?? ""}
-                  onChange={(e) =>
+                  options={audioOptions}
+                  onChange={(val) =>
                     onUpdateConfig({
-                      audio_output_device: e.target.value ? e.target.value : null,
+                      audio_output_device: val ? val : null,
                     })
                   }
-                  className="h-8 max-w-[180px] cursor-pointer rounded-full px-3 text-[12px] font-medium outline-none"
-                  style={{
-                    backgroundColor: "var(--surface-subtle)",
-                    color: "var(--text-primary)",
-                    border: "1px solid var(--card-border)",
-                  }}
-                >
-                  <option value="">{strings.audioDefaultDevice}</option>
-                  {audioDevices.map((dev) => (
-                    <option key={dev} value={dev}>
-                      {dev}
-                    </option>
-                  ))}
-                </select>
+                />
                 <button
                   type="button"
                   title={strings.tooltipRefreshAudio}
                   onClick={onRefreshAudioDevices}
-                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:brightness-110"
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] transition-colors hover:bg-[var(--surface-hover)]"
                   style={{
                     backgroundColor: "var(--surface-subtle)",
-                    border: "1px solid var(--card-border)",
                     color: "var(--text-secondary)",
                   }}
                 >
-                  <RefreshCw className="h-3 w-3" />
+                  <RefreshCw className="h-3.5 w-3.5" />
                 </button>
               </div>
             }
@@ -199,8 +211,8 @@ export function SettingsView({
               />
             }
           />
-          <div className="px-4 py-3">
-            <div className="mb-2 flex items-center justify-between text-[13px]">
+          <div className="px-3.5 py-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-[12.5px]">
               <span className="font-medium text-[var(--text-primary)]">
                 {strings.defaultHeightLabel}
               </span>
@@ -208,19 +220,13 @@ export function SettingsView({
                 {heightDraft} px
               </span>
             </div>
-            <input
-              type="range"
+            <IosSlider
+              ariaLabel={strings.defaultHeightLabel}
               min={540}
               max={1080}
               step={20}
               value={heightDraft}
-              onChange={(e) => setHeightDraft(Number(e.target.value))}
-              className="apple-slider w-full"
-              style={{
-                background: `linear-gradient(to right, var(--accent) ${
-                  ((heightDraft - 540) / (1080 - 540)) * 100
-                }%, var(--surface-active) ${((heightDraft - 540) / (1080 - 540)) * 100}%)`,
-              }}
+              onChange={setHeightDraft}
             />
           </div>
         </GlassCard>
@@ -240,7 +246,7 @@ export function SettingsView({
                 options={[
                   { value: "vni", label: "VNI" },
                   { value: "telex", label: "Telex" },
-                  { value: "pasteboard", label: "Paste" },
+                  { value: "pasteboard", label: strings.vnPasteLabel },
                 ]}
               />
             }
@@ -263,24 +269,12 @@ export function SettingsView({
           <SettingRow
             label={strings.streamingProfileLabel}
             control={
-              <select
+              <IosSelect<StreamingProfile>
+                className="w-[150px]"
                 value={config.streaming_profile}
-                onChange={(e) =>
-                  onUpdateConfig({ streaming_profile: e.target.value as StreamingProfile })
-                }
-                className="h-8 cursor-pointer rounded-full px-3 text-[12px] font-medium outline-none"
-                style={{
-                  backgroundColor: "var(--surface-subtle)",
-                  color: "var(--text-primary)",
-                  border: "1px solid var(--card-border)",
-                }}
-              >
-                <option value="auto">{strings.profileAuto}</option>
-                <option value="low_latency">{strings.profileLowLatency}</option>
-                <option value="balanced">{strings.profileBalanced}</option>
-                <option value="high_quality">{strings.profileHighQuality}</option>
-                <option value="ultra_smooth">{strings.profileUltraSmooth}</option>
-              </select>
+                options={profileOptions}
+                onChange={(streaming_profile) => onUpdateConfig({ streaming_profile })}
+              />
             }
           />
         </GlassCard>
@@ -362,16 +356,16 @@ export function SettingsView({
       </section>
 
       {/* 5. About & Reset */}
-      <GlassCard className="space-y-3 p-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-              iDock v{version}
-            </div>
-            <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">{strings.aboutDesc}</p>
+      <GlassCard className="space-y-3 p-3.5">
+        <div>
+          <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+            iDock v{version}
           </div>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-secondary)]">
+            {strings.aboutDesc}
+          </p>
         </div>
-        <div className="flex items-center justify-between pt-1">
+        <div className="flex items-center justify-between pt-0.5">
           <IosButton
             variant="secondary"
             size="xs"

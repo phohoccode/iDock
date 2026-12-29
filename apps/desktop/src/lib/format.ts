@@ -25,3 +25,18 @@ export function isPhotoLike(name: string): boolean {
     lower.endsWith(".heic")
   );
 }
+
+/**
+ * Strips redundant `iDock — ` / `iDock · ` prefixes and verbose parenthetical suffixes from
+ * mirror window titles so Dynamic Island & session pills always stay concise and crisp.
+ */
+export function formatSessionLabel(title: string, isAirplay = false): string {
+  if (isAirplay) return "AirPlay";
+  let cleaned = title
+    .replace(/^iDock\s*[—–\-·:]\s*/i, "")
+    .replace(/\s*\([^)]*\)\s*$/g, "")
+    .trim();
+  if (/^airplay\b/i.test(cleaned)) return "AirPlay";
+  if (!cleaned) cleaned = title.trim() || "iDock";
+  return cleaned;
+}

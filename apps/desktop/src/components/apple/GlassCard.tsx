@@ -17,8 +17,8 @@ export function GlassCard({
   interactive = false,
   onClick,
 }: GlassCardProps) {
-  const base = `apple-card rounded-[20px] ${padded ? "p-4" : ""} ${
-    interactive ? "cursor-pointer transition-colors hover:brightness-[1.03]" : ""
+  const base = `apple-card rounded-[16px] ${padded ? "p-3.5" : ""} ${
+    interactive ? "cursor-pointer transition-colors hover:bg-[var(--surface-subtle)]" : ""
   } ${className}`;
 
   if (interactive) {
@@ -45,8 +45,8 @@ export function SectionHeader({
   right?: ReactNode;
 }) {
   return (
-    <div className="mb-2.5 flex items-center justify-between px-1">
-      <h2 className="text-[11px] font-semibold tracking-[0.07em] uppercase text-[var(--text-tertiary)]">
+    <div className="mb-2 flex items-center justify-between gap-2 px-1">
+      <h2 className="shrink-0 text-[11px] font-semibold tracking-[0.06em] uppercase text-[var(--text-tertiary)]">
         {title}
       </h2>
       {right}

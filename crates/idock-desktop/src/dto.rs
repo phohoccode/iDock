@@ -109,6 +109,8 @@ pub struct LiveSessionDto {
     pub audio_volume: f32,
     pub has_audio_ctrl: bool,
     pub can_retry_wifi: bool,
+    pub is_recovering: bool,
+    pub is_airplay: bool,
     pub recovery_note: Option<String>,
     pub is_wifi: bool,
 }
