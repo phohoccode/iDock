@@ -65,6 +65,156 @@ pub struct IdockConfig {
     /// Preferred UI language (`auto` detects from Windows locale, or explicit `vi` / `en`).
     #[serde(default)]
     pub language: AppLanguage,
+    /// Optional explicit path to `adb.exe` for Android devices (empty = auto-discover).
+    #[serde(default)]
+    pub adb_path: Option<String>,
+    /// Target FPS mode for Android sessions (`Auto`, `60`, `90`, `120`; default `60`).
+    /// Strictly separated from iOS `target_fps` so iOS remains unaffected at 60 FPS.
+    #[serde(default)]
+    pub android_target_fps: AndroidTargetFps,
+    /// Optional maximum long-edge resolution for Android video streams (`None` = native).
+    #[serde(default)]
+    pub android_max_size: Option<u32>,
+    /// Target Android video encoder bitrate in Mbps (default 8 Mbps).
+    #[serde(default = "default_android_bitrate_mbps")]
+    pub android_bitrate_mbps: u32,
+    /// Prefer HEVC/H.265 over H.264 for Android video streaming (default false for broadest HW decode).
+    #[serde(default)]
+    pub android_prefer_hevc: bool,
+    /// Automatically turn off the physical Android screen when connecting.
+    #[serde(default)]
+    pub android_turn_screen_off: bool,
+    /// Stream Android 11+ system audio (48 kHz RAW PCM -> WASAPI).
+    #[serde(default = "default_true")]
+    pub android_enable_audio: bool,
+}
+
+/// Android-only target frame rate preference, isolated from iOS (`target_fps`).
+///
+/// Serializes cleanly as `"auto"` or an integer (`60`, `90`, `120`, etc.) and defaults to `Fixed(60)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AndroidTargetFps {
+    Auto,
+    Fixed(u32),
+}
+
+impl Default for AndroidTargetFps {
+    fn default() -> Self {
+        Self::Fixed(60)
+    }
+}
+
+impl AndroidTargetFps {
+    pub const fn is_auto(self) -> bool {
+        matches!(self, Self::Auto)
+    }
+
+    /// Returns the explicit numeric FPS target, or `None` when in `Auto` mode.
+    pub const fn fixed_fps(self) -> Option<u32> {
+        match self {
+            Self::Auto => None,
+            Self::Fixed(v) => Some(v),
+        }
+    }
+
+    /// Returns the upper-bound requested FPS used when acquiring a resource budget slot.
+    pub const fn budget_request_fps(self) -> u32 {
+        match self {
+            Self::Auto => 120,
+            Self::Fixed(v) => {
+                if v < 15 {
+                    15
+                } else if v > 120 {
+                    120
+                } else {
+                    v
+                }
+            }
+        }
+    }
+
+    /// Normalized UI preset (`Auto`, `60`, `90`, `120`) for segmented controls.
+    pub const fn normalized_preset(self) -> Self {
+        match self {
+            Self::Auto => Self::Auto,
+            Self::Fixed(v) if v >= 105 => Self::Fixed(120),
+            Self::Fixed(v) if v >= 75 => Self::Fixed(90),
+            Self::Fixed(_) => Self::Fixed(60),
+        }
+    }
+}
+
+impl Serialize for AndroidTargetFps {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match *self {
+            Self::Auto => serializer.serialize_str("auto"),
+            Self::Fixed(v) => serializer.serialize_u32(v.clamp(15, 120)),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AndroidTargetFps {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = AndroidTargetFps;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("\"auto\" or an integer FPS between 15 and 120")
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                let trimmed = v.trim();
+                if trimmed.eq_ignore_ascii_case("auto") {
+                    return Ok(AndroidTargetFps::Auto);
+                }
+                if let Ok(num) = trimmed.parse::<u32>() {
+                    return Ok(AndroidTargetFps::Fixed(num.clamp(15, 120)));
+                }
+                Err(E::custom(format!("invalid android_target_fps: {v}")))
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                if v == 0 {
+                    Ok(AndroidTargetFps::Auto)
+                } else {
+                    Ok(AndroidTargetFps::Fixed((v as u32).clamp(15, 120)))
+                }
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                if v <= 0 {
+                    Ok(AndroidTargetFps::Auto)
+                } else {
+                    Ok(AndroidTargetFps::Fixed((v as u32).clamp(15, 120)))
+                }
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+fn default_android_bitrate_mbps() -> u32 {
+    8
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -139,11 +289,34 @@ impl Default for IdockConfig {
             file_bridge_transport: FileBridgeTransportMode::Auto,
             file_bridge_media_view: MediaViewMode::Grid,
             language: AppLanguage::Auto,
+            adb_path: None,
+            android_target_fps: AndroidTargetFps::default(),
+            android_max_size: None,
+            android_bitrate_mbps: 8,
+            android_prefer_hevc: false,
+            android_turn_screen_off: false,
+            android_enable_audio: true,
         }
     }
 }
 
 impl IdockConfig {
+    /// Returns the bitrate ceiling (Mbps) to request from `MultiDeviceResourceBudget`.
+    /// When the user keeps the default `8 Mbps`, allows the budget tier to provide headroom
+    /// (`12–16 Mbps` on USB / `10–12 Mbps` on Wi-Fi) for 90/120 FPS auto-scaling, while
+    /// strictly honoring any explicit custom bitrate set by the user.
+    pub const fn android_budget_bitrate_ceiling_mbps(&self) -> u32 {
+        if self.android_bitrate_mbps == 8 {
+            24
+        } else if self.android_bitrate_mbps < 2 {
+            2
+        } else if self.android_bitrate_mbps > 24 {
+            24
+        } else {
+            self.android_bitrate_mbps
+        }
+    }
+
     /// Returns `%LOCALAPPDATA%\iDock\config.json` (or `~/.idock/config.json`) via CWD-independent policy (F27).
     pub fn config_path() -> PathBuf {
         crate::platform_paths::app_data_dir().join("config.json")
@@ -186,5 +359,27 @@ mod tests {
         assert_eq!(cfg.language, AppLanguage::Auto);
         assert!(cfg.auto_mute_iphone_on_connect);
         assert_eq!(cfg.vietnamese_input_mode, VietnameseInputMode::Vni);
+        assert_eq!(cfg.android_target_fps, AndroidTargetFps::Fixed(60));
+    }
+
+    #[test]
+    fn android_target_fps_serializes_deserializes_and_stays_isolated_from_ios() {
+        let mut cfg = IdockConfig::default();
+        assert_eq!(cfg.target_fps, 60);
+        assert_eq!(cfg.android_target_fps, AndroidTargetFps::Fixed(60));
+
+        cfg.android_target_fps = AndroidTargetFps::Auto;
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains("\"android_target_fps\":\"auto\""));
+        let back: IdockConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.android_target_fps, AndroidTargetFps::Auto);
+        assert_eq!(back.target_fps, 60);
+
+        let high: IdockConfig = serde_json::from_str(r#"{"android_target_fps": 120}"#).unwrap();
+        assert_eq!(high.android_target_fps, AndroidTargetFps::Fixed(120));
+        assert_eq!(high.target_fps, 60);
+
+        let clamped: IdockConfig = serde_json::from_str(r#"{"android_target_fps": 240}"#).unwrap();
+        assert_eq!(clamped.android_target_fps, AndroidTargetFps::Fixed(120));
     }
 }

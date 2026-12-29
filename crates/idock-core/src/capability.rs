@@ -17,6 +17,7 @@ pub enum CapabilityKind {
     WdaRunner,
     FirewallMdns,
     LocalNetwork,
+    AndroidAdb,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -98,6 +99,8 @@ pub enum SessionMode {
     WdaMjpegUsb,
     WdaMjpegWifi,
     AirPlayViewOnly,
+    AndroidUsb,
+    AndroidWifi,
     MockDemo,
 }
 
@@ -109,6 +112,8 @@ impl SessionMode {
             Self::WdaMjpegUsb => "USB WDA/MJPEG (Chế độ tương thích)",
             Self::WdaMjpegWifi => "Wi-Fi WDA/MJPEG (Chế độ tương thích)",
             Self::AirPlayViewOnly => "AirPlay (Chỉ xem màn hình)",
+            Self::AndroidUsb => "Android USB (H.264/HEVC + Điều khiển mượt)",
+            Self::AndroidWifi => "Android Wi-Fi (ADB không dây + Điều khiển mượt)",
             Self::MockDemo => "Mô phỏng Demo (Offline)",
         }
     }
@@ -360,7 +365,79 @@ pub fn evaluate_feature_decisions(results: &[CapabilityResult]) -> Vec<FeatureDe
         });
     }
 
-    // 6. Mock Demo (requires GPU only — works on Windows N without Media Foundation or HEVC!)
+    // 6. Android USB (requires GPU + MF + (H.264 or HEVC); ADB is optional for iOS-only users)
+    {
+        let adb = state(CapabilityKind::AndroidAdb);
+        let mut blocking = Vec::new();
+        if !gpu.is_usable() {
+            blocking.push(CapabilityKind::GpuRenderer);
+        }
+        if !mf.is_usable() {
+            blocking.push(CapabilityKind::MediaFoundationPlatform);
+        }
+        if !h264.is_usable() && !hevc.is_usable() {
+            blocking.push(CapabilityKind::DecoderH264);
+        }
+        if !adb.is_usable() && adb != CapabilityState::Unknown {
+            blocking.push(CapabilityKind::AndroidAdb);
+        }
+        let mode_state = combine_states(&blocking, state);
+        let user_message = if mode_state.is_usable() {
+            "Android USB sẵn sàng (H.264/HEVC phần cứng + cảm ứng mượt + âm thanh Android 11+)."
+                .to_string()
+        } else if !adb.is_usable() && adb != CapabilityState::Unknown {
+            "Cần ADB (Android Platform Tools) để kết nối thiết bị Android. Không ảnh hưởng iPhone."
+                .to_string()
+        } else {
+            "Android USB cần GPU và Windows Media Foundation (H.264/HEVC).".to_string()
+        };
+        decisions.push(FeatureDecision {
+            mode: SessionMode::AndroidUsb,
+            state: mode_state,
+            blocking_keys: blocking,
+            optional_keys: vec![CapabilityKind::AndroidAdb],
+            alternatives: vec![],
+            user_message,
+        });
+    }
+
+    // 7. Android Wi-Fi / Wireless Debugging (requires GPU + MF + (H.264 or HEVC) + LAN)
+    {
+        let adb = state(CapabilityKind::AndroidAdb);
+        let mut blocking = Vec::new();
+        if !gpu.is_usable() {
+            blocking.push(CapabilityKind::GpuRenderer);
+        }
+        if !mf.is_usable() {
+            blocking.push(CapabilityKind::MediaFoundationPlatform);
+        }
+        if !h264.is_usable() && !hevc.is_usable() {
+            blocking.push(CapabilityKind::DecoderH264);
+        }
+        if !lan.is_usable() && lan != CapabilityState::Unknown {
+            blocking.push(CapabilityKind::LocalNetwork);
+        }
+        if !adb.is_usable() && adb != CapabilityState::Unknown {
+            blocking.push(CapabilityKind::AndroidAdb);
+        }
+        let mode_state = combine_states(&blocking, state);
+        let user_message = if mode_state.is_usable() {
+            "Android Wi-Fi / Wireless Debugging sẵn sàng.".to_string()
+        } else {
+            "Android Wi-Fi cần mạng LAN nội bộ, ADB và gỡ lỗi không dây trên thiết bị Android."
+                .to_string()
+        };
+        decisions.push(FeatureDecision {
+            mode: SessionMode::AndroidWifi,
+            state: mode_state,
+            blocking_keys: blocking,
+            optional_keys: vec![CapabilityKind::AndroidAdb, CapabilityKind::FirewallMdns],
+            alternatives: vec![],
+            user_message,
+        });
+    }
+
+    // 8. Mock Demo (requires GPU only — works on Windows N without Media Foundation or HEVC!)
     {
         let mut blocking = Vec::new();
         if !gpu.is_usable() {

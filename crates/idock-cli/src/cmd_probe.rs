@@ -1,5 +1,5 @@
-use crate::session_plan::ensure_host_preflight;
 use anyhow::Result;
+use idock_cli::session_plan::ensure_host_preflight;
 use idock_core::{
     AudioControlState, ConnectionType, IdockConfig, InputBackend, LiveAudioController, SessionMode,
     TelemetryTracker, VideoSource,

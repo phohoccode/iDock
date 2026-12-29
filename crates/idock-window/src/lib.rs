@@ -5,6 +5,7 @@ pub mod icon;
 mod input_dispatch;
 mod ios_ui;
 mod layout;
+pub mod mirror_manager;
 mod phone_window;
 pub mod scheduler;
 #[cfg(test)]
@@ -14,8 +15,8 @@ use crate::phone_window::{PhoneWindow, StandaloneMirrorApp, StandaloneMirrorPend
 use crate::scheduler::{FrameReadyNotifier, PresentModePolicy};
 use idock_core::config::RightClickAction;
 use idock_core::{
-    AvSyncTracker, IdockError, InputBackend, Result, ScreenSize, StreamingProfile,
-    TelemetryTracker, VideoFrame,
+    AvSyncTracker, ClipboardLoopGuard, DevicePlatform, IdockError, InputBackend, Result,
+    ScreenSize, SessionId, StreamingProfile, TelemetryTracker, TouchCoordinateSpace, VideoFrame,
 };
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -23,18 +24,29 @@ use tokio::sync::watch;
 use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
 
 pub use hub::{
-    run_control_hub_app, HubBackendCallbacks, HubDeviceEntry, HubDoctorSummary, HubMirrorLaunch,
-    HubMirrorRequest,
+    merge_devices_by_udid, open_file_with_default_app, open_folder_in_explorer, pick_files_dialog,
+    pick_folder_dialog, read_cached_thumb, run_control_hub_app, thumbnail_batch_policy,
+    write_cached_thumb, FileBridgeTransportMismatch, HubBackendCallbacks, HubDeviceEntry,
+    HubDoctorSummary, HubMirrorLaunch, HubMirrorRequest, MergedDevice,
 };
+pub use layout::PhoneOrientation;
+pub use mirror_manager::{MirrorWindowNotification, PhoneWindowManagerHandle};
 
 #[derive(Debug, Clone)]
 pub struct MirrorWindowOptions {
+    pub session_id: SessionId,
+    pub udid: String,
+    pub platform: DevicePlatform,
+    pub is_wifi: bool,
+    pub touch_space: TouchCoordinateSpace,
     pub title: String,
     pub ios_logical_size: ScreenSize,
     pub right_click_action: RightClickAction,
     pub enable_clipboard_sync: bool,
+    pub clipboard_guard: Option<ClipboardLoopGuard>,
     pub default_height: f64,
     pub always_on_top: bool,
+    pub initial_display_power_on: bool,
     pub present_policy: PresentModePolicy,
     pub streaming_profile: StreamingProfile,
     pub av_sync: Option<AvSyncTracker>,
@@ -43,12 +55,19 @@ pub struct MirrorWindowOptions {
 impl Default for MirrorWindowOptions {
     fn default() -> Self {
         Self {
+            session_id: SessionId::next(),
+            udid: String::new(),
+            platform: DevicePlatform::Ios,
+            is_wifi: false,
+            touch_space: TouchCoordinateSpace::FixedPortraitSensor,
             title: "iDock Mirror".to_string(),
             ios_logical_size: ScreenSize::new(393, 852),
             right_click_action: RightClickAction::EdgeSwipeBack,
             enable_clipboard_sync: true,
+            clipboard_guard: None,
             default_height: 840.0,
             always_on_top: false,
+            initial_display_power_on: true,
             present_policy: PresentModePolicy::LowLatencyMailbox,
             streaming_profile: StreamingProfile::Balanced,
             av_sync: None,
@@ -98,7 +117,7 @@ pub fn run_mirror_window(
         .run_app(&mut app)
         .map_err(|e| IdockError::Window(e.to_string()))?;
 
-    if let Some(phone) = app.phone.take() {
+    if let Some(mut phone) = app.phone.take() {
         phone.shutdown();
     }
     Ok(())

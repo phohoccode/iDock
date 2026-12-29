@@ -8,9 +8,9 @@ use crate::layout::{ChassisHit, PhoneFrameLayout, PhoneOrientation};
 use crate::scheduler::{FramePacer, FrameReadyNotifier};
 use crate::MirrorWindowOptions;
 use idock_core::{
-    AvSyncTracker, HardwareButton, HostAdaptiveController, IdockError, InputBackend, MediaId,
-    Point, Result, RollingPressureSignals, ScreenSize, SessionMode, TelemetryTracker,
-    TimestampProvenance, VideoFrame, VietnameseInputMode,
+    AvSyncTracker, DevicePlatform, HardwareButton, HostAdaptiveController, IdockError,
+    InputBackend, MediaId, Point, Result, RollingPressureSignals, ScreenSize, SessionMode,
+    TelemetryTracker, TimestampProvenance, VideoFrame, VietnameseInputMode,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,10 +31,20 @@ pub(super) struct PressState {
     last_move_sent: Instant,
     ctrl_held: bool,
     pub(super) live_touch_active: bool,
+    pub(super) live_pinch_active: bool,
+    pub(super) pinch_base_radius: f64,
+    pub(super) pinch_last_radius: f64,
 }
 
-/// Reusable Floating Transparent iPhone Pro Window (shared by standalone CLI mirror and
-/// multi-window iDock Control Hub GUI).
+/// Result of handling a `winit::event::WindowEvent` on a `PhoneWindow`.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PhoneWindowEventOutcome {
+    pub(crate) closed: bool,
+    pub(crate) focused: bool,
+}
+
+/// Reusable Floating Transparent Phone Window (shared by standalone CLI mirror and
+/// multi-window iDock Control Hub GUI for both iPhone and Android).
 pub(crate) struct PhoneWindow {
     pub(crate) options: MirrorWindowOptions,
     pub(super) layout: PhoneFrameLayout,
@@ -68,15 +78,19 @@ pub(crate) struct PhoneWindow {
     pub(super) modifiers: ModifiersState,
     left_press: Option<PressState>,
     pub(crate) always_on_top: bool,
+    pub(crate) display_power_on: bool,
     pub(crate) orientation: PhoneOrientation,
     pub(super) last_frame_landscape: bool,
     pub(super) frame_portrait_size: ScreenSize,
+    pub(super) current_video_size: ScreenSize,
     pub(super) long_edge_logical: f64,
     pub(super) hover_close: f32,
     pub(super) hover_button: f32,
     pub(super) pressed_button: f32,
     pub(super) hud_overlay_enabled: bool,
     pub(super) hud_lines: Vec<String>,
+    pub(super) min_present_interval: Option<Duration>,
+    pub(super) last_present_at: Instant,
 }
 
 impl PhoneWindow {
@@ -122,7 +136,10 @@ impl PhoneWindow {
         // Enable OS-native IME (Windows Vietnamese Telex/VNI, CJK, etc.) alongside UniKey/EVKey.
         win.set_ime_allowed(true);
         let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win), options.present_policy))?;
-        telemetry.set_gpu_adapter(gpu.adapter_name());
+        telemetry.set_renderer_gpu_adapter(gpu.adapter_name().to_string());
+        if telemetry.snapshot().gpu_adapter == "unknown" {
+            telemetry.set_gpu_adapter(gpu.adapter_name());
+        }
         let refresh_hz = win
             .current_monitor()
             .and_then(|m| m.refresh_rate_millihertz())
@@ -133,20 +150,32 @@ impl PhoneWindow {
             sync.set_present_video_clock_active(true);
         }
         let frame_pacer = FramePacer::new(options.streaming_profile, refresh_hz);
-        let adaptive_ctrl =
-            HostAdaptiveController::new(SessionMode::CoreDeviceUsb, telemetry.session_epoch());
-        let input_dispatcher = OrderedInputDispatcher::spawn(
+        let session_mode = match options.platform {
+            DevicePlatform::Ios => SessionMode::CoreDeviceUsb,
+            DevicePlatform::Android => SessionMode::AndroidUsb,
+        };
+        let adaptive_ctrl = HostAdaptiveController::new(session_mode, telemetry.session_epoch());
+        let input_dispatcher = OrderedInputDispatcher::spawn_for_session(
             &rt_handle,
+            options.session_id,
             Arc::clone(&input),
             telemetry.clone(),
             shutdown_tx.subscribe(),
+            options.clipboard_guard.clone(),
         );
         win.request_redraw();
-        info!("Floating iPhone Pro chassis ready (drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+Shift+F FPS HUD, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)");
+        info!(
+            "Floating {} phone window ready (session={}, drag bezel or Alt+drag to move, Ctrl+Shift+R rotate, Ctrl+Shift+F FPS HUD, Ctrl+ +/- resize, Ctrl+Shift+T always-on-top, Ctrl+Q close)",
+            options.platform.label(),
+            options.session_id
+        );
 
         let init_title = options.title.clone();
+        let initial_video_size = options.ios_logical_size;
+        let initial_display_power_on = options.initial_display_power_on;
         Ok(Self {
             always_on_top: options.always_on_top,
+            display_power_on: initial_display_power_on,
             orientation,
             last_frame_landscape: false,
             frame_portrait_size: ScreenSize::new(
@@ -159,6 +188,7 @@ impl PhoneWindow {
                     .width
                     .max(options.ios_logical_size.height),
             ),
+            current_video_size: initial_video_size,
             long_edge_logical: init_long,
             options,
             layout: PhoneFrameLayout::new(),
@@ -196,6 +226,8 @@ impl PhoneWindow {
             pressed_button: 0.0,
             hud_overlay_enabled: false,
             hud_lines: Vec::new(),
+            min_present_interval: None,
+            last_present_at: Instant::now() - Duration::from_secs(1),
         })
     }
 
@@ -207,11 +239,52 @@ impl PhoneWindow {
         self.window.request_redraw();
     }
 
-    pub(crate) fn shutdown(&self) {
-        let _ = self.shutdown_tx.send(true);
+    pub(crate) fn focus_window(&self) {
+        self.window.focus_window();
     }
 
-    pub(crate) fn press_hardware_button(&self, button: HardwareButton) {
+    pub(crate) fn set_target_fps_budget(&mut self, target_fps: u32) {
+        if target_fps >= 60 {
+            self.min_present_interval = None;
+        } else {
+            let hz = target_fps.clamp(15, 59) as f64;
+            self.min_present_interval = Some(Duration::from_secs_f64(1.0 / hz));
+        }
+    }
+
+    pub(crate) fn toggle_display_power(&mut self) -> bool {
+        self.display_power_on = !self.display_power_on;
+        self.input_dispatcher
+            .send(InputCommand::SetDisplayPower(self.display_power_on));
+        self.display_power_on
+    }
+
+    /// Releases any active live touch or pinch gesture immediately so closing, switching,
+    /// or losing window focus never leaves a stuck touch on iPhone or Android.
+    pub(crate) fn release_active_touch(&mut self) {
+        if let Some(press) = self.left_press.take() {
+            if press.live_touch_active {
+                let pt = self.window_to_ios_clamped(self.cursor_pos.0, self.cursor_pos.1);
+                self.input_dispatcher.send(InputCommand::TouchUp(pt));
+            } else if press.live_pinch_active {
+                self.input_dispatcher.send(InputCommand::PinchEnd {
+                    center: press.ios_start,
+                    radius: press.pinch_last_radius,
+                });
+            }
+        }
+    }
+
+    pub(crate) fn shutdown(&mut self) {
+        self.release_active_touch();
+        let _ = self.shutdown_tx.send_replace(true);
+    }
+
+    pub(crate) fn press_hardware_button(&mut self, button: HardwareButton) {
+        if button == HardwareButton::ToggleDisplayPower {
+            self.toggle_display_power();
+            return;
+        }
         self.input_dispatcher
             .send(InputCommand::PressButton(button));
     }
@@ -277,6 +350,12 @@ impl PhoneWindow {
     }
 
     pub(crate) fn rotate_next(&mut self) -> PhoneOrientation {
+        if self.options.platform == DevicePlatform::Android {
+            // Request real Android device rotation; PhoneWindow auto-rotates seamlessly when
+            // the rotated video frame arrives from scrcpy-server.
+            self.input_dispatcher.send(InputCommand::RotateDevice);
+            return self.orientation;
+        }
         let next = self.orientation.next_manual();
         self.set_orientation(next);
         next
@@ -294,32 +373,42 @@ impl PhoneWindow {
 
     pub(super) fn window_to_ios(&self, wx: f64, wy: f64) -> Option<Point> {
         let sz = self.window.inner_size();
-        self.layout.window_to_ios(
+        self.layout.window_to_device(
             wx,
             wy,
             sz.width,
             sz.height,
             self.options.ios_logical_size,
+            self.current_video_size,
             self.orientation,
+            self.options.touch_space,
         )
     }
 
     pub(super) fn window_to_ios_clamped(&self, wx: f64, wy: f64) -> Point {
         let sz = self.window.inner_size();
-        self.layout.window_to_ios_clamped(
+        self.layout.window_to_device_clamped(
             wx,
             wy,
             sz.width,
             sz.height,
             self.options.ios_logical_size,
+            self.current_video_size,
             self.orientation,
+            self.options.touch_space,
         )
     }
 
     pub(super) fn hit_test(&self, wx: f64, wy: f64) -> ChassisHit {
         let sz = self.window.inner_size();
-        self.layout
-            .hit_test(wx, wy, sz.width, sz.height, self.orientation)
+        self.layout.hit_test_for_platform(
+            wx,
+            wy,
+            sz.width,
+            sz.height,
+            self.orientation,
+            self.options.platform,
+        )
     }
 
     pub(super) fn refresh_title(&mut self) {
@@ -344,8 +433,10 @@ impl PhoneWindow {
         {
             self.last_perf_log = Instant::now();
             info!(
-                "PhoneWindow perf: req={} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1} raw={:.1}) | ft_act(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | ft_raw(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | age(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | pres_p95={:.1}ms | hid(q95={:.1} wq95={:.1} mv={:.1}/{:.1}/{:.1}ms h2s={} ro={} rtx={} i2p={:?}ms) | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} occ={:.1}ms | av={}({:?}ms, {:?}ppm) | mode={:?}",
+                "PhoneWindow perf: req={} cfg={} cap={:?} neg={:?} src={:.1} recv={:.1} dec={:.1} uniq_pres={:.1} gpu={:.1} hz={:?} (1%low={:.1} raw={:.1}) | ft_act(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | ft_raw(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | dec_p95={:.1}ms | age(p50/p95/p99)={:.1}/{:.1}/{:.1}ms | pres_p95={:.1}ms | hid(q95={:.1} wq95={:.1} mv={:.1}/{:.1}/{:.1}ms h2s={} ro={} rtx={} i2p={:?}ms) | dup={} drops(c/d)={}/{} | cpu={:?}% | aud(u/o)={}/{} occ={:.1}ms | av={}({:?}ms, {:?}ppm) | mode={:?} | dec_gpu={} | ren_gpu={}",
                 snap.requested_fps,
+                snap.configured_fps,
+                snap.effective_fps_cap,
                 snap.negotiated_fps,
                 snap.source_fps,
                 snap.received_fps,
@@ -386,6 +477,8 @@ impl PhoneWindow {
                 snap.av_offset_ms.map(|v| (v * 10.0).round() / 10.0),
                 snap.av_drift_ppm.map(|v| (v * 10.0).round() / 10.0),
                 self.gpu.present_mode(),
+                snap.gpu_adapter,
+                snap.renderer_gpu_adapter,
             );
         }
         let next_title = if self.hud_overlay_enabled {
@@ -541,6 +634,11 @@ impl PhoneWindow {
                 );
             }
             let frame_is_landscape = frame.width > frame.height;
+            let frame_sz = ScreenSize::new(frame.width.max(2), frame.height.max(2));
+            if self.current_video_size != frame_sz {
+                self.current_video_size = frame_sz;
+                self.input.update_video_dimensions(frame_sz);
+            }
 
             // Keep chassis aspect ratio locked 1:1 to exact cropped incoming video proportions
             // so AirPlay / CoreDevice frames fill the OLED cutout with zero stretching or margins.
@@ -624,8 +722,8 @@ pub(crate) struct StandaloneMirrorApp {
 
 impl ApplicationHandler<()> for StandaloneMirrorApp {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
-        if let Some(phone) = &self.phone {
-            phone.request_redraw();
+        if let Some(phone) = &mut self.phone {
+            phone.present_frame(false);
         }
     }
 
@@ -660,7 +758,7 @@ impl ApplicationHandler<()> for StandaloneMirrorApp {
         event: WindowEvent,
     ) {
         if let Some(phone) = &mut self.phone {
-            if phone.id() == window_id && phone.handle_event(event) {
+            if phone.id() == window_id && phone.handle_event(event).closed {
                 event_loop.exit();
             }
         }

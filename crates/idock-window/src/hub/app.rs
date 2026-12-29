@@ -3,9 +3,10 @@ use crate::hub::dialogs::{
     pick_folder_dialog,
 };
 use crate::hub::model::{
-    merge_devices_by_udid, DynamicToast, FileBridgeSubTab, FileBridgeUiState, HubBackendCallbacks,
-    HubDeviceEntry, HubDoctorSummary, HubEvent, HubMirrorRequest, HubTab, MediaPreviewState,
-    MergedDevice, UiIntent,
+    merge_devices_by_udid, thumbnail_batch_policy, DynamicToast, FileBridgeSubTab,
+    FileBridgeTarget, FileBridgeTransportMismatch, FileBridgeUiState, HubBackendCallbacks,
+    HubDeviceEntry, HubDoctorSummary, HubEvent, HubMirrorRequest, HubTab, LiveSessionSummary,
+    MediaPreviewState, MergedDevice, UiIntent,
 };
 use crate::hub::surface::HubGpuSurface;
 use crate::hub::thumb_cache::{decode_square_thumb_rgba, read_cached_thumb, write_cached_thumb};
@@ -18,10 +19,12 @@ use crate::i18n::{
 use crate::ios_ui::{is_transient_backend, IosPalette};
 use crate::{spawn_frame_wakeup, wake_proxy, PhoneWindow};
 use idock_core::{
-    default_file_bridge_export_dir, IdockConfig, IdockError, MediaItem, Result, SessionState,
-    TransferDirection,
+    default_file_bridge_export_dir, AudioControlState, ClipboardLoopGuard, DevicePlatform,
+    HardwareButton, IdockConfig, IdockError, MediaItem, MultiDeviceResourceBudget, ResourceLease,
+    Result, SessionId, SessionState, TransferDirection, MAX_CONCURRENT_SESSIONS,
 };
 use idock_diagnostics::FixAction;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -48,18 +51,26 @@ pub fn run_control_hub_app(
 
     let proxy = event_loop.create_proxy();
 
-    // Adaptive Hub ticker: 16ms (~60 FPS) while egui is actively animating (scroll inertia,
-    // sliding switches, spinners, dropdowns), dropping instantly to 450ms idle housekeeping (0% GPU).
+    // Adaptive Hub ticker: 16ms (~60 FPS) while idle with no mirror active, dropping to 33ms
+    // (~30 Hz) during Hub animations while mirroring so PhoneWindow keeps full GPU/DWM priority,
+    // and dropping instantly to 450ms idle housekeeping (0% GPU when nothing changed).
     let hub_anim_active = Arc::new(AtomicBool::new(false));
+    let hub_mirror_active = Arc::new(AtomicBool::new(false));
     let hub_anim_notify = Arc::new(tokio::sync::Notify::new());
     let tick_proxy = proxy.clone();
     let tick_anim_active = Arc::clone(&hub_anim_active);
+    let tick_mirror_active = Arc::clone(&hub_mirror_active);
     let tick_anim_notify = Arc::clone(&hub_anim_notify);
     rt_handle.spawn(async move {
         let mut last_housekeep = Instant::now();
         loop {
             if tick_anim_active.load(Ordering::Relaxed) {
-                tokio::time::sleep(Duration::from_millis(16)).await;
+                let anim_ms = if tick_mirror_active.load(Ordering::Relaxed) {
+                    33
+                } else {
+                    16
+                };
+                tokio::time::sleep(Duration::from_millis(anim_ms)).await;
                 if tick_proxy.send_event(HubEvent::HubAnimTick).is_err() {
                     break;
                 }
@@ -91,7 +102,11 @@ pub fn run_control_hub_app(
         rt_handle,
         proxy,
         hub: None,
-        phone: None,
+        phones: HashMap::new(),
+        active_session_id: None,
+        connecting_keys: HashSet::new(),
+        resource_budget: MultiDeviceResourceBudget::new(),
+        clipboard_guard: ClipboardLoopGuard::default(),
         tab: HubTab::Devices,
         mini_mode: false,
         devices: Vec::new(),
@@ -101,11 +116,7 @@ pub fn run_control_hub_app(
         toast: None,
         doctor: None,
         doctor_running: false,
-        last_live_backend: None,
-        last_surfaced_error: None,
         connect_error: None,
-        retry_wifi_notify: None,
-        audio_ctrl: None,
         audio_devices,
         files_state: FileBridgeUiState::new(),
         transfer_cancel: None,
@@ -113,20 +124,43 @@ pub fn run_control_hub_app(
         pending_drops: Vec::new(),
         last_drop_at: None,
         last_drop_from_phone_window: false,
+        last_drop_target_phys: None,
         hub_anim_active,
+        hub_mirror_active,
         hub_anim_notify,
-        hub_tick_counter: 0,
-        cached_phone_snap: None,
+        last_hub_island_key: None,
     };
 
     event_loop
         .run_app(&mut app)
         .map_err(|e| IdockError::Window(e.to_string()))?;
 
-    if let Some(phone) = app.phone.take() {
-        phone.shutdown();
-    }
+    app.shutdown_all_phones();
     Ok(())
+}
+
+/// Fully isolated state owned by one active floating mirror session (iPhone or Android).
+struct ActivePhoneSession {
+    session_id: SessionId,
+    udid: String,
+    physical_id: String,
+    platform: DevicePlatform,
+    window: PhoneWindow,
+    retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
+    audio_ctrl: Option<idock_core::LiveAudioController>,
+    budget_tx: Option<tokio::sync::watch::Sender<idock_core::SessionBudgetAllocation>>,
+    audio_state: AudioControlState,
+    cached_snap: Option<(Instant, idock_core::TelemetrySnapshot)>,
+    last_live_backend: Option<String>,
+    last_surfaced_error: Option<String>,
+    _resource_lease: ResourceLease,
+}
+
+impl ActivePhoneSession {
+    fn shutdown(mut self) {
+        self.window.shutdown();
+        // `_resource_lease` drops here, immediately rebalancing MultiDeviceResourceBudget!
+    }
 }
 
 struct ControlHubApp {
@@ -135,7 +169,11 @@ struct ControlHubApp {
     rt_handle: Handle,
     proxy: EventLoopProxy<HubEvent>,
     hub: Option<HubGpuSurface>,
-    phone: Option<PhoneWindow>,
+    phones: HashMap<WindowId, ActivePhoneSession>,
+    active_session_id: Option<SessionId>,
+    connecting_keys: HashSet<String>,
+    resource_budget: MultiDeviceResourceBudget,
+    clipboard_guard: ClipboardLoopGuard,
     tab: HubTab,
     mini_mode: bool,
     devices: Vec<HubDeviceEntry>,
@@ -145,11 +183,7 @@ struct ControlHubApp {
     toast: Option<DynamicToast>,
     doctor: Option<HubDoctorSummary>,
     doctor_running: bool,
-    last_live_backend: Option<String>,
-    last_surfaced_error: Option<String>,
     connect_error: Option<idock_core::LocalizedError>,
-    retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
-    audio_ctrl: Option<idock_core::LiveAudioController>,
     audio_devices: Vec<String>,
     files_state: FileBridgeUiState,
     transfer_cancel: Option<Arc<AtomicBool>>,
@@ -157,10 +191,11 @@ struct ControlHubApp {
     pending_drops: Vec<PathBuf>,
     last_drop_at: Option<Instant>,
     last_drop_from_phone_window: bool,
+    last_drop_target_phys: Option<String>,
     hub_anim_active: Arc<AtomicBool>,
+    hub_mirror_active: Arc<AtomicBool>,
     hub_anim_notify: Arc<tokio::sync::Notify>,
-    hub_tick_counter: u64,
-    cached_phone_snap: Option<(Instant, idock_core::TelemetrySnapshot)>,
+    last_hub_island_key: Option<(Option<SessionId>, u32, String)>,
 }
 
 impl ControlHubApp {
@@ -198,23 +233,166 @@ impl ControlHubApp {
         });
     }
 
+    fn shutdown_all_phones(&mut self) {
+        let sessions: Vec<_> = self.phones.drain().map(|(_, s)| s).collect();
+        for s in sessions {
+            self.clipboard_guard.remove_session(s.session_id);
+            s.shutdown();
+        }
+        self.active_session_id = None;
+        self.hub_mirror_active.store(false, Ordering::Relaxed);
+    }
+
+    fn close_session_by_window(&mut self, window_id: WindowId) -> bool {
+        let Some(sess) = self.phones.remove(&window_id) else {
+            return false;
+        };
+        let closed_id = sess.session_id;
+        self.clipboard_guard.remove_session(closed_id);
+        sess.shutdown();
+        self.hub_mirror_active
+            .store(!self.phones.is_empty(), Ordering::Relaxed);
+        if self.active_session_id == Some(closed_id) {
+            self.active_session_id = self.phones.values().next().map(|s| s.session_id);
+        }
+        self.rebalance_window_budgets();
+        if self.phones.is_empty() && self.mini_mode {
+            self.mini_mode = false;
+            self.sync_window_size();
+        }
+        true
+    }
+
+    fn close_session_by_id(&mut self, session_id: SessionId) -> bool {
+        let win_id = self
+            .phones
+            .iter()
+            .find(|(_, s)| s.session_id == session_id)
+            .map(|(wid, _)| *wid);
+        if let Some(wid) = win_id {
+            self.close_session_by_window(wid)
+        } else {
+            false
+        }
+    }
+
+    fn find_session_mut(&mut self, session_id: SessionId) -> Option<&mut ActivePhoneSession> {
+        self.phones
+            .values_mut()
+            .find(|s| s.session_id == session_id)
+    }
+
+    fn rebalance_window_budgets(&mut self) {
+        if let Some(active_id) = self.active_session_id {
+            self.resource_budget.set_focused(active_id);
+        }
+        for sess in self.phones.values_mut() {
+            let alloc = self.resource_budget.allocation_for(sess.session_id);
+            sess.window.set_target_fps_budget(alloc.target_fps);
+            if let Some(ref btx) = sess.budget_tx {
+                let _ = btx.send_if_modified(|cur| {
+                    if *cur != alloc {
+                        *cur = alloc;
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
+        }
+    }
+
     fn trigger_mirror(&mut self, req: HubMirrorRequest) {
-        if self.busy_label.is_some() {
+        let request_key = match &req {
+            HubMirrorRequest::Device {
+                physical_id, udid, ..
+            } => {
+                if !physical_id.is_empty() {
+                    physical_id.clone()
+                } else {
+                    udid.clone()
+                }
+            }
+            HubMirrorRequest::AirPlayViewOnly => "__airplay__".to_string(),
+            HubMirrorRequest::AutoBest => "__auto__".to_string(),
+        };
+
+        // If this physical device is already open, simply focus its existing floating window!
+        if let Some(existing) = self
+            .phones
+            .values()
+            .find(|s| s.physical_id == request_key || s.udid == request_key)
+        {
+            let sid = existing.session_id;
+            existing.window.focus_window();
+            self.active_session_id = Some(sid);
+            self.rebalance_window_budgets();
             return;
         }
-        if let Some(old) = self.phone.take() {
-            old.shutdown();
+
+        // Global single-transition lock: prevent concurrent connect/switch races
+        if !self.connecting_keys.is_empty() {
+            return;
         }
-        let lang = self.config.language.resolve();
-        self.busy_label = Some(strings(lang).busy_connecting_iphone.to_string());
+        let had_active = !self.phones.is_empty();
+        if MAX_CONCURRENT_SESSIONS <= 1 && had_active {
+            self.shutdown_all_phones();
+        }
+        self.connecting_keys.insert(request_key.clone());
         self.toast = None;
         self.connect_error = None;
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
         let proxy = self.proxy.clone();
+        let active_sessions_after_launch = if MAX_CONCURRENT_SESSIONS <= 1 {
+            1
+        } else {
+            self.phones.len().saturating_add(1)
+        };
+        let clip_guard = Some(self.clipboard_guard.clone());
         std::thread::spawn(move || {
-            let res = cb.start_mirror(req, &cfg).map_err(|e| e.to_string());
-            let _ = proxy.send_event(HubEvent::MirrorStarted(res));
+            if MAX_CONCURRENT_SESSIONS <= 1 && had_active {
+                // Allow WASAPI audio, AirPlay ports, scrcpy-server, and CoreDevice tunnel
+                // to settle cleanly before opening the replacement device.
+                std::thread::sleep(Duration::from_millis(180));
+            }
+            let res = cb
+                .start_mirror_with_context(req, &cfg, active_sessions_after_launch, clip_guard)
+                .map_err(|e| e.to_string());
+            let _ = proxy.send_event(HubEvent::MirrorStarted {
+                request_key,
+                result: res,
+            });
+        });
+    }
+
+    fn trigger_android_enable_wifi(&mut self, serial: String) {
+        if self.busy_label.is_some() {
+            return;
+        }
+        let lang = self.config.language.resolve();
+        self.busy_label = Some(strings(lang).busy_connecting_device.to_string());
+        let cb = Arc::clone(&self.callbacks);
+        let cfg = self.config.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let (ok, message) = match cb.android_enable_wifi(&serial, &cfg) {
+                Ok(msg) => (true, msg),
+                Err(e) => (
+                    false,
+                    fmt_action_failed(
+                        lang,
+                        "Bật Wi-Fi Android lỗi",
+                        "Android Wi-Fi setup failed",
+                        &e.to_string(),
+                    ),
+                ),
+            };
+            let _ = proxy.send_event(HubEvent::ActionFinished {
+                ok,
+                message,
+                rescan: true,
+            });
         });
     }
 
@@ -346,8 +524,48 @@ impl ControlHubApp {
         });
     }
 
-    fn primary_udid(&self) -> Option<String> {
-        self.devices.first().map(|d| d.udid.clone())
+    fn resolve_file_bridge_target(&self) -> Option<FileBridgeTarget> {
+        self.resolve_file_bridge_target_for(self.files_state.selected_device_key.as_deref())
+    }
+
+    fn choose_file_bridge_device(&self, explicit_phys: Option<&str>) -> Option<&MergedDevice> {
+        let active_phys = self
+            .active_session_id
+            .and_then(|aid| self.phones.values().find(|s| s.session_id == aid))
+            .map(|s| s.physical_id.as_str());
+
+        explicit_phys
+            .and_then(|k| {
+                self.merged_devices
+                    .iter()
+                    .find(|d| d.physical_id == k && !d.android_unauthorized)
+            })
+            .or_else(|| {
+                active_phys.and_then(|k| {
+                    self.merged_devices
+                        .iter()
+                        .find(|d| d.physical_id == k && !d.android_unauthorized)
+                })
+            })
+            .or_else(|| self.merged_devices.iter().find(|d| !d.android_unauthorized))
+            .or_else(|| self.merged_devices.first())
+    }
+
+    fn resolve_file_bridge_target_for(
+        &self,
+        explicit_phys: Option<&str>,
+    ) -> Option<FileBridgeTarget> {
+        let chosen = self.choose_file_bridge_device(explicit_phys)?;
+        let (transport_id, is_wifi) = chosen
+            .file_bridge_transport_id(self.config.file_bridge_transport)
+            .ok()?;
+        Some(FileBridgeTarget {
+            platform: chosen.platform,
+            physical_id: chosen.physical_id.clone(),
+            transport_id,
+            display_name: chosen.name.clone(),
+            is_wifi,
+        })
     }
 
     fn effective_export_dir(&self) -> PathBuf {
@@ -389,10 +607,21 @@ impl ControlHubApp {
             return;
         }
 
-        // 100ms scroll-settle debounce: avoids firing iPhone network requests for rows the user
-        // flicked past in 30ms when scrubbing through 10,000+ photos.
+        let target = self.resolve_file_bridge_target();
+        let is_wifi = target.as_ref().map(|t| t.is_wifi).unwrap_or(false)
+            || self
+                .files_state
+                .overview
+                .as_ref()
+                .map(|ov| ov.storage.transport == idock_core::FileBridgeTransport::Wifi)
+                .unwrap_or(false);
+        let mirror_active = !self.phones.is_empty();
+        let (batch_limit, scroll_debounce) = thumbnail_batch_policy(is_wifi, mirror_active);
+
+        // Adaptive scroll-settle debounce: avoids firing network requests for rows the user
+        // flicked past when scrubbing through large galleries, and yields gently over Wi-Fi.
         if let Some(last_scroll) = self.files_state.thumb_last_scroll_at {
-            if last_scroll.elapsed() < Duration::from_millis(100) {
+            if last_scroll.elapsed() < scroll_debounce {
                 return;
             }
         }
@@ -405,7 +634,7 @@ impl ControlHubApp {
                 !self.files_state.thumb_textures.contains_key(p)
                     && !self.files_state.thumb_in_flight.contains(p)
             })
-            .take(16)
+            .take(batch_limit)
             .collect();
         if batch.is_empty() {
             return;
@@ -419,12 +648,14 @@ impl ControlHubApp {
 
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
-        let cache_dev_key = udid.clone().unwrap_or_else(|| "default".to_string());
+        let (platform, udid, cache_dev_key) = match target {
+            Some(t) => (t.platform, Some(t.transport_id), t.physical_id),
+            None => (DevicePlatform::Ios, None, "default".to_string()),
+        };
         let proxy = self.proxy.clone();
 
         std::thread::spawn(move || {
-            // 1. Instant 0ms hits from the bounded 50 MB local disk cache (zero iPhone RPCs!)
+            // 1. Instant 0ms hits from the bounded 50 MB local disk cache (zero device RPCs!)
             let mut misses = Vec::new();
             for path in batch {
                 if cancel.load(Ordering::Relaxed) {
@@ -441,9 +672,9 @@ impl ControlHubApp {
                 }
             }
 
-            // 2. Fetch remaining visible misses in a single warm AFC batch; offload disk cache
+            // 2. Fetch remaining visible misses in a single warm batch; offload disk cache
             // writes, pruning, and CPU JPEG decode/resize to a dedicated parallel decode worker
-            // so the AFC download loop runs at full network speed without blocking per tile!
+            // so the download loop runs at full network speed without blocking per tile!
             if !misses.is_empty() && !cancel.load(Ordering::Relaxed) {
                 let (dec_tx, dec_rx) =
                     std::sync::mpsc::sync_channel::<(String, Option<Vec<u8>>)>(16);
@@ -473,6 +704,7 @@ impl ControlHubApp {
                     });
                 let _ = cb.fetch_media_thumbnails_batch(
                     &cfg,
+                    platform,
                     udid.as_deref(),
                     misses,
                     Arc::clone(&cancel),
@@ -495,17 +727,93 @@ impl ControlHubApp {
             return;
         }
         self.cancel_thumb_worker();
+        let lang = self.config.language.resolve();
+        let Some(chosen) = self
+            .choose_file_bridge_device(self.files_state.selected_device_key.as_deref())
+            .cloned()
+        else {
+            self.files_state.loading = false;
+            self.files_state.overview = None;
+            self.files_state.error = Some(
+                lang.pick(
+                    "Chưa phát hiện thiết bị iPhone hoặc Android nào. Hãy kết nối cáp USB hoặc Wi-Fi rồi bấm Làm mới.",
+                    "No iPhone or Android device detected. Connect via USB or Wi-Fi and click Refresh.",
+                )
+                .to_string(),
+            );
+            return;
+        };
+        let (transport_id, is_wifi) = match chosen
+            .file_bridge_transport_id(self.config.file_bridge_transport)
+        {
+            Ok(v) => v,
+            Err(FileBridgeTransportMismatch::NeedUsb) => {
+                self.files_state.loading = false;
+                self.files_state.overview = None;
+                self.files_state.selected_device_key = Some(chosen.physical_id.clone());
+                self.files_state.active_platform = chosen.platform;
+                self.files_state.active_device_name = chosen.name.clone();
+                self.files_state.error = Some(match lang {
+                    idock_core::ResolvedLanguage::Vi => format!(
+                        "Thiết bị {} hiện chỉ có kết nối Wi-Fi. Hãy cắm cáp USB hoặc chuyển chế độ sang Tự động / Wi-Fi.",
+                        chosen.name
+                    ),
+                    idock_core::ResolvedLanguage::En => format!(
+                        "Device {} is currently connected over Wi-Fi only. Plug in a USB cable or switch mode to Auto / Wi-Fi.",
+                        chosen.name
+                    ),
+                });
+                return;
+            }
+            Err(FileBridgeTransportMismatch::NeedWifi) => {
+                self.files_state.loading = false;
+                self.files_state.overview = None;
+                self.files_state.selected_device_key = Some(chosen.physical_id.clone());
+                self.files_state.active_platform = chosen.platform;
+                self.files_state.active_device_name = chosen.name.clone();
+                self.files_state.error = Some(match lang {
+                    idock_core::ResolvedLanguage::Vi => format!(
+                        "Thiết bị {} hiện chỉ có kết nối USB. Hãy bật Wi-Fi / Wireless Debugging hoặc chuyển chế độ sang Tự động / USB.",
+                        chosen.name
+                    ),
+                    idock_core::ResolvedLanguage::En => format!(
+                        "Device {} is currently connected over USB only. Enable Wi-Fi / Wireless Debugging or switch mode to Auto / USB.",
+                        chosen.name
+                    ),
+                });
+                return;
+            }
+        };
+        let target = FileBridgeTarget {
+            platform: chosen.platform,
+            physical_id: chosen.physical_id,
+            transport_id,
+            display_name: chosen.name,
+            is_wifi,
+        };
+        let _ = target.is_wifi;
+        let platform_changed = self.files_state.active_platform != target.platform;
+        self.files_state.selected_device_key = Some(target.physical_id.clone());
+        self.files_state.active_platform = target.platform;
+        self.files_state.active_device_name = target.display_name.clone();
+        if platform_changed {
+            self.files_state.selected_app_bundle = None;
+            self.files_state.current_app_dir = if target.platform == DevicePlatform::Android {
+                "/sdcard/Download/iDock".to_string()
+            } else {
+                "/Documents/iDock".to_string()
+            };
+        }
         self.files_state.loading = true;
         self.files_state.error = None;
         self.files_state.app_dir_cache.clear();
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             cb.invalidate_file_bridge_cache();
             let res = cb
-                .load_file_bridge_overview(&cfg, udid.as_deref())
+                .load_file_bridge_overview(&cfg, target.platform, Some(&target.transport_id))
                 .map_err(|e| e.to_string());
             let _ = proxy.send_event(HubEvent::FileOverviewLoaded(res));
         });
@@ -526,14 +834,22 @@ impl ControlHubApp {
             self.files_state.error = None;
             return;
         }
+        let Some(target) = self.resolve_file_bridge_target() else {
+            return;
+        };
         self.files_state.app_loading = true;
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let result = cb
-                .list_app_documents(&cfg, udid.as_deref(), &bundle_id, &dir)
+                .list_app_documents(
+                    &cfg,
+                    target.platform,
+                    Some(&target.transport_id),
+                    &bundle_id,
+                    &dir,
+                )
                 .map_err(|e| e.to_string());
             let _ = proxy.send_event(HubEvent::AppDirLoaded {
                 bundle_id,
@@ -547,6 +863,9 @@ impl ControlHubApp {
         if self.files_state.transfer_progress.is_some() || items.is_empty() {
             return;
         }
+        let Some(target) = self.resolve_file_bridge_target() else {
+            return;
+        };
         self.cancel_thumb_worker();
         let cancel = Arc::new(AtomicBool::new(false));
         self.transfer_cancel = Some(Arc::clone(&cancel));
@@ -567,7 +886,6 @@ impl ControlHubApp {
 
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let dest = self.effective_export_dir();
         let proxy = self.proxy.clone();
         let progress_proxy = self.proxy.clone();
@@ -580,7 +898,8 @@ impl ControlHubApp {
             let res = cb
                 .export_dcim_media(
                     &cfg,
-                    udid.as_deref(),
+                    target.platform,
+                    Some(&target.transport_id),
                     items,
                     dest,
                     skip_existing,
@@ -598,6 +917,9 @@ impl ControlHubApp {
         }
         self.cancel_thumb_worker();
         let Some(bundle_id) = self.files_state.selected_app_bundle.clone() else {
+            return;
+        };
+        let Some(target) = self.resolve_file_bridge_target() else {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
@@ -622,7 +944,6 @@ impl ControlHubApp {
 
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let dest = self.effective_export_dir();
         let proxy = self.proxy.clone();
         let progress_proxy = self.proxy.clone();
@@ -635,7 +956,8 @@ impl ControlHubApp {
             let res = cb
                 .download_app_file(
                     &cfg,
-                    udid.as_deref(),
+                    target.platform,
+                    Some(&target.transport_id),
                     bundle_id,
                     remote_path,
                     size_bytes,
@@ -648,10 +970,22 @@ impl ControlHubApp {
         });
     }
 
-    fn trigger_upload_files(&mut self, local_paths: Vec<PathBuf>, use_active_app_dir: bool) {
+    fn trigger_upload_files(
+        &mut self,
+        local_paths: Vec<PathBuf>,
+        use_active_app_dir: bool,
+        override_phys: Option<String>,
+    ) {
         if self.files_state.transfer_progress.is_some() || local_paths.is_empty() {
             return;
         }
+        let Some(target) = self.resolve_file_bridge_target_for(
+            override_phys
+                .as_deref()
+                .or(self.files_state.selected_device_key.as_deref()),
+        ) else {
+            return;
+        };
         self.cancel_thumb_worker();
         let cancel = Arc::new(AtomicBool::new(false));
         self.transfer_cancel = Some(Arc::clone(&cancel));
@@ -676,14 +1010,36 @@ impl ControlHubApp {
         let lang = self.config.language.resolve();
         self.show_toast(false, fmt_sending_files(lang, total));
 
-        // Determine target app & folder (defaults cleanly to `/Documents/iDock` so files stay tidy)
-        let saved_default_dir = self
-            .config
-            .file_bridge_default_dir
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "/Documents/iDock".to_string());
-        let explicit_target = if use_active_app_dir {
+        // Determine target folder according to platform (iOS `/Documents/iDock` vs Android `/sdcard/Download/iDock`)
+        let saved_default_dir = if target.platform == DevicePlatform::Android {
+            "/sdcard/Download/iDock".to_string()
+        } else {
+            self.config
+                .file_bridge_default_dir
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "/Documents/iDock".to_string())
+        };
+        let explicit_target = if target.platform == DevicePlatform::Android {
+            if use_active_app_dir && self.files_state.active_platform == DevicePlatform::Android {
+                let b = self
+                    .files_state
+                    .selected_app_bundle
+                    .clone()
+                    .unwrap_or_else(|| "android:idock".to_string());
+                let name = self
+                    .files_state
+                    .selected_app_name()
+                    .unwrap_or_else(|| "iDock".to_string());
+                Some((b, name, self.files_state.current_app_dir.clone()))
+            } else {
+                Some((
+                    "android:idock".to_string(),
+                    "iDock".to_string(),
+                    "/sdcard/Download/iDock".to_string(),
+                ))
+            }
+        } else if use_active_app_dir && self.files_state.active_platform == DevicePlatform::Ios {
             self.files_state.selected_app_bundle.clone().map(|b| {
                 let name = self
                     .files_state
@@ -691,7 +1047,7 @@ impl ControlHubApp {
                     .unwrap_or_else(|| b.clone());
                 (b, name, self.files_state.current_app_dir.clone())
             })
-        } else {
+        } else if self.files_state.active_platform == DevicePlatform::Ios {
             self.files_state.overview.as_ref().and_then(|ov| {
                 let chosen = self
                     .config
@@ -707,11 +1063,12 @@ impl ControlHubApp {
                     )
                 })
             })
+        } else {
+            None
         };
 
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         let progress_proxy = self.proxy.clone();
         let on_progress: Arc<dyn Fn(idock_core::TransferProgress) + Send + Sync> =
@@ -723,9 +1080,11 @@ impl ControlHubApp {
             let resolved = if let Some(t) = explicit_target {
                 Ok(t)
             } else {
-                // Auto-discover default shareable app when user drops files onto the floating
-                // iPhone window before ever visiting the Files tab!
-                match cb.load_file_bridge_overview(&cfg, udid.as_deref()) {
+                match cb.load_file_bridge_overview(
+                    &cfg,
+                    target.platform,
+                    Some(&target.transport_id),
+                ) {
                     Ok(ov) => {
                         let app = cfg
                             .file_bridge_default_app
@@ -746,7 +1105,8 @@ impl ControlHubApp {
                 Ok((bundle_id, app_name, remote_dir)) => cb
                     .upload_files_to_app(
                         &cfg,
-                        udid.as_deref(),
+                        target.platform,
+                        Some(&target.transport_id),
                         bundle_id,
                         app_name,
                         remote_dir,
@@ -774,17 +1134,18 @@ impl ControlHubApp {
         }
         let paths = std::mem::take(&mut self.pending_drops);
         self.last_drop_at = None;
+        let drop_phys = self.last_drop_target_phys.take();
         self.files_state.drag_hovering = false;
-        // If actively viewing `Thư mục iDock`, drop directly into the currently open folder;
-        // otherwise (on `Ảnh & Video`, other tabs, or the floating iPhone window), route directly
-        // into the saved default folder (`iDock`).
         let use_active_dir = !self.last_drop_from_phone_window
             && self.tab == HubTab::Files
             && self.files_state.sub_tab == FileBridgeSubTab::Apps;
-        self.trigger_upload_files(paths, use_active_dir);
+        self.trigger_upload_files(paths, use_active_dir, drop_phys);
     }
 
     fn trigger_preview_media(&mut self, item: MediaItem) {
+        let Some(target) = self.resolve_file_bridge_target() else {
+            return;
+        };
         self.cancel_thumb_worker();
         let remote_path = item.remote_path.clone();
         self.files_state.preview = Some(MediaPreviewState {
@@ -798,10 +1159,14 @@ impl ControlHubApp {
         let lang = self.config.language.resolve();
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            let result = match cb.fetch_media_preview_bytes(&cfg, udid.as_deref(), &remote_path) {
+            let result = match cb.fetch_media_preview_bytes(
+                &cfg,
+                target.platform,
+                Some(&target.transport_id),
+                &remote_path,
+            ) {
                 Ok(bytes) => decode_preview_rgba(&bytes, 440)
                     .ok_or_else(|| strings(lang).toast_preview_decode_failed.to_string()),
                 Err(e) => Err(e.to_string()),
@@ -814,17 +1179,19 @@ impl ControlHubApp {
     }
 
     fn trigger_open_media_external(&mut self, item: MediaItem) {
+        let Some(target) = self.resolve_file_bridge_target() else {
+            return;
+        };
         self.cancel_thumb_worker();
         if let Some(ref mut prev) = self.files_state.preview {
             prev.opening_external = true;
         }
         let cb = Arc::clone(&self.callbacks);
         let cfg = self.config.clone();
-        let udid = self.primary_udid();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let res = cb
-                .download_media_to_temp(&cfg, udid.as_deref(), &item)
+                .download_media_to_temp(&cfg, target.platform, Some(&target.transport_id), &item)
                 .map_err(|e| e.to_string());
             let _ = proxy.send_event(HubEvent::MediaTempReady(res));
         });
@@ -844,29 +1211,36 @@ impl ControlHubApp {
                     }
                 }
                 UiIntent::CloseApp => {
-                    if let Some(phone) = self.phone.take() {
-                        phone.shutdown();
-                    }
+                    self.shutdown_all_phones();
                     event_loop.exit();
                     return;
                 }
                 UiIntent::RescanDevices => self.trigger_scan(),
                 UiIntent::StartMirror(req) => self.trigger_mirror(req),
-                UiIntent::StopMirror => {
-                    if let Some(phone) = self.phone.take() {
-                        phone.shutdown();
-                        self.retry_wifi_notify = None;
-                        self.audio_ctrl = None;
+                UiIntent::StopMirror(session_id) => {
+                    if self.close_session_by_id(session_id) {
                         let lang = self.config.language.resolve();
                         self.show_toast(false, strings(lang).toast_disconnected);
-                        self.sync_window_size();
                     }
                 }
-                UiIntent::RetryWifiNow => {
-                    if let Some(notify) = &self.retry_wifi_notify {
-                        notify.notify_one();
-                        let lang = self.config.language.resolve();
-                        self.show_toast(false, strings(lang).toast_retrying_wifi);
+                UiIntent::FocusSession(session_id) => {
+                    self.active_session_id = Some(session_id);
+                    if let Some(sess) = self.find_session_mut(session_id) {
+                        sess.window.focus_window();
+                    }
+                    self.rebalance_window_budgets();
+                }
+                UiIntent::SelectActiveControlSession(session_id) => {
+                    self.active_session_id = Some(session_id);
+                    self.rebalance_window_budgets();
+                }
+                UiIntent::RetryWifiNow(session_id) => {
+                    if let Some(sess) = self.find_session_mut(session_id) {
+                        if let Some(notify) = &sess.retry_wifi_notify {
+                            notify.notify_one();
+                            let lang = self.config.language.resolve();
+                            self.show_toast(false, strings(lang).toast_retrying_wifi);
+                        }
                     }
                 }
                 UiIntent::DismissConnectError => {
@@ -882,41 +1256,74 @@ impl ControlHubApp {
                 }
                 UiIntent::MountDdi => self.trigger_mount_ddi(),
                 UiIntent::WifiPair => self.trigger_wifi_pair(),
+                UiIntent::AndroidEnableWifi(serial) => self.trigger_android_enable_wifi(serial),
                 UiIntent::RevealDeveloperMode => self.trigger_reveal_dev_mode(),
                 UiIntent::RunDoctor => self.trigger_doctor(),
                 UiIntent::ApplyDoctorFix(action) => self.trigger_doctor_fix(action),
-                UiIntent::PhoneButton(btn) => {
-                    if let Some(phone) = &self.phone {
-                        phone.press_hardware_button(btn);
-                    }
-                }
-                UiIntent::PhoneScreenshot => {
-                    if let Some(phone) = &self.phone {
-                        let lang = self.config.language.resolve();
-                        if let Some(file) = phone.save_screenshot() {
-                            self.show_toast(false, fmt_saved_screenshot(lang, &file));
+                UiIntent::PhoneButton { session_id, button } => {
+                    let lang = self.config.language.resolve();
+                    if let Some(sess) = self.find_session_mut(session_id) {
+                        if button == HardwareButton::ToggleDisplayPower {
+                            let on = sess.window.toggle_display_power();
+                            let s = strings(lang);
+                            self.show_toast(
+                                false,
+                                if on {
+                                    s.toast_screen_on
+                                } else {
+                                    s.toast_screen_off
+                                },
+                            );
                         } else {
-                            self.show_toast(true, strings(lang).toast_no_frame_yet);
+                            sess.window.press_hardware_button(button);
                         }
                     }
                 }
-                UiIntent::PhoneToggleTop => {
-                    if let Some(phone) = &mut self.phone {
-                        let on = phone.toggle_always_on_top();
-                        let s = strings(self.config.language.resolve());
+                UiIntent::PhoneScreenshot(session_id) => {
+                    let lang = self.config.language.resolve();
+                    let saved = self
+                        .find_session_mut(session_id)
+                        .and_then(|sess| sess.window.save_screenshot());
+                    if let Some(file) = saved {
+                        self.show_toast(false, fmt_saved_screenshot(lang, &file));
+                    } else {
+                        self.show_toast(true, strings(lang).toast_no_frame_yet);
+                    }
+                }
+                UiIntent::PhoneToggleTop(session_id) => {
+                    let lang = self.config.language.resolve();
+                    if let Some(sess) = self.find_session_mut(session_id) {
+                        let on = sess.window.toggle_always_on_top();
+                        let s = strings(lang);
                         self.show_toast(false, if on { s.toast_pin_on } else { s.toast_pin_off });
                     }
                 }
-                UiIntent::PhoneRotate => {
-                    if let Some(phone) = &mut self.phone {
-                        let orient = phone.rotate_next();
-                        let lang = self.config.language.resolve();
+                UiIntent::PhoneRotate(session_id) => {
+                    let lang = self.config.language.resolve();
+                    if let Some(sess) = self.find_session_mut(session_id) {
+                        let orient = sess.window.rotate_next();
                         self.show_toast(false, fmt_rotated(lang, orient.label(lang)));
                     }
                 }
-                UiIntent::PhoneScale(delta) => {
-                    if let Some(phone) = &mut self.phone {
-                        phone.apply_phone_scale(delta);
+                UiIntent::PhoneScale { session_id, delta } => {
+                    if let Some(sess) = self.find_session_mut(session_id) {
+                        sess.window.apply_phone_scale(delta);
+                    }
+                }
+                UiIntent::SetSessionAudio { session_id, state } => {
+                    let output_dev = self.config.audio_output_device.clone();
+                    let auto_mute_ios = self.config.auto_mute_iphone_on_connect;
+                    if let Some(sess) = self.find_session_mut(session_id) {
+                        let mut next = state;
+                        next.device_name = output_dev;
+                        next.auto_mute_iphone_on_connect =
+                            sess.platform == DevicePlatform::Ios && auto_mute_ios;
+                        sess.audio_state = next.clone();
+                        if let Some(ref ctrl) = sess.audio_ctrl {
+                            ctrl.set_enabled(next.enabled);
+                            ctrl.set_volume(next.volume);
+                            ctrl.set_muted(next.muted);
+                        }
                     }
                 }
                 UiIntent::ToggleMiniMode => {
@@ -932,8 +1339,16 @@ impl ControlHubApp {
                     );
                 }
                 UiIntent::SaveConfig => {
-                    if let Some(ref ctrl) = self.audio_ctrl {
-                        ctrl.apply_config(&self.config);
+                    for sess in self.phones.values_mut() {
+                        sess.audio_state.device_name = self.config.audio_output_device.clone();
+                        if let Some(ref ctrl) = sess.audio_ctrl {
+                            ctrl.set_device(self.config.audio_output_device.clone());
+                            if sess.platform == DevicePlatform::Ios {
+                                ctrl.set_auto_mute_iphone_on_connect(
+                                    self.config.auto_mute_iphone_on_connect,
+                                );
+                            }
+                        }
                     }
                     let lang = self.config.language.resolve();
                     match self.config.save() {
@@ -946,12 +1361,31 @@ impl ControlHubApp {
                 }
                 UiIntent::ResetConfig => {
                     self.config = IdockConfig::default();
-                    if let Some(ref ctrl) = self.audio_ctrl {
-                        ctrl.apply_config(&self.config);
+                    for sess in self.phones.values_mut() {
+                        sess.audio_state = AudioControlState::from_config(&self.config);
+                        if let Some(ref ctrl) = sess.audio_ctrl {
+                            ctrl.apply_config(&self.config);
+                        }
                     }
                     let _ = self.config.save();
                     let lang = self.config.language.resolve();
                     self.show_toast(false, strings(lang).toast_defaults_restored);
+                }
+                UiIntent::SelectFileDevice(phys_id) => {
+                    if self.files_state.selected_device_key.as_deref() != Some(phys_id.as_str()) {
+                        self.cancel_thumb_worker();
+                        self.files_state.selected_device_key = Some(phys_id);
+                        self.files_state.overview = None;
+                        self.files_state.preview = None;
+                        self.files_state.selected_media.clear();
+                        self.files_state.selected_app_bundle = None;
+                        self.files_state.app_entries.clear();
+                        self.files_state.app_dir_cache.clear();
+                        self.files_state.thumb_textures.clear();
+                        self.files_state.thumb_last_access.clear();
+                        self.files_state.error = None;
+                        self.trigger_file_overview();
+                    }
                 }
                 UiIntent::RefreshFileBridge => self.trigger_file_overview(),
                 UiIntent::SetFileBridgeTransport(mode) => {
@@ -986,20 +1420,32 @@ impl ControlHubApp {
                     skip_existing,
                 } => self.trigger_export_media(items, skip_existing),
                 UiIntent::SelectShareableApp(bundle_id) => {
-                    let target_dir = if self.config.file_bridge_default_app.as_deref()
-                        == Some(bundle_id.as_str())
-                    {
-                        self.config
-                            .file_bridge_default_dir
-                            .clone()
-                            .filter(|s| !s.trim().is_empty())
-                            .unwrap_or_else(|| "/Documents/iDock".to_string())
+                    let target_dir = if bundle_id.starts_with("android:") {
+                        match bundle_id.as_str() {
+                            "android:idock" => "/sdcard/Download/iDock".to_string(),
+                            "android:download" => "/sdcard/Download".to_string(),
+                            "android:documents" => "/sdcard/Documents".to_string(),
+                            "android:dcim" => "/sdcard/DCIM".to_string(),
+                            "android:sdcard" => "/sdcard".to_string(),
+                            _ => "/sdcard/Download/iDock".to_string(),
+                        }
                     } else {
-                        "/Documents/iDock".to_string()
+                        let d = if self.config.file_bridge_default_app.as_deref()
+                            == Some(bundle_id.as_str())
+                        {
+                            self.config
+                                .file_bridge_default_dir
+                                .clone()
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or_else(|| "/Documents/iDock".to_string())
+                        } else {
+                            "/Documents/iDock".to_string()
+                        };
+                        self.config.file_bridge_default_app = Some(bundle_id.clone());
+                        self.config.file_bridge_default_dir = Some(d.clone());
+                        let _ = self.config.save();
+                        d
                     };
-                    self.config.file_bridge_default_app = Some(bundle_id.clone());
-                    self.config.file_bridge_default_dir = Some(target_dir.clone());
-                    let _ = self.config.save();
                     self.files_state.show_host_app_picker = false;
                     self.trigger_list_app_dir(bundle_id, target_dir);
                 }
@@ -1044,17 +1490,20 @@ impl ControlHubApp {
                     size_bytes,
                 } => self.trigger_download_app_file(remote_path, size_bytes),
                 UiIntent::CreateAppFolder(folder_name) => {
-                    if let Some(bundle_id) = self.files_state.selected_app_bundle.clone() {
+                    if let (Some(bundle_id), Some(target)) = (
+                        self.files_state.selected_app_bundle.clone(),
+                        self.resolve_file_bridge_target(),
+                    ) {
                         let parent_dir = self.files_state.current_app_dir.clone();
                         let cb = Arc::clone(&self.callbacks);
                         let cfg = self.config.clone();
                         let lang = cfg.language.resolve();
-                        let udid = self.primary_udid();
                         let proxy = self.proxy.clone();
                         std::thread::spawn(move || {
                             let (ok, message) = match cb.create_app_folder(
                                 &cfg,
-                                udid.as_deref(),
+                                target.platform,
+                                Some(&target.transport_id),
                                 &bundle_id,
                                 &parent_dir,
                                 &folder_name,
@@ -1070,16 +1519,19 @@ impl ControlHubApp {
                     remote_path,
                     is_dir,
                 } => {
-                    if let Some(bundle_id) = self.files_state.selected_app_bundle.clone() {
+                    if let (Some(bundle_id), Some(target)) = (
+                        self.files_state.selected_app_bundle.clone(),
+                        self.resolve_file_bridge_target(),
+                    ) {
                         let cb = Arc::clone(&self.callbacks);
                         let cfg = self.config.clone();
                         let lang = cfg.language.resolve();
-                        let udid = self.primary_udid();
                         let proxy = self.proxy.clone();
                         std::thread::spawn(move || {
                             let (ok, message) = match cb.delete_app_entry(
                                 &cfg,
-                                udid.as_deref(),
+                                target.platform,
+                                Some(&target.transport_id),
                                 &bundle_id,
                                 &remote_path,
                                 is_dir,
@@ -1112,51 +1564,55 @@ impl ControlHubApp {
 impl ApplicationHandler<HubEvent> for ControlHubApp {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HubEvent) {
         match event {
-            HubEvent::PhoneFrameReady => {
-                if let Some(phone) = &self.phone {
-                    phone.request_redraw();
+            HubEvent::PhoneFrameReady(session_id) => {
+                if let Some(sess) = self.phones.values().find(|s| s.session_id == session_id) {
+                    sess.window.request_redraw();
                 }
             }
             HubEvent::HubRepaint => {
-                // Auto-rescan device list once a settled transport switch completes (e.g. USB <-> Wi-Fi).
-                // Skip scanning during transient Reconnecting/Switching states so Control Hub does not
-                // open a competing mDNS ServiceDaemon on UDP 5353 while hotswap is discovering Wi-Fi.
-                let phone_snap = self.phone.as_ref().map(|p| p.telemetry.snapshot());
-                let cur_backend = phone_snap.as_ref().map(|s| s.active_video_backend.clone());
-                if cur_backend != self.last_live_backend {
-                    let is_transient = cur_backend
-                        .as_deref()
-                        .map(is_transient_backend)
-                        .unwrap_or(false);
-                    self.last_live_backend = cur_backend;
-                    if !is_transient {
-                        self.trigger_scan();
-                    }
-                }
-
-                // Surface hotswap / decoder recovery errors in the Dynamic Island toast so signal loss is never silent
+                // Auto-rescan device list once any session completes a settled transport switch
+                // and surface recovery errors cleanly per session.
                 let lang = self.config.language.resolve();
-                match phone_snap {
-                    Some(snap) => match snap.state {
+                let mut should_rescan = false;
+                let mut toast_to_show: Option<(bool, String)> = None;
+                for sess in self.phones.values_mut() {
+                    let snap = sess.window.telemetry.snapshot();
+                    let cur_backend = Some(snap.active_video_backend.clone());
+                    if cur_backend != sess.last_live_backend {
+                        let is_transient = cur_backend
+                            .as_deref()
+                            .map(is_transient_backend)
+                            .unwrap_or(false);
+                        sess.last_live_backend = cur_backend;
+                        if !is_transient {
+                            should_rescan = true;
+                        }
+                    }
+                    match snap.state {
                         SessionState::Error | SessionState::Recovering => {
                             if let Some(err) = snap.last_error {
-                                if self.last_surfaced_error.as_deref() != Some(err.as_str()) {
-                                    self.last_surfaced_error = Some(err.clone());
+                                if sess.last_surfaced_error.as_deref() != Some(err.as_str()) {
+                                    sess.last_surfaced_error = Some(err.clone());
                                     let loc = idock_core::localize_error_str(&err);
-                                    self.show_toast(true, loc.toast_text_for(lang));
+                                    toast_to_show = Some((true, loc.toast_text_for(lang)));
                                 }
                             }
                         }
                         SessionState::Streaming => {
-                            if self.last_surfaced_error.take().is_some() {
-                                self.show_toast(false, strings(lang).toast_auto_reconnected);
+                            if sess.last_surfaced_error.take().is_some() {
+                                toast_to_show =
+                                    Some((false, strings(lang).toast_auto_reconnected.to_string()));
                             }
                         }
                         _ => {}
-                    },
-                    None => {
-                        self.last_surfaced_error = None;
                     }
+                }
+                if should_rescan {
+                    self.trigger_scan();
+                }
+                let showed_toast = toast_to_show.is_some();
+                if let Some((is_err, msg)) = toast_to_show {
+                    self.show_toast(is_err, msg);
                 }
 
                 // Flush any batched drag-and-drop file paths after 120ms settle window
@@ -1172,15 +1628,33 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 if expired {
                     self.toast = None;
                 }
-                self.hub_tick_counter = self.hub_tick_counter.wrapping_add(1);
+                let next_island_key = self
+                    .active_session_id
+                    .and_then(|aid| self.phones.values().find(|s| s.session_id == aid))
+                    .or_else(|| self.phones.values().next())
+                    .map(|sess| {
+                        let snap = sess.window.telemetry.snapshot();
+                        let fps_disp = if snap.unique_presented_fps > 0.0 {
+                            snap.unique_presented_fps
+                        } else {
+                            snap.fps
+                        }
+                        .round() as u32;
+                        (
+                            Some(sess.session_id),
+                            fps_disp,
+                            snap.active_video_backend.clone(),
+                        )
+                    });
+                let island_changed = next_island_key != self.last_hub_island_key;
+                self.last_hub_island_key = next_island_key;
                 if let Some(hub) = &self.hub {
-                    // Skip Hub redraws completely while minimized so hidden UI never steals GPU/CPU
-                    // cycles from the floating PhoneWindow; when steady streaming with no spinner or
-                    // toast transition, refresh Dynamic Island at ~900ms cadence instead of 450ms.
                     let minimized = hub.window.is_minimized().unwrap_or(false);
                     let high_priority_ui = expired
+                        || showed_toast
                         || self.scanning
                         || self.busy_label.is_some()
+                        || !self.connecting_keys.is_empty()
                         || self.doctor_running
                         || self.files_state.loading
                         || self.files_state.app_loading
@@ -1191,9 +1665,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                             .as_ref()
                             .is_some_and(|p| p.loading || p.opening_external)
                         || !self.pending_drops.is_empty();
-                    let periodic_phone_refresh =
-                        self.phone.is_some() && self.hub_tick_counter.is_multiple_of(2);
-                    if !minimized && (high_priority_ui || periodic_phone_refresh) {
+                    if !minimized && (high_priority_ui || island_changed) {
                         hub.window.request_redraw();
                     }
                 }
@@ -1207,16 +1679,94 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
             }
             HubEvent::DevicesLoaded(list) => {
                 self.scanning = false;
+                let prev_ready_ids: HashSet<String> = self
+                    .merged_devices
+                    .iter()
+                    .filter(|d| !d.android_unauthorized)
+                    .map(|d| d.physical_id.clone())
+                    .collect();
                 self.merged_devices = merge_devices_by_udid(&list);
                 self.devices = list;
+
+                // Keep the `Tệp tin` tab synchronized with device hot-plug / disconnect events
+                // without interrupting active transfers or causing redundant rescans.
+                if self.tab == HubTab::Files && self.files_state.transfer_progress.is_none() {
+                    let selected_still_ready =
+                        self.files_state.selected_device_key.as_deref().map(|key| {
+                            self.merged_devices
+                                .iter()
+                                .any(|d| d.physical_id == key && !d.android_unauthorized)
+                        });
+                    if self.files_state.overview.is_some() && selected_still_ready == Some(false) {
+                        let lost_name = if self.files_state.active_device_name.is_empty() {
+                            "Thiết bị".to_string()
+                        } else {
+                            self.files_state.active_device_name.clone()
+                        };
+                        self.cancel_thumb_worker();
+                        self.files_state.overview = None;
+                        self.files_state.preview = None;
+                        self.files_state.selected_media.clear();
+                        self.files_state.app_entries.clear();
+                        self.files_state.app_dir_cache.clear();
+                        self.files_state.selected_device_key = None;
+                        let lang = self.config.language.resolve();
+                        self.files_state.error = Some(match lang {
+                            idock_core::ResolvedLanguage::Vi => format!(
+                                "Thiết bị {lost_name} đã ngắt kết nối. Kết nối lại USB/Wi-Fi hoặc chọn thiết bị khác rồi bấm Làm mới."
+                            ),
+                            idock_core::ResolvedLanguage::En => format!(
+                                "Device {lost_name} disconnected. Reconnect USB/Wi-Fi or select another device and click Refresh."
+                            ),
+                        });
+                    } else if self.files_state.overview.is_none() && !self.files_state.loading {
+                        let new_device_arrived = self.merged_devices.iter().any(|d| {
+                            !d.android_unauthorized && !prev_ready_ids.contains(&d.physical_id)
+                        });
+                        if new_device_arrived && self.resolve_file_bridge_target().is_some() {
+                            self.trigger_file_overview();
+                        }
+                    }
+                }
+
                 if let Some(hub) = &self.hub {
                     hub.window.request_redraw();
                 }
             }
-            HubEvent::MirrorStarted(res) => {
-                self.busy_label = None;
-                match res {
-                    Ok(launch) => {
+            HubEvent::MirrorStarted {
+                request_key,
+                result,
+            } => {
+                self.connecting_keys.remove(&request_key);
+                match result {
+                    Ok(mut launch) => {
+                        // Multi-device isolation guard: if Hub is closing or the exact same physical
+                        // device already opened concurrently, shut down the duplicate launch cleanly.
+                        if self.hub.is_none()
+                            || (!launch.physical_id.is_empty()
+                                && self
+                                    .phones
+                                    .values()
+                                    .any(|s| s.physical_id == launch.physical_id))
+                        {
+                            let _ = launch.shutdown_tx.send_replace(true);
+                            if let Some(existing) = self
+                                .phones
+                                .values()
+                                .find(|s| s.physical_id == launch.physical_id)
+                            {
+                                let sid = existing.session_id;
+                                existing.window.focus_window();
+                                self.active_session_id = Some(sid);
+                                self.rebalance_window_budgets();
+                            }
+                            return;
+                        }
+                        if MAX_CONCURRENT_SESSIONS <= 1 && !self.phones.is_empty() {
+                            self.shutdown_all_phones();
+                        }
+                        let sid = launch.session_id;
+                        let shutdown_on_err = launch.shutdown_tx.clone();
                         let proxy = self.proxy.clone();
                         let frame_notifier = crate::scheduler::FrameReadyNotifier::new();
                         spawn_frame_wakeup(
@@ -1224,10 +1774,36 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                             launch.frame_rx.clone(),
                             launch.shutdown_tx.subscribe(),
                             frame_notifier.clone(),
-                            move || wake_proxy(&proxy, HubEvent::PhoneFrameReady),
+                            move || wake_proxy(&proxy, HubEvent::PhoneFrameReady(sid)),
                         );
+                        launch.options.session_id = sid;
+                        launch.options.udid = launch.udid.clone();
+                        launch.options.platform = launch.platform;
+                        launch.options.touch_space = launch.input.touch_coordinate_space();
+                        launch.options.clipboard_guard = Some(self.clipboard_guard.clone());
+
                         let retry_notify = launch.retry_wifi_notify.clone();
                         let audio_ctrl = launch.audio_ctrl.clone();
+                        let budget_tx = launch.budget_tx.take();
+                        let audio_state = audio_ctrl
+                            .as_ref()
+                            .map(|c| c.snapshot())
+                            .unwrap_or_else(|| AudioControlState::from_config(&self.config));
+                        let req_fps = match launch.platform {
+                            DevicePlatform::Android => {
+                                self.config.android_target_fps.budget_request_fps()
+                            }
+                            DevicePlatform::Ios => self.config.target_fps,
+                        };
+                        let resource_lease = launch.resource_lease.take().unwrap_or_else(|| {
+                            self.resource_budget.acquire(
+                                sid,
+                                launch.platform,
+                                req_fps,
+                                self.config.android_budget_bitrate_ceiling_mbps(),
+                                true,
+                            )
+                        });
                         match PhoneWindow::create(
                             event_loop,
                             launch.options,
@@ -1239,18 +1815,45 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                             frame_notifier,
                         ) {
                             Ok(phone) => {
-                                info!("Floating iPhone Pro launched from Control Hub");
+                                info!(
+                                    "Floating {} window launched from Control Hub (session={}, active_total={})",
+                                    launch.platform.label(),
+                                    sid,
+                                    self.phones.len() + 1
+                                );
                                 let is_airplay = phone.options.title.contains("AirPlay");
-                                self.phone = Some(phone);
+                                let win_id = phone.id();
+                                let platform = launch.platform;
+                                self.phones.insert(
+                                    win_id,
+                                    ActivePhoneSession {
+                                        session_id: sid,
+                                        udid: launch.udid,
+                                        physical_id: launch.physical_id,
+                                        platform,
+                                        window: phone,
+                                        retry_wifi_notify: retry_notify,
+                                        audio_ctrl,
+                                        budget_tx,
+                                        audio_state,
+                                        cached_snap: None,
+                                        last_live_backend: None,
+                                        last_surfaced_error: None,
+                                        _resource_lease: resource_lease,
+                                    },
+                                );
+                                self.hub_mirror_active.store(true, Ordering::Relaxed);
+                                self.active_session_id = Some(sid);
+                                self.rebalance_window_budgets();
                                 self.connect_error = None;
-                                self.retry_wifi_notify = retry_notify;
-                                self.audio_ctrl = audio_ctrl;
                                 let lang = self.config.language.resolve();
                                 let s = strings(lang);
                                 self.show_toast(
                                     false,
                                     if is_airplay {
                                         s.toast_waiting_airplay
+                                    } else if platform == DevicePlatform::Android {
+                                        s.toast_connected_android
                                     } else {
                                         s.toast_connected_iphone
                                     },
@@ -1258,6 +1861,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                                 self.sync_window_size();
                             }
                             Err(e) => {
+                                let _ = shutdown_on_err.send_replace(true);
                                 let lang = self.config.language.resolve();
                                 let loc = idock_core::localize_error(&e);
                                 self.show_toast(true, loc.toast_text_for(lang));
@@ -1449,7 +2053,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 }
             }
             HubEvent::UploadFilesPicked(files) => {
-                self.trigger_upload_files(files, true);
+                self.trigger_upload_files(files, true, None);
                 if let Some(hub) = &self.hub {
                     hub.window.request_redraw();
                 }
@@ -1530,50 +2134,52 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
         window_id: WindowId,
         event: WindowEvent,
     ) {
-        if let Some(phone) = &mut self.phone {
-            if phone.id() == window_id {
-                // Support AirDrop-style drag-and-drop directly onto the floating iPhone window!
-                match &event {
-                    WindowEvent::HoveredFile(_) => {
-                        self.files_state.drag_hovering = true;
-                        if let Some(hub) = &self.hub {
-                            hub.window.request_redraw();
-                        }
-                        return;
-                    }
-                    WindowEvent::HoveredFileCancelled => {
-                        self.files_state.drag_hovering = false;
-                        if let Some(hub) = &self.hub {
-                            hub.window.request_redraw();
-                        }
-                        return;
-                    }
-                    WindowEvent::DroppedFile(path) => {
-                        self.files_state.drag_hovering = false;
-                        self.pending_drops.push(path.clone());
-                        self.last_drop_at = Some(Instant::now());
-                        self.last_drop_from_phone_window = true;
-                        if let Some(hub) = &self.hub {
-                            hub.window.request_redraw();
-                        }
-                        return;
-                    }
-                    _ => {}
-                }
-                if phone.handle_event(event) {
-                    self.phone = None;
-                    self.retry_wifi_notify = None;
-                    self.audio_ctrl = None;
-                    if self.mini_mode {
-                        self.mini_mode = false;
-                    }
-                    self.sync_window_size();
+        if let Some(sess) = self.phones.get_mut(&window_id) {
+            let sess_id = sess.session_id;
+            let sess_phys = sess.physical_id.clone();
+            // Support AirDrop-style drag-and-drop directly onto floating iPhone AND Android windows
+            match &event {
+                WindowEvent::HoveredFile(_) => {
+                    self.files_state.drag_hovering = true;
                     if let Some(hub) = &self.hub {
                         hub.window.request_redraw();
                     }
+                    return;
                 }
-                return;
+                WindowEvent::HoveredFileCancelled => {
+                    self.files_state.drag_hovering = false;
+                    if let Some(hub) = &self.hub {
+                        hub.window.request_redraw();
+                    }
+                    return;
+                }
+                WindowEvent::DroppedFile(path) => {
+                    self.files_state.drag_hovering = false;
+                    self.pending_drops.push(path.clone());
+                    self.last_drop_at = Some(Instant::now());
+                    self.last_drop_from_phone_window = true;
+                    self.last_drop_target_phys = Some(sess_phys);
+                    if let Some(hub) = &self.hub {
+                        hub.window.request_redraw();
+                    }
+                    return;
+                }
+                _ => {}
             }
+            let outcome = sess.window.handle_event(event);
+            if outcome.closed {
+                self.close_session_by_window(window_id);
+                if let Some(hub) = &self.hub {
+                    hub.window.request_redraw();
+                }
+            } else if outcome.focused && self.active_session_id != Some(sess_id) {
+                self.active_session_id = Some(sess_id);
+                self.rebalance_window_budgets();
+                if let Some(hub) = &self.hub {
+                    hub.window.request_redraw();
+                }
+            }
+            return;
         }
 
         let Some(hub) = &mut self.hub else { return };
@@ -1583,9 +2189,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
 
         match event {
             WindowEvent::CloseRequested => {
-                if let Some(phone) = self.phone.take() {
-                    phone.shutdown();
-                }
+                self.shutdown_all_phones();
                 event_loop.exit();
                 return;
             }
@@ -1608,51 +2212,33 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                 self.pending_drops.push(path);
                 self.last_drop_at = Some(Instant::now());
                 self.last_drop_from_phone_window = false;
+                self.last_drop_target_phys = None;
                 hub.window.request_redraw();
                 return;
             }
             WindowEvent::RedrawRequested => {
                 let mut intents = Vec::new();
-                // Throttle full telemetry snapshots to <= 4 Hz so 60 Hz Hub animations/scrolls
-                // never contend on the TelemetryTracker Mutex during live mirroring.
-                let phone_live_snap = if let Some(ref p) = self.phone {
-                    let stale = self
-                        .cached_phone_snap
+                // Throttle full telemetry snapshots to <= 4 Hz per session so 60 Hz Hub animations
+                // never contend on TelemetryTracker Mutexes even with 8 concurrent devices.
+                let mut live_sessions: Vec<LiveSessionSummary> =
+                    Vec::with_capacity(self.phones.len());
+                for sess in self.phones.values_mut() {
+                    let stale = sess
+                        .cached_snap
                         .as_ref()
                         .map(|(t, _)| t.elapsed() >= Duration::from_millis(250))
                         .unwrap_or(true);
-                    if stale {
-                        let fresh = p.telemetry.snapshot();
-                        self.cached_phone_snap = Some((Instant::now(), fresh.clone()));
-                        Some(fresh)
+                    let snap = if stale {
+                        let fresh = sess.window.telemetry.snapshot();
+                        sess.cached_snap = Some((Instant::now(), fresh.clone()));
+                        fresh
                     } else {
-                        self.cached_phone_snap.as_ref().map(|(_, s)| s.clone())
-                    }
-                } else {
-                    self.cached_phone_snap = None;
-                    None
-                };
-                let phone_live =
-                    self.phone
-                        .as_ref()
-                        .zip(phone_live_snap.as_ref())
-                        .map(|(p, snap)| {
-                            (
-                                p.options.title.clone(),
-                                if snap.unique_presented_fps > 0.0 {
-                                    snap.unique_presented_fps
-                                } else {
-                                    snap.fps
-                                },
-                                snap.decode_ms,
-                                snap.bitrate_kbps,
-                                snap.active_video_backend.clone(),
-                                p.always_on_top,
-                                p.orientation.is_landscape(),
-                            )
-                        });
-                let recovery_note = phone_live_snap.as_ref().and_then(|snap| {
-                    if is_transient_backend(&snap.active_video_backend)
+                        sess.cached_snap
+                            .as_ref()
+                            .map(|(_, s)| s.clone())
+                            .unwrap_or_else(|| sess.window.telemetry.snapshot())
+                    };
+                    let recovery_note = if is_transient_backend(&snap.active_video_backend)
                         || snap.state == SessionState::Recovering
                         || snap.state == SessionState::Error
                     {
@@ -1661,11 +2247,38 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                             .map(|e| idock_core::localize_error_str(e).message_vi)
                     } else {
                         None
-                    }
-                });
-                let can_retry_wifi = self.retry_wifi_notify.is_some();
+                    };
+                    live_sessions.push(LiveSessionSummary {
+                        session_id: sess.session_id,
+                        physical_id: sess.physical_id.clone(),
+                        udid: sess.udid.clone(),
+                        platform: sess.platform,
+                        title: sess.window.options.title.clone(),
+                        fps: if snap.unique_presented_fps > 0.0 {
+                            snap.unique_presented_fps
+                        } else {
+                            snap.fps
+                        },
+                        decode_ms: snap.decode_ms,
+                        bitrate_kbps: snap.bitrate_kbps,
+                        backend: snap.active_video_backend.clone(),
+                        always_on_top: sess.window.always_on_top,
+                        is_landscape: sess.window.orientation.is_landscape(),
+                        display_power_on: sess.window.display_power_on,
+                        audio_enabled: sess.audio_state.enabled,
+                        audio_muted: sess.audio_state.muted,
+                        audio_volume: sess.audio_state.volume,
+                        has_audio_ctrl: sess.audio_ctrl.is_some(),
+                        can_retry_wifi: sess.retry_wifi_notify.is_some(),
+                        recovery_note,
+                        snap,
+                    });
+                }
+                live_sessions.sort_by_key(|s| s.session_id);
+
                 let connect_error = self.connect_error.as_ref();
                 let merged = &self.merged_devices;
+                let connecting_keys = &self.connecting_keys;
                 let scanning = self.scanning;
                 let busy_label = self.busy_label.as_deref();
                 let toast = self
@@ -1673,6 +2286,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     .as_ref()
                     .filter(|t| Instant::now() < t.expires_at)
                     .map(|t| (t.is_error, t.text.as_str()));
+                let active_session_id = self.active_session_id;
                 let doctor = self.doctor.as_ref();
                 let doctor_running = self.doctor_running;
                 let mut tab = self.tab;
@@ -1690,14 +2304,13 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                         &mut tab,
                         mini_mode,
                         merged,
+                        connecting_keys,
                         scanning,
                         busy_label,
                         toast,
-                        phone_live.as_ref(),
-                        phone_live_snap.as_ref(),
-                        recovery_note.as_deref(),
+                        &live_sessions,
+                        active_session_id,
                         connect_error,
-                        can_retry_wifi,
                         doctor,
                         doctor_running,
                         files_state,
@@ -1707,8 +2320,7 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     );
                 });
 
-                // Drive 60 FPS animation pacing ONLY while egui actively requests fast repaints
-                // (scroll momentum, sliding switches, dropdowns, spinners); 0% GPU when settled!
+                // Drive animation pacing ONLY while egui actively requests fast repaints
                 if repaint_after <= Duration::from_millis(25) {
                     if !self.hub_anim_active.swap(true, Ordering::Relaxed) {
                         self.hub_anim_notify.notify_one();
@@ -1717,24 +2329,34 @@ impl ApplicationHandler<HubEvent> for ControlHubApp {
                     self.hub_anim_active.store(false, Ordering::Relaxed);
                 }
 
-                let audio_changed = config.enable_audio != self.config.enable_audio
-                    || (config.audio_volume - self.config.audio_volume).abs() > 0.001
-                    || config.audio_muted != self.config.audio_muted
-                    || config.audio_output_device != self.config.audio_output_device
-                    || config.auto_mute_iphone_on_connect
-                        != self.config.auto_mute_iphone_on_connect;
+                let output_dev_changed =
+                    config.audio_output_device != self.config.audio_output_device;
+                let auto_mute_changed =
+                    config.auto_mute_iphone_on_connect != self.config.auto_mute_iphone_on_connect;
                 let vn_mode_changed =
                     config.vietnamese_input_mode != self.config.vietnamese_input_mode;
                 self.tab = tab;
                 self.config = config;
-                if audio_changed {
-                    if let Some(ref ctrl) = self.audio_ctrl {
-                        ctrl.apply_config(&self.config);
+                if output_dev_changed || auto_mute_changed {
+                    for sess in self.phones.values_mut() {
+                        if let Some(ref ctrl) = sess.audio_ctrl {
+                            if output_dev_changed {
+                                ctrl.set_device(self.config.audio_output_device.clone());
+                            }
+                            if auto_mute_changed && sess.platform == DevicePlatform::Ios {
+                                ctrl.set_auto_mute_iphone_on_connect(
+                                    self.config.auto_mute_iphone_on_connect,
+                                );
+                            }
+                        }
                     }
                 }
                 if vn_mode_changed {
-                    if let Some(ref phone) = self.phone {
-                        phone.set_vietnamese_input_mode(self.config.vietnamese_input_mode);
+                    for sess in self.phones.values() {
+                        if sess.platform == DevicePlatform::Ios {
+                            sess.window
+                                .set_vietnamese_input_mode(self.config.vietnamese_input_mode);
+                        }
                     }
                 }
                 if !intents.is_empty() {

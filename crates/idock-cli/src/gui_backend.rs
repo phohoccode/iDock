@@ -1,12 +1,20 @@
 use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
 use crate::session_plan::ensure_host_preflight;
+use idock_android::{
+    create_android_folder, delete_android_entry, discover_android_devices, download_android_file,
+    download_android_media_to_temp, enable_android_wifi_tcpip, export_android_dcim_media,
+    fetch_android_media_preview_bytes, fetch_android_media_thumbnails_batch,
+    list_android_documents, load_android_file_bridge_overview,
+    start_android_mirror_session_with_clipboard_sink, upload_files_to_android,
+};
 use idock_core::{
-    ConnectionType, FileBridgeOverview, IdockConfig, IdockError, InputBackend, LiveAudioController,
-    MediaItem, Point, RemoteFileEntry, Result, ScreenSize, SessionMode, TelemetryTracker,
+    ClipboardLoopGuard, ConnectionType, DevicePlatform, FileBridgeOverview, IdockConfig,
+    IdockError, InputBackend, LiveAudioController, MediaItem, MultiDeviceResourceBudget, Point,
+    RemoteFileEntry, Result, ScreenSize, SessionId, SessionMode, TelemetryTracker,
     TransferProgress, TransferSummary,
 };
 use idock_diagnostics::{apply_fix, run_diagnostics_with_registry, CapabilityRegistry, FixAction};
-use idock_input::MockInputBackend;
+use idock_input::{DesktopClipboard, MockInputBackend};
 use idock_ios::{
     create_app_folder, delete_app_entry, discover_wireless_coredevices, download_app_file,
     download_media_to_temp, export_dcim_media, fetch_media_preview_bytes,
@@ -78,6 +86,9 @@ impl HubBackendCallbacks for CliHubCallbacks {
                             }
                             entries.push(HubDeviceEntry {
                                 udid: d.udid.clone(),
+                                platform: DevicePlatform::Ios,
+                                physical_id: d.udid.clone(),
+                                transport_id: d.udid.clone(),
                                 device_id: Some(d.device_id),
                                 name: p.device_name,
                                 model: p.marketing_model,
@@ -90,12 +101,16 @@ impl HubBackendCallbacks for CliHubCallbacks {
                                 wifi_paired,
                                 ready_zero_wda: p.coredevice_has_display_stream
                                     && p.coredevice_has_hid,
+                                android_unauthorized: false,
                             });
                         }
                         Err(_) => {
                             let lang = config.language.resolve();
                             entries.push(HubDeviceEntry {
                                 udid: d.udid.clone(),
+                                platform: DevicePlatform::Ios,
+                                physical_id: d.udid.clone(),
+                                transport_id: d.udid.clone(),
                                 device_id: Some(d.device_id),
                                 name: "iPhone (USB)".to_string(),
                                 model: lang
@@ -109,18 +124,25 @@ impl HubBackendCallbacks for CliHubCallbacks {
                                 ddi_mounted: false,
                                 wifi_paired,
                                 ready_zero_wda: false,
+                                android_unauthorized: false,
                             });
                         }
                     }
                 }
             }
 
-            // 2. Wireless Zero-WDA CoreDevices via `_remotepairing._tcp.local.`
-            let rp_devs = discover_wireless_coredevices(Duration::from_millis(1200)).await;
+            // 2. Wireless Zero-WDA CoreDevices via `_remotepairing._tcp.local.` + Android ADB devices in parallel
+            let (rp_devs, android_devs) = tokio::join!(
+                discover_wireless_coredevices(Duration::from_millis(1200)),
+                discover_android_devices(config),
+            );
             for rp in rp_devs {
                 if let Some(meta) = rp.matched_meta {
                     entries.push(HubDeviceEntry {
-                        udid: meta.udid,
+                        udid: meta.udid.clone(),
+                        platform: DevicePlatform::Ios,
+                        physical_id: meta.udid,
+                        transport_id: rp.ip.to_string(),
                         device_id: None,
                         name: meta.device_name,
                         model: meta.model,
@@ -132,8 +154,36 @@ impl HubBackendCallbacks for CliHubCallbacks {
                         ddi_mounted: true,
                         wifi_paired: true,
                         ready_zero_wda: true,
+                        android_unauthorized: false,
                     });
                 }
+            }
+            for and in android_devs {
+                let addr = and.ip_address.clone().unwrap_or_else(|| {
+                    if and.connection == ConnectionType::Wifi {
+                        and.transport_serial.clone()
+                    } else {
+                        "ADB USB".to_string()
+                    }
+                });
+                entries.push(HubDeviceEntry {
+                    udid: and.transport_serial.clone(),
+                    platform: DevicePlatform::Android,
+                    physical_id: and.physical_serial,
+                    transport_id: and.transport_serial,
+                    device_id: None,
+                    name: and.display_name,
+                    model: and.model,
+                    ios_version: and.android_version,
+                    battery_percent: and.battery_percent,
+                    connection: and.connection,
+                    address: addr,
+                    developer_mode: Some(!and.unauthorized),
+                    ddi_mounted: true,
+                    wifi_paired: and.connection == ConnectionType::Wifi,
+                    ready_zero_wda: !and.unauthorized,
+                    android_unauthorized: and.unauthorized,
+                });
             }
 
             entries
@@ -141,6 +191,25 @@ impl HubBackendCallbacks for CliHubCallbacks {
     }
 
     fn start_mirror(&self, req: HubMirrorRequest, config: &IdockConfig) -> Result<HubMirrorLaunch> {
+        self.start_mirror_with_active_count(req, config, 1)
+    }
+
+    fn start_mirror_with_active_count(
+        &self,
+        req: HubMirrorRequest,
+        config: &IdockConfig,
+        active_sessions: usize,
+    ) -> Result<HubMirrorLaunch> {
+        self.start_mirror_with_context(req, config, active_sessions, None)
+    }
+
+    fn start_mirror_with_context(
+        &self,
+        req: HubMirrorRequest,
+        config: &IdockConfig,
+        active_sessions: usize,
+        clipboard_guard: Option<ClipboardLoopGuard>,
+    ) -> Result<HubMirrorLaunch> {
         match req {
             HubMirrorRequest::AirPlayViewOnly => self.start_airplay_mirror(config),
             HubMirrorRequest::AutoBest => {
@@ -160,27 +229,50 @@ impl HubBackendCallbacks for CliHubCallbacks {
             }
             HubMirrorRequest::Device {
                 udid,
+                platform,
+                physical_id,
+                transport_id,
                 connection,
                 ip,
-            } => match connection {
-                ConnectionType::Usb => {
-                    let dev = self.rt_handle.block_on(async {
-                        let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
-                        mux.list_devices().await.ok().and_then(|list| {
-                            list.into_iter().find(|d| {
-                                d.connection_type == ConnectionType::Usb && d.udid == udid
-                            })
-                        })
-                    });
-                    if let Some(d) = dev {
-                        self.start_usb_mirror(&d.udid, d.device_id, config)
+            } => {
+                if platform == DevicePlatform::Android {
+                    let serial = transport_id.unwrap_or_else(|| udid.clone());
+                    let phys = if physical_id.is_empty() {
+                        udid.clone()
                     } else {
-                        self.start_wifi_mirror(None, Some(&udid), config)
-                    }
+                        physical_id
+                    };
+                    return self.start_android_mirror(
+                        &serial,
+                        &phys,
+                        connection == ConnectionType::Wifi,
+                        active_sessions.max(1),
+                        clipboard_guard,
+                        config,
+                    );
                 }
-                ConnectionType::Wifi => self.start_wifi_mirror(ip.as_deref(), Some(&udid), config),
-                ConnectionType::Mock => self.start_airplay_mirror(config),
-            },
+                match connection {
+                    ConnectionType::Usb => {
+                        let dev = self.rt_handle.block_on(async {
+                            let mux = UsbmuxdClient::new(&config.usbmuxd_addr);
+                            mux.list_devices().await.ok().and_then(|list| {
+                                list.into_iter().find(|d| {
+                                    d.connection_type == ConnectionType::Usb && d.udid == udid
+                                })
+                            })
+                        });
+                        if let Some(d) = dev {
+                            self.start_usb_mirror(&d.udid, d.device_id, config)
+                        } else {
+                            self.start_wifi_mirror(None, Some(&udid), config)
+                        }
+                    }
+                    ConnectionType::Wifi => {
+                        self.start_wifi_mirror(ip.as_deref(), Some(&udid), config)
+                    }
+                    ConnectionType::Mock => self.start_airplay_mirror(config),
+                }
+            }
         }
     }
 
@@ -278,6 +370,11 @@ impl HubBackendCallbacks for CliHubCallbacks {
         })
     }
 
+    fn android_enable_wifi(&self, serial: &str, config: &IdockConfig) -> Result<String> {
+        self.rt_handle
+            .block_on(enable_android_wifi_tcpip(serial, config))
+    }
+
     fn run_doctor(&self, config: &IdockConfig) -> HubDoctorSummary {
         let report =
             self.rt_handle
@@ -309,8 +406,17 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn load_file_bridge_overview(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
     ) -> Result<FileBridgeOverview> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self
+                .rt_handle
+                .block_on(load_android_file_bridge_overview(config, serial));
+        }
         self.rt_handle.block_on(load_file_bridge_overview(
             &config.usbmuxd_addr,
             udid,
@@ -321,10 +427,19 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn list_app_documents(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
         bundle_id: &str,
         rel_dir: &str,
     ) -> Result<Vec<RemoteFileEntry>> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self
+                .rt_handle
+                .block_on(list_android_documents(config, serial, bundle_id, rel_dir));
+        }
         self.rt_handle.block_on(list_app_documents(
             &config.usbmuxd_addr,
             udid,
@@ -337,6 +452,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn export_dcim_media(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
         items: Vec<MediaItem>,
         dest_dir: std::path::PathBuf,
@@ -344,6 +460,20 @@ impl HubBackendCallbacks for CliHubCallbacks {
         cancel: Arc<std::sync::atomic::AtomicBool>,
         on_progress: Arc<dyn Fn(TransferProgress) + Send + Sync>,
     ) -> Result<TransferSummary> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self.rt_handle.block_on(export_android_dcim_media(
+                config,
+                serial,
+                &items,
+                &dest_dir,
+                skip_existing,
+                cancel,
+                move |p| on_progress(p),
+            ));
+        }
         self.rt_handle.block_on(export_dcim_media(
             &config.usbmuxd_addr,
             udid,
@@ -359,6 +489,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn download_app_file(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
         bundle_id: String,
         remote_path: String,
@@ -367,6 +498,21 @@ impl HubBackendCallbacks for CliHubCallbacks {
         cancel: Arc<std::sync::atomic::AtomicBool>,
         on_progress: Arc<dyn Fn(TransferProgress) + Send + Sync>,
     ) -> Result<TransferSummary> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self.rt_handle.block_on(download_android_file(
+                config,
+                serial,
+                &bundle_id,
+                &remote_path,
+                size_bytes,
+                &dest_dir,
+                cancel,
+                move |p| on_progress(p),
+            ));
+        }
         self.rt_handle.block_on(download_app_file(
             &config.usbmuxd_addr,
             udid,
@@ -383,6 +529,7 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn upload_files_to_app(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
         bundle_id: String,
         app_display_name: String,
@@ -391,6 +538,21 @@ impl HubBackendCallbacks for CliHubCallbacks {
         cancel: Arc<std::sync::atomic::AtomicBool>,
         on_progress: Arc<dyn Fn(TransferProgress) + Send + Sync>,
     ) -> Result<TransferSummary> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self.rt_handle.block_on(upload_files_to_android(
+                config,
+                serial,
+                &bundle_id,
+                &app_display_name,
+                &remote_dir,
+                &local_paths,
+                cancel,
+                move |p| on_progress(p),
+            ));
+        }
         self.rt_handle.block_on(upload_files_to_app(
             &config.usbmuxd_addr,
             udid,
@@ -407,11 +569,24 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn create_app_folder(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
         bundle_id: &str,
         parent_dir: &str,
         folder_name: &str,
     ) -> Result<String> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self.rt_handle.block_on(create_android_folder(
+                config,
+                serial,
+                bundle_id,
+                parent_dir,
+                folder_name,
+            ));
+        }
         self.rt_handle.block_on(create_app_folder(
             &config.usbmuxd_addr,
             udid,
@@ -425,11 +600,24 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn delete_app_entry(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
         bundle_id: &str,
         remote_path: &str,
         is_dir: bool,
     ) -> Result<()> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self.rt_handle.block_on(delete_android_entry(
+                config,
+                serial,
+                bundle_id,
+                remote_path,
+                is_dir,
+            ));
+        }
         self.rt_handle.block_on(delete_app_entry(
             &config.usbmuxd_addr,
             udid,
@@ -443,9 +631,20 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn fetch_media_preview_bytes(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
         remote_path: &str,
     ) -> Result<Vec<u8>> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self.rt_handle.block_on(fetch_android_media_preview_bytes(
+                config,
+                serial,
+                remote_path,
+            ));
+        }
         self.rt_handle.block_on(fetch_media_preview_bytes(
             &config.usbmuxd_addr,
             udid,
@@ -457,11 +656,26 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn fetch_media_thumbnails_batch(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
         remote_paths: Vec<String>,
         cancel: Arc<std::sync::atomic::AtomicBool>,
         on_thumb: Arc<dyn Fn(String, Option<Vec<u8>>) + Send + Sync>,
     ) -> Result<()> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self
+                .rt_handle
+                .block_on(fetch_android_media_thumbnails_batch(
+                    config,
+                    serial,
+                    &remote_paths,
+                    cancel,
+                    move |path, bytes| on_thumb(path, bytes),
+                ));
+        }
         self.rt_handle.block_on(fetch_media_thumbnails_batch(
             &config.usbmuxd_addr,
             udid,
@@ -475,9 +689,18 @@ impl HubBackendCallbacks for CliHubCallbacks {
     fn download_media_to_temp(
         &self,
         config: &IdockConfig,
+        platform: DevicePlatform,
         udid: Option<&str>,
         item: &MediaItem,
     ) -> Result<std::path::PathBuf> {
+        if platform == DevicePlatform::Android {
+            let serial = udid.ok_or_else(|| {
+                IdockError::DeviceNotFound("Không tìm thấy thiết bị Android đang kết nối.".into())
+            })?;
+            return self
+                .rt_handle
+                .block_on(download_android_media_to_temp(config, serial, item));
+        }
         self.rt_handle.block_on(download_media_to_temp(
             &config.usbmuxd_addr,
             udid,
@@ -555,8 +778,16 @@ impl CliHubCallbacks {
             telemetry.clone(),
         );
 
+        let session_id = SessionId::next();
         Ok(HubMirrorLaunch {
+            session_id,
+            udid: udid.to_string(),
+            physical_id: udid.to_string(),
+            platform: DevicePlatform::Ios,
             options: MirrorWindowOptions {
+                session_id,
+                udid: udid.to_string(),
+                platform: DevicePlatform::Ios,
                 title: format!("iDock — {} [Auto USB/Wi-Fi]", profile.device_name),
                 ios_logical_size: logical_size,
                 right_click_action: config.right_click_action,
@@ -566,6 +797,7 @@ impl CliHubCallbacks {
                 present_policy: PresentModePolicy::from_profile(config.streaming_profile),
                 streaming_profile: config.streaming_profile,
                 av_sync: Some(shared_av_sync),
+                ..Default::default()
             },
             frame_rx,
             shutdown_tx,
@@ -573,6 +805,8 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: Some(retry_wifi_notify),
             audio_ctrl: Some(audio_ctrl),
+            budget_tx: None,
+            resource_lease: None,
         })
     }
 
@@ -604,6 +838,7 @@ impl CliHubCallbacks {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let retry_wifi_notify = Arc::new(tokio::sync::Notify::new());
 
+        let wifi_udid = w.udid.clone();
         spawn_hotswap_supervisor(
             &self.rt_handle,
             config.usbmuxd_addr.clone(),
@@ -618,8 +853,16 @@ impl CliHubCallbacks {
             telemetry.clone(),
         );
 
+        let session_id = SessionId::next();
         Ok(HubMirrorLaunch {
+            session_id,
+            udid: wifi_udid.clone(),
+            physical_id: wifi_udid.clone(),
+            platform: DevicePlatform::Ios,
             options: MirrorWindowOptions {
+                session_id,
+                udid: wifi_udid,
+                platform: DevicePlatform::Ios,
                 title: format!("iDock — {} [Auto USB/Wi-Fi]", w.device_name),
                 ios_logical_size: logical_size,
                 right_click_action: config.right_click_action,
@@ -629,6 +872,7 @@ impl CliHubCallbacks {
                 present_policy: PresentModePolicy::from_profile(config.streaming_profile),
                 streaming_profile: config.streaming_profile,
                 av_sync: Some(shared_av_sync),
+                ..Default::default()
             },
             frame_rx,
             shutdown_tx,
@@ -636,6 +880,8 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: Some(retry_wifi_notify),
             audio_ctrl: Some(audio_ctrl),
+            budget_tx: None,
+            resource_lease: None,
         })
     }
 
@@ -673,8 +919,16 @@ impl CliHubCallbacks {
             }
         });
 
+        let session_id = SessionId::next();
         Ok(HubMirrorLaunch {
+            session_id,
+            udid: "__airplay__".to_string(),
+            physical_id: "__airplay__".to_string(),
+            platform: DevicePlatform::Ios,
             options: MirrorWindowOptions {
+                session_id,
+                udid: "__airplay__".to_string(),
+                platform: DevicePlatform::Ios,
                 title: config
                     .language
                     .resolve()
@@ -691,6 +945,7 @@ impl CliHubCallbacks {
                 present_policy: PresentModePolicy::from_profile(config.streaming_profile),
                 streaming_profile: config.streaming_profile,
                 av_sync: None,
+                ..Default::default()
             },
             frame_rx,
             shutdown_tx,
@@ -698,6 +953,105 @@ impl CliHubCallbacks {
             telemetry,
             retry_wifi_notify: None,
             audio_ctrl: Some(audio_ctrl),
+            budget_tx: None,
+            resource_lease: None,
+        })
+    }
+
+    fn start_android_mirror(
+        &self,
+        transport_serial: &str,
+        physical_serial: &str,
+        is_wifi: bool,
+        active_sessions: usize,
+        clipboard_guard: Option<ClipboardLoopGuard>,
+        config: &IdockConfig,
+    ) -> Result<HubMirrorLaunch> {
+        let mode = if is_wifi {
+            SessionMode::AndroidWifi
+        } else {
+            SessionMode::AndroidUsb
+        };
+        ensure_host_preflight(&self.registry, mode)?;
+        let telemetry = TelemetryTracker::new();
+        let effective_sessions = active_sessions.max(1);
+        let budget = MultiDeviceResourceBudget::compute_allocation_for_platform(
+            DevicePlatform::Android,
+            effective_sessions,
+            true,
+            config.android_target_fps.budget_request_fps(),
+            config.android_budget_bitrate_ceiling_mbps(),
+        );
+        let clipboard_active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        type ClipboardSink = Arc<dyn Fn(&str) + Send + Sync>;
+        let on_device_clipboard: Option<ClipboardSink> = if config.enable_clipboard_sync {
+            let active_flag = Arc::clone(&clipboard_active);
+            Some(Arc::new(move |text: &str| {
+                if !text.is_empty() && active_flag.load(std::sync::atomic::Ordering::Acquire) {
+                    let _ = DesktopClipboard::set_text(text);
+                }
+            }))
+        } else {
+            None
+        };
+        let sess = self
+            .rt_handle
+            .block_on(start_android_mirror_session_with_clipboard_sink(
+                transport_serial,
+                physical_serial,
+                is_wifi,
+                config,
+                budget,
+                clipboard_guard,
+                on_device_clipboard,
+                telemetry.clone(),
+            ))?;
+        {
+            let mut stop_rx = sess.shutdown_tx.subscribe();
+            let active_flag = Arc::clone(&clipboard_active);
+            self.rt_handle.spawn(async move {
+                while !*stop_rx.borrow() {
+                    if stop_rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+                active_flag.store(false, std::sync::atomic::Ordering::Release);
+            });
+        }
+
+        let conn_lbl = if is_wifi { "Wi-Fi" } else { "USB" };
+        let title = format!("iDock — {} [Android {conn_lbl}]", sess.device_name);
+        Ok(HubMirrorLaunch {
+            session_id: sess.session_id,
+            udid: transport_serial.to_string(),
+            physical_id: physical_serial.to_string(),
+            platform: DevicePlatform::Android,
+            options: MirrorWindowOptions {
+                session_id: sess.session_id,
+                udid: transport_serial.to_string(),
+                platform: DevicePlatform::Android,
+                is_wifi,
+                touch_space: sess.input.touch_coordinate_space(),
+                title,
+                ios_logical_size: sess.screen_size,
+                right_click_action: config.right_click_action,
+                enable_clipboard_sync: config.enable_clipboard_sync,
+                default_height: config.default_phone_height,
+                always_on_top: config.default_always_on_top,
+                initial_display_power_on: !config.android_turn_screen_off,
+                present_policy: PresentModePolicy::from_profile(config.streaming_profile),
+                streaming_profile: config.streaming_profile,
+                av_sync: None,
+                ..Default::default()
+            },
+            frame_rx: sess.frame_rx,
+            shutdown_tx: sess.shutdown_tx,
+            input: sess.input,
+            telemetry: sess.telemetry,
+            retry_wifi_notify: Some(sess.retry_notify),
+            audio_ctrl: sess.audio_ctrl,
+            budget_tx: Some(sess.budget_tx),
+            resource_lease: None,
         })
     }
 }

@@ -6,7 +6,7 @@ use crate::ios_ui::{
 };
 use egui::{Align, FontData, FontDefinitions, FontFamily, Layout, RichText};
 use idock_core::config::{RightClickAction, UiThemeMode, VietnameseInputMode};
-use idock_core::{AppLanguage, IdockConfig, ResolvedLanguage, StreamingProfile};
+use idock_core::{AndroidTargetFps, AppLanguage, IdockConfig, ResolvedLanguage, StreamingProfile};
 use std::sync::Arc;
 use tracing::info;
 
@@ -437,6 +437,87 @@ pub(super) fn draw_ios_settings_tab(
                 }
             });
         });
+    });
+
+    // 4. ANDROID STREAMING SETTINGS (isolated from iOS)
+    ui.add_space(14.0);
+    ui.label(
+        RichText::new(s.section_android)
+            .size(11.2)
+            .strong()
+            .color(pal.text_tertiary),
+    );
+    ui.add_space(6.0);
+
+    glass_card_full(ui, pal, |ui| {
+        ui.label(
+            RichText::new(s.setting_android_fps)
+                .size(13.5)
+                .color(pal.text_primary),
+        );
+        ui.add_space(6.0);
+        let mut fps_preset = config.android_target_fps.normalized_preset();
+        if ios_segmented_control(
+            ui,
+            "seg_android_fps",
+            &mut fps_preset,
+            &[
+                (AndroidTargetFps::Auto, s.android_fps_auto),
+                (AndroidTargetFps::Fixed(60), "60 FPS"),
+                (AndroidTargetFps::Fixed(90), "90 FPS"),
+                (AndroidTargetFps::Fixed(120), "120 FPS"),
+            ],
+            32.0,
+            pal,
+        ) {
+            config.android_target_fps = fps_preset;
+            intents.push(UiIntent::SaveConfig);
+        }
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(s.setting_android_fps_desc)
+                .size(11.4)
+                .color(pal.text_tertiary),
+        );
+
+        ios_hairline(ui, pal, 0.0);
+
+        ui.label(
+            RichText::new(s.setting_android_max_size)
+                .size(13.5)
+                .color(pal.text_primary),
+        );
+        ui.add_space(6.0);
+        let mut size_preset: u32 = match config.android_max_size {
+            Some(v) if v <= 1360 => 1280,
+            Some(_) => 1600,
+            None => 0,
+        };
+        if ios_segmented_control(
+            ui,
+            "seg_android_max_size",
+            &mut size_preset,
+            &[
+                (0u32, s.android_max_size_native),
+                (1600u32, s.android_max_size_1600),
+                (1280u32, s.android_max_size_1280),
+            ],
+            32.0,
+            pal,
+        ) {
+            config.android_max_size = if size_preset == 0 {
+                None
+            } else {
+                Some(size_preset)
+            };
+            intents.push(UiIntent::SaveConfig);
+        }
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(s.setting_android_max_size_desc)
+                .size(11.4)
+                .color(pal.text_tertiary),
+        );
     });
 
     // 4. Compact 1-line About footer card

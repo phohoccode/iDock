@@ -2,8 +2,8 @@
 //! monotonic session-epoch barriers, and stuck-touch release on teardown (T04 / A02 / A14 / S05 / S18).
 
 use idock_core::{
-    is_hid_transcodable_text, HardwareButton, InputBackend, KeyAction, Point, TelemetryTracker,
-    VietnameseInputMode,
+    is_hid_transcodable_text, ClipboardLoopGuard, HardwareButton, InputBackend, KeyAction, Point,
+    SessionId, TelemetryTracker, VietnameseInputMode,
 };
 use idock_input::DesktopClipboard;
 use std::sync::Arc;
@@ -36,6 +36,25 @@ pub(crate) enum InputCommand {
         scale: f64,
         velocity: f64,
     },
+    PinchStart {
+        center: Point,
+        radius: f64,
+    },
+    PinchUpdate {
+        center: Point,
+        radius: f64,
+    },
+    PinchEnd {
+        center: Point,
+        radius: f64,
+    },
+    RotateDevice,
+    Scroll {
+        center: Point,
+        h_scroll: f32,
+        v_scroll: f32,
+    },
+    SetDisplayPower(bool),
     TypeText(String),
     KeyAction(KeyAction),
     PressButton(HardwareButton),
@@ -78,15 +97,24 @@ pub(crate) struct OrderedInputDispatcher {
 }
 
 impl OrderedInputDispatcher {
-    pub(crate) fn spawn(
+    pub(crate) fn spawn_for_session(
         rt_handle: &Handle,
+        session_id: SessionId,
         input: Arc<dyn InputBackend>,
         telemetry: TelemetryTracker,
         shutdown_rx: watch::Receiver<bool>,
+        clipboard_guard: Option<ClipboardLoopGuard>,
     ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         let worker_tel = telemetry.clone();
-        rt_handle.spawn(run_ordered_input_worker(rx, input, worker_tel, shutdown_rx));
+        rt_handle.spawn(run_ordered_input_worker(
+            session_id,
+            rx,
+            input,
+            worker_tel,
+            shutdown_rx,
+            clipboard_guard,
+        ));
         Self { tx, telemetry }
     }
 
@@ -102,10 +130,12 @@ impl OrderedInputDispatcher {
 }
 
 async fn run_ordered_input_worker(
+    session_id: SessionId,
     mut rx: mpsc::UnboundedReceiver<OrderedInputEnvelope>,
     input: Arc<dyn InputBackend>,
     telemetry: TelemetryTracker,
     mut shutdown_rx: watch::Receiver<bool>,
+    clipboard_guard: Option<ClipboardLoopGuard>,
 ) {
     let mut active_touch_down = false;
     let mut last_touch_pt = Point::new(0.0, 0.0);
@@ -171,6 +201,30 @@ async fn run_ordered_input_worker(
                     break;
                 }
                 InputCommand::TouchMove(latest_pt)
+            }
+            InputCommand::PinchUpdate {
+                mut center,
+                mut radius,
+            } => {
+                while let Ok(next_env) = rx.try_recv() {
+                    if next_env.epoch < live_epoch {
+                        continue;
+                    }
+                    if next_env.epoch == env.epoch {
+                        if let InputCommand::PinchUpdate {
+                            center: nc,
+                            radius: nr,
+                        } = next_env.cmd
+                        {
+                            center = nc;
+                            radius = nr;
+                            continue;
+                        }
+                    }
+                    peeked = Some(next_env);
+                    break;
+                }
+                InputCommand::PinchUpdate { center, radius }
             }
             InputCommand::TypeText(mut acc) => {
                 while let Ok(next_env) = rx.try_recv() {
@@ -306,6 +360,53 @@ async fn run_ordered_input_worker(
                     Err(_) => warn!("Input pinch timed out"),
                 }
             }
+            InputCommand::PinchStart { center, radius } => {
+                let _ = tokio::time::timeout(
+                    INPUT_SINGLE_CMD_TIMEOUT,
+                    input.pinch_start(center, radius),
+                )
+                .await;
+            }
+            InputCommand::PinchUpdate { center, radius } => {
+                let _ = tokio::time::timeout(
+                    INPUT_SINGLE_CMD_TIMEOUT,
+                    input.pinch_update(center, radius),
+                )
+                .await;
+            }
+            InputCommand::PinchEnd { center, radius } => {
+                let _ =
+                    tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.pinch_end(center, radius))
+                        .await;
+            }
+            InputCommand::RotateDevice => {
+                let _ = tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.rotate_device()).await;
+            }
+            InputCommand::Scroll {
+                center,
+                h_scroll,
+                v_scroll,
+            } => {
+                match tokio::time::timeout(
+                    INPUT_SINGLE_CMD_TIMEOUT,
+                    input.scroll(center, h_scroll, v_scroll),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!("Input scroll failed: {e}"),
+                    Err(_) => warn!("Input scroll timed out"),
+                }
+            }
+            InputCommand::SetDisplayPower(on) => {
+                match tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.set_display_power(on))
+                    .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!("Input set_display_power({on}) failed: {e}"),
+                    Err(_) => warn!("Input set_display_power({on}) timed out"),
+                }
+            }
             InputCommand::TypeText(text) => {
                 if text.is_empty() {
                     continue;
@@ -337,23 +438,41 @@ async fn run_ordered_input_worker(
             }
             InputCommand::ClipboardCopyFromPhone => {
                 if input.supports_clipboard() {
-                    if matches!(
-                        tokio::time::timeout(
-                            INPUT_SINGLE_CMD_TIMEOUT,
-                            input.send_key_action(KeyAction::Copy)
-                        )
-                        .await,
-                        Ok(Ok(true))
-                    ) {
-                        tokio::time::sleep(CLIPBOARD_COPY_SETTLE_DELAY).await;
-                    }
-                    if let Ok(Ok(text)) =
-                        tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.get_clipboard()).await
-                    {
+                    let atomic_text = tokio::time::timeout(
+                        INPUT_SINGLE_CMD_TIMEOUT,
+                        input.copy_to_clipboard(false),
+                    )
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .flatten();
+                    let fetched = if let Some(t) = atomic_text {
+                        Some(t)
+                    } else {
+                        if matches!(
+                            tokio::time::timeout(
+                                INPUT_SINGLE_CMD_TIMEOUT,
+                                input.send_key_action(KeyAction::Copy)
+                            )
+                            .await,
+                            Ok(Ok(true))
+                        ) {
+                            tokio::time::sleep(CLIPBOARD_COPY_SETTLE_DELAY).await;
+                        }
+                        tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.get_clipboard())
+                            .await
+                            .ok()
+                            .and_then(|r| r.ok())
+                    };
+                    if let Some(text) = fetched {
                         if !text.is_empty() {
+                            if let Some(ref guard) = clipboard_guard {
+                                let _ = guard.accept_device_to_host(session_id, &text);
+                            }
                             let _ = DesktopClipboard::set_text(&text);
                             info!(
-                                "Synced clipboard iPhone -> PC ({} chars)",
+                                "Synced clipboard {} -> PC ({} chars)",
+                                session_id,
                                 text.chars().count()
                             );
                         }
@@ -361,36 +480,68 @@ async fn run_ordered_input_worker(
                 }
             }
             InputCommand::ClipboardCutFromPhone => {
-                let cut_sent = matches!(
-                    tokio::time::timeout(
+                if input.supports_clipboard() {
+                    let atomic_text = tokio::time::timeout(
                         INPUT_SINGLE_CMD_TIMEOUT,
-                        input.send_key_action(KeyAction::Cut)
+                        input.copy_to_clipboard(true),
                     )
-                    .await,
-                    Ok(Ok(true))
-                );
-                if cut_sent && input.supports_clipboard() {
-                    tokio::time::sleep(CLIPBOARD_COPY_SETTLE_DELAY).await;
-                    if let Ok(Ok(text)) =
-                        tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.get_clipboard()).await
-                    {
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .flatten();
+                    let fetched = if let Some(t) = atomic_text {
+                        Some(t)
+                    } else {
+                        let cut_sent = matches!(
+                            tokio::time::timeout(
+                                INPUT_SINGLE_CMD_TIMEOUT,
+                                input.send_key_action(KeyAction::Cut)
+                            )
+                            .await,
+                            Ok(Ok(true))
+                        );
+                        if cut_sent {
+                            tokio::time::sleep(CLIPBOARD_COPY_SETTLE_DELAY).await;
+                            tokio::time::timeout(INPUT_SINGLE_CMD_TIMEOUT, input.get_clipboard())
+                                .await
+                                .ok()
+                                .and_then(|r| r.ok())
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(text) = fetched {
                         if !text.is_empty() {
+                            if let Some(ref guard) = clipboard_guard {
+                                let _ = guard.accept_device_to_host(session_id, &text);
+                            }
                             let _ = DesktopClipboard::set_text(&text);
                             info!(
-                                "Synced cut selection iPhone -> PC ({} chars)",
+                                "Synced cut selection {} -> PC ({} chars)",
+                                session_id,
                                 text.chars().count()
                             );
                         }
                     }
+                } else {
+                    let _ = tokio::time::timeout(
+                        INPUT_SINGLE_CMD_TIMEOUT,
+                        input.send_key_action(KeyAction::Cut),
+                    )
+                    .await;
                 }
             }
             InputCommand::ClipboardPasteToPhone(text) => {
                 if text.is_empty() {
                     continue;
                 }
+                if let Some(ref guard) = clipboard_guard {
+                    guard.record_host_to_device(session_id, &text);
+                }
                 let char_count = text.chars().count();
                 let mode = input.vietnamese_input_mode();
-                let prefer_hid_transcode = mode != VietnameseInputMode::Pasteboard
+                let prefer_hid_transcode = !input.supports_unicode_text()
+                    && mode != VietnameseInputMode::Pasteboard
                     && char_count <= MAX_HID_PASTE_CHARS
                     && is_hid_transcodable_text(&text);
 
@@ -714,7 +865,15 @@ mod tests {
             .unwrap();
             drop(tx);
 
-            run_ordered_input_worker(rx, rec.clone(), tel.clone(), shutdown_rx).await;
+            run_ordered_input_worker(
+                SessionId::next(),
+                rx,
+                rec.clone(),
+                tel.clone(),
+                shutdown_rx,
+                None,
+            )
+            .await;
             let _ = shutdown_tx.send(true);
 
             assert_eq!(
@@ -746,7 +905,8 @@ mod tests {
             // Channel closes without TouchUp (simulating abrupt close/disconnect)
             drop(tx);
 
-            run_ordered_input_worker(rx, rec.clone(), tel, shutdown_rx).await;
+            run_ordered_input_worker(SessionId::next(), rx, rec.clone(), tel, shutdown_rx, None)
+                .await;
 
             assert_eq!(rec.snapshot(), vec!["down:42,84", "up:42,84"]);
         });
@@ -785,7 +945,8 @@ mod tests {
             }
             drop(tx);
 
-            run_ordered_input_worker(rx, rec.clone(), tel, shutdown_rx).await;
+            run_ordered_input_worker(SessionId::next(), rx, rec.clone(), tel, shutdown_rx, None)
+                .await;
 
             // All 4 UniKey events must coalesce into a single type_text call
             assert_eq!(rec.snapshot(), vec!["text:\u{0008}\u{0008}ươ"]);
@@ -817,7 +978,15 @@ mod tests {
             })
             .unwrap();
             drop(tx0);
-            run_ordered_input_worker(rx0, vni_rec.clone(), tel.clone(), srx0).await;
+            run_ordered_input_worker(
+                SessionId::next(),
+                rx0,
+                vni_rec.clone(),
+                tel.clone(),
+                srx0,
+                None,
+            )
+            .await;
             assert_eq!(vni_rec.snapshot(), vec!["text:Xin chào Việt Nam"]);
 
             // 2. Emoji text (or Pasteboard mode) -> set_clipboard + Cmd+V
@@ -836,7 +1005,15 @@ mod tests {
             })
             .unwrap();
             drop(tx);
-            run_ordered_input_worker(rx, core_rec.clone(), tel.clone(), srx).await;
+            run_ordered_input_worker(
+                SessionId::next(),
+                rx,
+                core_rec.clone(),
+                tel.clone(),
+                srx,
+                None,
+            )
+            .await;
             assert_eq!(
                 core_rec.snapshot(),
                 vec!["set_clip:Xin chào 🎉", "key_action:Paste"]
@@ -858,7 +1035,8 @@ mod tests {
             })
             .unwrap();
             drop(tx2);
-            run_ordered_input_worker(rx2, wda_rec.clone(), tel, srx2).await;
+            run_ordered_input_worker(SessionId::next(), rx2, wda_rec.clone(), tel, srx2, None)
+                .await;
             assert_eq!(
                 wda_rec.snapshot(),
                 vec!["set_clip:Xin chào", "text:Xin chào"]

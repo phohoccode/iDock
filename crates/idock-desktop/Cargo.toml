@@ -1,0 +1,33 @@
+[package]
+name = "idock-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "iDock Apple-style Liquid Glass Desktop Control Hub (Tauri v2 + native winit/wgpu floating mirror windows)"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+experimental-libavcodec-static = [
+    "idock-cli/experimental-libavcodec-static",
+    "idock-video/experimental-libavcodec-static",
+]
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+idock-core.workspace = true
+idock-diagnostics.workspace = true
+idock-video.workspace = true
+idock-window.workspace = true
+idock-cli.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --font-apple: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", -apple-system,
+      BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+
+    /* Apple Flat UI — Light Mode (macOS Sequoia / iOS 18 Settings) */
+    --shell-bg: #f5f5f7;
+    --shell-border: rgba(0, 0, 0, 0.10);
+
+    --card-bg: #ffffff;
+    --card-bg-elevated: #ffffff;
+    --card-border: rgba(0, 0, 0, 0.07);
+
+    --surface-subtle: #efeff4;
+    --surface-hover: #e5e5ea;
+    --surface-active: #dcdce2;
+    --divider: rgba(0, 0, 0, 0.065);
+
+    --text-primary: #1d1d1f;
+    --text-secondary: #6e6e73;
+    --text-tertiary: #8e8e93;
+
+    --accent: #007aff;
+    --accent-hover: #0066d6;
+    --accent-soft: rgba(0, 122, 255, 0.10);
+    --accent-border: rgba(0, 122, 255, 0.22);
+
+    --green: #248a3d;
+    --green-soft: rgba(52, 199, 89, 0.13);
+    --green-border: rgba(36, 138, 61, 0.22);
+
+    --amber: #b25000;
+    --amber-soft: rgba(255, 149, 0, 0.13);
+    --amber-border: rgba(255, 149, 0, 0.28);
+
+    --red: #d70015;
+    --red-soft: rgba(255, 59, 48, 0.10);
+    --red-border: rgba(255, 59, 48, 0.24);
+
+    --tabbar-bg: #fbfbfd;
+    --tabbar-border: rgba(0, 0, 0, 0.07);
+
+    --popover-bg: #ffffff;
+    --popover-border: rgba(0, 0, 0, 0.10);
+    --popover-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06);
+
+    --island-bg: #16171b;
+    --island-border: rgba(255, 255, 255, 0.10);
+    --island-text: #f5f5f7;
+  }
+
+  html.dark {
+    color-scheme: dark;
+    /* Apple Flat UI — Dark Mode */
+    --shell-bg: #111216;
+    --shell-border: rgba(255, 255, 255, 0.10);
+
+    --card-bg: #1b1d24;
+    --card-bg-elevated: #23262f;
+    --card-border: rgba(255, 255, 255, 0.075);
+
+    --surface-subtle: #242731;
+    --surface-hover: #2d313d;
+    --surface-active: #373c4a;
+    --divider: rgba(255, 255, 255, 0.07);
+
+    --text-primary: #f5f5f7;
+    --text-secondary: #9898a2;
+    --text-tertiary: #6e6e78;
+
+    --accent: #0a84ff;
+    --accent-hover: #3399ff;
+    --accent-soft: rgba(10, 132, 255, 0.16);
+    --accent-border: rgba(10, 132, 255, 0.34);
+
+    --green: #30d158;
+    --green-soft: rgba(48, 209, 88, 0.15);
+    --green-border: rgba(48, 209, 88, 0.30);
+
+    --amber: #ff9f0a;
+    --amber-soft: rgba(255, 159, 10, 0.15);
+    --amber-border: rgba(255, 159, 10, 0.32);
+
+    --red: #ff453a;
+    --red-soft: rgba(255, 69, 58, 0.15);
+    --red-border: rgba(255, 69, 58, 0.32);
+
+    --tabbar-bg: #16181e;
+    --tabbar-border: rgba(255, 255, 255, 0.075);
+
+    --popover-bg: #22252e;
+    --popover-border: rgba(255, 255, 255, 0.12);
+    --popover-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+
+    --island-bg: #07080a;
+    --island-border: rgba(255, 255, 255, 0.12);
+    --island-text: #f5f5f7;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: var(--font-apple);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    color: var(--text-primary);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+/* Crisp Apple Flat Surfaces */
+.apple-shell {
+  background-color: var(--shell-bg);
+  border: 1px solid var(--shell-border);
+}
+
+.apple-card {
+  background-color: var(--card-bg);
+  border: 1px solid var(--card-border);
+}
+
+.apple-tabbar {
+  background-color: var(--tabbar-bg);
+  border-top: 1px solid var(--tabbar-border);
+}
+
+.apple-popover {
+  background-color: var(--popover-bg);
+  border: 1px solid var(--popover-border);
+  box-shadow: var(--popover-shadow);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Minimal macOS-style overlay scrollbar */
+.apple-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.apple-scroll:hover {
+  scrollbar-color: rgba(128, 132, 144, 0.32) transparent;
+}
+
+.apple-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.apple-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.apple-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.apple-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(128, 132, 144, 0.28);
+}
+
+.apple-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 132, 144, 0.48);
+}

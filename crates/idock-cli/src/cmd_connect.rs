@@ -1,6 +1,6 @@
-use crate::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
-use crate::session_plan::ensure_host_preflight;
 use anyhow::Result;
+use idock_cli::hotswap::{spawn_hotswap_supervisor, ActiveTransport, SwappableInputBackend};
+use idock_cli::session_plan::ensure_host_preflight;
 use idock_core::{
     ConnectionType, DeviceInfo, IdockConfig, InputBackend, LiveAudioController, Point, ScreenSize,
     SessionMode, SessionState, TelemetryTracker, VideoBackendPreference, VideoSource,
@@ -116,6 +116,7 @@ pub(crate) fn run_demo_session(
             ),
             streaming_profile: config.streaming_profile,
             av_sync: None,
+            ..Default::default()
         },
         frame_rx,
         shutdown_tx,
@@ -199,6 +200,7 @@ pub(crate) fn run_device_mirror(
                 ),
                 streaming_profile: config.streaming_profile,
                 av_sync: None,
+                ..Default::default()
             },
             frame_rx,
             shutdown_tx,
@@ -482,6 +484,7 @@ pub(crate) fn run_device_mirror(
             ),
             streaming_profile: config.streaming_profile,
             av_sync: None,
+            ..Default::default()
         },
         frame_rx,
         shutdown_tx,
@@ -565,6 +568,7 @@ pub(crate) fn launch_coredevice_window(
             ),
             streaming_profile: config.streaming_profile,
             av_sync: Some(shared_av_sync),
+            ..Default::default()
         },
         frame_rx,
         shutdown_tx.clone(),
@@ -581,5 +585,106 @@ pub(crate) fn launch_coredevice_window(
     rt.block_on(async {
         tokio::time::sleep(Duration::from_millis(120)).await;
     });
+    Ok(())
+}
+
+pub(crate) fn run_android_device_mirror(
+    rt: &tokio::runtime::Runtime,
+    config: &IdockConfig,
+    serial_override: Option<String>,
+    wifi_endpoint: Option<String>,
+) -> Result<()> {
+    let registry = CapabilityRegistry::default();
+    let androids = rt.block_on(idock_android::discover_android_devices(config));
+
+    let chosen = if let Some(ref target) = serial_override {
+        androids
+            .into_iter()
+            .find(|a| &a.transport_serial == target || &a.physical_serial == target)
+    } else if let Some(ref ep) = wifi_endpoint {
+        if ep == "auto" {
+            androids
+                .into_iter()
+                .find(|a| a.connection == ConnectionType::Wifi && !a.unauthorized)
+        } else {
+            let adb = idock_android::AdbClient::new(
+                idock_android::DEFAULT_ADB_ADDR,
+                config.adb_path.clone(),
+            );
+            let _ = rt.block_on(adb.connect_wifi(ep));
+            let refreshed = rt.block_on(idock_android::discover_android_devices(config));
+            refreshed
+                .into_iter()
+                .find(|a| a.transport_serial == *ep || a.ip_address.as_deref() == Some(ep.as_str()))
+        }
+    } else {
+        androids
+            .iter()
+            .find(|a| a.connection == ConnectionType::Usb && !a.unauthorized)
+            .or_else(|| androids.iter().find(|a| !a.unauthorized))
+            .cloned()
+    };
+
+    let dev = chosen.ok_or_else(|| {
+        anyhow::anyhow!(
+            "No ready Android device found via ADB. Enable USB Debugging on Android and run `idock devices`."
+        )
+    })?;
+
+    let is_wifi = dev.connection == ConnectionType::Wifi;
+    ensure_host_preflight(
+        &registry,
+        if is_wifi {
+            SessionMode::AndroidWifi
+        } else {
+            SessionMode::AndroidUsb
+        },
+    )?;
+
+    let telemetry = TelemetryTracker::new();
+    let budget = idock_core::MultiDeviceResourceBudget::compute_allocation_for_platform(
+        idock_core::DevicePlatform::Android,
+        1,
+        true,
+        config.android_target_fps.budget_request_fps(),
+        config.android_budget_bitrate_ceiling_mbps(),
+    );
+    let sess = rt.block_on(idock_android::start_android_mirror_session(
+        &dev.transport_serial,
+        &dev.physical_serial,
+        is_wifi,
+        config,
+        budget,
+        None,
+        telemetry.clone(),
+    ))?;
+    let _keep_budget_tx = sess.budget_tx;
+
+    let conn_lbl = if is_wifi { "Wi-Fi" } else { "USB" };
+    run_mirror_window(
+        MirrorWindowOptions {
+            session_id: sess.session_id,
+            udid: dev.transport_serial,
+            platform: idock_core::DevicePlatform::Android,
+            touch_space: sess.input.touch_coordinate_space(),
+            title: format!("iDock — {} [Android {conn_lbl}]", sess.device_name),
+            ios_logical_size: sess.screen_size,
+            right_click_action: config.right_click_action,
+            enable_clipboard_sync: config.enable_clipboard_sync,
+            default_height: config.default_phone_height,
+            always_on_top: config.default_always_on_top,
+            present_policy: idock_window::scheduler::PresentModePolicy::from_profile(
+                config.streaming_profile,
+            ),
+            streaming_profile: config.streaming_profile,
+            av_sync: None,
+            ..Default::default()
+        },
+        sess.frame_rx,
+        sess.shutdown_tx,
+        sess.input,
+        sess.telemetry,
+        rt.handle().clone(),
+    )?;
     Ok(())
 }

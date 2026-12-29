@@ -21,6 +21,7 @@ struct ProducerDspState {
     last_underrun_at: Option<Instant>,
     last_decay_at: Instant,
     last_push_at: Option<Instant>,
+    last_trim_at: Option<Instant>,
     bt_preroll_applied: bool,
 }
 
@@ -40,6 +41,7 @@ impl ProducerDspState {
             last_underrun_at: None,
             last_decay_at: Instant::now(),
             last_push_at: None,
+            last_trim_at: None,
             bt_preroll_applied: false,
         }
     }
@@ -445,6 +447,39 @@ impl AudioOutput {
             .unwrap_or_else(|| (samples.len() / src_channels) as f64 / src_rate_hz as f64);
         dsp.last_push_at = Some(now);
 
+        // Fast silence shedding when ring is already comfortably above target: prevents silent
+        // Android AudioRecord bursts from bloating latency up to the ring ceiling.
+        if occ_ms > dsp.current_target_ms + 18.0 && is_near_silence_f32(samples) {
+            return;
+        }
+
+        // High-water burst recovery: AudioDriftController drains gently at <= 3 ms/s (±3000 ppm),
+        // which would otherwise take 50-80 seconds to drain a 250ms startup/network burst while
+        // accumulating tens of thousands of overruns. Request a lock-free consumer trim back down
+        // to `target + 12ms` whenever occupancy crosses the high-water mark.
+        let cap_ms = (self.max_occupancy_samples as f32 * 1000.0)
+            / (self.sample_rate_hz.max(1) as f32 * self.channels.max(1) as f32);
+        let high_water_ms = (dsp.current_target_ms * 2.5).max(110.0).min(cap_ms * 0.78);
+        if occ_ms >= high_water_ms {
+            let trim_ready = dsp
+                .last_trim_at
+                .map(|t| now.saturating_duration_since(t) >= Duration::from_millis(150))
+                .unwrap_or(true);
+            if trim_ready {
+                let keep_ms = (dsp.current_target_ms + 12.0).min(high_water_ms * 0.65);
+                let keep_samples = ((self.sample_rate_hz as f32 * keep_ms) / 1000.0) as usize
+                    * self.channels as usize;
+                self.ring.request_trim_to(keep_samples);
+                dsp.drift.reset();
+                dsp.last_trim_at = Some(now);
+            }
+            // If we are already at the ceiling awaiting the next ~10ms WASAPI callback to apply
+            // the trim, shed this burst chunk cleanly instead of slamming into overrun errors.
+            if occ_ms >= cap_ms * 0.90 {
+                return;
+            }
+        }
+
         let rate_scale = dsp.drift.update(occ_ms, dt_secs);
 
         let needs_dsp = src_rate_hz != self.sample_rate_hz
@@ -487,6 +522,11 @@ impl AudioOutput {
             scratch,
         );
         self.ring.push_slice(scratch, self.max_occupancy_samples);
+    }
+
+    #[inline]
+    pub fn occupancy_ms(&self) -> f32 {
+        self.current_occupancy_ms()
     }
 
     #[inline]
@@ -746,10 +786,47 @@ impl Drop for MmcssProAudioGuard {
     }
 }
 
+/// Fast peak check: returns `true` when every sample is below `-66 dBFS` (`|s| <= 0.0005`).
+#[inline]
+fn is_near_silence_f32(samples: &[f32]) -> bool {
+    const SILENCE_THRESH: f32 = 0.0005;
+    samples
+        .iter()
+        .all(|&s| !s.is_finite() || s.abs() <= SILENCE_THRESH)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::audio::list_audio_output_devices;
+
+    #[test]
+    fn near_silence_detector_and_ring_high_water_trim_recover_bursts_cleanly() {
+        assert!(is_near_silence_f32(&[0.0, 0.0001, -0.0004]));
+        assert!(!is_near_silence_f32(&[0.0, 0.02, 0.0]));
+
+        // Simulate a 48kHz stereo ring with 180ms max occupancy (~17,280 samples)
+        let cap = 48_000 * 2 * 180 / 1000;
+        let ring = SpscAudioRing::with_format(cap * 2, 0, 48_000, 2);
+        let burst = vec![0.25_f32; 48_000 * 2 * 160 / 1000]; // 160ms burst
+        ring.push_slice(&burst, cap);
+        assert_eq!(ring.overruns(), 0);
+        assert!(ring.len() >= 15_000);
+
+        // Request lock-free trim down to 44ms (~4,224 samples)
+        let keep = 48_000 * 2 * 44 / 1000;
+        ring.request_trim_to(keep);
+        let mut out = vec![0.0_f32; 960]; // 10ms WASAPI pull
+        let mut smooth = ConsumerSmoothState::with_sample_rate(2, 48_000);
+        let read = ring.pop_with_smooth(&mut out, 1.0, &mut smooth);
+        assert_eq!(read, 960);
+        // Remaining occupancy should now be ~34ms (44ms - 10ms pulled), never 150ms!
+        let rem_ms = (ring.len() as f32 / 2.0 / 48_000.0) * 1000.0;
+        assert!(
+            (30.0..=38.0).contains(&rem_ms),
+            "expected ~34ms after high-water trim, got {rem_ms:.1}ms"
+        );
+    }
 
     #[test]
     #[ignore = "native Windows WASAPI endpoint test (P09)"]

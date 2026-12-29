@@ -62,6 +62,8 @@ Name: "addtopath"; Description: "Add &iDock CLI (idock.exe) to current user PATH
 
 [Files]
 Source: "{#SourceDir}\idock.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\idock-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\COMPATIBILITY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion

@@ -3,22 +3,21 @@
 mod cmd_connect;
 mod cmd_probe;
 mod cmd_setup;
-mod gui_backend;
-mod hotswap;
-mod logging;
-mod session_plan;
-mod session_recovery;
 
-use crate::cmd_connect::{run_airplay, run_demo_session, run_device_mirror};
+use crate::cmd_connect::{
+    run_airplay, run_android_device_mirror, run_demo_session, run_device_mirror,
+};
 use crate::cmd_probe::{
     run_doctor, run_inspect, run_probe_audio_masks, run_probe_stream, run_probe_video_caps,
     ProbeStreamOptions,
 };
-use crate::cmd_setup::{run_ddi_mount, run_devices, run_wifi_forget, run_wifi_pair};
-use crate::gui_backend::CliHubCallbacks;
-use crate::logging::{show_windows_startup_error_dialog, GuiLogMakeWriter};
+use crate::cmd_setup::{
+    run_android_wifi_pair, run_android_wireless_pair, run_ddi_mount, run_devices, run_wifi_forget,
+    run_wifi_pair,
+};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
+use idock_cli::{show_windows_startup_error_dialog, CliHubCallbacks, GuiLogMakeWriter};
 use idock_core::{ConnectionType, IdockConfig, VideoBackendPreference};
 use idock_ios::{discover_all_devices, CoreDeviceNegotiatorMode, CoreDeviceNegotiatorPreference};
 use idock_tui::{run_tui_dashboard, TuiAction};
@@ -41,6 +40,13 @@ struct Cli {
 
     #[command(subcommand)]
     command: Option<Commands>,
+}
+
+#[derive(Debug, Copy, Clone, ValueEnum, PartialEq, Eq)]
+enum PlatformArg {
+    Auto,
+    Ios,
+    Android,
 }
 
 #[derive(Debug, Copy, Clone, ValueEnum)]
@@ -148,6 +154,21 @@ enum Commands {
         udid: String,
     },
 
+    /// Explicitly enable classic ADB over Wi-Fi (TCP/IP 5555) on a USB-connected Android device
+    AndroidWifiPair {
+        /// Optional Android USB serial (auto-selects first USB Android if omitted)
+        #[arg(long)]
+        serial: Option<String>,
+    },
+
+    /// Explicitly pair with Android 11+ Wireless Debugging using `<ip:port>` and 6-digit pairing code
+    AndroidWirelessPair {
+        /// Pairing endpoint shown on Android (`ip:port`, e.g. `192.168.1.42:37123`)
+        endpoint: String,
+        /// 6-digit pairing code shown on Android Wireless Debugging screen
+        code: String,
+    },
+
     /// Verify Zero-WDA CoreDevice HEVC stream + WMF hardware decode live for a few seconds
     ProbeStream {
         /// Seconds to capture & decode frames
@@ -213,10 +234,14 @@ enum Commands {
         capture_ms: u64,
     },
 
-    /// Connect to an iPhone over USB or Wi-Fi and open the GPU-accelerated control window
+    /// Connect to an iPhone or Android device over USB or Wi-Fi and open the GPU-accelerated control window
     #[command(alias = "mirror")]
     Connect {
-        /// Target specific device UDID
+        /// Target platform (`auto`, `ios`, or `android`)
+        #[arg(long, value_enum, default_value = "auto")]
+        platform: PlatformArg,
+
+        /// Target specific device UDID or Android ADB serial
         #[arg(long)]
         udid: Option<String>,
 
@@ -244,9 +269,21 @@ enum Commands {
         #[arg(long, value_enum, default_value = "auto")]
         backend: VideoBackendArg,
 
-        /// Target FPS for mirror/demo rendering
-        #[arg(long, default_value_t = 60)]
-        fps: u32,
+        /// Target FPS override for mirror/demo rendering (`0` = Android Auto FPS, `60`/`90`/`120`)
+        #[arg(long)]
+        fps: Option<u32>,
+
+        /// Maximum long-edge resolution in pixels for Android streams (e.g. 1600 or 1280; omit for native)
+        #[arg(long)]
+        max_size: Option<u32>,
+
+        /// Prefer HEVC/H.265 encoder on Android instead of H.264
+        #[arg(long)]
+        hevc: bool,
+
+        /// Disable PC audio streaming for this session (useful for Audio ON/OFF A/B benchmarks)
+        #[arg(long)]
+        no_audio: bool,
 
         /// CoreDevice AVCMediaStreamNegotiatorMode override on USB (auto, 2, 5, 7, 9)
         #[arg(long, value_enum, default_value = "auto")]
@@ -371,6 +408,12 @@ fn run_app() -> Result<()> {
         Commands::DdiMount => run_ddi_mount(&rt, &config),
         Commands::WifiPair => run_wifi_pair(&rt, &config),
         Commands::WifiForget { udid } => run_wifi_forget(&udid),
+        Commands::AndroidWifiPair { serial } => {
+            run_android_wifi_pair(&rt, &config, serial.as_deref())
+        }
+        Commands::AndroidWirelessPair { endpoint, code } => {
+            run_android_wireless_pair(&rt, &config, &endpoint, &code)
+        }
         Commands::ProbeStream {
             seconds,
             wifi,
@@ -407,6 +450,7 @@ fn run_app() -> Result<()> {
         Commands::ProbeAudioMasks => run_probe_audio_masks(&rt, &config),
         Commands::ProbeVideoCaps { capture_ms } => run_probe_video_caps(&rt, &config, capture_ms),
         Commands::Connect {
+            platform,
             udid,
             wifi,
             wda_url,
@@ -415,14 +459,48 @@ fn run_app() -> Result<()> {
             no_auto_wda,
             backend,
             fps,
+            max_size,
+            hevc,
+            no_audio,
             negotiator_mode,
             poc_audio,
         } => {
             let mut cfg = config;
-            cfg.target_fps = fps;
+            if let Some(f) = fps {
+                if platform == PlatformArg::Android {
+                    cfg.android_target_fps = if f == 0 {
+                        idock_core::AndroidTargetFps::Auto
+                    } else {
+                        idock_core::AndroidTargetFps::Fixed(f.clamp(15, 120))
+                    };
+                } else {
+                    cfg.target_fps = f.clamp(15, 120);
+                    if platform == PlatformArg::Auto {
+                        cfg.android_target_fps = if f == 0 {
+                            idock_core::AndroidTargetFps::Auto
+                        } else {
+                            idock_core::AndroidTargetFps::Fixed(f.clamp(15, 120))
+                        };
+                    }
+                }
+            }
+            if let Some(ms) = max_size {
+                cfg.android_max_size = if ms == 0 { None } else { Some(ms.max(320)) };
+            }
+            if hevc {
+                cfg.android_prefer_hevc = true;
+            }
+            if no_audio {
+                cfg.enable_audio = false;
+                cfg.android_enable_audio = false;
+            }
             let pref: VideoBackendPreference = backend.into();
             if pref == VideoBackendPreference::Mock {
-                return run_demo_session(&rt, &cfg, fps);
+                return run_demo_session(&rt, &cfg, cfg.target_fps);
+            }
+
+            if platform == PlatformArg::Android {
+                return run_android_device_mirror(&rt, &cfg, udid, wifi);
             }
 
             let selected_device = if wifi.is_none() && wda_url.is_none() {
@@ -430,10 +508,9 @@ fn run_app() -> Result<()> {
                     &cfg.usbmuxd_addr,
                     Duration::from_millis(900),
                 ));
-                if let Some(target_udid) = udid {
-                    devices.into_iter().find(|d| d.udid == target_udid)
+                if let Some(ref target_udid) = udid {
+                    devices.into_iter().find(|d| &d.udid == target_udid)
                 } else {
-                    // Prefer USB if plugged in, otherwise fall back to Ready Wi-Fi device
                     devices
                         .iter()
                         .find(|d| d.connection == ConnectionType::Usb)
@@ -443,6 +520,13 @@ fn run_app() -> Result<()> {
             } else {
                 None
             };
+
+            if platform == PlatformArg::Auto && selected_device.is_none() && wda_url.is_none() {
+                let androids = rt.block_on(idock_android::discover_android_devices(&cfg));
+                if !androids.is_empty() {
+                    return run_android_device_mirror(&rt, &cfg, udid, wifi);
+                }
+            }
 
             run_device_mirror(
                 &rt,

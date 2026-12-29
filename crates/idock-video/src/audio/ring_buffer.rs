@@ -43,6 +43,10 @@ pub(crate) struct SpscAudioRing {
     preroll_samples: AtomicUsize,
     strict_full_reprime: AtomicBool,
     flush_requested: AtomicBool,
+    /// Optional lock-free high-water trim target (in samples, `0` = disabled). When set by the
+    /// producer after a burst, the consumer cleanly discards oldest excess frames on its next
+    /// pull while ramping gain smoothly to eliminate overrun storms & 250ms+ latency buildup.
+    trim_target_samples: AtomicUsize,
     // Consumer-owned hot atomics isolated on their own cache line
     consumer: CachePadded<ConsumerAtomics>,
     // Producer-owned hot atomics isolated on their own cache line
@@ -102,6 +106,7 @@ impl SpscAudioRing {
             preroll_samples: AtomicUsize::new(clamped_preroll),
             strict_full_reprime: AtomicBool::new(false),
             flush_requested: AtomicBool::new(false),
+            trim_target_samples: AtomicUsize::new(0),
             consumer: CachePadded(ConsumerAtomics {
                 read_pos: AtomicUsize::new(0),
                 primed: AtomicBool::new(clamped_preroll == 0),
@@ -147,6 +152,14 @@ impl SpscAudioRing {
     /// Requests the consumer callback to discard buffered audio cleanly on its next pull.
     pub(crate) fn request_flush(&self) {
         self.flush_requested.store(true, Ordering::Release);
+    }
+
+    /// Requests the consumer callback to trim excess oldest audio frames down to `keep_samples`
+    /// (frame-aligned, lock-free) on its next pull so bursts recover immediately without clicks.
+    pub(crate) fn request_trim_to(&self, keep_samples: usize) {
+        let ch = self.channels;
+        let clamped = ((keep_samples.min(self.capacity() / 2) / ch) * ch).max(ch);
+        self.trim_target_samples.store(clamped, Ordering::Release);
     }
 
     /// Producer-only push: writes interleaved `f32` samples without locking.
@@ -220,7 +233,19 @@ impl SpscAudioRing {
 
         let mut r = self.consumer.0.read_pos.load(Ordering::Relaxed);
         let w = self.producer.0.write_pos.load(Ordering::Acquire);
-        let avail = w.wrapping_sub(r) & self.mask;
+        let mut avail = w.wrapping_sub(r) & self.mask;
+
+        let trim_target = self.trim_target_samples.swap(0, Ordering::AcqRel);
+        if trim_target > 0 && avail > trim_target {
+            let excess = ((avail - trim_target) / ch_count) * ch_count;
+            if excess > 0 {
+                r = r.wrapping_add(excess);
+                self.consumer.0.read_pos.store(r, Ordering::Release);
+                avail = w.wrapping_sub(r) & self.mask;
+                // Brief 6ms ramp from 0.0 hides the discontinuity smoothly with zero audible pop.
+                smooth.current_gain = 0.0;
+            }
+        }
 
         // Wait cleanly for initial or post-underrun pre-roll cushion without false underruns.
         if !self.consumer.0.primed.load(Ordering::Acquire) {

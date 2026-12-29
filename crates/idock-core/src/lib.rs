@@ -9,6 +9,7 @@ pub mod error_vi;
 pub mod file_bridge;
 pub mod i18n;
 pub mod input;
+pub mod multi_device;
 pub mod network_stats;
 pub mod platform_paths;
 pub mod pool;
@@ -34,8 +35,10 @@ pub use capability::{
     CapabilityResult, CapabilityScope, CapabilitySnapshot, CapabilityState, FeatureDecision,
     SessionMode,
 };
-pub use config::{IdockConfig, TransportPreference, VideoBackendPreference, VietnameseInputMode};
-pub use device::{ConnectionType, DeviceInfo, DeviceState};
+pub use config::{
+    AndroidTargetFps, IdockConfig, TransportPreference, VideoBackendPreference, VietnameseInputMode,
+};
+pub use device::{ConnectionType, DeviceInfo, DevicePlatform, DeviceState};
 pub use error::{IdockError, Result};
 pub use error_vi::{localize_error, localize_error_str, ErrorAction, LocalizedError};
 pub use file_bridge::{
@@ -45,7 +48,12 @@ pub use file_bridge::{
     RemoteFileEntry, ShareableApp, TransferDirection, TransferProgress, TransferSummary,
 };
 pub use i18n::{detect_system_language, parse_locale_tag, AppLanguage, ResolvedLanguage};
-pub use input::{HardwareButton, InputBackend, KeyAction, Point, ScreenSize};
+pub use input::{HardwareButton, InputBackend, KeyAction, Point, ScreenSize, TouchCoordinateSpace};
+pub use multi_device::{
+    ClipboardLoopGuard, ClipboardOrigin, MultiDeviceResourceBudget, PhysicalDeviceId,
+    ResourceLease, SessionBudgetAllocation, SessionCancellation, SessionGeneration, SessionId,
+    SessionLifecycle, TransportId, MAX_CONCURRENT_SESSIONS,
+};
 pub use network_stats::{
     classify_network_health, NetworkHealthClass, RtcpReportMetrics, RtpNetworkStats,
 };

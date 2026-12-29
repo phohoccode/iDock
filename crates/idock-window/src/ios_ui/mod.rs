@@ -5,8 +5,8 @@ mod widgets;
 
 pub(crate) use chrome::is_transient_backend;
 pub use chrome::{
-    paint_dynamic_island_centered, paint_floating_tab_bar, paint_ios_battery,
-    paint_iphone_hero_widget,
+    paint_device_hero_widget, paint_dynamic_island_centered, paint_floating_tab_bar,
+    paint_ios_battery, paint_iphone_hero_widget,
 };
 pub use icons::{paint_icon, paint_ios_settings_icon, IosIcon};
 pub use theme::{apply_ios_visuals, IosPalette};

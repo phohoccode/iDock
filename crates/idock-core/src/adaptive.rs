@@ -88,7 +88,8 @@ pub fn resolve_effective_profile(
     mode: SessionMode,
 ) -> EffectiveStreamingPlan {
     let caps: BackendStreamingCaps = backend_streaming_caps(mode);
-    let effective_max_fps = requested_fps.clamp(15, caps.verified_max_fps);
+    let max_cap = caps.max_configurable_fps.max(caps.verified_max_fps);
+    let effective_max_fps = requested_fps.clamp(15, max_cap);
     let adaptation_scope = if requested == StreamingProfile::Auto && caps.host_adaptation_supported
     {
         AdaptationScope::ReceiverSideOnly
@@ -97,13 +98,27 @@ pub fn resolve_effective_profile(
     };
 
     let mut reasons = Vec::new();
-    if requested_fps > caps.verified_max_fps {
+    let is_android = matches!(mode, SessionMode::AndroidUsb | SessionMode::AndroidWifi);
+    if requested_fps > max_cap {
+        if is_android {
+            reasons.push(format!(
+                "Giới hạn {} -> {} FPS trên {:?}",
+                requested_fps, max_cap, mode
+            ));
+        } else {
+            reasons.push(format!(
+                "Fallback {} -> {} FPS: iOS khóa nguồn ở {} FPS trên {:?}",
+                requested_fps, max_cap, max_cap, mode
+            ));
+        }
+    } else if is_android && requested_fps > caps.verified_max_fps && !caps.high_refresh_proven {
         reasons.push(format!(
-            "Fallback {} -> {} FPS: iOS khóa nguồn ở {} FPS trên {:?}",
-            requested_fps, caps.verified_max_fps, caps.verified_max_fps, mode
+            "High-refresh {} FPS trên Android phụ thuộc tần số màn hình thiết bị và decoder PC",
+            requested_fps
         ));
     }
     if requested == StreamingProfile::Auto
+        && !is_android
         && caps.source_quality_control != SourceQualityControl::VerifiedLive
     {
         reasons.push("Chỉ điều chỉnh phía PC (nguồn iOS chỉ đọc)".to_string());

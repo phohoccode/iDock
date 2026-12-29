@@ -3,8 +3,10 @@ use chrono::Local;
 use tracing::{info, warn};
 
 impl PhoneWindow {
+    /// Captures the latest video frame and encodes/writes the PNG on a background thread
+    /// so taking a screenshot never stalls the 60/90/120 FPS render loop.
     pub(crate) fn save_screenshot(&self) -> Option<String> {
-        let Some(frame) = &self.last_frame else {
+        let Some(frame) = self.last_frame.clone() else {
             warn!("No frame available to save screenshot");
             return None;
         };
@@ -21,36 +23,37 @@ impl PhoneWindow {
             Local::now().format("%Y%m%d-%H%M%S")
         ));
         let filename = out_path.display().to_string();
-        let rgba_owned;
-        let rgba_slice: &[u8] = match frame.format {
-            idock_core::PixelFormat::Rgba8 => &frame.data,
-            idock_core::PixelFormat::Nv12 => {
-                rgba_owned = nv12_to_rgba8(
-                    &frame.data,
+        let log_name = filename.clone();
+        std::thread::Builder::new()
+            .name("idock-screenshot".into())
+            .spawn(move || {
+                let rgba_owned;
+                let rgba_slice: &[u8] = match frame.format {
+                    idock_core::PixelFormat::Rgba8 => &frame.data,
+                    idock_core::PixelFormat::Nv12 => {
+                        rgba_owned = nv12_to_rgba8(
+                            &frame.data,
+                            frame.width,
+                            frame.height,
+                            frame.nv12_row_stride(),
+                            frame.meta.color_range,
+                        );
+                        &rgba_owned
+                    }
+                };
+                match image::save_buffer(
+                    &out_path,
+                    rgba_slice,
                     frame.width,
                     frame.height,
-                    frame.nv12_row_stride(),
-                    frame.meta.color_range,
-                );
-                &rgba_owned
-            }
-        };
-        match image::save_buffer(
-            &out_path,
-            rgba_slice,
-            frame.width,
-            frame.height,
-            image::ColorType::Rgba8,
-        ) {
-            Ok(()) => {
-                info!("Saved screenshot to {filename}");
-                Some(filename)
-            }
-            Err(e) => {
-                warn!("Failed to save screenshot: {e}");
-                None
-            }
-        }
+                    image::ColorType::Rgba8,
+                ) {
+                    Ok(()) => info!("Saved screenshot to {log_name}"),
+                    Err(e) => warn!("Failed to save screenshot: {e}"),
+                }
+            })
+            .ok()?;
+        Some(filename)
     }
 }
 

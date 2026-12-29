@@ -1,4 +1,4 @@
-use crate::hub::model::{FileBridgeSubTab, FileBridgeUiState, UiIntent};
+use crate::hub::model::{FileBridgeSubTab, FileBridgeUiState, MergedDevice, UiIntent};
 use crate::i18n::{
     fmt_download_selected, fmt_download_summary, fmt_media_subtab, fmt_root_folder,
     fmt_storage_line, fmt_transfer_progress, fmt_upload_summary, strings,
@@ -12,7 +12,7 @@ use egui::{
     RichText, Sense, Stroke, StrokeKind, Vec2,
 };
 use idock_core::{
-    default_file_bridge_export_dir, format_bytes_human, FileBridgeTransport,
+    default_file_bridge_export_dir, format_bytes_human, DevicePlatform, FileBridgeTransport,
     FileBridgeTransportMode, IdockConfig, MediaFilter, MediaItem, MediaKind, MediaViewMode,
     ResolvedLanguage, TransferDirection,
 };
@@ -24,6 +24,7 @@ pub(super) fn draw_ios_files_tab(
     ui: &mut egui::Ui,
     pal: IosPalette,
     lang: ResolvedLanguage,
+    devices: &[MergedDevice],
     state: &mut FileBridgeUiState,
     config: &IdockConfig,
     intents: &mut Vec<UiIntent>,
@@ -101,6 +102,29 @@ pub(super) fn draw_ios_files_tab(
         });
     });
     ui.add_space(6.0);
+
+    // Multi-device switcher pill row when 2+ devices (e.g. iPhone + Android) are connected
+    if devices.len() > 1 {
+        let active_key = state.selected_device_key.as_deref();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            for dev in devices {
+                let selected = active_key == Some(dev.physical_id.as_str());
+                let lbl = format!("{} ({})", dev.name, dev.platform.label());
+                let style = if selected {
+                    IosButtonStyle::Primary
+                } else {
+                    IosButtonStyle::Secondary
+                };
+                ui.add_enabled_ui(!transferring && !dev.android_unauthorized, |ui| {
+                    if ios_button(ui, &lbl, None, style, None, 25.0, pal).clicked() && !selected {
+                        intents.push(UiIntent::SelectFileDevice(dev.physical_id.clone()));
+                    }
+                });
+            }
+        });
+        ui.add_space(6.0);
+    }
 
     // 2. Active Transfer Progress Card (drag-and-drop is now rendered as a full-window AirDrop overlay!)
     if let Some(ref prog) = state.transfer_progress {
@@ -227,8 +251,23 @@ pub(super) fn draw_ios_files_tab(
                 if state.loading {
                     ui.add(egui::Spinner::new().size(24.0).color(pal.accent));
                     ui.add_space(10.0);
+                    let dev_lbl = if !state.active_device_name.is_empty() {
+                        state.active_device_name.as_str()
+                    } else if state.active_platform == DevicePlatform::Android {
+                        "Android"
+                    } else {
+                        "iPhone"
+                    };
+                    let loading_msg = match lang {
+                        ResolvedLanguage::Vi => {
+                            format!("Đang đọc thư viện ảnh và tệp trên {dev_lbl}...")
+                        }
+                        ResolvedLanguage::En => {
+                            format!("Loading photos and files from {dev_lbl}...")
+                        }
+                    };
                     ui.label(
-                        RichText::new(s.files_loading)
+                        RichText::new(loading_msg)
                             .size(13.4)
                             .color(pal.text_secondary),
                     );
@@ -386,11 +425,15 @@ pub(super) fn draw_ios_files_tab(
     {
         if let Some(preferred) = pick_initial_app(&overview.apps, config) {
             state.selected_app_bundle = Some(preferred.clone());
-            let initial_dir = config
-                .file_bridge_default_dir
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "/Documents/iDock".to_string());
+            let initial_dir = if state.active_platform == DevicePlatform::Android {
+                "/sdcard/Download/iDock".to_string()
+            } else {
+                config
+                    .file_bridge_default_dir
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "/Documents/iDock".to_string())
+            };
             state.current_app_dir = initial_dir;
             intents.push(UiIntent::SelectShareableApp(preferred));
         }
@@ -1226,20 +1269,48 @@ fn draw_apps_subview(
         .map(|a| a.display_name.clone())
         .unwrap_or_else(|| current_bundle.clone());
 
-    let default_bundle = config
-        .file_bridge_default_app
-        .as_deref()
-        .unwrap_or_else(|| apps[0].bundle_id.as_str());
-    let default_dir = config
-        .file_bridge_default_dir
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("/Documents/iDock");
+    let is_android = state.active_platform == DevicePlatform::Android;
+    let default_bundle = if is_android {
+        "android:idock"
+    } else {
+        config
+            .file_bridge_default_app
+            .as_deref()
+            .unwrap_or_else(|| apps[0].bundle_id.as_str())
+    };
+    let default_dir = if is_android {
+        "/sdcard/Download/iDock"
+    } else {
+        config
+            .file_bridge_default_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("/Documents/iDock")
+    };
     let is_current_dir_default =
         default_bundle == current_bundle && default_dir == state.current_app_dir;
 
-    let current_path_label =
-        format_iphone_files_path(&current_app_name, &state.current_app_dir, lang);
+    let current_path_label = if is_android {
+        format_android_files_path(&state.current_app_dir, lang)
+    } else {
+        format_iphone_files_path(&current_app_name, &state.current_app_dir, lang)
+    };
+    let folder_title = if is_android {
+        match lang {
+            ResolvedLanguage::Vi => "Thư mục iDock trên Android",
+            ResolvedLanguage::En => "iDock Folder on Android",
+        }
+    } else {
+        s.files_idock_folder_title
+    };
+    let open_prefix = if is_android {
+        match lang {
+            ResolvedLanguage::Vi => "Mở trên Android:",
+            ResolvedLanguage::En => "Open on Android:",
+        }
+    } else {
+        s.files_open_on_iphone
+    };
 
     // Clean Single-Folder iDock Header Card
     let full_w = ui.available_width();
@@ -1254,7 +1325,7 @@ fn draw_apps_subview(
                 let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
                 paint_icon(ui.painter(), ic_rect, IosIcon::Folder, pal.amber);
                 ui.label(
-                    RichText::new(s.files_idock_folder_title)
+                    RichText::new(folder_title)
                         .size(12.8)
                         .strong()
                         .color(pal.text_primary),
@@ -1284,7 +1355,7 @@ fn draw_apps_subview(
             });
             ui.add_space(3.0);
             ui.label(
-                RichText::new(format!("{} {current_path_label}", s.files_open_on_iphone))
+                RichText::new(format!("{open_prefix} {current_path_label}"))
                     .size(11.3)
                     .color(pal.text_tertiary),
             );
@@ -1306,7 +1377,11 @@ fn draw_apps_subview(
                                 let sel = app.bundle_id == current_bundle;
                                 if ui.selectable_label(sel, &app.display_name).clicked() {
                                     state.selected_app_bundle = Some(app.bundle_id.clone());
-                                    state.current_app_dir = "/Documents/iDock".to_string();
+                                    state.current_app_dir = if is_android {
+                                        android_dir_for_root(&app.bundle_id).to_string()
+                                    } else {
+                                        "/Documents/iDock".to_string()
+                                    };
                                     state.confirm_delete_path = None;
                                     intents
                                         .push(UiIntent::SelectShareableApp(app.bundle_id.clone()));
@@ -1314,7 +1389,11 @@ fn draw_apps_subview(
                             }
                         });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let in_idock_dir = state.current_app_dir.starts_with("/Documents/iDock");
+                        let in_idock_dir = if is_android {
+                            state.current_app_dir.starts_with("/sdcard/Download/iDock")
+                        } else {
+                            state.current_app_dir.starts_with("/Documents/iDock")
+                        };
                         let root_lbl = if in_idock_dir {
                             s.btn_view_root
                         } else {
@@ -1323,14 +1402,20 @@ fn draw_apps_subview(
                         if ios_button(ui, root_lbl, None, IosButtonStyle::Subtle, None, 24.0, pal)
                             .clicked()
                         {
-                            let target = if in_idock_dir {
+                            let target = if is_android {
+                                if in_idock_dir {
+                                    "/sdcard".to_string()
+                                } else {
+                                    "/sdcard/Download/iDock".to_string()
+                                }
+                            } else if in_idock_dir {
                                 "/Documents".to_string()
                             } else {
                                 "/Documents/iDock".to_string()
                             };
                             intents.push(UiIntent::NavigateAppDir(target));
                         }
-                        if !is_current_dir_default {
+                        if !is_android && !is_current_dir_default {
                             ui.add_space(4.0);
                             if ios_button(
                                 ui,
@@ -1357,8 +1442,11 @@ fn draw_apps_subview(
 
     // Breadcrumb + Upload / New Folder Toolbar
     ui.horizontal(|ui| {
-        let can_go_back =
-            state.current_app_dir != "/Documents/iDock" && state.current_app_dir != "/Documents";
+        let can_go_back = if is_android {
+            state.current_app_dir != "/sdcard" && !state.current_app_dir.is_empty()
+        } else {
+            state.current_app_dir != "/Documents/iDock" && state.current_app_dir != "/Documents"
+        };
         if can_go_back
             && ios_button(
                 ui,
@@ -1371,18 +1459,38 @@ fn draw_apps_subview(
             )
             .clicked()
         {
-            let parent = parent_documents_dir(&state.current_app_dir);
+            let parent = if is_android {
+                parent_sdcard_dir(&state.current_app_dir)
+            } else {
+                parent_documents_dir(&state.current_app_dir)
+            };
             intents.push(UiIntent::NavigateAppDir(parent));
         }
-        let crumb = state
-            .current_app_dir
-            .strip_prefix("/Documents")
-            .unwrap_or("")
-            .trim_start_matches('/');
-        let crumb_lbl = if crumb.is_empty() {
-            fmt_root_folder(lang, &current_app_name)
+        let crumb_lbl = if is_android {
+            let sub = state
+                .current_app_dir
+                .strip_prefix("/sdcard")
+                .unwrap_or("")
+                .trim_start_matches('/');
+            if sub.is_empty() {
+                match lang {
+                    ResolvedLanguage::Vi => "Bộ nhớ trong".to_string(),
+                    ResolvedLanguage::En => "Internal Storage".to_string(),
+                }
+            } else {
+                sub.replace('/', " › ")
+            }
         } else {
-            crumb.replace('/', " › ")
+            let crumb = state
+                .current_app_dir
+                .strip_prefix("/Documents")
+                .unwrap_or("")
+                .trim_start_matches('/');
+            if crumb.is_empty() {
+                fmt_root_folder(lang, &current_app_name)
+            } else {
+                crumb.replace('/', " › ")
+            }
         };
         ui.label(
             RichText::new(crumb_lbl)
@@ -1669,6 +1777,44 @@ fn draw_apps_subview(
         });
 }
 
+fn format_android_files_path(dir: &str, lang: ResolvedLanguage) -> String {
+    let prefix = match lang {
+        ResolvedLanguage::Vi => "Bộ nhớ trong",
+        ResolvedLanguage::En => "Internal Storage",
+    };
+    let sub = dir
+        .strip_prefix("/sdcard")
+        .unwrap_or("")
+        .trim_start_matches('/');
+    if sub.is_empty() {
+        prefix.to_string()
+    } else {
+        format!("{prefix} › {}", sub.replace('/', " › "))
+    }
+}
+
+fn android_dir_for_root(root_id: &str) -> &'static str {
+    match root_id {
+        "android:idock" => "/sdcard/Download/iDock",
+        "android:download" => "/sdcard/Download",
+        "android:documents" => "/sdcard/Documents",
+        "android:dcim" => "/sdcard/DCIM",
+        "android:sdcard" => "/sdcard",
+        _ => "/sdcard/Download/iDock",
+    }
+}
+
+fn parent_sdcard_dir(current: &str) -> String {
+    let trimmed = current.trim_end_matches('/');
+    if trimmed == "/sdcard" || trimmed.is_empty() {
+        return "/sdcard".to_string();
+    }
+    match trimmed.rfind('/') {
+        Some(idx) if idx >= "/sdcard".len() => trimmed[..idx].to_string(),
+        _ => "/sdcard".to_string(),
+    }
+}
+
 fn format_iphone_files_path(app_name: &str, dir: &str, lang: ResolvedLanguage) -> String {
     let prefix = strings(lang).ios_files_root_prefix;
     let sub = dir
@@ -1687,6 +1833,16 @@ pub(super) fn format_active_drop_destination(
     config: &IdockConfig,
     lang: ResolvedLanguage,
 ) -> String {
+    if state.active_platform == DevicePlatform::Android {
+        let dir = if state.sub_tab == FileBridgeSubTab::Apps
+            && state.current_app_dir.starts_with("/sdcard")
+        {
+            state.current_app_dir.as_str()
+        } else {
+            "/sdcard/Download/iDock"
+        };
+        return format_android_files_path(dir, lang);
+    }
     if state.sub_tab == FileBridgeSubTab::Apps {
         let app = state
             .selected_app_name()

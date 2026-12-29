@@ -1,7 +1,7 @@
 use std::io;
 use std::sync::{Arc, Mutex};
 
-pub(crate) fn show_windows_startup_error_dialog(sanitized_err: &str) {
+pub fn show_windows_startup_error_dialog(sanitized_err: &str) {
     #[cfg(target_os = "windows")]
     {
         use windows::core::PCWSTR;
@@ -45,12 +45,12 @@ pub(crate) fn show_windows_startup_error_dialog(sanitized_err: &str) {
 /// that tees tracing output to both `stderr` and disk so double-clicked GUI sessions retain
 /// millisecond hot-swap & Wi-Fi diagnostics without unbounded log growth.
 #[derive(Clone)]
-pub(crate) struct GuiLogMakeWriter {
+pub struct GuiLogMakeWriter {
     file: Option<Arc<Mutex<std::fs::File>>>,
 }
 
 impl GuiLogMakeWriter {
-    pub(crate) fn open_default() -> Self {
+    pub fn open_default() -> Self {
         const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
         let dir = idock_core::platform_paths::app_data_dir().join("logs");
         if std::fs::create_dir_all(&dir).is_err() {
@@ -74,7 +74,7 @@ impl GuiLogMakeWriter {
     }
 }
 
-pub(crate) struct GuiLogWriter {
+pub struct GuiLogWriter {
     file: Option<Arc<Mutex<std::fs::File>>>,
 }
 

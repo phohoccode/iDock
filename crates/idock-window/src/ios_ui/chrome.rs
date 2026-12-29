@@ -4,34 +4,50 @@ use egui::{
     Color32, CornerRadius, FontId, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind,
     Ui, Vec2,
 };
+use idock_core::DevicePlatform;
 use std::f32::consts::PI;
 
-/// Draws the sleek Titanium iPhone Pro Hero vector thumbnail with a smooth multi-band iOS wallpaper gradient.
-pub fn paint_iphone_hero_widget(ui: &mut Ui, size: Vec2, active: bool) {
+/// Draws a sleek platform-accurate vector phone icon on the left of a device card:
+/// Dynamic Island + blue gradient for iOS, punch-hole dot + emerald gradient for Android.
+pub fn paint_device_hero_widget(ui: &mut Ui, size: Vec2, platform: DevicePlatform, active: bool) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
 
-    // Outer Titanium body
     let body = rect.shrink2(Vec2::new(2.0, 1.0));
+    let bezel_stroke = if active {
+        match platform {
+            DevicePlatform::Ios => Color32::from_rgb(72, 168, 255),
+            DevicePlatform::Android => Color32::from_rgb(68, 214, 112),
+        }
+    } else {
+        Color32::from_rgb(138, 145, 160)
+    };
     p.rect(
         body,
-        CornerRadius::same(11),
-        Color32::from_rgb(20, 22, 28),
-        Stroke::new(1.8_f32, Color32::from_rgb(138, 145, 160)),
+        CornerRadius::same(10),
+        Color32::from_rgb(16, 18, 24),
+        Stroke::new(if active { 1.9_f32 } else { 1.6_f32 }, bezel_stroke),
         StrokeKind::Inside,
     );
 
-    // Smooth vertical gradient inside OLED screen (10 seamless bands, zero sharp mid-step!)
-    let scr = body.shrink(3.2);
-    let top_col = if active {
-        Color32::from_rgb(38, 198, 255)
-    } else {
-        Color32::from_rgb(48, 140, 255)
-    };
-    let bot_col = if active {
-        Color32::from_rgb(28, 108, 225)
-    } else {
-        Color32::from_rgb(26, 46, 128)
+    let scr = body.shrink(2.8);
+    let (top_col, bot_col) = match (platform, active) {
+        (DevicePlatform::Android, true) => (
+            Color32::from_rgb(44, 206, 134),
+            Color32::from_rgb(20, 118, 92),
+        ),
+        (DevicePlatform::Android, false) => (
+            Color32::from_rgb(42, 148, 114),
+            Color32::from_rgb(22, 64, 72),
+        ),
+        (DevicePlatform::Ios, true) => (
+            Color32::from_rgb(38, 198, 255),
+            Color32::from_rgb(28, 108, 225),
+        ),
+        (DevicePlatform::Ios, false) => (
+            Color32::from_rgb(48, 140, 255),
+            Color32::from_rgb(26, 46, 128),
+        ),
     };
 
     let bands = 10;
@@ -48,8 +64,8 @@ pub fn paint_iphone_hero_widget(ui: &mut Ui, size: Vec2, active: bool) {
         let band_rect = Rect::from_min_max(Pos2::new(scr.left(), y0), Pos2::new(scr.right(), y1));
         let cr = if i == 0 {
             CornerRadius {
-                nw: 8,
-                ne: 8,
+                nw: 7,
+                ne: 7,
                 sw: 0,
                 se: 0,
             }
@@ -57,8 +73,8 @@ pub fn paint_iphone_hero_widget(ui: &mut Ui, size: Vec2, active: bool) {
             CornerRadius {
                 nw: 0,
                 ne: 0,
-                sw: 8,
-                se: 8,
+                sw: 7,
+                se: 7,
             }
         } else {
             CornerRadius::ZERO
@@ -66,23 +82,38 @@ pub fn paint_iphone_hero_widget(ui: &mut Ui, size: Vec2, active: bool) {
         p.rect_filled(band_rect, cr, col);
     }
 
-    // Dynamic Island pill
-    let di = Rect::from_center_size(
-        Pos2::new(scr.center().x, scr.top() + 5.5),
-        Vec2::new(scr.width() * 0.42, 3.8),
-    );
-    p.rect_filled(di, CornerRadius::same(2), Color32::from_rgb(8, 10, 14));
+    match platform {
+        DevicePlatform::Ios => {
+            let di = Rect::from_center_size(
+                Pos2::new(scr.center().x, scr.top() + 5.0),
+                Vec2::new(scr.width() * 0.42, 3.6),
+            );
+            p.rect_filled(di, CornerRadius::same(2), Color32::from_rgb(8, 10, 14));
+        }
+        DevicePlatform::Android => {
+            // Subtle Android punch-hole camera dot (never draw iOS Dynamic Island on Android)
+            p.circle_filled(
+                Pos2::new(scr.center().x, scr.top() + 4.8),
+                1.8,
+                Color32::from_rgb(10, 12, 16),
+            );
+        }
+    }
 
-    // Crisp Home indicator
     let hb = Rect::from_center_size(
-        Pos2::new(scr.center().x, scr.bottom() - 4.0),
-        Vec2::new(scr.width() * 0.45, 2.0),
+        Pos2::new(scr.center().x, scr.bottom() - 3.8),
+        Vec2::new(scr.width() * 0.44, 1.8),
     );
     p.rect_filled(
         hb,
         CornerRadius::same(1),
-        Color32::from_rgba_unmultiplied(255, 255, 255, 220),
+        Color32::from_rgba_unmultiplied(255, 255, 255, 210),
     );
+}
+
+/// Draws the sleek Titanium iPhone Pro Hero vector thumbnail with a smooth multi-band iOS wallpaper gradient.
+pub fn paint_iphone_hero_widget(ui: &mut Ui, size: Vec2, active: bool) {
+    paint_device_hero_widget(ui, size, DevicePlatform::Ios, active);
 }
 
 /// Draws an authentic iOS battery icon with live percentage fill bar.

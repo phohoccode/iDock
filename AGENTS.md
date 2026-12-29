@@ -10,9 +10,10 @@
 ---
 
 ## 2. Repository Structure
-- `crates/` — 8-crate Cargo workspace (`Cargo.toml`):
+- `crates/` — 9-crate Cargo workspace (`Cargo.toml`):
   - `idock-core` — shared types, config, errors, traits, session & telemetry primitives.
   - `idock-ios` — `usbmuxd`, pairing/RemotePairing, Developer Mode / DDI, CoreDevice & Wi-Fi transport.
+  - `idock-android` — pure-Rust ADB client, pinned `scrcpy-server v3.2` transport, Wi-Fi/Wireless Debugging & Auto-Reconnect, Android 11+ audio.
   - `idock-diagnostics` — multi-layer environment/device checks (`idock doctor`) & auto-fix helpers.
   - `idock-input` — input backends (`HID` / `WDA`), coordinate mapping, Vietnamese `VNI`/`Telex` input & clipboard sync.
   - `idock-video` — video capture, Windows Media Foundation / hardware decode, audio pipeline (`libavcodec` static & external fallback, `cpal`/WASAPI output, A/V sync).
@@ -42,6 +43,30 @@
   cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-gnu
   .\scripts\test-native-media.ps1 -Policy advisory -Codecs h264,hevc -Target x86_64-pc-windows-gnu
   ```
+
+---
+
+## 3.5. Rust Development & Build Performance Workflow (AI Coding Agent & Local DX)
+- **Dev Profile & Linker Defaults (`Cargo.toml`, `crates/idock-cli/build.rs`, `.cargo/config.toml`):**
+  - `[profile.dev]` uses `debug = "line-tables-only"`, `codegen-units = 256`, `incremental = true`, with `[profile.dev.package."*"] debug = false` and `[profile.dev.build-override] debug = false` (`debug-assertions` & `overflow-checks` remain enabled; `[profile.release]` is untouched). Use `--profile dev-full-debug` when full local-variable DWARF is needed in GDB.
+  - Non-release Windows GNU builds automatically use `ld.lld.exe` bundled inside Rust's sysroot (`crates/idock-cli/build.rs`, zero external install; set `IDOCK_USE_GNU_LD=1` to force classic GNU `ld`). Release builds always keep MinGW GNU `ld`.
+  - On 6C/12T laptops, setting `CARGO_BUILD_JOBS=8` (or `[build] jobs = 8` in user-level `~/.cargo/config.toml`) avoids Hyper-Threading contention; keep machine-specific settings out of repo `.cargo/config.toml`.
+- **5-Level Escalation Workflow (Mandatory for AI Coding Agents):**
+  1. **Level 1 — Fast Check (after small edits):** `cargo fc -p <affected-crate>` (`cargo check --locked -p <crate> --target x86_64-pc-windows-gnu`). Never run `--release` after small edits.
+  2. **Level 2 — Targeted Testing (after logic changes):** `cargo test --locked -p <affected-crate> --lib --target x86_64-pc-windows-gnu` (expand to dependents when public API, shared state, or safety invariants change).
+  3. **Level 3 — Dev Run (UI / functional check):** `cargo dev-run` (`cargo run --locked --bin idock --target x86_64-pc-windows-gnu --`). Use `--release` only when measuring runtime performance or production parity.
+  4. **Level 4 — Full Verification (before important commits / PRs):**
+     ```powershell
+     cargo fmt --all -- --check
+     cargo verify-lint
+     cargo verify-test
+     cargo deny check advisories
+     ```
+  5. **Level 5 — Release Verification (milestones, benchmarks, releases only):** `cargo build-rel` (or add `--features experimental-libavcodec-static` for production parity) + `.\scripts\verify-build-env.ps1 -PeOnly -BinaryPath ... -ForbidImports mfplat.dll`.
+- **Prevent Unnecessary Recompilation:**
+  - Always pass `--target x86_64-pc-windows-gnu` (or use the `.cargo/config.toml` aliases above) — never mix target-less `cargo` commands with `--target`, which compiles a duplicate copy in `target/debug/`.
+  - Never run `cargo clean` casually, churn `RUSTFLAGS`, switch profiles unnecessarily, update `Cargo.lock` globally, or build the full workspace when only one crate changed.
+  - Use `.\scripts\bench-build.ps1` with an isolated `-TargetDir` when benchmarking build performance.
 
 ---
 
