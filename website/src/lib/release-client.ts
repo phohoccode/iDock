@@ -45,7 +45,12 @@ export function initializeRelease() {
         if (!['fresh', 'cached', 'not-found', 'unavailable'].includes(state.status)) throw new Error('Unexpected release response');
         publish(state);
       } catch {
-        publish(current.release ? { status: 'cached', release: current.release } : { status: 'unavailable', release: null });
+        const preservedPre = current.prerelease ? { prerelease: current.prerelease } : {};
+        publish(
+          current.release
+            ? { status: 'cached', release: current.release, ...preservedPre }
+            : { status: 'unavailable', release: null, ...preservedPre },
+        );
       } finally {
         request = undefined;
       }

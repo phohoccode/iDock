@@ -10,8 +10,16 @@ const bundle = await build({
   },
   bundle: true, format: 'esm', write: false,
 });
-const { createReleaseService, getLatest, TTL, RETENTION, checksumCommand } =
-  await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const {
+  createReleaseService,
+  getLatest,
+  getLatestPrerelease,
+  compareSemver,
+  isNewerPrerelease,
+  TTL,
+  RETENTION,
+  checksumCommand,
+} = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 
 const repo = 'https://github.com/phohoccode/iDock';
 const hash = 'a'.repeat(64);
@@ -253,6 +261,59 @@ test('parses v0.6.0-style bilingual notes with Performance & UX headings, inline
   assert.deepEqual(result.release.notes.vi.performance, [
     'Làm mới Control Hub: Giao diện 540 × 700 mượt mà.',
   ]);
+});
+
+test('getLatestPrerelease parses beta packages, picks highest semver, and auto-hides once stable supersedes it', async () => {
+  const beta1 = release('v0.8.0-beta.1');
+  beta1.prerelease = true;
+  beta1.assets = [
+    beta1.asset('iDock-v0.8.0-beta.1-windows-x64-setup.exe', 'sha256:' + hash),
+    beta1.asset('iDock-v0.8.0-beta.1-windows-x64-portable.zip'),
+    beta1.asset('idock-v0.8.0-beta.1-windows-x64.exe'),
+    beta1.asset('iDock-v0.8.0-beta.1-windows-x64-debug-setup.exe'),
+  ];
+  const beta2 = release('v0.8.0-beta.2');
+  beta2.prerelease = true;
+  beta2.assets = [
+    beta2.asset('iDock-v0.8.0-beta.2-windows-x64-setup.exe', 'sha256:' + hash),
+    beta2.asset('iDock-v0.8.0-beta.2-windows-x64-portable.zip'),
+    beta2.asset('idock-v0.8.0-beta.2-windows-x64.exe'),
+  ];
+  const draftBeta = { ...release('v0.9.0-beta.1'), prerelease: true, draft: true };
+  const stableOld = release('v0.7.1');
+
+  const preResult = await getLatestPrerelease(async () => Response.json([draftBeta, beta1, stableOld, beta2]));
+  assert.equal(preResult.kind, 'release');
+  assert.equal(preResult.release.tag, 'v0.8.0-beta.2');
+  assert.equal(preResult.release.packages.installer.name, 'iDock-v0.8.0-beta.2-windows-x64-setup.exe');
+  assert.equal(preResult.release.packages.portable.name, 'iDock-v0.8.0-beta.2-windows-x64-portable.zip');
+  assert.equal(preResult.release.packages.exe.name, 'idock-v0.8.0-beta.2-windows-x64.exe');
+
+  assert.equal(compareSemver('0.8.0-beta.1', '0.7.1'), 1);
+  assert.equal(compareSemver('0.8.0-beta.2', '0.8.0-beta.1'), 1);
+  assert.equal(compareSemver('0.8.0-beta.1', '0.8.0'), -1);
+  assert.equal(isNewerPrerelease(preResult.release, { ...preResult.release, version: '0.7.1' }), true);
+  assert.equal(isNewerPrerelease(preResult.release, { ...preResult.release, version: '0.8.0' }), false);
+
+  const { cache, origin, read, advance } = harness();
+  let stableTag = 'v0.7.1';
+  const service = createReleaseService(
+    async url => {
+      if (String(url).includes('/releases?')) return Response.json([beta1, release(stableTag)]);
+      return Response.json(release(stableTag));
+    },
+    read,
+    { includePrerelease: true },
+  );
+  const withBeta = await service(cache, origin);
+  assert.equal(withBeta.release.tag, 'v0.7.1');
+  assert.equal(withBeta.prerelease.tag, 'v0.8.0-beta.1');
+
+  advance(TTL);
+  stableTag = 'v0.8.0';
+  const afterStable = await service(cache, origin);
+  assert.equal(afterStable.release.tag, 'v0.8.0');
+  assert.equal('prerelease' in afterStable, false);
 });
 
 function harness() {

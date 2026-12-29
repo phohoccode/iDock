@@ -71,3 +71,69 @@ export const fallbackRelease: Release | null = {
     }
   }
 };
+
+export const fallbackPrerelease: Release | null = {
+  "id": 502561682,
+  "tag": "v0.8.0-beta.1",
+  "version": "0.8.0-beta.1",
+  "url": "https://github.com/phohoccode/iDock/releases/tag/v0.8.0-beta.1",
+  "date": "2026-12-29T15:04:22Z",
+  "name": "iDock v0.8.0-beta.1 — Windows x64",
+  "packages": {
+    "portable": {
+      "name": "iDock-v0.8.0-beta.1-windows-x64-portable.zip",
+      "size": 26223150,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.8.0-beta.1/iDock-v0.8.0-beta.1-windows-x64-portable.zip",
+      "checksumConflict": false,
+      "sha256": "5f23bf32f05e3b16ab6bd3749e5509956a20621db47d3f3cfcbb23c762be77fe"
+    },
+    "installer": {
+      "name": "iDock-v0.8.0-beta.1-windows-x64-setup.exe",
+      "size": 18996113,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.8.0-beta.1/iDock-v0.8.0-beta.1-windows-x64-setup.exe",
+      "checksumConflict": false,
+      "sha256": "b18a1b81f364aa4eb72bc3a346a781fc801d3b25aed81ccce74498a371751c87"
+    },
+    "exe": {
+      "name": "idock-v0.8.0-beta.1-windows-x64.exe",
+      "size": 28523520,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.8.0-beta.1/idock-v0.8.0-beta.1-windows-x64.exe",
+      "checksumConflict": false,
+      "sha256": "c782df4c4bd8d8649c443e64537429a3b576ae93be33b410287c10520cbd7518"
+    }
+  },
+  "documents": [
+    {
+      "name": "artifact-manifest.json",
+      "size": 1076,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.8.0-beta.1/artifact-manifest.json",
+      "sha256": "4cd571b6692b1d767f6fe7b7f84a3858cdf92914b319349cc27f4ae066baa929",
+      "checksumConflict": false
+    },
+    {
+      "name": "compliance-report.json",
+      "size": 612,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.8.0-beta.1/compliance-report.json",
+      "sha256": "649f6795134ceb63a20e664c76494e7fcb2cff1f149ea7af935dd0c6b3e3a5a6",
+      "checksumConflict": false
+    },
+    {
+      "name": "sbom.cdx.json",
+      "size": 191508,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.8.0-beta.1/sbom.cdx.json",
+      "sha256": "c0497950f6deabd0af47eb6f353ee9df190c340e6b657dc37239ec7abb86fe12",
+      "checksumConflict": false
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "size": 321,
+      "url": "https://github.com/phohoccode/iDock/releases/download/v0.8.0-beta.1/SHA256SUMS.txt",
+      "sha256": "5eb0636189ea9a8c1935e3add9ac0ec20f2825c69c9d04f454d8434fd0d3f213",
+      "checksumConflict": false
+    }
+  ],
+  "notes": {
+    "en": {},
+    "vi": {}
+  }
+};

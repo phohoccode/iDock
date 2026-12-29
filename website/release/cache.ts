@@ -1,13 +1,14 @@
-import { GitHubError, getLatest } from './github';
-import type { Release, ReleaseState } from '../src/lib/release-data';
+import { GitHubError, getLatest, getLatestPrerelease } from './github';
+import { isNewerPrerelease, type Release, type ReleaseState } from '../src/lib/release-data';
 
 export const TTL = 10 * 60 * 1000;
 export const RETENTION = 24 * 60 * 60 * 1000;
 const RETRY = 60 * 1000;
-const cachePath = '/__idock_release_snapshot_v2';
+const cachePath = '/__idock_release_snapshot_v3';
 
 type Entry = {
   release: Release | null;
+  prerelease?: Release | null;
   kind: 'release' | 'absent' | 'error';
   checked: number;
   retryAt: number;
@@ -30,6 +31,8 @@ export function releaseResponse(state: ReleaseState): Response {
 
 export interface ReleaseServiceOptions {
   fallbackRelease?: Release | null;
+  fallbackPrerelease?: Release | null;
+  includePrerelease?: boolean;
   getToken?: () => string | undefined;
 }
 
@@ -45,21 +48,33 @@ export function createReleaseService(
 
   async function refresh(cache: ReleaseCache, key: string, previous?: Entry): Promise<Entry> {
     let entry: Entry;
+    const token = options.getToken?.();
+    let prerelease: Release | null | undefined = previous?.prerelease;
+    if (options.includePrerelease) {
+      try {
+        const pre = await getLatestPrerelease(fetcher, now, token);
+        prerelease = pre.kind === 'release' ? pre.release : null;
+      } catch (error) {
+        console.warn('iDock prerelease refresh failed', error instanceof Error ? error.message : String(error));
+      }
+    }
     try {
-      const result = await getLatest(fetcher, previous?.etag, now, options.getToken?.());
+      const result = await getLatest(fetcher, previous?.etag, now, token);
       const checked = now();
       if (result.kind === 'unchanged' && previous?.kind === 'release') {
-        entry = { ...previous, checked, retryAt: checked + TTL };
+        entry = { ...previous, ...(options.includePrerelease ? { prerelease } : {}), checked, retryAt: checked + TTL };
       } else if (result.kind === 'release') {
-        entry = { kind: 'release', release: result.release, etag: result.etag, checked,
+        entry = { kind: 'release', release: result.release, ...(options.includePrerelease ? { prerelease } : {}), etag: result.etag, checked,
           retryAt: checked + (result.complete ? TTL : RETRY) };
       } else {
-        entry = { kind: 'absent', release: null, checked, retryAt: checked + TTL };
+        entry = { kind: 'absent', release: null, ...(options.includePrerelease ? { prerelease } : {}), checked, retryAt: checked + TTL };
       }
     } catch (error) {
       console.warn('iDock release refresh failed', error instanceof Error ? error.message : String(error));
       entry = {
-        release: previous?.release ?? null, etag: previous?.etag,
+        release: previous?.release ?? null,
+        ...(options.includePrerelease ? { prerelease } : {}),
+        etag: previous?.etag,
         checked: previous?.checked ?? now(), kind: 'error',
         retryAt: Math.max(now() + RETRY, error instanceof GitHubError ? error.retryAt : 0),
       };
@@ -99,10 +114,17 @@ export function createReleaseService(
       }
       entry = await refreshPromise;
     }
-    if (entry.release) return { release: entry.release, status: entry.kind === 'error' ? 'cached' : 'fresh' };
-    if (entry.kind === 'error' && options.fallbackRelease) {
-      return { release: options.fallbackRelease, status: 'cached' };
+    const withPrerelease = (resolvedRelease: Release | null) => {
+      if (!options.includePrerelease) return {};
+      const candidate = entry.prerelease ?? (entry.kind === 'error' ? options.fallbackPrerelease ?? null : null);
+      return isNewerPrerelease(candidate, resolvedRelease) ? { prerelease: candidate } : {};
+    };
+    if (entry.release) {
+      return { release: entry.release, status: entry.kind === 'error' ? 'cached' : 'fresh', ...withPrerelease(entry.release) };
     }
-    return { release: null, status: entry.kind === 'absent' ? 'not-found' : 'unavailable' };
+    if (entry.kind === 'error' && options.fallbackRelease) {
+      return { release: options.fallbackRelease, status: 'cached', ...withPrerelease(options.fallbackRelease) };
+    }
+    return { release: null, status: entry.kind === 'absent' ? 'not-found' : 'unavailable', ...withPrerelease(null) };
   };
 }

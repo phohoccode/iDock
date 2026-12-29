@@ -515,6 +515,13 @@ export const vi: Dictionary = {
     checksumMissing: 'Chưa có mã SHA-256 cho tệp này.',
     checksumConflict: 'Các mã kiểm tra không khớp. Đừng mở tệp này.',
     notesEmpty: 'Xem ghi chú phát hành gốc trên GitHub.',
+    beta: {
+      badge: 'Beta',
+      title: 'Dùng thử bản Beta mới nhất',
+      description: 'Trải nghiệm sớm các tính năng mới trước bản chính thức. Bản này đang thử nghiệm và có thể có lỗi nhỏ.',
+      downloadBtn: 'Tải bản Beta',
+      notesBtn: 'Xem ghi chú',
+    },
     noteGroups: {
       features: 'Tính năng mới',
       improvements: 'Cải thiện trải nghiệm',

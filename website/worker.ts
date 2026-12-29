@@ -1,5 +1,5 @@
 import { createReleaseService, releaseResponse } from './release/cache';
-import { fallbackRelease } from './release/fallback';
+import { fallbackPrerelease, fallbackRelease } from './release/fallback';
 import { repository } from './src/lib/release-data';
 
 type WorkerEnvironment = {
@@ -20,6 +20,8 @@ declare class HTMLRewriter {
 let activeToken: string | undefined;
 const loadRelease = createReleaseService(fetch, Date.now, {
   fallbackRelease,
+  fallbackPrerelease,
+  includePrerelease: true,
   getToken: () => activeToken,
 });
 const toScriptJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');

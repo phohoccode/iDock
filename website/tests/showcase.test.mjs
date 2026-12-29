@@ -67,6 +67,7 @@ for (const locale of ['vi', 'en']) {
       ...setup.requirements.map(item => item.detail),
       ...setup.guides.flatMap(guide => guide.steps.map(step => step.detail)),
       ...download.packages.flatMap(pkg => pkg.bullets),
+      download.beta.description,
     ];
     for (const text of paragraphs) assert.ok(text.trim().split(/\s+/).length <= 25, text);
 

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { UiButton } from '@/components/ui';
 import type { Dictionary } from '@/i18n/types';
-import { checksumCommand, noteGroups, repository } from '@/lib/release-data';
+import { checksumCommand, isNewerPrerelease, noteGroups, repository } from '@/lib/release-data';
 import { useRelease } from '@/lib/release-client';
 
 interface Props {
@@ -22,7 +22,7 @@ interface Props {
 }
 
 export default function DownloadCenter({ dict, locale, requirementsLink }: Props) {
-  const { release, status } = useRelease();
+  const { release, prerelease, status } = useRelease();
   const [isWindows, setIsWindows] = useState<boolean | null>(null);
   const [copiedChecksum, setCopiedChecksum] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
@@ -96,6 +96,14 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
     return items?.length ? [{ heading: dict.noteGroups[group], items }] : [];
   });
   const fileNotice = status === 'loading' ? dict.loading : dict.assetMissing;
+  const activePrerelease = isNewerPrerelease(prerelease, release) ? prerelease : null;
+  const betaAsset =
+    activePrerelease?.packages.installer ??
+    activePrerelease?.packages.portable ??
+    activePrerelease?.packages.exe;
+  const betaSize = betaAsset
+    ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(betaAsset.size / 1_000_000) + ' MB'
+    : '';
 
   return (
     <section
@@ -236,6 +244,66 @@ export default function DownloadCenter({ dict, locale, requirementsLink }: Props
             );
           })}
         </div>
+
+        {/* Secondary Beta preview callout (shown automatically when a newer GitHub prerelease exists) */}
+        {activePrerelease && (
+          <div
+            className="mt-6 flex flex-col gap-4 rounded-2xl border bg-[var(--bg-elevated)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
+            style={{ borderColor: 'var(--border-strong)' }}
+          >
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="inline-flex min-h-5 items-center rounded-full border px-2.5 text-[11px] font-semibold"
+                  style={{
+                    color: 'var(--amber)',
+                    borderColor: 'color-mix(in srgb, var(--amber) 35%, transparent)',
+                    backgroundColor: 'color-mix(in srgb, var(--amber) 10%, transparent)',
+                  }}
+                >
+                  {dict.beta.badge}
+                </span>
+                <span className="font-mono text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                  {activePrerelease.tag}
+                </span>
+                {betaSize && (
+                  <span className="font-mono text-xs" style={{ color: 'var(--text-muted)' }}>
+                    · {betaSize}
+                  </span>
+                )}
+              </div>
+              <h3 className="mt-1.5 text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                {dict.beta.title}
+              </h3>
+              <p className="mt-0.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {dict.beta.description}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-3">
+              <a
+                href={betaAsset?.url ?? activePrerelease.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-xs font-semibold hover:border-[var(--accent)]"
+                style={{ color: 'var(--text)' }}
+              >
+                {betaAsset ? <Download size={14} aria-hidden="true" /> : <ExternalLink size={14} aria-hidden="true" />}
+                <span>{dict.beta.downloadBtn}</span>
+              </a>
+              <a
+                href={activePrerelease.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="link-underline inline-flex items-center gap-1 text-xs font-semibold"
+                style={{ color: 'var(--accent-text)' }}
+              >
+                <span>{dict.beta.notesBtn}</span>
+                <ExternalLink size={13} aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+        )}
 
         {/* Level 2 / 3 Progressive Disclosure: SHA-256 Verification + What's New */}
         <details

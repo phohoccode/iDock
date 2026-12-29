@@ -515,6 +515,13 @@ export const en: Dictionary = {
     checksumMissing: 'No SHA-256 hash available yet.',
     checksumConflict: 'The verification codes do not match. Do not open this file.',
     notesEmpty: 'See full release notes on GitHub.',
+    beta: {
+      badge: 'Beta',
+      title: 'Try the latest Beta preview',
+      description: 'Try upcoming features ahead of the next stable release. This preview build is still being tested and may have minor bugs.',
+      downloadBtn: 'Download Beta',
+      notesBtn: 'Release notes',
+    },
     noteGroups: {
       features: 'New features',
       improvements: 'Improvements',

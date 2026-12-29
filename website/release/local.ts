@@ -1,10 +1,15 @@
 import type { Plugin, ViteDevServer, PreviewServer } from 'vite';
 import { createReleaseService, releaseResponse } from './cache';
+import { fallbackPrerelease, fallbackRelease } from './fallback';
 
 export function localReleaseApi(base: string): Plugin {
   const localOrigin = 'http://localhost';
   const path = base.replace(/\/$/, '') + '/api/release';
-  const snapshot = createReleaseService();
+  const snapshot = createReleaseService(fetch, Date.now, {
+    fallbackRelease,
+    fallbackPrerelease,
+    includePrerelease: true,
+  });
   let cached: Response | undefined;
   const cache = {
     match: async () => cached?.clone(),

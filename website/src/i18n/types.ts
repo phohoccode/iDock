@@ -200,6 +200,13 @@ export interface Dictionary {
     checksumMissing: string;
     checksumConflict: string;
     notesEmpty: string;
+    beta: {
+      badge: string;
+      title: string;
+      description: string;
+      downloadBtn: string;
+      notesBtn: string;
+    };
     noteGroups: Record<NoteGroup, string>;
     packages: DownloadPackage[];
     arm64Package: DownloadPackage;
