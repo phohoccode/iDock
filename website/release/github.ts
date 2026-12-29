@@ -122,35 +122,14 @@ async function readOptionalDocument(doc: RawAsset | undefined, fetcher: typeof f
   }
 }
 
-async function getLatestFromWeb(fetcher: typeof fetch): Promise<
-  | { kind: 'absent' }
-  | { kind: 'release'; release: Release; etag: undefined; complete: boolean }
-> {
+async function loadWebReleaseByTag(
+  tag: string,
+  fetcher: typeof fetch,
+  allowPrerelease: boolean,
+): Promise<{ kind: 'release'; release: Release; etag: undefined; complete: boolean }> {
   const baseRepo = 'https://github.com/' + repository.repoOwner + '/' + repository.repoName;
-  const res = await fetcher(baseRepo + '/releases/latest', {
-    headers: { 'User-Agent': 'iDock-website' },
-    signal: AbortSignal.timeout(4000),
-    redirect: 'manual',
-  });
-  if (res.status === 404 || res.status === 410) return { kind: 'absent' } as const;
-  if (![301, 302, 303, 307, 308].includes(res.status)) {
-    throw new Error('GitHub releases web HTTP ' + res.status);
-  }
-  const location = res.headers.get('location') ?? '';
-  let tag = '';
-  try {
-    const target = new URL(location, baseRepo);
-    const prefix = '/' + repository.repoOwner + '/' + repository.repoName + '/releases/tag/';
-    if (target.origin !== 'https://github.com' || !target.pathname.startsWith(prefix)) {
-      throw new Error('Unexpected release redirect');
-    }
-    tag = decodeURIComponent(target.pathname.slice(prefix.length));
-  } catch (err) {
-    throw err instanceof Error ? err : new Error('Invalid release redirect');
-  }
-  if (!tagPattern.test(tag)) return { kind: 'absent' } as const;
-
   const version = tag.replace(/^v/, '');
+  const coreVersion = version.split('-')[0];
   const dlBase = baseRepo + '/releases/download/' + tag + '/';
   const signal = AbortSignal.timeout(4000);
   const [manifestText, sumsText, notesText] = await Promise.all([
@@ -160,8 +139,9 @@ async function getLatestFromWeb(fetcher: typeof fetch): Promise<
   ]);
 
   const manifest = object(JSON.parse(manifestText));
+  const versionMatches = manifest.version === version || (allowPrerelease && manifest.version === coreVersion);
   if (manifest.schema !== 'idock.release_candidate_manifest.v1' || manifest.tag !== tag
-    || manifest.version !== version || !Array.isArray(manifest.artifacts)) {
+    || !versionMatches || !Array.isArray(manifest.artifacts)) {
     throw new Error('Invalid fallback artifact manifest');
   }
 
@@ -191,7 +171,7 @@ async function getLatestFromWeb(fetcher: typeof fetch): Promise<
   const packages: Release['packages'] = {};
   const candidates = new Map<PackageId, RawAsset[]>();
   for (const file of assets) {
-    const role = packageId(file.name, version, manifestRows.get(file.name));
+    const role = packageId(file.name, version, manifestRows.get(file.name), allowPrerelease);
     if (!role) continue;
     const list = candidates.get(role) ?? [];
     list.push(file);
@@ -238,6 +218,70 @@ async function getLatestFromWeb(fetcher: typeof fetch): Promise<
     notes: notesText ? parseNotes(notesText) : { en: {}, vi: {} },
   };
   return { kind: 'release', release, etag: undefined, complete: true } as const;
+}
+
+async function getLatestFromWeb(fetcher: typeof fetch): Promise<
+  | { kind: 'absent' }
+  | { kind: 'release'; release: Release; etag: undefined; complete: boolean }
+> {
+  const baseRepo = 'https://github.com/' + repository.repoOwner + '/' + repository.repoName;
+  const res = await fetcher(baseRepo + '/releases/latest', {
+    headers: { 'User-Agent': 'iDock-website' },
+    signal: AbortSignal.timeout(4000),
+    redirect: 'manual',
+  });
+  if (res.status === 404 || res.status === 410) return { kind: 'absent' } as const;
+  if (![301, 302, 303, 307, 308].includes(res.status)) {
+    throw new Error('GitHub releases web HTTP ' + res.status);
+  }
+  const location = res.headers.get('location') ?? '';
+  let tag = '';
+  try {
+    const target = new URL(location, baseRepo);
+    const prefix = '/' + repository.repoOwner + '/' + repository.repoName + '/releases/tag/';
+    if (target.origin !== 'https://github.com' || !target.pathname.startsWith(prefix)) {
+      throw new Error('Unexpected release redirect');
+    }
+    tag = decodeURIComponent(target.pathname.slice(prefix.length));
+  } catch (err) {
+    throw err instanceof Error ? err : new Error('Invalid release redirect');
+  }
+  if (!tagPattern.test(tag)) return { kind: 'absent' } as const;
+  return loadWebReleaseByTag(tag, fetcher, false);
+}
+
+async function getLatestPrereleaseFromWeb(fetcher: typeof fetch): Promise<
+  | { kind: 'absent' }
+  | { kind: 'release'; release: Release; complete: boolean }
+> {
+  const baseRepo = 'https://github.com/' + repository.repoOwner + '/' + repository.repoName;
+  const res = await fetcher(baseRepo + '/releases.atom', {
+    headers: { 'User-Agent': 'iDock-website', Accept: 'application/atom+xml, application/xml, text/xml' },
+    signal: AbortSignal.timeout(4000),
+    redirect: 'manual',
+  });
+  if (res.status === 404 || res.status === 410) return { kind: 'absent' } as const;
+  if (!res.ok) throw new Error('GitHub releases atom HTTP ' + res.status);
+
+  const xml = await limitedText(res, 512 * 1024);
+  const tagPrefix = '/' + repository.repoOwner + '/' + repository.repoName + '/releases/tag/';
+  const escapedPrefix = tagPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const linkRegex = new RegExp(`href="(?:https://github\\.com)?${escapedPrefix}([^"/?#]+)"`, 'g');
+  const tags = new Set<string>();
+  for (const match of xml.matchAll(linkRegex)) {
+    const rawTag = decodeURIComponent(match[1]);
+    if (prereleaseTagPattern.test(rawTag)) tags.add(rawTag);
+  }
+  const sorted = [...tags].sort((a, b) => compareSemver(b, a));
+  for (const tag of sorted) {
+    try {
+      const { release, complete } = await loadWebReleaseByTag(tag, fetcher, true);
+      return { kind: 'release', release, complete } as const;
+    } catch {
+      continue;
+    }
+  }
+  return { kind: 'absent' } as const;
 }
 
 async function parseApiRelease(
@@ -356,30 +400,38 @@ export async function getLatest(fetcher: typeof fetch, etag?: string, now = Date
 export async function getLatestPrerelease(fetcher: typeof fetch, now = Date.now, token?: string) {
   const headers = new Headers({ Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'iDock-website' });
   if (token) headers.set('Authorization', 'Bearer ' + token);
-  const response = await fetcher(releasesListUrl, { headers, signal: AbortSignal.timeout(4000), redirect: 'manual' });
-  if (response.status === 404 || response.status === 410) return { kind: 'absent' } as const;
-  if (!response.ok) throw new GitHubError(response, now());
+  try {
+    const response = await fetcher(releasesListUrl, { headers, signal: AbortSignal.timeout(4000), redirect: 'manual' });
+    if (response.status === 404 || response.status === 410) return { kind: 'absent' } as const;
+    if (!response.ok) throw new GitHubError(response, now());
 
-  const parsed: unknown = JSON.parse(await limitedText(response, 1024 * 1024));
-  if (!Array.isArray(parsed)) return { kind: 'absent' } as const;
+    const parsed: unknown = JSON.parse(await limitedText(response, 1024 * 1024));
+    if (!Array.isArray(parsed)) return { kind: 'absent' } as const;
 
-  const candidates = parsed
-    .map(object)
-    .filter(item =>
-      item.draft === false &&
-      item.prerelease === true &&
-      typeof item.tag_name === 'string' &&
-      prereleaseTagPattern.test(item.tag_name),
-    )
-    .sort((a, b) => compareSemver(String(b.tag_name), String(a.tag_name)));
+    const candidates = parsed
+      .map(object)
+      .filter(item =>
+        item.draft === false &&
+        item.prerelease === true &&
+        typeof item.tag_name === 'string' &&
+        prereleaseTagPattern.test(item.tag_name),
+      )
+      .sort((a, b) => compareSemver(String(b.tag_name), String(a.tag_name)));
 
-  for (const candidate of candidates) {
+    for (const candidate of candidates) {
+      try {
+        const { release, complete } = await parseApiRelease(candidate, fetcher, true);
+        return { kind: 'release', release, complete } as const;
+      } catch {
+        continue;
+      }
+    }
+    return { kind: 'absent' } as const;
+  } catch (apiError) {
     try {
-      const { release, complete } = await parseApiRelease(candidate, fetcher, true);
-      return { kind: 'release', release, complete } as const;
+      return await getLatestPrereleaseFromWeb(fetcher);
     } catch {
-      continue;
+      throw apiError;
     }
   }
-  return { kind: 'absent' } as const;
 }

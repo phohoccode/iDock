@@ -4,7 +4,7 @@ import { isNewerPrerelease, type Release, type ReleaseState } from '../src/lib/r
 export const TTL = 10 * 60 * 1000;
 export const RETENTION = 24 * 60 * 60 * 1000;
 const RETRY = 60 * 1000;
-const cachePath = '/__idock_release_snapshot_v3';
+const cachePath = '/__idock_release_snapshot_v4';
 
 type Entry = {
   release: Release | null;
@@ -116,7 +116,9 @@ export function createReleaseService(
     }
     const withPrerelease = (resolvedRelease: Release | null) => {
       if (!options.includePrerelease) return {};
-      const candidate = entry.prerelease ?? (entry.kind === 'error' ? options.fallbackPrerelease ?? null : null);
+      const candidate = entry.prerelease !== undefined
+        ? entry.prerelease
+        : (options.fallbackPrerelease ?? null);
       return isNewerPrerelease(candidate, resolvedRelease) ? { prerelease: candidate } : {};
     };
     if (entry.release) {

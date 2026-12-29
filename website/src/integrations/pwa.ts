@@ -175,7 +175,7 @@ self.addEventListener('fetch', (event) => {
 
   if (
     url.pathname === BASE_PATH + 'sw.js' ||
-    /^\/api\/release\/?$/.test(url.pathname) ||
+    /^\\/api\\/release\\/?$/.test(url.pathname) ||
     url.pathname.endsWith('.webmanifest')
   ) {
     return;

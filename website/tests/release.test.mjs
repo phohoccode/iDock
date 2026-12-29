@@ -316,6 +316,56 @@ test('getLatestPrerelease parses beta packages, picks highest semver, and auto-h
   assert.equal('prerelease' in afterStable, false);
 });
 
+test('getLatestPrerelease falls back to github.com releases.atom when api.github.com is rate-limited, and cache keeps fallbackPrerelease on prerelease failure', async () => {
+  const atomResult = await getLatestPrerelease(async url => {
+    if (String(url).startsWith('https://api.github.com/')) {
+      return new Response('rate limit exceeded', { status: 403 });
+    }
+    if (url === repo + '/releases.atom') {
+      return new Response(
+        `<feed><entry><link rel="alternate" href="${repo}/releases/tag/v0.8.0-beta.1"/></entry><entry><link rel="alternate" href="${repo}/releases/tag/v0.7.1"/></entry></feed>`,
+        { headers: { 'Content-Type': 'application/atom+xml' } },
+      );
+    }
+    if (String(url).endsWith('/v0.8.0-beta.1/artifact-manifest.json')) {
+      return Response.json({
+        schema: 'idock.release_candidate_manifest.v1',
+        tag: 'v0.8.0-beta.1',
+        version: '0.8.0-beta.1',
+        generated_at_utc: '2026-12-29T15:04:22Z',
+        artifacts: [
+          { name: 'iDock-v0.8.0-beta.1-windows-x64-setup.exe', bytes: 18996113, sha256: hash },
+          { name: 'iDock-v0.8.0-beta.1-windows-x64-portable.zip', bytes: 26223150, sha256: hash },
+        ],
+      });
+    }
+    if (String(url).endsWith('/SHA256SUMS.txt')) {
+      return new Response(hash + '  iDock-v0.8.0-beta.1-windows-x64-setup.exe\n');
+    }
+    return new Response(null, { status: 404 });
+  });
+  assert.equal(atomResult.kind, 'release');
+  assert.equal(atomResult.release.tag, 'v0.8.0-beta.1');
+  assert.equal(atomResult.release.packages.installer.sha256, hash);
+
+  const { cache, origin, read } = harness();
+  const fallbackPre = atomResult.release;
+  const service = createReleaseService(
+    async url => {
+      if (String(url).includes('/releases?') || String(url).endsWith('/releases.atom')) {
+        return new Response('rate limit exceeded', { status: 403 });
+      }
+      return Response.json(release('v0.7.1'));
+    },
+    read,
+    { includePrerelease: true, fallbackPrerelease: fallbackPre },
+  );
+  const state = await service(cache, origin);
+  assert.equal(state.status, 'fresh');
+  assert.equal(state.release.tag, 'v0.7.1');
+  assert.equal(state.prerelease.tag, 'v0.8.0-beta.1');
+});
+
 function harness() {
   let stored;
   let clock = Date.now();
