@@ -87,7 +87,7 @@ function resolveLang(cfgLang: IdockConfig["language"], fallback: ResolvedLanguag
 }
 
 export function App() {
-  const [version, setVersion] = useState("0.7.1");
+  const [version, setVersion] = useState("0.8.0-beta.1");
   const [config, setConfig] = useState<IdockConfig>(DEFAULT_CONFIG);
   const [systemLang, setSystemLang] = useState<ResolvedLanguage>("vi");
   const [exportDir, setExportDir] = useState("");

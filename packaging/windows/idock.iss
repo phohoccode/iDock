@@ -7,7 +7,10 @@
 ;   - Stages full LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES.txt, and COMPATIBILITY.md
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.8.0-beta.1"
+#endif
+#ifndef CoreVersion
+  #define CoreVersion "0.8.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\dist\stage"
@@ -24,6 +27,9 @@ AppId={{8F6D5A7E-4B1C-4C2E-9D3A-2E7B1A6F4C89}
 AppName=iDock
 AppVersion={#AppVersion}
 AppVerName=iDock v{#AppVersion}
+VersionInfoVersion={#CoreVersion}.0
+VersionInfoProductVersion={#CoreVersion}.0
+VersionInfoProductTextVersion={#AppVersion}
 AppPublisher=phohoccode
 AppPublisherURL=https://github.com/phohoccode/iDock
 AppSupportURL=https://github.com/phohoccode/iDock/issues
@@ -43,7 +49,7 @@ PrivilegesRequired=lowest
 CloseApplications=yes
 RestartApplications=yes
 ChangesEnvironment=yes
-UninstallDisplayIcon={app}\idock.exe
+UninstallDisplayIcon={app}\idock-desktop.exe
 UninstallDisplayName=iDock v{#AppVersion}
 #ifdef IconFile
 SetupIconFile={#IconFile}
@@ -61,9 +67,9 @@ Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription
 Name: "addtopath"; Description: "Add &iDock CLI (idock.exe) to current user PATH"; GroupDescription: "Developer tools:"; Flags: unchecked
 
 [Files]
+Source: "{#SourceDir}\idock-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\idock.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\idock-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#SourceDir}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\COMPATIBILITY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
@@ -71,12 +77,13 @@ Source: "{#SourceDir}\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\iDock"; Filename: "{app}\idock.exe"; Comment: "iDock - iPhone Desktop Controller by phohoccode"
+Name: "{group}\iDock"; Filename: "{app}\idock-desktop.exe"; Comment: "iDock - iPhone & Android Desktop Controller by phohoccode"
+Name: "{group}\iDock (Classic Control Hub)"; Filename: "{app}\idock.exe"; Comment: "iDock CLI & Classic egui Control Hub"
 Name: "{group}\Uninstall iDock"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\iDock"; Filename: "{app}\idock.exe"; Tasks: desktopicon; Comment: "iDock - iPhone Desktop Controller by phohoccode"
+Name: "{userdesktop}\iDock"; Filename: "{app}\idock-desktop.exe"; Tasks: desktopicon; Comment: "iDock - iPhone & Android Desktop Controller by phohoccode"
 
 [Run]
-Filename: "{app}\idock.exe"; Description: "Launch iDock Control Hub now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\idock-desktop.exe"; Description: "Launch iDock Desktop now"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const

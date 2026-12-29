@@ -42,6 +42,20 @@ jobs:
         shell: pwsh
         run: .\scripts\install-ci-windows-tools.ps1
 
+      - name: Setup Node.js 22 for Desktop UI (apps/desktop)
+        uses: actions/setup-node@39370e3970a6d050fd481d890b2ea34778fd09d6 # v4.1.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Build Desktop UI frontend (apps/desktop)
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
@@ -88,10 +102,11 @@ jobs:
       - name: Build Debug & Release binaries (locked GNU)
         shell: pwsh
         run: |
-          cargo build --locked --bin idock --target x86_64-pc-windows-gnu
-          cargo build --locked --release --bin idock --target x86_64-pc-windows-gnu
+          cargo build --locked --bin idock --bin idock-desktop --target x86_64-pc-windows-gnu
+          cargo build --locked --release --bin idock --bin idock-desktop --target x86_64-pc-windows-gnu
 
       - name: Validate Release PE resources, version & direct imports (no eager mfplat.dll)
         shell: pwsh
         run: |
           .\scripts\verify-build-env.ps1 -ExpectedTarget x86_64-pc-windows-gnu -BinaryPath target\x86_64-pc-windows-gnu\release\idock.exe -ForbidImports mfplat.dll
+          .\scripts\verify-build-env.ps1 -PeOnly -ExpectedTarget x86_64-pc-windows-gnu -BinaryPath target\x86_64-pc-windows-gnu\release\idock-desktop.exe -ForbidImports mfplat.dll

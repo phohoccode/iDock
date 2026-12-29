@@ -30,7 +30,7 @@
 
 Dự án kết hợp chiếu màn hình tăng tốc GPU, điều khiển chuột/bàn phím độ trễ thấp (gõ tiếng Việt `VNI`/`Telex` gốc và đồng bộ clipboard hai chiều), phát âm thanh iPhone ra loa Windows và truyền ảnh/tệp trực tiếp trong một Rust workspace.
 
-> **Bản phát hành hiện tại:** **`v0.7.1`** (`x86_64-pc-windows-gnu`). Hỗ trợ **Android (`adb` / `scrcpy v3.2`)** và **kiến trúc đa thiết bị nhiều cửa sổ đồng thời** hiện đang ở trạng thái **In Development** trên nhánh riêng `feat/android-multi-device` (chưa merge vào `main` và chưa phát hành).
+> **Bản ổn định mới nhất:** **`v0.7.1`** · **Bản thử nghiệm Beta (trên `main`):** **`v0.8.0-beta.1`** (`x86_64-pc-windows-gnu`), bổ sung ứng dụng Desktop Tauri v2 giao diện mới (`idock-desktop.exe`), hỗ trợ **Android (USB/Wi-Fi, âm thanh, truyền tệp qua `adb` / `scrcpy v3.2`)** và cơ chế chuyển máy đơn phiên tự động.
 
 ---
 
@@ -53,8 +53,9 @@ Dự án kết hợp chiếu màn hình tăng tốc GPU, điều khiển chuột
 | **HUD đo hiệu năng (`Ctrl+Shift+F`)** | Available | Xem FPS (nguồn/giải mã/hiển thị), bitrate, độ trễ giải mã/trình chiếu, A/V sync, HID `P50/P95/P99`, HTTP/2 stalls và tunnel retransmits. |
 | **Giao diện song ngữ (Việt / Anh)** | Available | Tự nhận diện ngôn ngữ Windows lần đầu; chuyển đổi bất cứ lúc nào trong **Control Hub → Cài đặt**. |
 | **Chế độ tương thích WDA** | Available | Backend WebDriverAgent (`iOS 15+`) tùy chọn dùng MJPEG + W3C Actions cho thiết bị đời cũ. |
-| **Hỗ trợ Android (`adb` / `scrcpy v3.2`)** | In Development | Đang phát triển trong `idock-android` trên nhánh `feat/android-multi-device` (chưa merge/chưa release). |
-| **Đa thiết bị nhiều cửa sổ** | In Development | Kiến trúc quản lý N phiên và nhiều cửa sổ đồng thời trên nhánh `feat/android-multi-device` (chưa merge/chưa release). |
+| **Hỗ trợ Android (`adb` / `scrcpy v3.2`)** | Beta (`v0.8.0-beta.1`) | Chiếu màn hình, điều khiển (`Auto / 60 / 90 / 120 FPS`), phát âm thanh Android 11+ qua WASAPI và truyền ảnh/tệp qua USB, ADB TCP/IP hoặc Gỡ lỗi không dây. |
+| **Ứng dụng Desktop mới (Tauri v2)** | Beta (`v0.8.0-beta.1`) | Giao diện Control Hub mới (`idock-desktop.exe`) tách luồng riêng cho engine chiếu màn hình `winit`/`wgpu` và tự động chuyển máy mượt. |
+| **Đa thiết bị nhiều cửa sổ** | Dự kiến | Nền tảng quản lý phiên và resource budget đã sẵn sàng; tạm khóa `1` phiên hoạt động trong `v0.8.0-beta.1` để tối ưu ổn định trước khi mở lại. |
 
 <sub>\* Bản phát hành đóng gói sẵn tùy chọn nhúng tối giản FFmpeg `n7.1.1` `libavcodec` tĩnh theo LGPL (`--features experimental-libavcodec-static`) để phát âm thanh ngay khi mở; build nguồn mặc định sẽ dùng `ffmpeg.exe` ngoài trên `PATH`.</sub>  
 <sub>\*\* Chế độ AirPlay 2 liên kết `shairplay` (`LGPL-3.0-or-later`), hiện đang chờ chủ dự án rà soát pháp lý/nguồn gốc trước khi phân phối nhị phân công khai. Xem [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) và [docs/release/third-party-policy.md](docs/release/third-party-policy.md).</sub>
@@ -87,7 +88,7 @@ Dự án kết hợp chiếu màn hình tăng tốc GPU, điều khiển chuột
 | **AirPlay (Chỉ xem)** | iPhone, `iOS 17+` | Cùng mạng Wi-Fi | Chỉ xem | Không | Có (WASAPI) | Không cần Chế độ nhà phát triển |
 | **Tương thích (WDA)** | iPhone, `iOS 15+` | USB hoặc Wi-Fi | Chuột, zoom, Unicode/IME | Hai chiều (văn bản) | Không | WebDriverAgent đã ký |
 | **Chế độ thử (`idock demo`)** | Không cần điện thoại | Cục bộ | Mô phỏng | Không | Không | Không |
-| **Android** *(In Development)* | Android (`adb` + `scrcpy v3.2`) | USB *(nhánh `feat/android-multi-device`)* | Đang hoàn thiện | Đang hoàn thiện | Dự kiến | Chưa có trong `v0.7.1` |
+| **Android (`idock-android`)** *(Beta)* | Android (`adb` + `scrcpy v3.2`, âm thanh cần Android 11+) | USB, ADB TCP/IP hoặc Gỡ lỗi không dây (Android 11+) | Chuột, kéo, cuộn, zoom, nút `Quay lại/Home/Đa nhiệm/Tắt màn` | Hai chiều | Có (Android 11+, WASAPI) | Gỡ lỗi USB (cài `adb`/`scrcpy-server` 1 chạm qua Doctor) |
 
 Xem chi tiết codec, Windows N và driver tại [COMPATIBILITY.md](COMPATIBILITY.md).
 

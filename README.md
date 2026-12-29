@@ -30,7 +30,7 @@ High-performance, open-source mobile screen mirroring, remote control, PC audio,
 
 It combines GPU-accelerated screen mirroring, low-latency mouse and keyboard control (including native Vietnamese `VNI`/`Telex` input and two-way clipboard sync), Windows PC audio playback, and direct photo/file transfer in one Rust workspace.
 
-> **Current release:** **`v0.7.1`** (`x86_64-pc-windows-gnu`). Support for **Android (`adb` / `scrcpy v3.2`)** and **multi-device simultaneous windows** is currently **in development** on the unmerged `feat/android-multi-device` branch and is not part of `v0.7.1`.
+> **Latest stable release:** **`v0.7.1`** · **Beta pre-release (in testing on `main`):** **`v0.8.0-beta.1`** (`x86_64-pc-windows-gnu`), introducing the new Apple-style Tauri v2 Desktop App (`idock-desktop.exe`), **Android USB/Wi-Fi mirroring, control, audio & file transfer (`adb` / `scrcpy v3.2`)**, and single-active-session auto-switch stabilization.
 
 ---
 
@@ -53,8 +53,9 @@ It combines GPU-accelerated screen mirroring, low-latency mouse and keyboard con
 | **Live Performance HUD (`Ctrl+Shift+F`)** | Available | Shows real-time FPS (source/decoded/presented), bitrate, decode/present latency, A/V sync, HID `P50/P95/P99`, HTTP/2 stalls, and tunnel retransmissions. |
 | **Bilingual UI (English & Vietnamese)** | Available | Auto-detects Windows display language on first launch; switch anytime in **Control Hub → Settings**. |
 | **Legacy WDA Compatibility Mode** | Available | Optional WebDriverAgent (`iOS 15+`) MJPEG + W3C Actions backend for older devices or custom setups. |
-| **Android Support (`adb` / `scrcpy v3.2`)** | In Development | Being built in `idock-android` on branch `feat/android-multi-device` (not yet merged to `main` or released). |
-| **Multi-Device Simultaneous Windows** | In Development | N-device session and window architecture on branch `feat/android-multi-device` (not yet merged to `main` or released). |
+| **Android Support (`adb` / `scrcpy v3.2`)** | Beta (`v0.8.0-beta.1`) | Mirror, control (`Auto / 60 / 90 / 120 FPS`), stream Android 11+ audio over WASAPI, and transfer photos/files over USB, ADB TCP/IP, or Wireless Debugging. |
+| **Apple-Style Desktop App (Tauri v2)** | Beta (`v0.8.0-beta.1`) | Redesigned Control Hub (`idock-desktop.exe`) paired with a dedicated-thread native `winit`/`wgpu` floating mirror engine and seamless single-device Auto-Switch. |
+| **Multi-Device Simultaneous Windows** | Planned | Core session/budget architecture is in place; currently capped at `1` active session in `v0.8.0-beta.1` for stability before re-enabling N-device concurrency. |
 
 <sub>\* Release binaries optionally embed minimal LGPL FFmpeg `n7.1.1` `libavcodec` statically (`--features experimental-libavcodec-static`) for out-of-the-box AAC/AAC-ELD audio decoding; default source builds fall back to external `ffmpeg.exe` on `PATH`.</sub>  
 <sub>\*\* AirPlay 2 uses `shairplay` (`LGPL-3.0-or-later`), which is subject to pending legal/provenance review for public binary redistribution. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/release/third-party-policy.md](docs/release/third-party-policy.md).</sub>
@@ -87,7 +88,7 @@ It combines GPU-accelerated screen mirroring, low-latency mouse and keyboard con
 | **AirPlay (View-Only)** | iPhone, `iOS 17+` | Same Wi-Fi LAN | View only | No | Yes (WASAPI) | No Developer Mode needed |
 | **Compatibility (WDA)** | iPhone, `iOS 15+` | USB or Wi-Fi | Mouse, zoom, Unicode/IME | Two-way text | No | Signed WebDriverAgent |
 | **Demo Mode (`idock demo`)** | No phone needed | Local | Simulated | No | No | None |
-| **Android** *(In Development)* | Android (`adb` + `scrcpy v3.2`) | USB *(branch `feat/android-multi-device`)* | In progress | In progress | Planned | Not in `v0.7.1` release |
+| **Android (`idock-android`)** *(Beta)* | Android (`adb` + `scrcpy v3.2`, audio requires Android 11+) | USB, ADB TCP/IP, or Wireless Debugging (Android 11+) | Mouse, drag, scroll, pinch, `Back/Home/Recents/Screen Off`, clipboard | Two-way | Yes (Android 11+, WASAPI) | USB Debugging (+ optional `adb` / `scrcpy-server v3.2` via Doctor) |
 
 See [COMPATIBILITY.md](COMPATIBILITY.md) for codec, Windows N, and driver details.
 

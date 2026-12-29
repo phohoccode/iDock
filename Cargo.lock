@@ -2863,7 +2863,7 @@ dependencies = [
 
 [[package]]
 name = "idock-android"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2881,7 +2881,7 @@ dependencies = [
 
 [[package]]
 name = "idock-cli"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2903,7 +2903,7 @@ dependencies = [
 
 [[package]]
 name = "idock-core"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "async-trait",
  "serde",
@@ -2914,7 +2914,7 @@ dependencies = [
 
 [[package]]
 name = "idock-desktop"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "idock-cli",
  "idock-core",
@@ -2932,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "idock-diagnostics"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "chrono",
  "idock-android",
@@ -2949,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "idock-input"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "arboard",
  "async-trait",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "idock-ios"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "async-trait",
  "idevice",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "idock-tui"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "crossterm",
  "idock-core",
@@ -2991,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "idock-video"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3011,7 +3011,7 @@ dependencies = [
 
 [[package]]
 name = "idock-window"
-version = "0.7.1"
+version = "0.8.0-beta.1"
 dependencies = [
  "bytemuck",
  "chrono",

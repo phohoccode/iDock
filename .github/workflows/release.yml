@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       target_version:
-        description: "Exact SemVer version matching Cargo.toml (e.g. 0.3.0)"
+        description: "Exact SemVer version matching Cargo.toml (e.g. 0.8.0-beta.1 or 0.8.0)"
         required: true
         type: string
       dry_run:
@@ -22,6 +22,11 @@ on:
         type: boolean
       draft_release:
         description: "Publish GitHub Release as Draft (keeps private until license clearance & final review)"
+        required: true
+        default: true
+        type: boolean
+      prerelease:
+        description: "Mark GitHub Release as Pre-release / Beta (auto-enabled whenever target_version contains '-')"
         required: true
         default: true
         type: boolean
@@ -46,6 +51,7 @@ jobs:
       release_version: ${{ steps.check_version.outputs.version }}
       release_tag: ${{ steps.check_version.outputs.tag }}
       source_sha: ${{ steps.check_version.outputs.source_sha }}
+      is_prerelease: ${{ steps.check_version.outputs.is_prerelease }}
     steps:
       - name: Checkout exact SHA (read-only, no persisted credentials)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -58,16 +64,19 @@ jobs:
         shell: pwsh
         env:
           INPUT_VERSION: ${{ inputs.target_version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           $ver = $env:INPUT_VERSION.Trim().TrimStart("v")
-          if ($ver -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
-            throw "Invalid target_version '$($env:INPUT_VERSION)'. Expected strict SemVer X.Y.Z."
+          if ($ver -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$') {
+            throw "Invalid target_version '$($env:INPUT_VERSION)'. Expected SemVer X.Y.Z or X.Y.Z-prerelease (e.g. 0.8.0-beta.1)."
           }
           foreach ($part in @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])) {
             if ($part -gt 65535) { throw "Version component $part exceeds Windows PE u16 limit (65535)." }
           }
+          $hasPrereleaseSuffix = [bool]$Matches[4]
+          $isPrerelease = if ($hasPrereleaseSuffix -or $env:INPUT_PRERELEASE -eq "true") { "true" } else { "false" }
           $cargoToml = Get-Content "Cargo.toml" -Raw
-          if ($cargoToml -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') {
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"') {
             throw "Could not parse workspace version from Cargo.toml"
           }
           $cargoVer = $Matches[1]
@@ -83,7 +92,8 @@ jobs:
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "source_sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "[OK] Candidate validated: version=$ver tag=$tag sha=$sha"
+          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "[OK] Candidate validated: version=$ver tag=$tag sha=$sha prerelease=$isPrerelease"
 
       - name: Install pinned Rust GNU toolchain (1.100.1)
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -95,6 +105,20 @@ jobs:
       - name: Provision pinned MinGW and Inno Setup compilers
         shell: pwsh
         run: .\scripts\install-ci-windows-tools.ps1 -IncludeInnoSetup
+
+      - name: Setup Node.js 22 for Desktop UI (apps/desktop)
+        uses: actions/setup-node@39370e3970a6d050fd481d890b2ea34778fd09d6 # v4.1.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Build Desktop UI frontend (apps/desktop)
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
 
       - name: Build Minimal LGPL FFmpeg n7.1.1 static libavcodec (optional out-of-the-box audio)
         if: ${{ inputs.embed_libavcodec == true }}
@@ -235,7 +259,7 @@ jobs:
           name: "iDock ${{ needs.build-and-validate.outputs.release_tag }} — Windows x64"
           body_path: dist/RELEASE_NOTES.md
           draft: ${{ inputs.draft_release }}
-          prerelease: false
+          prerelease: ${{ needs.build-and-validate.outputs.is_prerelease == 'true' }}
           files: |
             dist/iDock-${{ needs.build-and-validate.outputs.release_tag }}-windows-x64-setup.exe
             dist/iDock-${{ needs.build-and-validate.outputs.release_tag }}-windows-x64-portable.zip

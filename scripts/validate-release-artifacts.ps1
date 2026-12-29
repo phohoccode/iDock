@@ -94,7 +94,7 @@ try {
                     [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tempExe, $true)
                 }
             }
-            $requiredZipEntries = @("idock.exe", "README.md", "COMPATIBILITY.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.txt")
+            $requiredZipEntries = @("idock-desktop.exe", "WebView2Loader.dll", "idock.exe", "README.md", "COMPATIBILITY.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.txt")
             foreach ($need in $requiredZipEntries) {
                 if ($need -notin $entryNames) {
                     throw "Portable ZIP is missing required file: $need"
@@ -104,7 +104,7 @@ try {
             if ($zipExeHash -ne $standaloneHash) {
                 throw "Portable ZIP idock.exe SHA-256 ($zipExeHash) differs from standalone EXE ($standaloneHash)!"
             }
-            Write-Host "  [ZIP OK] All 6 required entries present & idock.exe matches standalone SHA-256." -ForegroundColor Green
+            Write-Host "  [ZIP OK] All $($requiredZipEntries.Count) required entries present (including idock-desktop.exe + WebView2Loader.dll) & idock.exe matches standalone SHA-256." -ForegroundColor Green
         } finally {
             if (Test-Path $tempExe) { Remove-Item $tempExe -Force -ErrorAction SilentlyContinue }
         }

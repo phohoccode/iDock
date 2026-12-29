@@ -130,13 +130,14 @@ try {
         Assert-BuildEnvironment -RepoRoot $repoRoot -ExpectedTarget $ExpectedTarget -RequireIscc:$RequireIscc
     }
 
-    # Read the expected version for the PE metadata check.
+    # Read the expected version for the PE metadata check (supports stable X.Y.Z and prerelease X.Y.Z-beta.1).
     $cargoToml = Get-Content (Join-Path $repoRoot "Cargo.toml") -Raw
-    if ($cargoToml -notmatch '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"') {
+    if ($cargoToml -notmatch '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?"') {
         throw "Failed to parse workspace SemVer from Cargo.toml"
     }
-    $expectedVer = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
-    $expectedFileVer = "$expectedVer.0"
+    $expectedCoreVer = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+    $expectedVer = if ($Matches[4]) { "$expectedCoreVer-$($Matches[4])" } else { $expectedCoreVer }
+    $expectedFileVer = "$expectedCoreVer.0"
     Write-Host "  Workspace Version : $expectedVer (target=$ExpectedTarget)"
 
     if ($BinaryPath) {
@@ -162,8 +163,9 @@ try {
         if ($vi.ProductVersion -ne $expectedVer) {
             throw "PE ProductVersion mismatch: expected '$expectedVer', got '$($vi.ProductVersion)'"
         }
-        if ($vi.FileVersion -ne $expectedFileVer) {
-            throw "PE FileVersion mismatch: expected '$expectedFileVer', got '$($vi.FileVersion)'"
+        $allowedFileVersions = @($expectedFileVer, $expectedCoreVer, $expectedVer)
+        if ($vi.FileVersion -notin $allowedFileVersions) {
+            throw "PE FileVersion mismatch: expected one of '$($allowedFileVersions -join "', '")', got '$($vi.FileVersion)'"
         }
 
         $objOut = & objdump -p $resolvedBin

@@ -1,6 +1,6 @@
 # Compatibility Matrix
 
-This matrix reflects **iDock `v0.7.1`** on [GitHub Releases](https://github.com/phohoccode/iDock/releases). Each release attaches `artifact-manifest.json`, `SHA256SUMS.txt`, `compliance-report.json`, and `sbom.cdx.json`.
+This matrix reflects **iDock `v0.8.0-beta.1`** *(Beta pre-release; latest stable: `v0.7.1`)* on [GitHub Releases](https://github.com/phohoccode/iDock/releases). Each release attaches `artifact-manifest.json`, `SHA256SUMS.txt`, `compliance-report.json`, and `sbom.cdx.json`.
 
 ---
 
@@ -12,7 +12,7 @@ This matrix reflects **iDock `v0.7.1`** on [GitHub Releases](https://github.com/
 | **AirPlay 2 (View-Only)** | Experimental\* | iPhone, `iOS 17+` | Same Wi-Fi LAN | View only | No | Yes (`AAC-ELD` / `ALAC` → WASAPI) | No Developer Mode required |
 | **Compatibility (WDA)** | Available | iPhone, `iOS 15+` | USB or Wi-Fi | Mouse, zoom, Unicode/IME | Two-way text | No | Signed WebDriverAgent (`iOS 16+` requires Dev Mode for dev signing) |
 | **Offline Demo (`idock demo`)** | Available | No phone required | Local | Simulated | No | No | None |
-| **Android (`idock-android`)** | In Development | Android (`adb` + `scrcpy v3.2`) | USB *(branch `feat/android-multi-device`)* | In progress | In progress | Planned | Not in `v0.7.1` |
+| **Android (`idock-android`)** | Beta (`v0.8.0-beta.1`) | Android (`adb` + `scrcpy v3.2`, audio requires Android 11+) | USB, ADB TCP/IP, or Wireless Debugging (Android 11+) | Mouse, drag, scroll, pinch, `Back/Home/Recents/Screen Off`, `Auto/60/90/120 FPS` | Two-way (`Ctrl+C/V/X`) | Yes (Android 11+, 48 kHz WASAPI) | USB Debugging (`adb` & pinned `scrcpy-server v3.2`; optional for iPhone-only users) |
 
 <sub>\* AirPlay 2 uses `shairplay` (`LGPL-3.0-or-later`), currently gated under pending legal/provenance review for public redistribution — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).</sub>
 
@@ -24,7 +24,9 @@ This matrix reflects **iDock `v0.7.1`** on [GitHub Releases](https://github.com/
 | --- | --- | --- |
 | Operating System | Windows 10 / 11 (x64) | Tested target: `x86_64-pc-windows-gnu`. macOS and Linux are not currently supported. |
 | GPU & Driver | DirectX 12 or Vulkan | Required for `wgpu` rendering of the Control Hub and floating phone window. |
-| USB Transport (iOS) | Apple Devices (Microsoft Store) or iTunes | Provides `usbmuxd` on `127.0.0.1:27015`. |
+| Desktop UI Runtime | Microsoft Edge WebView2 Runtime (built into Windows 11 & updated Windows 10) | Required by `idock-desktop.exe` (bundled with `WebView2Loader.dll`). Classic `idock.exe` CLI/egui hub works without WebView2. |
+| USB Transport (iOS) | Apple Devices (Microsoft Store) or iTunes | Provides `usbmuxd` on `127.0.0.1:27015`. Not required for Android-only users. |
+| USB / Wi-Fi Transport (Android) | Android Platform Tools (`adb`) + pinned `scrcpy-server v3.2` | Optional — never required for iPhone-only users. Installable on demand via `Doctor → Auto-Fix`. |
 | Video Decode | Windows Media Foundation (`H.264` / `HEVC`) | Install **HEVC Video Extensions** if missing. On Windows N editions, install the **Media Feature Pack** and reboot. |
 | Hardware Acceleration | `D3D11VA` / DXVA (when supported by GPU/driver) | Falls back safely to software decoding when unavailable; reduced-copy paths still perform a staging readback. |
 | Audio Decoder | Static LGPL FFmpeg `n7.1.1` `libavcodec` *(embedded in release builds with `experimental-libavcodec-static`)* | Default source builds without that feature fall back to external `ffmpeg.exe` on `PATH` (or alongside `idock.exe`). |

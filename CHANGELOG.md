@@ -6,10 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### In Development (Not merged to `main` / Not released)
-- Work in progress on branch `feat/android-multi-device`:
-  - `idock-android` crate with pure-Rust ADB smart-socket client and pinned `scrcpy-server v3.2` (SHA-256 verified) USB mirroring and control.
-  - Multi-device N-window architecture with independent session lifecycles and clipboard loop guards.
+## [0.8.0-beta.1] - 2026-12-29 *(Pre-release / Beta)*
+
+### Added
+- **New Apple-Style Desktop App (`idock-desktop` / `apps/desktop`):** Tauri v2 + React 19 + Tailwind CSS v4 Control Hub with centered Dynamic Island status pill, responsive maximize support, collapsible Mini Bar, quick hardware controls, live audio controls, bilingual Vietnamese/English UI, and AirDrop-style drag-and-drop overlay, backed by a dedicated-thread native `winit`/`wgpu` mirror engine (`idock-mirror-loop`).
+- **Android Mirroring, Control, Audio & File Bridge (`idock-android`):**
+  - Pure-Rust ADB smart-socket client with pinned `scrcpy-server v3.2` (SHA-256 verified), USB, ADB TCP/IP, Android 11+ Wireless Debugging (mDNS), Auto-Reconnect, and strict `PhysicalDeviceId` deduplication.
+  - Separate Android `Auto / 60 / 90 / 120 FPS` and `Native / Max size 1600 px / 1280 px` settings (`90 FPS` verified on OPPO Reno 6 5G over Wi-Fi at `Max size 1600 px`; `120 FPS` real-device verification pending).
+  - Android 11+ 48 kHz stereo audio over WASAPI with automatic video-only fallback on Android < 11.
+  - Native Android File & Media Bridge (`/sdcard/DCIM`, `/sdcard/Pictures`, `/sdcard/Movies`, `/sdcard/Download/iDock`), strict USB/Wi-Fi transport selection, hot-plug sync, and Wi-Fi thumbnail throttling during active mirroring.
+  - 4-layer Android diagnostics checks, ADB auto-fix helpers, and smart platform filters in `Doctor`.
+- **Release Packaging & Build Workflow:** Upgraded `release.ps1`, `release.yml`, `ci.yml`, `validate-release-artifacts.ps1`, and `idock.iss` to build and package `idock-desktop.exe` (+ `WebView2Loader.dll`) as the default GUI app alongside `idock.exe`, plus SemVer pre-release/beta tag support and faster Rust dev builds (`line-tables-only`, bundled `ld.lld`, portable `.cargo/config.toml` aliases).
+
+### Changed & Fixed
+- **Single-Active-Session Auto-Switch (`MAX_CONCURRENT_SESSIONS = 1`):** Enforced single active mirror session with global `session_transition_lock`, synchronous `oneshot` open/close barriers in `PhoneWindowManagerHandle`, automatic `release_active_touch()` on window shutdown, `180 ms` teardown settle, and `ClipboardLoopGuard` cleanup (preserving multi-session core primitives for future re-enablement).
+- **Android Wi-Fi Smoothness & Frame Pacing:** Bounded TCP backpressure with 2-second IDR cadence, 64 KiB buffered readers, zero-wait `TouchMove` coalescing, fixed mouse-drag frame starvation on Windows `WM_MOUSEMOVE`, and audio overrun storm mitigation.
 
 ## [0.7.1] - 2026-12-28
 

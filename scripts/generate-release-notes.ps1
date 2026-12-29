@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Builds the GitHub release body from reviewed notes for the exact tag and the packaged SHA-256 list.
 #>
@@ -13,8 +13,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-if ($Tag -notmatch '^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-    throw "Expected a stable SemVer release tag."
+if ($Tag -notmatch '^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$') {
+    throw "Expected a valid SemVer release tag (e.g. v0.8.0 or v0.8.0-beta.1)."
 }
 if (-not $Tag.StartsWith("v")) { $Tag = "v$Tag" }
 

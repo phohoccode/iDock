@@ -38,10 +38,11 @@ $stageDir = Join-Path $distDir "stage-$runId"
 try {
     $cargoTomlPath = Join-Path $repoRoot "Cargo.toml"
     $cargoToml = [System.IO.File]::ReadAllText($cargoTomlPath, [System.Text.UTF8Encoding]::new($false))
-    if ($cargoToml -notmatch '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"') {
+    if ($cargoToml -notmatch '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?"') {
         throw "Could not parse workspace SemVer from Cargo.toml"
     }
-    $ver = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+    $coreVer = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+    $ver = if ($Matches[4]) { "$coreVer-$($Matches[4])" } else { $coreVer }
     $tag = "v$ver"
 
     $sourceSha = "unknown"
@@ -86,13 +87,39 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Feature-enabled idock-video tests failed (exit $LASTEXITCODE)" }
     }
 
-    # 4. Build optimized release binary & discover exact executable path from Cargo JSON output
+    # 4. Build Desktop frontend (apps/desktop) & optimized release binaries (idock.exe + idock-desktop.exe)
+    $desktopUiDir = Join-Path $repoRoot "apps\desktop"
+    $desktopDistDir = Join-Path $desktopUiDir "dist"
+    if (-not $SkipBuild) {
+        Write-Host "==> Building Desktop UI frontend (apps/desktop)..." -ForegroundColor Cyan
+        Push-Location $desktopUiDir
+        try {
+            if (-not (Test-Path (Join-Path $desktopUiDir "node_modules"))) {
+                & npm ci
+                if ($LASTEXITCODE -ne 0) { throw "npm ci failed in apps/desktop (exit $LASTEXITCODE)" }
+            }
+            & npm run build
+            if ($LASTEXITCODE -ne 0) { throw "npm run build failed in apps/desktop (exit $LASTEXITCODE)" }
+        } finally {
+            Pop-Location
+        }
+    }
+    if (-not (Test-Path (Join-Path $desktopDistDir "index.html"))) {
+        throw "Desktop UI dist is missing at $desktopDistDir. Run 'npm run build' in apps/desktop."
+    }
+
     $env:IDOCK_EXPORT_ICO_PATH = $icoExport
     $exeSrc = ""
+    $desktopExeSrc = ""
+    $desktopFeatureArgs = if ($CargoFeatures) {
+        @("--features", (($CargoFeatures -split ',' | ForEach-Object { "idock-desktop/$($_.Trim())" }) -join ','))
+    } else {
+        @()
+    }
     if (-not $SkipBuild) {
-        Write-Host "==> Building locked release binary (idock.exe$(if ($CargoFeatures) { " --features $CargoFeatures" }))..." -ForegroundColor Cyan
+        Write-Host "==> Building locked release binaries (idock.exe + idock-desktop.exe$(if ($CargoFeatures) { " --features $CargoFeatures" }))..." -ForegroundColor Cyan
         $cargoJson = & cargo build --locked --release -p idock-cli --bin idock --message-format=json @featureArgs @targetArgs
-        if ($LASTEXITCODE -ne 0) { throw "Cargo release build failed (exit $LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0) { throw "Cargo release build (idock-cli) failed (exit $LASTEXITCODE)" }
 
         foreach ($line in $cargoJson) {
             if ($line -and $line.StartsWith("{")) {
@@ -102,21 +129,52 @@ try {
                 }
             }
         }
+
+        $desktopJson = & cargo build --locked --release -p idock-desktop --bin idock-desktop --message-format=json @desktopFeatureArgs @targetArgs
+        if ($LASTEXITCODE -ne 0) { throw "Cargo release build (idock-desktop) failed (exit $LASTEXITCODE)" }
+
+        foreach ($line in $desktopJson) {
+            if ($line -and $line.StartsWith("{")) {
+                $msg = $line | ConvertFrom-Json
+                if ($msg.reason -eq "compiler-artifact" -and $msg.target.name -eq "idock-desktop" -and $msg.executable) {
+                    $desktopExeSrc = $msg.executable
+                }
+            }
+        }
     } else {
         $metadata = & cargo metadata --locked --no-deps --format-version 1
         if ($LASTEXITCODE -ne 0) { throw "Could not resolve Cargo's target directory (exit $LASTEXITCODE)." }
         $targetDir = ($metadata | ConvertFrom-Json).target_directory
         $exeSrc = Join-Path $targetDir "$Target\release\idock.exe"
+        $desktopExeSrc = Join-Path $targetDir "$Target\release\idock-desktop.exe"
     }
 
     if (-not $exeSrc -or -not (Test-Path $exeSrc)) {
         throw "Could not resolve freshly built idock.exe from Cargo output (resolved='$exeSrc')."
     }
-    Write-Host "  [OK] Resolved exact built binary: $exeSrc" -ForegroundColor Green
+    if (-not $desktopExeSrc -or -not (Test-Path $desktopExeSrc)) {
+        throw "Could not resolve freshly built idock-desktop.exe from Cargo output (resolved='$desktopExeSrc')."
+    }
+    Write-Host "  [OK] Resolved exact built binaries: $exeSrc & $desktopExeSrc" -ForegroundColor Green
+
+    $desktopDir = Split-Path -Parent $desktopExeSrc
+    $webview2DllSrc = Join-Path $desktopDir "WebView2Loader.dll"
+    if (-not (Test-Path $webview2DllSrc)) {
+        $foundDll = Get-ChildItem -Path (Join-Path $desktopDir "build") -Filter "WebView2Loader.dll" -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*x64*" } |
+            Select-Object -First 1
+        if ($foundDll) { $webview2DllSrc = $foundDll.FullName }
+    }
+    if (-not (Test-Path $webview2DllSrc)) {
+        throw "Required x64 WebView2Loader.dll not found alongside $desktopExeSrc or under its build/ directory."
+    }
 
     # Verify PE metadata & zero eager mfplat.dll import BEFORE staging
     & (Join-Path $PSScriptRoot "verify-build-env.ps1") -ExpectedTarget $Target -BinaryPath $exeSrc -ForbidImports "mfplat.dll"
-    if ($LASTEXITCODE -ne 0) { throw "Built PE validation failed." }
+    if ($LASTEXITCODE -ne 0) { throw "Built PE validation failed for idock.exe." }
+
+    & (Join-Path $PSScriptRoot "verify-build-env.ps1") -PeOnly -ExpectedTarget $Target -BinaryPath $desktopExeSrc -ForbidImports "mfplat.dll"
+    if ($LASTEXITCODE -ne 0) { throw "Built PE validation failed for idock-desktop.exe." }
 
     # 5. Stage immutable files into unique staging folder
     Write-Host "==> Staging immutable candidate payload..." -ForegroundColor Cyan
@@ -124,6 +182,8 @@ try {
     New-Item -ItemType Directory -Force -Path $stagePayloadDir | Out-Null
 
     Copy-Item $exeSrc (Join-Path $stagePayloadDir "idock.exe") -Force
+    Copy-Item $desktopExeSrc (Join-Path $stagePayloadDir "idock-desktop.exe") -Force
+    Copy-Item $webview2DllSrc (Join-Path $stagePayloadDir "WebView2Loader.dll") -Force
     Copy-Item (Join-Path $repoRoot "README.md") (Join-Path $stagePayloadDir "README.md") -Force
     Copy-Item (Join-Path $repoRoot "COMPATIBILITY.md") (Join-Path $stagePayloadDir "COMPATIBILITY.md") -Force
     Copy-Item (Join-Path $repoRoot "LICENSE-MIT") (Join-Path $stagePayloadDir "LICENSE-MIT") -Force
@@ -157,6 +217,7 @@ try {
         $issPath = Join-Path $repoRoot "packaging\windows\idock.iss"
         $isccArgs = @(
             "/DAppVersion=$ver",
+            "/DCoreVersion=$coreVer",
             "/DSourceDir=$stagePayloadDir",
             "/DOutputDir=$distDir",
             "/DOutputBaseFilename=iDock-$tag-windows-x64-setup"
