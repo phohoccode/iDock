@@ -501,7 +501,7 @@ impl MultiDeviceResourceBudget {
             (DevicePlatform::Android, 1) => SessionBudgetAllocation {
                 target_fps: req_fps,
                 android_bitrate_mbps: req_br,
-                compressed_queue_frames: 6,
+                compressed_queue_frames: if req_fps >= 75 { 8 } else { 6 },
                 compressed_queue_bytes: 4 * 1024 * 1024,
                 input_queue_soft_cap: 256,
                 active_sessions: n,
@@ -513,7 +513,7 @@ impl MultiDeviceResourceBudget {
                 } else {
                     req_br.min(10)
                 },
-                compressed_queue_frames: 6,
+                compressed_queue_frames: if focused && req_fps >= 75 { 8 } else { 6 },
                 compressed_queue_bytes: 4 * 1024 * 1024,
                 input_queue_soft_cap: 256,
                 active_sessions: n,

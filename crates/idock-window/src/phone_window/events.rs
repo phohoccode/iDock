@@ -51,45 +51,51 @@ impl PhoneWindow {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x, position.y);
 
-                let hit = self.hit_test(position.x, position.y);
-                let new_hover_close = if hit == ChassisHit::CloseButton {
-                    1.0
-                } else {
-                    0.0
-                };
-                let new_hover_button = match hit {
-                    ChassisHit::VolumeUp => 1.0,
-                    ChassisHit::VolumeDown => 2.0,
-                    ChassisHit::PowerLock => 3.0,
-                    ChassisHit::MuteSwitch => 4.0,
-                    _ => 0.0,
-                };
-                let visual_changed = (new_hover_close - self.hover_close).abs() > 0.01
-                    || (new_hover_button - self.hover_button).abs() > 0.01;
-                self.hover_close = new_hover_close;
-                self.hover_button = new_hover_button;
+                // Skip bezel/button hit-testing while actively dragging inside the screen so
+                // 250-1000 Hz mouse moves pay zero unnecessary layout/cursor work.
+                if self.left_press.is_none() {
+                    let hit = self.hit_test(position.x, position.y);
+                    let new_hover_close = if hit == ChassisHit::CloseButton {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    let new_hover_button = match hit {
+                        ChassisHit::VolumeUp => 1.0,
+                        ChassisHit::VolumeDown => 2.0,
+                        ChassisHit::PowerLock => 3.0,
+                        ChassisHit::MuteSwitch => 4.0,
+                        _ => 0.0,
+                    };
+                    let visual_changed = (new_hover_close - self.hover_close).abs() > 0.01
+                        || (new_hover_button - self.hover_button).abs() > 0.01;
+                    self.hover_close = new_hover_close;
+                    self.hover_button = new_hover_button;
 
-                let cursor = match hit {
-                    ChassisHit::CloseButton
-                    | ChassisHit::MuteSwitch
-                    | ChassisHit::VolumeUp
-                    | ChassisHit::VolumeDown
-                    | ChassisHit::PowerLock => CursorIcon::Pointer,
-                    ChassisHit::BezelDrag => CursorIcon::Grab,
-                    _ => CursorIcon::Default,
-                };
-                if cursor != self.last_cursor {
-                    self.last_cursor = cursor;
-                    self.window.set_cursor(cursor);
-                }
-                if visual_changed {
-                    self.window.request_redraw();
+                    let cursor = match hit {
+                        ChassisHit::CloseButton
+                        | ChassisHit::MuteSwitch
+                        | ChassisHit::VolumeUp
+                        | ChassisHit::VolumeDown
+                        | ChassisHit::PowerLock => CursorIcon::Pointer,
+                        ChassisHit::BezelDrag => CursorIcon::Grab,
+                        _ => CursorIcon::Default,
+                    };
+                    if cursor != self.last_cursor {
+                        self.last_cursor = cursor;
+                        self.window.set_cursor(cursor);
+                    }
+                    if visual_changed {
+                        self.window.request_redraw();
+                    }
                 }
 
+                let move_interval = Duration::from_millis(touch_move_interval_ms(
+                    self.options.platform,
+                    self.options.is_wifi,
+                ));
                 if let Some(press) = self.left_press.as_mut() {
-                    if press.live_touch_active
-                        && press.last_move_sent.elapsed() >= Duration::from_millis(4)
-                    {
+                    if press.live_touch_active && press.last_move_sent.elapsed() >= move_interval {
                         press.last_move_sent = Instant::now();
                         let pos = self.cursor_pos;
                         let ios_pt = self.window_to_ios_clamped(pos.0, pos.1);
@@ -550,93 +556,129 @@ impl PhoneWindow {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Some(min_dt) = self.min_present_interval {
-                    if self.last_present_at.elapsed() < min_dt {
-                        return outcome;
-                    }
-                }
-                self.poll_latest_frame();
-                self.refresh_title();
-
-                let present_t0 = Instant::now();
-                let hud_lines = if self.hud_overlay_enabled {
-                    Some(self.hud_lines.as_slice())
-                } else {
-                    None
-                };
-                let scale_factor = self.window.scale_factor() as f32;
-                let is_android = self.options.platform == DevicePlatform::Android;
-                match self.gpu.render(
-                    self.layout,
-                    self.orientation,
-                    self.hover_close,
-                    self.hover_button,
-                    self.pressed_button,
-                    self.pending_present_id,
-                    self.last_uploaded_id.is_some(),
-                    hud_lines,
-                    scale_factor,
-                    is_android,
-                ) {
-                    Ok(render_outcome) => {
-                        let present_done = Instant::now();
-                        self.last_present_at = present_done;
-                        let present_ms =
-                            present_done.duration_since(present_t0).as_secs_f32() * 1000.0;
-                        let mut source_dt_ms: Option<f32> = None;
-                        if let RenderOutcome::NewFrameSubmitted(media_id) = render_outcome {
-                            self.frame_pacer.on_presented(present_done);
-                            if let Some((cur_ts, cur_hz)) = self.pending_present_source_ts.take() {
-                                if let Some((prev_ts, prev_hz)) = self.last_presented_source_ts {
-                                    if prev_hz == cur_hz && cur_hz > 0 {
-                                        let delta = cur_ts.wrapping_sub(prev_ts);
-                                        if delta > 0 && delta < (cur_hz as i64) * 2 {
-                                            source_dt_ms = Some(
-                                                (delta as f64 / cur_hz as f64 * 1000.0) as f32,
-                                            );
-                                        }
-                                    }
-                                }
-                                self.last_presented_source_ts = Some((cur_ts, cur_hz));
-                            }
-                            if let Some(ingress_at) = self.pending_present_ingress.take() {
-                                self.telemetry.record_frame_age(
-                                    present_done
-                                        .saturating_duration_since(ingress_at)
-                                        .as_secs_f32()
-                                        * 1000.0,
-                                );
-                            }
-                            if let (Some(ref sync), Some(ntp_us)) =
-                                (&self.av_sync, self.pending_present_ntp_us.take())
-                            {
-                                let dec = sync.update_video(ClockAnchor {
-                                    epoch: media_id.epoch.max(1),
-                                    provenance: self.pending_present_provenance,
-                                    media_time_us: ntp_us,
-                                    host_time_us: sync.host_time_us_at(present_done),
-                                });
-                                self.telemetry.set_av_sync_full(
-                                    dec.state.as_str(),
-                                    dec.offset_ms,
-                                    Some(dec.drift_ppm),
-                                );
-                            }
-                            self.pending_present_id = None;
-                        }
-                        self.telemetry.record_render_outcome_with_source_dt(
-                            render_outcome,
-                            present_ms,
-                            source_dt_ms,
-                        );
-                    }
-                    Err(e) => {
-                        warn!("GPU render warning: {e}");
-                    }
-                }
+                self.present_frame(true);
             }
             _ => {}
         }
         outcome
+    }
+
+    /// Presents the latest decoded video frame (or forces a UI/chrome redraw when `force_redraw`
+    /// is true). Calling `present_frame(false)` directly from `UserEvent::PhoneFrameReady`
+    /// bypasses Windows `WM_PAINT` starvation during 250-1000 Hz `WM_MOUSEMOVE` pointer drags.
+    pub(crate) fn present_frame(&mut self, force_redraw: bool) -> bool {
+        if let Some(min_dt) = self.min_present_interval {
+            if self.last_present_at.elapsed() < min_dt {
+                return false;
+            }
+        }
+        self.poll_latest_frame();
+        if !force_redraw && self.pending_present_id.is_none() {
+            return false;
+        }
+        self.refresh_title();
+
+        let present_t0 = Instant::now();
+        let hud_lines = if self.hud_overlay_enabled {
+            Some(self.hud_lines.as_slice())
+        } else {
+            None
+        };
+        let scale_factor = self.window.scale_factor() as f32;
+        let is_android = self.options.platform == DevicePlatform::Android;
+        match self.gpu.render(
+            self.layout,
+            self.orientation,
+            self.hover_close,
+            self.hover_button,
+            self.pressed_button,
+            self.pending_present_id,
+            self.last_uploaded_id.is_some(),
+            hud_lines,
+            scale_factor,
+            is_android,
+        ) {
+            Ok(render_outcome) => {
+                let present_done = Instant::now();
+                self.last_present_at = present_done;
+                let present_ms = present_done.duration_since(present_t0).as_secs_f32() * 1000.0;
+                let mut source_dt_ms: Option<f32> = None;
+                if let RenderOutcome::NewFrameSubmitted(media_id) = render_outcome {
+                    self.frame_pacer.on_presented(present_done);
+                    if let Some((cur_ts, cur_hz)) = self.pending_present_source_ts.take() {
+                        if let Some((prev_ts, prev_hz)) = self.last_presented_source_ts {
+                            if prev_hz == cur_hz && cur_hz > 0 {
+                                let delta = cur_ts.wrapping_sub(prev_ts);
+                                if delta > 0 && delta < (cur_hz as i64) * 2 {
+                                    source_dt_ms =
+                                        Some((delta as f64 / cur_hz as f64 * 1000.0) as f32);
+                                }
+                            }
+                        }
+                        self.last_presented_source_ts = Some((cur_ts, cur_hz));
+                    }
+                    if let Some(ingress_at) = self.pending_present_ingress.take() {
+                        self.telemetry.record_frame_age(
+                            present_done
+                                .saturating_duration_since(ingress_at)
+                                .as_secs_f32()
+                                * 1000.0,
+                        );
+                    }
+                    if let (Some(ref sync), Some(ntp_us)) =
+                        (&self.av_sync, self.pending_present_ntp_us.take())
+                    {
+                        let dec = sync.update_video(ClockAnchor {
+                            epoch: media_id.epoch.max(1),
+                            provenance: self.pending_present_provenance,
+                            media_time_us: ntp_us,
+                            host_time_us: sync.host_time_us_at(present_done),
+                        });
+                        self.telemetry.set_av_sync_full(
+                            dec.state.as_str(),
+                            dec.offset_ms,
+                            Some(dec.drift_ppm),
+                        );
+                    }
+                    self.pending_present_id = None;
+                }
+                self.telemetry.record_render_outcome_with_source_dt(
+                    render_outcome,
+                    present_ms,
+                    source_dt_ms,
+                );
+                true
+            }
+            Err(e) => {
+                warn!("GPU render warning: {e}");
+                false
+            }
+        }
+    }
+}
+
+/// Adaptive `TouchMove` send cadence in milliseconds:
+/// - iOS direct HID: `4 ms` (250 Hz)
+/// - Android USB ADB multiplex: `8 ms` (125 Hz — sub-frame at 90/120 Hz without saturating ADB)
+/// - Android Wi-Fi ADB TCP: `11 ms` (~90 Hz — avoids TCP head-of-line blocking with video)
+#[inline]
+pub(crate) const fn touch_move_interval_ms(platform: DevicePlatform, is_wifi: bool) -> u64 {
+    match (platform, is_wifi) {
+        (DevicePlatform::Ios, _) => 4,
+        (DevicePlatform::Android, false) => 8,
+        (DevicePlatform::Android, true) => 11,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_touch_move_cadence_balances_smoothness_and_adb_headroom() {
+        assert_eq!(touch_move_interval_ms(DevicePlatform::Ios, false), 4);
+        assert_eq!(touch_move_interval_ms(DevicePlatform::Ios, true), 4);
+        assert_eq!(touch_move_interval_ms(DevicePlatform::Android, false), 8);
+        assert_eq!(touch_move_interval_ms(DevicePlatform::Android, true), 11);
     }
 }

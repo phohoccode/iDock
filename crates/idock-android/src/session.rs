@@ -451,10 +451,34 @@ pub async fn start_android_mirror_session_with_clipboard_sink(
         None,
         telemetry.snapshot().monitor_refresh_hz,
     );
-    let launch_opts = build_launch_opts_from_resolved(config, &resolved, is_wifi);
+    let mut use_low_latency_codec_opts = true;
+    let launch_opts = build_launch_opts_from_resolved(
+        config,
+        &resolved,
+        display_modes,
+        is_wifi,
+        use_low_latency_codec_opts,
+    );
 
-    let established =
-        connect_scrcpy_sockets(&adb, transport_serial, &server_bytes, &launch_opts).await?;
+    let established = match connect_scrcpy_sockets(
+        &adb,
+        transport_serial,
+        &server_bytes,
+        &launch_opts,
+    )
+    .await
+    {
+        Ok(est) => est,
+        Err(first_err) => {
+            tracing::warn!(
+                "scrcpy launch with low-latency codec opts failed on {transport_serial} ({first_err}); retrying with baseline codec options"
+            );
+            use_low_latency_codec_opts = false;
+            let fallback_opts =
+                build_launch_opts_from_resolved(config, &resolved, display_modes, is_wifi, false);
+            connect_scrcpy_sockets(&adb, transport_serial, &server_bytes, &fallback_opts).await?
+        }
+    };
 
     let phys = PhysicalDeviceId::new(DevicePlatform::Android, physical_serial);
     let lifecycle = SessionLifecycle::new(phys, DevicePlatform::Android);
@@ -494,6 +518,7 @@ pub async fn start_android_mirror_session_with_clipboard_sink(
         budget_rx,
         display_modes,
         resolved.clone(),
+        use_low_latency_codec_opts,
         server_bytes,
         established,
         Arc::clone(&android_input),

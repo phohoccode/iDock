@@ -57,6 +57,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
     budget_rx: watch::Receiver<SessionBudgetAllocation>,
     mut display_modes: AndroidDisplayModes,
     initial_resolved: ResolvedAndroidStreamParams,
+    initial_low_latency_codec_opts: bool,
     server_bytes: Arc<Vec<u8>>,
     initial_established: EstablishedScrcpySockets,
     android_input: Arc<AndroidScrcpyInputBackend>,
@@ -76,6 +77,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
         let mut current_serial = initial_transport_serial;
         let mut current_is_wifi = initial_is_wifi;
         let mut current_resolved = initial_resolved;
+        let mut use_low_latency_codec_opts = initial_low_latency_codec_opts;
         let mut auto_override_fps: Option<u32> = if config.android_target_fps.is_auto() {
             Some(current_resolved.configured_fps)
         } else {
@@ -186,11 +188,45 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                         auto_override_fps,
                         telemetry.snapshot().monitor_refresh_hz,
                     );
-                    let launch_opts =
-                        build_launch_opts_from_resolved(&config, &next_resolved, current_is_wifi);
-                    match connect_scrcpy_sockets(&adb, &current_serial, &server_bytes, &launch_opts)
-                        .await
+                    let launch_opts = build_launch_opts_from_resolved(
+                        &config,
+                        &next_resolved,
+                        display_modes,
+                        current_is_wifi,
+                        use_low_latency_codec_opts,
+                    );
+                    let connect_res = match connect_scrcpy_sockets(
+                        &adb,
+                        &current_serial,
+                        &server_bytes,
+                        &launch_opts,
+                    )
+                    .await
                     {
+                        Ok(est) => Ok(est),
+                        Err(err) if use_low_latency_codec_opts => {
+                            warn!(
+                                "Android reconnect with low-latency codec opts failed on {current_serial} ({err}); falling back to baseline codec options"
+                            );
+                            use_low_latency_codec_opts = false;
+                            let fallback_opts = build_launch_opts_from_resolved(
+                                &config,
+                                &next_resolved,
+                                display_modes,
+                                current_is_wifi,
+                                false,
+                            );
+                            connect_scrcpy_sockets(
+                                &adb,
+                                &current_serial,
+                                &server_bytes,
+                                &fallback_opts,
+                            )
+                            .await
+                        }
+                        Err(err) => Err(err),
+                    };
+                    match connect_res {
                         Ok(est) => {
                             attempts = 0;
                             current_resolved = next_resolved;
@@ -407,6 +443,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
 
             // Keep `_server_shell` alive for the exact lifetime of this video demux generation!
             let _keep_shell_alive = established._server_shell;
+            let frames_before_gen = telemetry.snapshot().frames_decoded;
             let demux_res = run_video_demux_loop(
                 established.video_stream,
                 au_tx,
@@ -429,6 +466,20 @@ pub(crate) fn spawn_android_reconnect_supervisor(
             if lifecycle.is_cancelled() {
                 info!("Android session {session_id} shut down cleanly");
                 break;
+            }
+
+            // If an OEM MediaCodec accepted handshake but exited before emitting any frame under
+            // extended low-latency codec options, latch them off and immediately retry cleanly.
+            let frames_after_gen = telemetry.snapshot().frames_decoded;
+            if use_low_latency_codec_opts && frames_after_gen == frames_before_gen {
+                warn!(
+                    "Android session {session_id} exited with 0 decoded frames under low-latency codec options; latching baseline codec options and retrying immediately"
+                );
+                use_low_latency_codec_opts = false;
+                let barrier_gen = lifecycle.bump_generation();
+                telemetry.set_session_epoch(barrier_gen.as_u64());
+                immediate_reconfigure = true;
+                continue;
             }
 
             if reconfig_requested.load(Ordering::Acquire) {
@@ -457,7 +508,9 @@ pub(crate) fn spawn_android_reconnect_supervisor(
 pub(crate) fn build_launch_opts_from_resolved(
     config: &IdockConfig,
     resolved: &ResolvedAndroidStreamParams,
+    display_modes: AndroidDisplayModes,
     is_wifi: bool,
+    low_latency_codec_opts: bool,
 ) -> ScrcpyLaunchOptions {
     let codec = if config.android_prefer_hevc {
         ScrcpyVideoCodecArg::H265
@@ -469,10 +522,17 @@ pub(crate) fn build_launch_opts_from_resolved(
     } else {
         ScrcpyAudioCodecArg::Raw
     };
+    let uncapped_at_panel_hz = display_modes.max_refresh_hz.is_some_and(|panel_hz| {
+        let clamped_panel = panel_hz.clamp(30, 120);
+        resolved.configured_fps >= clamped_panel
+            && resolved.configured_fps == resolved.effective_fps_cap
+    });
     ScrcpyLaunchOptions {
         scid: generate_session_scid(),
         codec,
         max_fps: resolved.configured_fps.clamp(15, 120),
+        uncapped_at_panel_hz,
+        low_latency_codec_opts,
         bitrate_bps: resolved.bitrate_mbps.max(2) * 1_000_000,
         max_size: resolved.effective_max_size,
         enable_audio: config.android_enable_audio && config.enable_audio,
@@ -493,5 +553,58 @@ mod tests {
         assert_eq!(reconnect_backoff_delay(2), Duration::from_millis(2400));
         assert_eq!(reconnect_backoff_delay(3), Duration::from_millis(4000));
         assert_eq!(reconnect_backoff_delay(10), Duration::from_millis(4000));
+    }
+
+    #[test]
+    fn uncapped_at_panel_hz_triggers_only_when_matching_known_panel_cap() {
+        let cfg = IdockConfig::default();
+        let panel_90 = AndroidDisplayModes {
+            max_refresh_hz: Some(90),
+            min_refresh_hz: Some(60),
+            active_refresh_hz: Some(90),
+            is_dynamic_refresh: true,
+        };
+        let resolved_90 = ResolvedAndroidStreamParams {
+            requested_fps: 90,
+            configured_fps: 90,
+            effective_fps_cap: 90,
+            bitrate_mbps: 12,
+            effective_max_size: None,
+            fallback_reason: None,
+        };
+        let opts_90 = build_launch_opts_from_resolved(&cfg, &resolved_90, panel_90, false, true);
+        assert!(opts_90.uncapped_at_panel_hz);
+        assert!(opts_90.low_latency_codec_opts);
+
+        // Explicitly capping to 60 FPS on a 90 Hz panel MUST still send max_fps=60
+        let resolved_60 = ResolvedAndroidStreamParams {
+            requested_fps: 60,
+            configured_fps: 60,
+            effective_fps_cap: 90,
+            bitrate_mbps: 8,
+            effective_max_size: None,
+            fallback_reason: None,
+        };
+        let opts_60 = build_launch_opts_from_resolved(&cfg, &resolved_60, panel_90, false, true);
+        assert!(!opts_60.uncapped_at_panel_hz);
+
+        // Multi-device unfocused budget capping 90 -> 60 MUST still send max_fps=60
+        let resolved_budget_60 = ResolvedAndroidStreamParams {
+            requested_fps: 90,
+            configured_fps: 60,
+            effective_fps_cap: 60,
+            bitrate_mbps: 8,
+            effective_max_size: None,
+            fallback_reason: None,
+        };
+        let opts_bg =
+            build_launch_opts_from_resolved(&cfg, &resolved_budget_60, panel_90, false, true);
+        assert!(!opts_bg.uncapped_at_panel_hz);
+
+        // Unknown panel Hz MUST keep explicit max_fps
+        let unknown_panel = AndroidDisplayModes::default();
+        let opts_unknown =
+            build_launch_opts_from_resolved(&cfg, &resolved_90, unknown_panel, false, true);
+        assert!(!opts_unknown.uncapped_at_panel_hz);
     }
 }

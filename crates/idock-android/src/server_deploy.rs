@@ -39,6 +39,13 @@ pub struct ScrcpyLaunchOptions {
     pub scid: u32,
     pub codec: ScrcpyVideoCodecArg,
     pub max_fps: u32,
+    /// When true (user target FPS matches/exceeds the device panel's native max Hz), omit the
+    /// `max_fps` MediaCodec frame-dropper so 90/120 Hz hardware VSync paces frames natively
+    /// without jitter-dropping early 10.8ms frames down to 45/73 FPS.
+    pub uncapped_at_panel_hz: bool,
+    /// When true, request zero B-frames and explicit MediaCodec `operating-rate` for low-latency
+    /// 90/120 FPS hardware encoding (falls back automatically to baseline options if rejected).
+    pub low_latency_codec_opts: bool,
     pub bitrate_bps: u32,
     pub max_size: Option<u32>,
     pub enable_audio: bool,
@@ -246,13 +253,21 @@ pub fn build_scrcpy_launch_cmd(opts: &ScrcpyLaunchOptions) -> String {
         format!("video_codec={}", opts.codec.as_arg()),
         // scrcpy-server v3.2 has no on-demand REQUEST_KEYFRAME control message:
         // - USB: 2s IDR cadence for ultra-fast recovery on high bandwidth.
-        // - Wi-Fi: 5s IDR cadence to cut periodic 200KB+ keyframe TCP bursts by 2.5x while staying snappy.
-        if opts.is_wifi {
-            "video_codec_options=i-frame-interval=5,priority=0".to_string()
-        } else {
-            "video_codec_options=i-frame-interval=2,priority=0".to_string()
+        // - Wi-Fi: 4s IDR cadence to balance snappy recovery against 200KB+ keyframe TCP bursts.
+        // When `low_latency_codec_opts` is enabled, also hint `max-bframes=0` and `operating-rate`
+        // so MediaTek/Qualcomm encoders stay in high-refresh realtime mode instead of 60fps power save.
+        {
+            let idr_s = if opts.is_wifi { 4 } else { 2 };
+            let target_rate = opts.max_fps.clamp(30, 120);
+            if opts.low_latency_codec_opts {
+                format!(
+                    "video_codec_options=i-frame-interval={idr_s},priority=0,max-bframes=0,operating-rate={target_rate}"
+                )
+            } else {
+                let fallback_idr_s = if opts.is_wifi { 5 } else { 2 };
+                format!("video_codec_options=i-frame-interval={fallback_idr_s},priority=0")
+            }
         },
-        format!("max_fps={}", opts.max_fps.clamp(15, 120)),
         format!("video_bit_rate={}", opts.bitrate_bps.max(1_000_000)),
         format!("audio={}", if opts.enable_audio { "true" } else { "false" }),
         "control=true".to_string(),
@@ -260,6 +275,12 @@ pub fn build_scrcpy_launch_cmd(opts: &ScrcpyLaunchOptions) -> String {
         "cleanup=false".to_string(),
         "power_off_on_close=false".to_string(),
     ];
+    // Only pass `max_fps` when intentionally capping BELOW the panel's native refresh rate (or when
+    // panel Hz is unknown). Setting `max_fps=90` on a 90 Hz panel causes MediaCodec's limiter to
+    // drop slightly early ~10.8ms frames, collapsing 90 Hz motion into 45-73 FPS stutter!
+    if !opts.uncapped_at_panel_hz {
+        args.push(format!("max_fps={}", opts.max_fps.clamp(15, 120)));
+    }
     if opts.enable_audio {
         args.push(format!("audio_codec={}", opts.audio_codec.as_arg()));
         if opts.audio_codec == ScrcpyAudioCodecArg::Aac {
@@ -294,6 +315,8 @@ mod tests {
             scid: 0x12ab_34cd,
             codec: ScrcpyVideoCodecArg::H264,
             max_fps: 60,
+            uncapped_at_panel_hz: false,
+            low_latency_codec_opts: false,
             bitrate_bps: 8_000_000,
             max_size: Some(1600),
             enable_audio: true,
@@ -306,15 +329,36 @@ mod tests {
         assert!(cmd.contains("tunnel_forward=true"));
         assert!(cmd.contains("video_codec=h264"));
         assert!(cmd.contains("video_codec_options=i-frame-interval=2,priority=0"));
+        assert!(cmd.contains("max_fps=60"));
         assert!(cmd.contains("audio=true"));
         assert!(cmd.contains("audio_codec=raw"));
         assert!(cmd.contains("max_size=1600"));
         assert_eq!(scrcpy_socket_name(0x12ab_34cd), "scrcpy_12ab34cd");
 
+        let cmd_90_uncapped = build_scrcpy_launch_cmd(&ScrcpyLaunchOptions {
+            scid: 0x0000_0090,
+            codec: ScrcpyVideoCodecArg::H264,
+            max_fps: 90,
+            uncapped_at_panel_hz: true,
+            low_latency_codec_opts: true,
+            bitrate_bps: 12_000_000,
+            max_size: None,
+            enable_audio: true,
+            audio_codec: ScrcpyAudioCodecArg::Raw,
+            is_wifi: false,
+            turn_screen_off: false,
+        });
+        assert!(!cmd_90_uncapped.contains("max_fps="));
+        assert!(cmd_90_uncapped.contains(
+            "video_codec_options=i-frame-interval=2,priority=0,max-bframes=0,operating-rate=90"
+        ));
+
         let cmd_wifi_aac = build_scrcpy_launch_cmd(&ScrcpyLaunchOptions {
             scid: 0x0000_0042,
             codec: ScrcpyVideoCodecArg::H265,
             max_fps: 90,
+            uncapped_at_panel_hz: false,
+            low_latency_codec_opts: false,
             bitrate_bps: 8_000_000,
             max_size: Some(1280),
             enable_audio: true,

@@ -109,6 +109,9 @@ pub fn resolve_android_stream_params(
             ));
         }
     }
+    if config.android_turn_screen_off && configured_fps > 60 {
+        notes.push("Tắt màn hình Android có thể làm hệ thống hạ xuống 60 Hz".to_string());
+    }
 
     let fallback_reason = if notes.is_empty() {
         None

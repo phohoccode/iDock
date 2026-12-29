@@ -417,8 +417,31 @@ impl ApplicationHandler<MirrorManagerEvent> for MirrorManagerApp {
                 }
             }
             MirrorManagerEvent::PhoneFrameReady(session_id) => {
-                if let Some(managed) = self.find_by_session_mut(session_id) {
-                    managed.window.request_redraw();
+                let state_update = if let Some(managed) = self.find_by_session_mut(session_id) {
+                    // Present immediately on UserEvent instead of deferring to low-priority
+                    // Windows WM_PAINT so 250-1000 Hz WM_MOUSEMOVE drags never starve frames.
+                    managed.window.present_frame(false);
+                    let cur_land = managed.window.orientation.is_landscape();
+                    if cur_land != managed.last_reported_landscape {
+                        managed.last_reported_landscape = cur_land;
+                        Some((
+                            managed.window.always_on_top,
+                            cur_land,
+                            managed.window.display_power_on,
+                        ))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((always_on_top, is_landscape, display_power_on)) = state_update {
+                    (self.on_notify)(MirrorWindowNotification::SessionWindowState {
+                        session_id,
+                        always_on_top,
+                        is_landscape,
+                        display_power_on,
+                    });
                 }
             }
             MirrorManagerEvent::CloseSession(session_id) => {

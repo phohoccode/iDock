@@ -705,8 +705,8 @@ pub(crate) struct StandaloneMirrorApp {
 
 impl ApplicationHandler<()> for StandaloneMirrorApp {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
-        if let Some(phone) = &self.phone {
-            phone.request_redraw();
+        if let Some(phone) = &mut self.phone {
+            phone.present_frame(false);
         }
     }
 

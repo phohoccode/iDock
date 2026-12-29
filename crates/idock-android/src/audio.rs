@@ -25,6 +25,16 @@ use tracing::{debug, info, warn};
 pub const ANDROID_RAW_AUDIO_SAMPLE_RATE_HZ: u32 = 48_000;
 pub const ANDROID_RAW_AUDIO_CHANNELS: usize = 2;
 
+/// Fast zero-allocation check for digital silence (`|i16| <= 4`, ~`-78 dBFS`) on raw Android PCM.
+#[inline]
+pub fn is_pcm_i16le_silent(raw_bytes: &[u8]) -> bool {
+    raw_bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .all(|c| i16::from_le_bytes(*c).unsigned_abs() <= 4)
+}
+
 /// Converts interleaved signed 16-bit little-endian PCM bytes into normalized `f32` samples
 /// `[-1.0, 1.0]` inside a reusable scratch buffer with zero steady-state allocations.
 #[inline]
@@ -202,6 +212,13 @@ pub(crate) fn spawn_android_raw_audio_task(
                         }
                     }
                 } else {
+                    // Skip zero-energy silence packets when WASAPI buffer is already above target
+                    // so Android AudioRecord silence never inflates latency or wastes CPU conversion.
+                    if out.occupancy_ms() > out.target_occupancy_ms() + 15.0
+                        && is_pcm_i16le_silent(&pkt.payload)
+                    {
+                        continue;
+                    }
                     pcm_i16le_to_f32_into(&pkt.payload, &mut f32_scratch);
                     (ANDROID_RAW_AUDIO_SAMPLE_RATE_HZ, ANDROID_RAW_AUDIO_CHANNELS)
                 };

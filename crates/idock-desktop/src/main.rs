@@ -29,9 +29,12 @@ fn main() {
 
     info!("Starting iDock Desktop (Tauri v2 Liquid Glass + Native winit/wgpu Mirror Engine)");
 
+    let tokio_workers = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(4, 8))
+        .unwrap_or(6);
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .worker_threads(4)
+        .worker_threads(tokio_workers)
         .build()
     {
         Ok(r) => Arc::new(r),
@@ -60,6 +63,7 @@ fn main() {
             match notif {
                 MirrorWindowNotification::SessionOpened { .. } => {
                     if let (Some(app), Some(st)) = (app_opt, state_opt) {
+                        st.rebalance_budgets();
                         let _ = app.emit("idock://sessions-changed", &st.sessions_payload());
                     }
                 }
@@ -69,6 +73,7 @@ fn main() {
                         if let Ok(mut map) = st.sessions.lock() {
                             map.remove(&session_id);
                         }
+                        st.rebalance_budgets();
                         let _ = app.emit("idock://sessions-changed", &st.sessions_payload());
                     }
                 }
@@ -86,6 +91,7 @@ fn main() {
                                     .and_then(|m| m.keys().next().copied());
                             }
                         }
+                        st.rebalance_budgets();
                         let _ = app.emit("idock://sessions-changed", &st.sessions_payload());
                     }
                 }
@@ -94,6 +100,7 @@ fn main() {
                         if let Ok(mut active) = st.active_session_id.lock() {
                             *active = Some(session_id);
                         }
+                        st.rebalance_budgets();
                         let _ = app.emit("idock://sessions-changed", &st.sessions_payload());
                     }
                 }

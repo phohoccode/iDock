@@ -220,7 +220,7 @@ pub async fn start_mirror(
                 telemetry,
                 audio_ctrl,
                 retry_wifi_notify,
-                _budget_tx: budget_tx,
+                budget_tx,
                 _resource_lease: resource_lease,
                 always_on_top,
                 is_landscape: false,
@@ -246,6 +246,7 @@ pub async fn start_mirror(
         }));
     }
 
+    state.rebalance_budgets();
     emit_sessions(&app, &state);
     Ok(state.sessions_payload())
 }
@@ -270,6 +271,7 @@ pub async fn stop_mirror(
                 .and_then(|m| m.keys().next().copied());
         }
     }
+    state.rebalance_budgets();
     emit_sessions(&app, &state);
     Ok(state.sessions_payload())
 }
@@ -285,6 +287,7 @@ pub async fn focus_session(
         *active = Some(sid);
     }
     state.mirror_mgr.focus_session(sid);
+    state.rebalance_budgets();
     emit_sessions(&app, &state);
     Ok(())
 }
@@ -299,6 +302,7 @@ pub async fn select_active_session(
     if let Ok(mut active) = state.active_session_id.lock() {
         *active = Some(sid);
     }
+    state.rebalance_budgets();
     emit_sessions(&app, &state);
     Ok(state.sessions_payload())
 }
@@ -958,6 +962,7 @@ pub async fn save_config(
     if let Ok(mut guard) = state.config.lock() {
         *guard = config.clone();
     }
+    state.rebalance_budgets();
     // Propagate Vietnamese input mode & audio output settings live to all open mirror sessions
     if let Ok(map) = state.sessions.lock() {
         for (sid, meta) in map.iter() {

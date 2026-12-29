@@ -1015,6 +1015,7 @@ impl CliHubCallbacks {
                 session_id: sess.session_id,
                 udid: transport_serial.to_string(),
                 platform: DevicePlatform::Android,
+                is_wifi,
                 touch_space: sess.input.touch_coordinate_space(),
                 title,
                 ios_logical_size: sess.screen_size,

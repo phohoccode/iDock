@@ -4,8 +4,8 @@ use crate::dto::{
 use idock_cli::CliHubCallbacks;
 use idock_core::{
     default_file_bridge_export_dir, localize_error_str, ClipboardLoopGuard, DevicePlatform,
-    FileBridgeTransportMode, IdockConfig, LiveAudioController, ResolvedLanguage, ResourceLease,
-    SessionBudgetAllocation, SessionId, TelemetryTracker,
+    FileBridgeTransportMode, IdockConfig, LiveAudioController, MultiDeviceResourceBudget,
+    ResolvedLanguage, ResourceLease, SessionBudgetAllocation, SessionId, TelemetryTracker,
 };
 use idock_window::{
     merge_devices_by_udid, FileBridgeTransportMismatch, HubBackendCallbacks, HubDeviceEntry,
@@ -27,7 +27,7 @@ pub struct ActiveSessionMeta {
     pub telemetry: TelemetryTracker,
     pub audio_ctrl: Option<LiveAudioController>,
     pub retry_wifi_notify: Option<Arc<tokio::sync::Notify>>,
-    pub _budget_tx: Option<watch::Sender<SessionBudgetAllocation>>,
+    pub budget_tx: Option<watch::Sender<SessionBudgetAllocation>>,
     pub _resource_lease: Option<ResourceLease>,
     pub always_on_top: bool,
     pub is_landscape: bool,
@@ -89,6 +89,61 @@ impl DesktopAppState {
         self.sessions.lock().map(|s| s.len()).unwrap_or(0)
     }
 
+    /// Recomputes and broadcasts per-session resource & presentation FPS budgets across all live
+    /// windows whenever sessions open, close, change focus, or update streaming settings.
+    /// Keeps the focused Android window uncapped (up to 90/120 FPS) while throttling unfocused
+    /// background windows (when 2+ sessions are active) so they never contend on the shared GPU
+    /// & `idock-mirror-loop` thread.
+    pub fn rebalance_budgets(&self) {
+        let cfg = self.config_clone();
+        let active_id = self.active_session_id.lock().ok().and_then(|g| *g);
+        let updates: Vec<(SessionId, u32)> = {
+            let Ok(map) = self.sessions.lock() else {
+                return;
+            };
+            let count = map.len();
+            if count == 0 {
+                return;
+            }
+            let req_br = cfg.android_budget_bitrate_ceiling_mbps();
+            let mut present_updates = Vec::with_capacity(count);
+            for (sid, meta) in map.iter() {
+                let focused = active_id.is_none_or(|a| a == *sid);
+                let req_fps = match meta.platform {
+                    DevicePlatform::Android => cfg.android_target_fps.budget_request_fps(),
+                    DevicePlatform::Ios => cfg.target_fps,
+                };
+                let alloc = MultiDeviceResourceBudget::compute_allocation_for_platform(
+                    meta.platform,
+                    count,
+                    focused,
+                    req_fps,
+                    req_br,
+                );
+                if let Some(ref tx) = meta.budget_tx {
+                    let _ = tx.send_if_modified(|cur| {
+                        if *cur != alloc {
+                            *cur = alloc;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                }
+                let present_budget = if count >= 2 && !focused {
+                    30
+                } else {
+                    alloc.target_fps
+                };
+                present_updates.push((*sid, present_budget));
+            }
+            present_updates
+        };
+        for (sid, fps_cap) in updates {
+            self.mirror_mgr.set_target_fps_budget(sid, fps_cap);
+        }
+    }
+
     pub fn sessions_payload(&self) -> SessionsPayloadDto {
         let active = self.active_session_id.lock().ok().and_then(|g| *g);
         let mut list: Vec<LiveSessionDto> = self
@@ -118,7 +173,11 @@ impl DesktopAppState {
                             platform: m.platform,
                             title: m.title.clone(),
                             state: snap.state,
-                            fps: snap.unique_presented_fps.max(snap.fps).round() as u32,
+                            fps: if snap.unique_frames_presented > 0 {
+                                snap.unique_presented_fps.round() as u32
+                            } else {
+                                snap.fps.round() as u32
+                            },
                             decode_ms: (snap.decode_ms * 10.0).round() / 10.0,
                             bitrate_kbps: snap.bitrate_kbps,
                             backend: snap.active_video_backend.clone(),
