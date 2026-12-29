@@ -28,6 +28,9 @@ export interface UiStrings {
   btnDisconnect: string;
   btnShowWindow: string;
   btnEnableWifi: string;
+  btnEnablingWifi: string;
+  btnWorking: string;
+  toastEnablingWifi: (name: string) => string;
   btnPairWifi: string;
   btnActivate: string;
   btnShowOnIphone: string;
@@ -170,7 +173,6 @@ export interface UiStrings {
   profileLowLatency: string;
   profileBalanced: string;
   profileHighQuality: string;
-  profileUltraSmooth: string;
   androidFpsLabel: string;
   androidMaxSizeLabel: string;
   androidNative: string;
@@ -211,6 +213,9 @@ const VI: UiStrings = {
   btnDisconnect: "Ngắt",
   btnShowWindow: "Hiện cửa sổ",
   btnEnableWifi: "Bật Wi-Fi",
+  btnEnablingWifi: "Đang bật…",
+  btnWorking: "Đang xử lý…",
+  toastEnablingWifi: (name) => `Đang bật Wi-Fi cho ${name}…`,
   btnPairWifi: "Ghép Wi-Fi",
   btnActivate: "Kích hoạt",
   btnShowOnIphone: "Hiện trên iPhone",
@@ -349,8 +354,7 @@ const VI: UiStrings = {
   profileAuto: "Tự động",
   profileLowLatency: "Siêu nhạy",
   profileBalanced: "Cân bằng",
-  profileHighQuality: "Sắc nét",
-  profileUltraSmooth: "Siêu mượt",
+  profileHighQuality: "Siêu mượt · Sắc nét",
   androidFpsLabel: "Tần số quét",
   androidMaxSizeLabel: "Độ phân giải tối đa",
   androidNative: "Gốc",
@@ -391,6 +395,9 @@ const EN: UiStrings = {
   btnDisconnect: "Stop",
   btnShowWindow: "Focus Window",
   btnEnableWifi: "Enable Wi-Fi",
+  btnEnablingWifi: "Enabling…",
+  btnWorking: "Working…",
+  toastEnablingWifi: (name) => `Enabling Wi-Fi for ${name}…`,
   btnPairWifi: "Pair Wi-Fi",
   btnActivate: "Activate",
   btnShowOnIphone: "Show on iPhone",
@@ -529,8 +536,7 @@ const EN: UiStrings = {
   profileAuto: "Auto",
   profileLowLatency: "Fastest",
   profileBalanced: "Balanced",
-  profileHighQuality: "Sharp",
-  profileUltraSmooth: "Ultra Smooth",
+  profileHighQuality: "Ultra Smooth",
   androidFpsLabel: "Frame Rate",
   androidMaxSizeLabel: "Max Resolution",
   androidNative: "Native",

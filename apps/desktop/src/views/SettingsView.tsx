@@ -97,7 +97,6 @@ export function SettingsView({
       { value: "low_latency" as StreamingProfile, label: strings.profileLowLatency },
       { value: "balanced" as StreamingProfile, label: strings.profileBalanced },
       { value: "high_quality" as StreamingProfile, label: strings.profileHighQuality },
-      { value: "ultra_smooth" as StreamingProfile, label: strings.profileUltraSmooth },
     ],
     [strings],
   );

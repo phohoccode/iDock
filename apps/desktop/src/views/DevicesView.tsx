@@ -62,7 +62,7 @@ interface DevicesViewProps {
   onMountDdi: () => void;
   onWifiPair: () => void;
   onRevealDevMode: () => void;
-  onAndroidEnableWifi: (serial: string) => void;
+  onAndroidEnableWifi: (serial: string, deviceName: string) => void;
   onButton: (button: HardwareButton) => void;
   onRotate: () => void;
   onScreenshot: () => void;
@@ -378,7 +378,12 @@ export function DevicesView({
                             disabled={busyAction !== null}
                             onClick={onRevealDevMode}
                           >
-                            {strings.btnShowOnIphone}
+                            {busyAction === "devmode" && (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            )}
+                            {busyAction === "devmode"
+                              ? strings.btnWorking
+                              : strings.btnShowOnIphone}
                           </IosButton>
                         )}
                         {needsDdi && (
@@ -388,7 +393,8 @@ export function DevicesView({
                             disabled={busyAction !== null}
                             onClick={onMountDdi}
                           >
-                            {strings.btnActivate}
+                            {busyAction === "ddi" && <Loader2 className="h-3 w-3 animate-spin" />}
+                            {busyAction === "ddi" ? strings.btnWorking : strings.btnActivate}
                           </IosButton>
                         )}
                         {canPairWifi && (
@@ -398,8 +404,12 @@ export function DevicesView({
                             disabled={busyAction !== null}
                             onClick={onWifiPair}
                           >
-                            <Wifi className="h-3 w-3" />
-                            {strings.btnPairWifi}
+                            {busyAction === "wifipair" ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Wifi className="h-3 w-3" />
+                            )}
+                            {busyAction === "wifipair" ? strings.btnWorking : strings.btnPairWifi}
                           </IosButton>
                         )}
                         {canEnableAndroidWifi && dev.usbTransportId && (
@@ -407,10 +417,16 @@ export function DevicesView({
                             variant="secondary"
                             size="xs"
                             disabled={busyAction !== null}
-                            onClick={() => onAndroidEnableWifi(dev.usbTransportId!)}
+                            onClick={() => onAndroidEnableWifi(dev.usbTransportId!, dev.name)}
                           >
-                            <Wifi className="h-3 w-3" />
-                            {strings.btnEnableWifi}
+                            {busyAction === `androidwifi:${dev.usbTransportId}` ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Wifi className="h-3 w-3" />
+                            )}
+                            {busyAction === `androidwifi:${dev.usbTransportId}`
+                              ? strings.btnEnablingWifi
+                              : strings.btnEnableWifi}
                           </IosButton>
                         )}
                       </div>

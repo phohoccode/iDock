@@ -36,7 +36,7 @@ export function DeviceGlyph({
           }}
         >
           {/* Punch-hole camera */}
-          <span className="absolute top-[4px] left-1/2 h-[3.5px] w-[3.5px] -translate-x-1/2 rounded-full bg-black/80" />
+          <span className="absolute top-[4px] left-1/2 h-[4px] w-[4px] -translate-x-1/2 rounded-full bg-black/80" />
           {/* Subtle screen reflection */}
           <span
             className="pointer-events-none absolute inset-0"
@@ -46,7 +46,7 @@ export function DeviceGlyph({
             }}
           />
           {/* Gesture bar */}
-          <span className="absolute bottom-[3.5px] left-1/2 h-[2px] w-[10px] -translate-x-1/2 rounded-full bg-white/70" />
+          <span className="absolute bottom-[4px] left-1/2 h-[2px] w-[10px] -translate-x-1/2 rounded-full bg-white/70" />
         </div>
       </div>
     );
@@ -75,7 +75,7 @@ export function DeviceGlyph({
         }}
       >
         {/* Dynamic Island */}
-        <span className="absolute top-[4px] left-1/2 h-[3.5px] w-[11px] -translate-x-1/2 rounded-full bg-black/90" />
+        <span className="absolute top-[4px] left-1/2 h-[4px] w-[12px] -translate-x-1/2 rounded-full bg-black/90" />
         {/* Specular glass reflection */}
         <span
           className="pointer-events-none absolute inset-0"
@@ -85,36 +85,59 @@ export function DeviceGlyph({
           }}
         />
         {/* Home indicator */}
-        <span className="absolute bottom-[3.5px] left-1/2 h-[2px] w-[12px] -translate-x-1/2 rounded-full bg-white/80" />
+        <span className="absolute bottom-[4px] left-1/2 h-[2px] w-[12px] -translate-x-1/2 rounded-full bg-white/80" />
       </div>
     </div>
   );
 }
 
 export function BatteryPill({ percent }: { percent: number }) {
-  const clamped = Math.max(0, Math.min(100, percent));
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
   const fillColor =
     clamped <= 15 ? "var(--red)" : clamped <= 30 ? "var(--amber)" : "var(--green)";
+  // Inner bar sits symmetrically inside the outer shell (x=0.75..20.25, y=1..11):
+  // exact 1.75px clearance on top, bottom, left, and right at 100% across all Windows DPI scales.
+  const fillWidth = clamped === 0 ? 0 : Math.max(1.8, (16 * clamped) / 100);
 
   return (
-    <span className="inline-flex items-center gap-1 text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
-      <span
-        className="relative inline-flex h-[11px] w-[20px] items-center rounded-[3.5px] p-[1.5px]"
-        style={{ border: "1px solid var(--text-tertiary)" }}
+    <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] leading-none font-medium tabular-nums text-[var(--text-secondary)]">
+      <svg
+        width="24"
+        height="12"
+        viewBox="0 0 24 12"
+        fill="none"
+        aria-hidden="true"
+        className="shrink-0 overflow-visible"
       >
-        <span
-          className="h-full rounded-[1.5px] transition-all duration-300"
-          style={{
-            width: `${Math.max(10, clamped)}%`,
-            backgroundColor: fillColor,
-          }}
+        <rect
+          x="0.75"
+          y="1"
+          width="19.5"
+          height="10"
+          rx="3"
+          stroke="var(--text-tertiary)"
+          strokeWidth="1.25"
         />
-        <span
-          className="absolute -right-[2.5px] top-1/2 h-[4px] w-[1.5px] -translate-y-1/2 rounded-r-full"
-          style={{ backgroundColor: "var(--text-tertiary)" }}
+        {fillWidth > 0 && (
+          <rect
+            x="2.5"
+            y="2.75"
+            width={fillWidth}
+            height="6.5"
+            rx="1.4"
+            fill={fillColor}
+          />
+        )}
+        <rect
+          x="21.25"
+          y="4"
+          width="1.75"
+          height="4"
+          rx="0.875"
+          fill="var(--text-tertiary)"
         />
-      </span>
-      {clamped}%
+      </svg>
+      <span>{clamped}%</span>
     </span>
   );
 }

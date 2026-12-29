@@ -11,10 +11,10 @@ use crate::device::query_device_wifi_ip;
 use idock_core::{IdockConfig, IdockError, Result};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 #[derive(Debug, Clone)]
 struct OwnedEndpointState {
@@ -211,6 +211,41 @@ pub async fn connect_discovered_wireless_debugging(
     connected
 }
 
+/// Returns `true` when two IPv4 addresses share the same `/24` LAN prefix.
+#[inline]
+pub fn is_same_ipv4_slash24(a: Ipv4Addr, b: Ipv4Addr) -> bool {
+    a.octets()[0..3] == b.octets()[0..3]
+}
+
+/// Queries the OS routing table (zero packets sent) to find this PC's active LAN IPv4 address
+/// that routes toward `target` (or the default LAN interface when `target` is `None`).
+pub fn detect_host_lan_ipv4_for(target: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
+    let probes: [SocketAddr; 2] = match target {
+        Some(t) => [
+            SocketAddr::from((t, DEFAULT_ADB_TCPIP_PORT)),
+            SocketAddr::from(([8, 8, 8, 8], 80)),
+        ],
+        None => [
+            SocketAddr::from(([8, 8, 8, 8], 80)),
+            SocketAddr::from(([1, 1, 1, 1], 80)),
+        ],
+    };
+    for dest in probes {
+        let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else {
+            continue;
+        };
+        if sock.connect(dest).is_ok() {
+            if let Ok(SocketAddr::V4(v4)) = sock.local_addr() {
+                let ip = *v4.ip();
+                if !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() {
+                    return Some(ip);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Explicit user-initiated action: enables classic ADB over TCP/IP (port 5555) on a USB-attached
 /// Android device and connects ADB to `<device_ip>:5555` so the user can unplug the USB cable.
 ///
@@ -223,43 +258,96 @@ pub async fn enable_android_wifi_tcpip(usb_serial: &str, config: &IdockConfig) -
         ));
     }
 
-    let ip = query_device_wifi_ip(&adb, usb_serial).await.ok_or_else(|| {
+    let ip_str = query_device_wifi_ip(&adb, usb_serial).await.ok_or_else(|| {
         IdockError::Other(
-            "Không tìm thấy địa chỉ IP Wi-Fi của thiết bị Android. Hãy đảm bảo máy đang kết nối cùng mạng Wi-Fi với PC."
+            "Không tìm thấy địa chỉ IP Wi-Fi của thiết bị Android. Hãy bật Wi-Fi trên điện thoại và kết nối cùng mạng với máy tính."
                 .into(),
         )
     })?;
+    let device_ipv4 = ip_str.parse::<Ipv4Addr>().ok();
+    let host_ipv4 = detect_host_lan_ipv4_for(device_ipv4);
+    let subnet_mismatch = match (device_ipv4, host_ipv4) {
+        (Some(dev), Some(host)) => !is_same_ipv4_slash24(dev, host),
+        _ => false,
+    };
 
     info!(
-        "User-initiated ADB TCP/IP {} enable on USB serial {} (Wi-Fi IP {})",
-        DEFAULT_ADB_TCPIP_PORT, usb_serial, ip
+        "User-initiated ADB TCP/IP {} enable on USB serial {} (Wi-Fi IP {}, host LAN IP {:?}, subnet_mismatch={})",
+        DEFAULT_ADB_TCPIP_PORT, usb_serial, ip_str, host_ipv4, subnet_mismatch
     );
     let _ = adb.enable_tcpip(usb_serial, DEFAULT_ADB_TCPIP_PORT).await?;
 
-    // Give adbd on Android time to restart listening on TCP 5555 before connecting.
-    let endpoint = format!("{ip}:{DEFAULT_ADB_TCPIP_PORT}");
+    // Give adbd on Android time to restart listening on TCP 5555, using a fast 1.2s TCP probe
+    // before invoking `adb host:connect` so unreachable subnets/firewalls fail in ~3-5s instead
+    // of stalling Windows ADB for 50-100 seconds!
+    let endpoint = format!("{ip_str}:{DEFAULT_ADB_TCPIP_PORT}");
+    let max_attempts = if subnet_mismatch { 2 } else { 3 };
     let mut last_err = None;
-    for attempt in 0..5 {
-        tokio::time::sleep(Duration::from_millis(if attempt == 0 { 900 } else { 500 })).await;
-        match adb.connect_wifi(&endpoint).await {
-            Ok(_) => {
-                owned_wifi_endpoints().register(&endpoint);
-                info!("Android Wi-Fi TCP/IP ready at {endpoint}");
-                return Ok(format!(
-                    "Đã bật và kết nối Android Wi-Fi tại {endpoint}. Bạn có thể rút cáp USB."
-                ));
+    for attempt in 0..max_attempts {
+        tokio::time::sleep(Duration::from_millis(if attempt == 0 { 750 } else { 600 })).await;
+        let tcp_ok = tokio::time::timeout(
+            Duration::from_millis(1200),
+            tokio::net::TcpStream::connect(&endpoint),
+        )
+        .await;
+        match tcp_ok {
+            Ok(Ok(_stream)) => match adb.connect_wifi(&endpoint).await {
+                Ok(_) => {
+                    owned_wifi_endpoints().register(&endpoint);
+                    info!("Android Wi-Fi TCP/IP ready at {endpoint}");
+                    return Ok(format!(
+                        "Đã bật và kết nối Android Wi-Fi tại {endpoint}. Bạn có thể rút cáp USB."
+                    ));
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                }
+            },
+            Ok(Err(e)) => {
+                debug!("Android Wi-Fi TCP probe {endpoint} attempt {attempt} refused: {e}");
+                last_err = Some(IdockError::Other(e.to_string()));
             }
-            Err(e) => {
-                last_err = Some(e);
+            Err(_) => {
+                debug!("Android Wi-Fi TCP probe {endpoint} attempt {attempt} timed out");
             }
         }
     }
 
-    Err(last_err.unwrap_or_else(|| {
-        IdockError::Other(format!(
-            "Đã bật tcpip:{DEFAULT_ADB_TCPIP_PORT} nhưng không thể kết nối tới {endpoint}."
-        ))
-    }))
+    // Fallback: if the phone already has Android 11+ Wireless Debugging active on this LAN,
+    // attach to its TLS service matching the exact same IPv4!
+    if let Some(dev_ip) = device_ipv4 {
+        let services = discover_wireless_debugging_services(Duration::from_millis(800)).await;
+        for svc in services
+            .into_iter()
+            .filter(|s| !s.is_pairing_service && s.ip == IpAddr::V4(dev_ip))
+        {
+            let ep = svc.endpoint();
+            if adb.connect_wifi(&ep).await.is_ok() {
+                owned_wifi_endpoints().register(&ep);
+                info!("Android Wi-Fi attached via Wireless Debugging fallback at {ep}");
+                return Ok(format!(
+                    "Đã kết nối Android Wi-Fi (Gỡ lỗi không dây) tại {ep}. Bạn có thể rút cáp USB."
+                ));
+            }
+        }
+    }
+
+    if let (true, Some(host)) = (subnet_mismatch, host_ipv4) {
+        warn!(
+            "Android Wi-Fi enable failed on {usb_serial}: subnet mismatch (phone {ip_str} vs PC {host})"
+        );
+        return Err(IdockError::Other(format!(
+            "Điện thoại ({ip_str}) và máy tính ({host}) đang ở 2 mạng Wi-Fi khác nhau. Hãy kết nối cả hai vào cùng một mạng Wi-Fi rồi bấm Bật Wi-Fi lại."
+        )));
+    }
+
+    warn!(
+        "Android Wi-Fi enable failed on {usb_serial} -> {endpoint} (last_err={:?})",
+        last_err
+    );
+    Err(IdockError::Other(format!(
+        "Không thể kết nối Wi-Fi tới {endpoint}. Hãy kiểm tra điện thoại và máy tính đang dùng cùng mạng Wi-Fi (không bật cách ly thiết bị/AP Isolation), hoặc bật Gỡ lỗi không dây (Wireless Debugging) trong Tùy chọn nhà phát triển trên điện thoại."
+    )))
 }
 
 /// Explicit user-initiated action: pairs with Android 11+ Wireless Debugging using the 6-digit
@@ -344,6 +432,18 @@ mod tests {
         assert!(reg.record_offline_and_should_cleanup(
             "192.168.2.194:34699",
             t0 + Duration::from_secs(16)
+        ));
+    }
+
+    #[test]
+    fn detects_ipv4_slash24_subnet_match_and_mismatch() {
+        assert!(is_same_ipv4_slash24(
+            Ipv4Addr::new(192, 168, 2, 194),
+            Ipv4Addr::new(192, 168, 2, 152)
+        ));
+        assert!(!is_same_ipv4_slash24(
+            Ipv4Addr::new(192, 168, 1, 82),
+            Ipv4Addr::new(192, 168, 2, 152)
         ));
     }
 }

@@ -538,40 +538,70 @@ pub fn extract_ip_from_serial(serial: &str) -> Option<String> {
     }
 }
 
-/// Queries the Android device's current Wi-Fi IPv4 address via `ip route` (for explicit user
-/// Wi-Fi setup only).
+/// Queries the Android device's current Wi-Fi IPv4 address, prioritizing `wlan0`/`wlan1`
+/// ahead of `ip route get` (so VPN/4G interfaces never shadow Wi-Fi) and preferring an IPv4
+/// on the same `/24` subnet as this PC when multiple Wi-Fi addresses exist.
 pub async fn query_device_wifi_ip(adb: &AdbClient, serial: &str) -> Option<String> {
     let out = adb
         .shell(
             serial,
-            "ip -4 route get 1.1.1.1 2>/dev/null || ip -4 addr show wlan0",
+            "ip -4 addr show wlan0 2>/dev/null; ip -4 addr show wlan1 2>/dev/null; ip -4 route get 1.1.1.1 2>/dev/null",
         )
         .await
         .ok()?;
-    parse_ipv4_from_ip_output(&out)
+    let candidates = parse_all_ipv4s_from_ip_output(&out);
+    let host_ip = crate::wireless::detect_host_lan_ipv4_for(None);
+    pick_best_wifi_ipv4(&candidates, host_ip).map(|ip| ip.to_string())
 }
 
-pub fn parse_ipv4_from_ip_output(raw: &str) -> Option<String> {
-    // Format 1: `1.1.1.1 via 192.168.1.1 dev wlan0 src 192.168.1.42 uid 2000`
+/// Parses all unique non-loopback, non-link-local IPv4 addresses from `ip addr` / `ip route`
+/// output while preserving interface priority order (`wlan0` -> `wlan1` -> default route).
+pub fn parse_all_ipv4s_from_ip_output(raw: &str) -> Vec<std::net::Ipv4Addr> {
+    let mut out = Vec::new();
     let tokens: Vec<&str> = raw.split_whitespace().collect();
     for pair in tokens.windows(2) {
-        if pair[0] == "src" {
-            if let Ok(ip) = pair[1].parse::<std::net::Ipv4Addr>() {
-                if !ip.is_loopback() {
-                    return Some(ip.to_string());
-                }
-            }
-        }
-        if pair[0] == "inet" {
-            let host = pair[1].split('/').next().unwrap_or("");
-            if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
-                if !ip.is_loopback() {
-                    return Some(ip.to_string());
-                }
+        let candidate = if pair[0] == "inet" {
+            pair[1].split('/').next().unwrap_or("")
+        } else if pair[0] == "src" {
+            pair[1]
+        } else {
+            continue;
+        };
+        if let Ok(ip) = candidate.parse::<std::net::Ipv4Addr>() {
+            if !ip.is_loopback()
+                && !ip.is_link_local()
+                && !ip.is_unspecified()
+                && !out.contains(&ip)
+            {
+                out.push(ip);
             }
         }
     }
-    None
+    out
+}
+
+/// Picks the best Wi-Fi IPv4 candidate: prefers one sharing the PC's `/24` subnet when known,
+/// otherwise falls back to the highest-priority Wi-Fi interface IP (`wlan0`).
+pub fn pick_best_wifi_ipv4(
+    candidates: &[std::net::Ipv4Addr],
+    host_ip: Option<std::net::Ipv4Addr>,
+) -> Option<std::net::Ipv4Addr> {
+    if let Some(host) = host_ip {
+        if let Some(&matched) = candidates
+            .iter()
+            .find(|&&ip| crate::wireless::is_same_ipv4_slash24(ip, host))
+        {
+            return Some(matched);
+        }
+    }
+    candidates.first().copied()
+}
+
+pub fn parse_ipv4_from_ip_output(raw: &str) -> Option<String> {
+    parse_all_ipv4s_from_ip_output(raw)
+        .into_iter()
+        .next()
+        .map(|ip| ip.to_string())
 }
 
 #[cfg(test)]
@@ -610,6 +640,22 @@ SDK=35
         assert_eq!(
             extract_ip_from_serial("192.168.1.42:37219"),
             Some("192.168.1.42".to_string())
+        );
+
+        // Multi-interface output (wlan0 + wlan1 + default route): prefer matching PC /24 subnet
+        let multi = "\
+    inet 192.168.1.82/24 brd 192.168.1.255 scope global wlan0
+    inet 192.168.2.194/24 brd 192.168.2.255 scope global wlan1
+1.1.1.1 via 10.0.0.1 dev rmnet0 src 10.0.0.5 uid 2000
+";
+        let cands = parse_all_ipv4s_from_ip_output(multi);
+        assert_eq!(
+            pick_best_wifi_ipv4(&cands, Some(std::net::Ipv4Addr::new(192, 168, 2, 152))),
+            Some(std::net::Ipv4Addr::new(192, 168, 2, 194))
+        );
+        assert_eq!(
+            pick_best_wifi_ipv4(&cands, Some(std::net::Ipv4Addr::new(192, 168, 99, 10))),
+            Some(std::net::Ipv4Addr::new(192, 168, 1, 82))
         );
     }
 

@@ -122,15 +122,16 @@ export function App() {
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((text: string, isError = false) => {
+  const showToast = useCallback((text: string, isError = false, durationMs?: number) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     setToast({ id: Date.now(), isError, text });
+    const ms = durationMs ?? (isError ? 5200 : 3600);
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 3600);
+    }, ms);
   }, []);
 
   const lang = resolveLang(config.language, systemLang);
@@ -460,21 +461,54 @@ export function App() {
   );
 
   const runSetupAction = useCallback(
-    async (name: string, fn: () => Promise<ActionResult>, rescanAfter = true) => {
+    async (
+      name: string,
+      fn: () => Promise<ActionResult>,
+      rescanAfter = true,
+      startToast?: string,
+    ) => {
       setBusyAction(name);
+      setConnectError(null);
+      if (startToast) {
+        showToast(startToast, false, 10000);
+      }
       try {
         const res = await fn();
-        showToast(res.message, !res.ok);
-        if (res.ok && rescanAfter) {
-          await runScan();
+        if (res.ok) {
+          setConnectError(null);
+          showToast(res.message, false, 4500);
+          if (rescanAfter) {
+            await runScan();
+          }
+        } else {
+          if (res.error) {
+            setConnectError(res.error);
+          } else {
+            setConnectError({
+              code: "SETUP",
+              title: strings.btnEnableWifi,
+              message: res.message,
+              action: "none",
+              actionLabel: null,
+            });
+          }
+          showToast(res.error?.title ?? res.message, true, 5500);
         }
       } catch (e) {
-        showToast(String(e), true);
+        const msg = String(e);
+        setConnectError({
+          code: "SETUP",
+          title: strings.btnEnableWifi,
+          message: msg,
+          action: "none",
+          actionLabel: null,
+        });
+        showToast(msg, true, 5500);
       } finally {
         setBusyAction(null);
       }
     },
-    [runScan, showToast],
+    [runScan, showToast, strings.btnEnableWifi],
   );
 
   const handleErrorAction = useCallback(
@@ -774,11 +808,12 @@ export function App() {
                   onRevealDevMode={() =>
                     void runSetupAction("devmode", () => api.revealDeveloperMode(), false)
                   }
-                  onAndroidEnableWifi={(serial) =>
+                  onAndroidEnableWifi={(serial, deviceName) =>
                     void runSetupAction(
-                      "androidwifi",
+                      `androidwifi:${serial}`,
                       () => api.androidEnableWifi(serial),
                       true,
+                      strings.toastEnablingWifi(deviceName),
                     )
                   }
                   onButton={handlePhoneButton}
