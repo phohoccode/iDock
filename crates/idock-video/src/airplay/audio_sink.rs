@@ -150,13 +150,13 @@ struct AirPlayPcmSink {
 
 impl AirPlayPcmSink {
     fn open_output(&mut self, device_name: Option<String>) {
-        // AirPlay streams over Wi-Fi (often 44.1 kHz -> 48 kHz WASAPI): give 70ms burst-safe
-        // pre-roll/target with strict full-preroll recovery to eliminate Wi-Fi crackle.
+        // AirPlay streams over Wi-Fi (often 44.1 kHz -> 48 kHz WASAPI): give 95 ms burst-safe
+        // pre-roll/target (320 ms cap) with strict full-preroll recovery to eliminate Wi-Fi crackle.
         let cfg = AudioOutputConfig {
             device_name: device_name.clone(),
-            max_buffer_ms: 240,
-            preroll_ms: 70,
-            target_buffer_ms: Some(70.0),
+            max_buffer_ms: 320,
+            preroll_ms: 95,
+            target_buffer_ms: Some(95.0),
             strict_full_reprime: true,
         };
         match AudioOutput::open_with_config(cfg) {

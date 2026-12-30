@@ -98,7 +98,7 @@ pub fn spawn_coredevice_audio_engine_for_transport(
         (policy.target_buffer_ms * 10.0).round() as u32
     ));
     let adaptive_target_task = Arc::clone(&adaptive_target_ms_x10);
-    let adaptive_reorder_wait_ms = Arc::new(AtomicU32::new(if is_wifi { 20 } else { 14 }));
+    let adaptive_reorder_wait_ms = Arc::new(AtomicU32::new(if is_wifi { 24 } else { 14 }));
     let adaptive_reorder_task = Arc::clone(&adaptive_reorder_wait_ms);
 
     tokio::spawn(async move {

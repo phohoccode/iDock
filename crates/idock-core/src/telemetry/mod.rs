@@ -29,6 +29,10 @@ pub(super) struct InnerTelemetry {
     pub(super) ingress_window_count: u32,
     pub(super) last_source_ts: Option<(u32, u32)>,
     pub(super) last_unique_present_at: Option<Instant>,
+    pub(super) active_cadence_ms: Option<f32>,
+    pub(super) pending_cadence_ms: Option<f32>,
+    pub(super) pending_cadence_streak: u8,
+    pub(super) last_present_drops: u64,
     pub(super) source_delta_ms_samples: VecDeque<(Instant, f32)>,
     pub(super) frame_time_samples_ms: VecDeque<(Instant, f32)>,
     pub(super) raw_frame_time_samples_ms: VecDeque<(Instant, f32)>,
@@ -89,6 +93,10 @@ impl TelemetryTracker {
                 ingress_window_count: 0,
                 last_source_ts: None,
                 last_unique_present_at: None,
+                active_cadence_ms: None,
+                pending_cadence_ms: None,
+                pending_cadence_streak: 0,
+                last_present_drops: 0,
                 source_delta_ms_samples: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 frame_time_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
                 raw_frame_time_samples_ms: VecDeque::with_capacity(STAGE_SAMPLE_WINDOW),
@@ -304,6 +312,15 @@ impl TelemetryTracker {
             guard.ingress_window_start = now;
             guard.last_source_ts = None;
             guard.last_unique_present_at = None;
+            guard.active_cadence_ms = None;
+            guard.pending_cadence_ms = None;
+            guard.pending_cadence_streak = 0;
+            guard.last_present_drops =
+                guard.snapshot.compressed_drops + guard.snapshot.decoded_drops;
+            guard.source_delta_ms_samples.clear();
+            guard.frame_time_samples_ms.clear();
+            guard.raw_frame_time_samples_ms.clear();
+            guard.snapshot.frame_time_ms = 0.0;
         }
     }
 
@@ -452,11 +469,14 @@ impl TelemetryTracker {
 
     /// Produces a point-in-time snapshot, computing stage quantiles off the frame hot path (A01).
     pub fn snapshot(&self) -> TelemetrySnapshot {
+        self.snapshot_at(Instant::now())
+    }
+
+    pub(super) fn snapshot_at(&self, now: Instant) -> TelemetrySnapshot {
         let Ok(mut guard) = self.inner.lock() else {
             return TelemetrySnapshot::default();
         };
         if let Some(cur_cpu_100ns) = sample_process_cpu_time_100ns() {
-            let now = Instant::now();
             if let Some((prev_t, prev_cpu)) = guard.last_cpu_sample {
                 let wall_100ns = now.saturating_duration_since(prev_t).as_nanos() / 100;
                 if wall_100ns >= 2_500_000 {
@@ -474,7 +494,6 @@ impl TelemetryTracker {
             }
         }
         let mut snap = guard.snapshot.clone();
-        let now = Instant::now();
         let (d50, d95, d99, dmax) = compute_quantiles(&guard.decode_samples_ms, now);
         snap.decode_p50_ms = d50;
         snap.decode_p95_ms = d95;

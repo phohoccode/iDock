@@ -78,7 +78,6 @@ pub struct AdaptiveStreamingEngine {
     mode_stepdown_cooldown: Duration,
     gpu_stall_duration: Duration,
     prefer_software_decode: bool,
-    underrun_cushion_bonus_ms: f32,
 }
 
 impl AdaptiveStreamingEngine {
@@ -93,7 +92,6 @@ impl AdaptiveStreamingEngine {
             mode_stepdown_cooldown: Duration::from_secs(20),
             gpu_stall_duration: Duration::ZERO,
             prefer_software_decode: false,
-            underrun_cushion_bonus_ms: 0.0,
         }
     }
 
@@ -110,7 +108,6 @@ impl AdaptiveStreamingEngine {
         self.mode_stepdown_cooldown = Duration::from_secs(20);
         self.gpu_stall_duration = Duration::ZERO;
         self.prefer_software_decode = false;
-        self.underrun_cushion_bonus_ms = 0.0;
     }
 
     pub fn evaluate(&mut self, input: AdaptiveTickInput, dt: Duration) -> AdaptiveTargets {
@@ -127,15 +124,11 @@ impl AdaptiveStreamingEngine {
         };
         let freeze_action = self.freeze_det.evaluate(input.freeze, dt);
 
-        // Smooth underrun cushion bonus: bump +12ms on underrun, decay -1ms/sec when clean.
-        if input.audio_underruns_delta > 0 {
-            self.underrun_cushion_bonus_ms = (self.underrun_cushion_bonus_ms
-                + 12.0 * input.audio_underruns_delta as f32)
-                .min(45.0);
-        } else {
-            self.underrun_cushion_bonus_ms =
-                (self.underrun_cushion_bonus_ms - 1.0 * dt.as_secs_f32()).max(0.0);
-        }
+        // Single-owner authority: `AdaptiveStreamingEngine` computes ONLY the proactive
+        // transport/profile/workload/network base target. Reactive underrun cushion bonus
+        // (+12 ms / sticky 90s hold) is owned exclusively by `AudioOutput` (`wasapi.rs`) so the
+        // two controllers never double-count underruns or pull target in opposite directions.
+        let _ = input.audio_underruns_delta;
 
         // Guarded GPU -> CPU decoder fallback: require >= 6s of sustained severe decode stall (>= 35ms P95).
         if input.pressure.decode_p95_ms >= 35.0 {
@@ -167,13 +160,14 @@ impl AdaptiveStreamingEngine {
             self.severe_congestion_duration = Duration::ZERO;
         }
 
-        // Compute dynamic audio target buffer (ms) & RTP reorder wait (ms)
+        // Compute dynamic proactive audio base target (ms) & RTP reorder wait (ms) aligned with
+        // burst-safe `AudioBufferPolicy` floors.
         let base_audio_ms: f32 = match self.profile {
             StreamingProfile::LowLatency => {
                 if input.is_wifi {
-                    60.0
+                    65.0
                 } else {
-                    22.0
+                    30.0
                 }
             }
             StreamingProfile::HighQuality => {
@@ -187,9 +181,9 @@ impl AdaptiveStreamingEngine {
             }
             StreamingProfile::Balanced => {
                 if input.is_wifi {
-                    85.0
+                    95.0
                 } else {
-                    32.0
+                    55.0
                 }
             }
             StreamingProfile::Auto => match workload {
@@ -197,28 +191,28 @@ impl AdaptiveStreamingEngine {
                     if input.is_wifi {
                         65.0
                     } else {
-                        22.0
+                        30.0
                     }
                 }
                 WorkloadMode::Typing => {
                     if input.is_wifi {
-                        75.0
+                        80.0
                     } else {
-                        28.0
+                        35.0
                     }
                 }
                 WorkloadMode::Video => {
                     if input.is_wifi {
-                        105.0
+                        115.0
                     } else {
-                        55.0
+                        65.0
                     }
                 }
                 WorkloadMode::Balanced => {
                     if input.is_wifi {
-                        85.0
+                        95.0
                     } else {
-                        32.0
+                        55.0
                     }
                 }
             },
@@ -230,18 +224,17 @@ impl AdaptiveStreamingEngine {
             NetworkHealthClass::Weak => 30.0,
             NetworkHealthClass::Critical => 55.0,
         };
-        let audio_target_buffer_ms =
-            (base_audio_ms + network_audio_add_ms + self.underrun_cushion_bonus_ms)
-                .clamp(20.0, if input.is_wifi { 220.0 } else { 160.0 });
+        let audio_target_buffer_ms = (base_audio_ms + network_audio_add_ms)
+            .clamp(20.0, if input.is_wifi { 220.0 } else { 160.0 });
 
         let audio_reorder_wait_ms: u32 = match (input.is_wifi, network, workload) {
             (_, NetworkHealthClass::Critical, _) => 45,
             (_, NetworkHealthClass::Weak, _) => 35,
-            (_, NetworkHealthClass::Fair, _) => 24,
+            (_, NetworkHealthClass::Fair, _) => 26,
             (false, NetworkHealthClass::Good, WorkloadMode::Gaming) => 10,
             (false, NetworkHealthClass::Good, _) => 14,
-            (true, NetworkHealthClass::Good, WorkloadMode::Gaming) => 16,
-            (true, NetworkHealthClass::Good, _) => 20,
+            (true, NetworkHealthClass::Good, WorkloadMode::Gaming) => 18,
+            (true, NetworkHealthClass::Good, _) => 24,
         };
 
         let video_max_frame_latency: u32 = match self.profile {

@@ -1,9 +1,102 @@
-use super::stats::{ewma, push_sample};
-use super::TelemetryTracker;
+use super::stats::{compute_quantile, ewma, push_sample, push_sample_at};
+use super::{InnerTelemetry, TelemetryTracker};
 use crate::video::{MediaId, RenderOutcome};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
+
+/// Minimum active-video source frame interval (~166 FPS ceiling).
+const MIN_ACTIVE_CADENCE_MS: f32 = 6.0;
+/// Maximum active-video source frame interval (~18 FPS floor — cleanly covers 24/25/30/60/90/120 FPS).
+const MAX_ACTIVE_CADENCE_MS: f32 = 55.0;
+/// Consecutive frames at a distinct cadence required before resetting active frame-time stats
+/// (prevents a single jittered frame or stall from flushing the active cadence window).
+const CADENCE_SHIFT_STREAK: u8 = 5;
+
+impl InnerTelemetry {
+    /// Tracks the active upstream video cadence (e.g. 24/30/60/90/120 FPS) from observed
+    /// `source_dt_ms` intervals and resets active frame-time stats when cadence genuinely shifts.
+    pub(super) fn observe_source_cadence(&mut self, source_dt_ms: f32, now: Instant) -> bool {
+        if !source_dt_ms.is_finite() || source_dt_ms <= 0.1 {
+            return false;
+        }
+        let is_plausible_active =
+            (MIN_ACTIVE_CADENCE_MS..=MAX_ACTIVE_CADENCE_MS).contains(&source_dt_ms);
+
+        match self.active_cadence_ms {
+            None => {
+                if is_plausible_active {
+                    self.active_cadence_ms = Some(source_dt_ms);
+                    self.pending_cadence_ms = None;
+                    self.pending_cadence_streak = 0;
+                }
+                false
+            }
+            Some(cur) => {
+                // Within ±20..25% of current locked cadence -> steady-state refinement
+                if source_dt_ms >= cur * 0.80 && source_dt_ms <= cur * 1.25 {
+                    self.active_cadence_ms = Some(ewma(cur, source_dt_ms, 0.15));
+                    self.pending_cadence_ms = None;
+                    self.pending_cadence_streak = 0;
+                    false
+                } else if is_plausible_active {
+                    match self.pending_cadence_ms {
+                        Some(pend)
+                            if source_dt_ms >= pend * 0.80 && source_dt_ms <= pend * 1.25 =>
+                        {
+                            let updated = ewma(pend, source_dt_ms, 0.25);
+                            self.pending_cadence_ms = Some(updated);
+                            self.pending_cadence_streak =
+                                self.pending_cadence_streak.saturating_add(1);
+                        }
+                        _ => {
+                            self.pending_cadence_ms = Some(source_dt_ms);
+                            self.pending_cadence_streak = 1;
+                        }
+                    }
+
+                    if self.pending_cadence_streak >= CADENCE_SHIFT_STREAK {
+                        let next_cadence = self.pending_cadence_ms.unwrap_or(source_dt_ms);
+                        self.active_cadence_ms = Some(next_cadence);
+                        self.pending_cadence_ms = None;
+                        self.pending_cadence_streak = 0;
+                        // Reset active-cadence stats so old cadence (e.g. 24 FPS or 60 FPS)
+                        // never contaminates the new cadence's `ft_act` or `1% low`.
+                        self.frame_time_samples_ms.clear();
+                        self.snapshot.frame_time_ms = 0.0;
+                        self.source_delta_ms_samples.clear();
+                        push_sample_at(&mut self.source_delta_ms_samples, next_cadence, now);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    // Static pause (> 55 ms) or micro-burst (< 6 ms): do not shift cadence
+                    self.pending_cadence_ms = None;
+                    self.pending_cadence_streak = 0;
+                    false
+                }
+            }
+        }
+    }
+
+    pub(super) fn expected_cadence_ms(&self, now: Instant) -> f32 {
+        if let Some(c) = self.active_cadence_ms {
+            return c.clamp(MIN_ACTIVE_CADENCE_MS, MAX_ACTIVE_CADENCE_MS);
+        }
+        if !self.source_delta_ms_samples.is_empty() {
+            let med = compute_quantile(&self.source_delta_ms_samples, 0.50, now);
+            if med > 0.1 {
+                return med.clamp(MIN_ACTIVE_CADENCE_MS, MAX_ACTIVE_CADENCE_MS);
+            }
+        }
+        if self.snapshot.configured_fps >= 15 {
+            return (1000.0 / self.snapshot.configured_fps.clamp(15, 120) as f32)
+                .clamp(MIN_ACTIVE_CADENCE_MS, MAX_ACTIVE_CADENCE_MS);
+        }
+        16.667
+    }
+}
 
 impl TelemetryTracker {
     /// Records a verified upstream source timestamp tick (e.g. 90 kHz RTP) for honest source FPS
@@ -149,34 +242,65 @@ impl TelemetryTracker {
     }
 
     /// Records a GPU render outcome along with the verified upstream source inter-frame interval
-    /// (`source_dt_ms`, e.g., from CoreDevice 24 kHz RTP ticks).
+    /// (`source_dt_ms`, e.g., from CoreDevice 24 kHz RTP or Android `scrcpy` 1 MHz PTS).
     ///
-    /// When `source_dt_ms > 24.0 ms`, the iOS device itself intentionally paused or throttled to
-    /// <=30 FPS on a static screen; excluding those intentional source pauses from the active
-    /// `frame_time_samples_ms` ring prevents idle screen moments from corrupting `1% Low` and
-    /// `FT P95`, while still faithfully capturing 100% of real PC/GPU/VSync stutters during
-    /// active 60 FPS motion (`source_dt_ms <= 24.0 ms` or unknown).
+    /// Cadence is derived dynamically from the actual source FPS (supporting 24/30/60/90/120 FPS
+    /// and resetting active frame-time stats cleanly on genuine cadence shifts). Only genuine
+    /// source-side static-screen VFR pauses (`source_dt_ms > max(2.5 * cadence_ms, 45 ms)` with
+    /// zero pipeline drops and no wall-clock stall beyond `source_dt_ms`) are excluded from
+    /// `frame_time_samples_ms`; dropped frames and network/PC stalls are NEVER hidden.
     pub fn record_render_outcome_with_source_dt(
         &self,
         outcome: RenderOutcome,
         present_ms: f32,
         source_dt_ms: Option<f32>,
     ) {
+        self.record_render_outcome_with_source_dt_at(
+            outcome,
+            present_ms,
+            source_dt_ms,
+            Instant::now(),
+        );
+    }
+
+    pub(super) fn record_render_outcome_with_source_dt_at(
+        &self,
+        outcome: RenderOutcome,
+        present_ms: f32,
+        source_dt_ms: Option<f32>,
+        now: Instant,
+    ) {
         if let Ok(mut guard) = self.inner.lock() {
             match outcome {
                 RenderOutcome::NewFrameSubmitted(id) => {
-                    let now = Instant::now();
-                    let is_source_idle_pause = source_dt_ms.is_some_and(|s| s > 24.0);
+                    let current_drops = guard
+                        .snapshot
+                        .compressed_drops
+                        .saturating_add(guard.snapshot.decoded_drops);
+                    let had_pipeline_drop = current_drops > guard.last_present_drops;
+                    guard.last_present_drops = current_drops;
+
+                    if let Some(src_dt) = source_dt_ms {
+                        let _ = guard.observe_source_cadence(src_dt, now);
+                    }
+                    let expected_cadence_ms = guard.expected_cadence_ms(now);
+                    let idle_pause_threshold_ms = (expected_cadence_ms * 2.5).max(45.0);
+
                     if let Some(prev) = guard.last_unique_present_at {
                         let dt_ms = now.saturating_duration_since(prev).as_secs_f32() * 1000.0;
-                        if dt_ms > 0.1 && dt_ms < 2000.0 {
+                        if dt_ms > 0.1 && dt_ms < 5000.0 {
                             // Always record unfiltered raw inter-present frame time for honest telemetry
-                            push_sample(&mut guard.raw_frame_time_samples_ms, dt_ms);
-                            // Also record source-adjusted active-cadence frame time when source is active
+                            push_sample_at(&mut guard.raw_frame_time_samples_ms, dt_ms, now);
+                            // Never hide pipeline drops or network/PC stalls exceeding source spacing
+                            let wall_stall_beyond_source =
+                                source_dt_ms.is_some_and(|s| dt_ms > s * 1.4 + 12.0);
+                            let is_source_idle_pause = !had_pipeline_drop
+                                && !wall_stall_beyond_source
+                                && source_dt_ms.is_some_and(|s| s > idle_pause_threshold_ms);
                             if !is_source_idle_pause {
                                 guard.snapshot.frame_time_ms =
                                     ewma(guard.snapshot.frame_time_ms, dt_ms, 0.2);
-                                push_sample(&mut guard.frame_time_samples_ms, dt_ms);
+                                push_sample_at(&mut guard.frame_time_samples_ms, dt_ms, now);
                             }
                         }
                     }
@@ -187,7 +311,7 @@ impl TelemetryTracker {
                     guard.snapshot.redraw_count += 1;
                     guard.snapshot.last_presented_seq = id.sequence;
                     guard.snapshot.present_ms = ewma(guard.snapshot.present_ms, present_ms, 0.2);
-                    push_sample(&mut guard.present_samples_ms, present_ms);
+                    push_sample_at(&mut guard.present_samples_ms, present_ms, now);
                     guard.present_window_unique += 1;
                     guard.present_window_redraws += 1;
                 }
@@ -195,7 +319,7 @@ impl TelemetryTracker {
                     guard.snapshot.duplicate_presents += 1;
                     guard.snapshot.redraw_count += 1;
                     guard.snapshot.present_ms = ewma(guard.snapshot.present_ms, present_ms, 0.2);
-                    push_sample(&mut guard.present_samples_ms, present_ms);
+                    push_sample_at(&mut guard.present_samples_ms, present_ms, now);
                     guard.present_window_redraws += 1;
                 }
                 RenderOutcome::SurfaceReconfigured => {
@@ -207,7 +331,9 @@ impl TelemetryTracker {
                 }
             }
 
-            let elapsed = guard.present_window_start.elapsed().as_secs_f32();
+            let elapsed = now
+                .saturating_duration_since(guard.present_window_start)
+                .as_secs_f32();
             if elapsed >= 0.5 {
                 let unique_rate = guard.present_window_unique as f32 / elapsed;
                 let redraw_rate = guard.present_window_redraws as f32 / elapsed;
@@ -216,7 +342,7 @@ impl TelemetryTracker {
                 guard.snapshot.gpu_render_fps = redraw_rate;
                 guard.present_window_unique = 0;
                 guard.present_window_redraws = 0;
-                guard.present_window_start = Instant::now();
+                guard.present_window_start = now;
             }
         }
     }

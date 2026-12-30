@@ -195,3 +195,219 @@ fn tracks_hid_control_quantiles_http2_stalls_reopens_retransmits_and_input_to_ph
     // 0.5 + 1.0 + 10.0 + 10.0 = 21.5 ms
     assert!((snap.input_to_photon_est_ms.unwrap_or(0.0) - 21.5).abs() < 0.05);
 }
+
+#[test]
+fn active_cadence_accurately_tracks_24_30_60_90_120_fps_without_false_filtering() {
+    use std::time::Duration;
+
+    for target_fps in [24.0_f32, 30.0, 60.0, 90.0, 120.0] {
+        let tel = TelemetryTracker::new();
+        let dt_ms = 1000.0 / target_fps;
+        let step = Duration::from_secs_f64(1.0 / target_fps as f64);
+        let mut t = Instant::now();
+        let clock_hz = 1_000_000u32;
+        let mut src_ts = 0u32;
+
+        // Simulate 1.2s of frames so the 0.5s unique_presented_fps window always completes cleanly
+        let frame_count = (target_fps * 1.2).ceil() as u64;
+        for seq in 1..=frame_count {
+            tel.record_source_timestamp(src_ts, clock_hz);
+            tel.record_render_outcome_with_source_dt_at(
+                RenderOutcome::NewFrameSubmitted(MediaId::new(1, seq)),
+                0.4,
+                Some(dt_ms),
+                t,
+            );
+            src_ts = src_ts.wrapping_add((dt_ms * 1000.0).round() as u32);
+            t += step;
+        }
+
+        let snap = tel.snapshot_at(t);
+        assert!(
+            (snap.source_fps - target_fps).abs() < 1.0,
+            "source_fps mismatch at {target_fps} FPS: got {}",
+            snap.source_fps
+        );
+        assert!(
+            (snap.unique_presented_fps - target_fps).abs() < 2.5,
+            "unique_presented_fps mismatch at {target_fps} FPS: got {}",
+            snap.unique_presented_fps
+        );
+        assert!(
+            (snap.frame_time_p50_ms - dt_ms).abs() < 1.5,
+            "ft_act p50 mismatch at {target_fps} FPS: expected ~{dt_ms:.2}ms, got {:.2}ms",
+            snap.frame_time_p50_ms
+        );
+        assert!(
+            (snap.fps_1pct_low - target_fps).abs() < 2.0,
+            "1% low mismatch at {target_fps} FPS (must not stick at bogus 340 FPS!): got {:.1}",
+            snap.fps_1pct_low
+        );
+        assert!(
+            (snap.raw_frame_time_p50_ms - dt_ms).abs() < 1.5,
+            "ft_raw p50 mismatch at {target_fps} FPS: got {:.2}ms",
+            snap.raw_frame_time_p50_ms
+        );
+    }
+}
+
+#[test]
+fn cadence_shift_resets_active_frame_time_stats_cleanly_between_24_60_30_fps() {
+    use std::time::Duration;
+
+    let tel = TelemetryTracker::new();
+    let mut t = Instant::now();
+    let mut seq = 1u64;
+
+    // 1. Start with a 2.9 ms burst followed by steady 24 FPS YouTube video (41.67 ms/frame)
+    tel.record_render_outcome_with_source_dt_at(
+        RenderOutcome::NewFrameSubmitted(MediaId::new(1, seq)),
+        0.3,
+        Some(16.67),
+        t,
+    );
+    seq += 1;
+    t += Duration::from_micros(2900);
+    tel.record_render_outcome_with_source_dt_at(
+        RenderOutcome::NewFrameSubmitted(MediaId::new(1, seq)),
+        0.3,
+        Some(16.67),
+        t,
+    );
+    seq += 1;
+
+    // Switch to 24 FPS for 20 frames -> cadence shift MUST flush the old 2.9 ms sample!
+    let step_24 = Duration::from_secs_f64(1.0 / 24.0);
+    for _ in 0..20 {
+        t += step_24;
+        tel.record_render_outcome_with_source_dt_at(
+            RenderOutcome::NewFrameSubmitted(MediaId::new(1, seq)),
+            0.3,
+            Some(41.667),
+            t,
+        );
+        seq += 1;
+    }
+    let snap24 = tel.snapshot_at(t);
+    assert!(
+        (snap24.fps_1pct_low - 24.0).abs() < 1.5,
+        "24 FPS cadence shift must flush stale 2.9ms burst, got 1%low={:.1}",
+        snap24.fps_1pct_low
+    );
+    assert!((snap24.frame_time_p50_ms - 41.67).abs() < 1.5);
+
+    // 2. Switch from 24 FPS -> 60 FPS UI scroll for 25 frames -> must reset old 41.7 ms samples!
+    let step_60 = Duration::from_secs_f64(1.0 / 60.0);
+    for _ in 0..25 {
+        t += step_60;
+        tel.record_render_outcome_with_source_dt_at(
+            RenderOutcome::NewFrameSubmitted(MediaId::new(1, seq)),
+            0.3,
+            Some(16.667),
+            t,
+        );
+        seq += 1;
+    }
+    let snap60 = tel.snapshot_at(t);
+    assert!(
+        (snap60.fps_1pct_low - 60.0).abs() < 2.0,
+        "60 FPS cadence shift must reset old 24 FPS samples, got 1%low={:.1} ft_act_p99={:.1}ms",
+        snap60.fps_1pct_low,
+        snap60.frame_time_p99_ms
+    );
+
+    // 3. Switch from 60 FPS -> 30 FPS video for 20 frames -> must settle at ~30 FPS!
+    let step_30 = Duration::from_secs_f64(1.0 / 30.0);
+    for _ in 0..20 {
+        t += step_30;
+        tel.record_render_outcome_with_source_dt_at(
+            RenderOutcome::NewFrameSubmitted(MediaId::new(1, seq)),
+            0.3,
+            Some(33.333),
+            t,
+        );
+        seq += 1;
+    }
+    let snap30 = tel.snapshot_at(t);
+    assert!(
+        (snap30.fps_1pct_low - 30.0).abs() < 1.5,
+        "30 FPS cadence shift must settle at ~30 FPS, got 1%low={:.1}",
+        snap30.fps_1pct_low
+    );
+}
+
+#[test]
+fn telemetry_filter_never_hides_network_stalls_or_dropped_frames() {
+    use std::time::Duration;
+
+    let tel = TelemetryTracker::new();
+    let mut t = Instant::now();
+    let step_60 = Duration::from_secs_f64(1.0 / 60.0);
+    let mut seq = 1u64;
+
+    // 15 clean 60 FPS frames
+    for _ in 0..15 {
+        tel.record_render_outcome_with_source_dt_at(
+            RenderOutcome::NewFrameSubmitted(MediaId::new(1, seq)),
+            0.3,
+            Some(16.667),
+            t,
+        );
+        seq += 1;
+        t += step_60;
+    }
+
+    // Inject a 250 ms Wi-Fi network stall (source_dt=16.67ms, wall dt=250ms) -> MUST be captured!
+    t += Duration::from_millis(250);
+    tel.record_render_outcome_with_source_dt_at(
+        RenderOutcome::NewFrameSubmitted(MediaId::new(1, seq)),
+        0.3,
+        Some(16.667),
+        t,
+    );
+
+    let snap_stall = tel.snapshot_at(t);
+    assert!(
+        snap_stall.frame_time_p99_ms >= 240.0,
+        "250 ms network stall must NOT be hidden from ft_act p99 (got {:.1}ms)",
+        snap_stall.frame_time_p99_ms
+    );
+    assert!(
+        snap_stall.raw_frame_time_p99_ms >= 240.0,
+        "250 ms network stall must appear in ft_raw p99 (got {:.1}ms)",
+        snap_stall.raw_frame_time_p99_ms
+    );
+    assert!(
+        snap_stall.fps_1pct_low < 5.0,
+        "1% low must honestly drop during 250ms stall (got {:.1})",
+        snap_stall.fps_1pct_low
+    );
+
+    // Also test a pipeline-dropped gap where source_dt = 83.3 ms (> 45 ms idle threshold)
+    // paired with a recorded compressed drop -> MUST NOT be hidden as an idle pause!
+    let tel2 = TelemetryTracker::new();
+    let mut t2 = Instant::now();
+    for s in 1..=10u64 {
+        tel2.record_render_outcome_with_source_dt_at(
+            RenderOutcome::NewFrameSubmitted(MediaId::new(1, s)),
+            0.3,
+            Some(16.667),
+            t2,
+        );
+        t2 += step_60;
+    }
+    tel2.record_compressed_drop();
+    t2 += Duration::from_millis(83);
+    tel2.record_render_outcome_with_source_dt_at(
+        RenderOutcome::NewFrameSubmitted(MediaId::new(1, 11)),
+        0.3,
+        Some(83.3),
+        t2,
+    );
+    let snap_drop = tel2.snapshot_at(t2);
+    assert!(
+        snap_drop.frame_time_p99_ms >= 80.0,
+        "dropped-frame gap must NEVER be hidden as an idle pause (got {:.1}ms)",
+        snap_drop.frame_time_p99_ms
+    );
+}

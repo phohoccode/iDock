@@ -135,15 +135,16 @@ impl PhoneWindow {
         );
         // Enable OS-native IME (Windows Vietnamese Telex/VNI, CJK, etc.) alongside UniKey/EVKey.
         win.set_ime_allowed(true);
-        let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win), options.present_policy))?;
-        telemetry.set_renderer_gpu_adapter(gpu.adapter_name().to_string());
-        if telemetry.snapshot().gpu_adapter == "unknown" {
-            telemetry.set_gpu_adapter(gpu.adapter_name());
-        }
         let refresh_hz = win
             .current_monitor()
             .and_then(|m| m.refresh_rate_millihertz())
             .map(|mh| mh as f32 / 1000.0);
+        let effective_present_policy = options.present_policy.resolve_for_monitor(refresh_hz);
+        let gpu = pollster::block_on(GpuRenderer::new(Arc::clone(&win), effective_present_policy))?;
+        telemetry.set_renderer_gpu_adapter(gpu.adapter_name().to_string());
+        if telemetry.snapshot().gpu_adapter == "unknown" {
+            telemetry.set_gpu_adapter(gpu.adapter_name());
+        }
         telemetry.set_monitor_refresh_hz(refresh_hz);
         let av_sync = options.av_sync.clone();
         if let Some(ref sync) = av_sync {

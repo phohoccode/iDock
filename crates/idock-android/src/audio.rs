@@ -13,7 +13,7 @@ use crate::scrcpy_proto::{
     read_audio_codec_id, read_stream_packet, AUDIO_CODEC_AAC, AUDIO_CODEC_DISABLED,
     AUDIO_CODEC_ERROR, AUDIO_CODEC_RAW,
 };
-use idock_core::{LiveAudioController, SessionId, TelemetryTracker};
+use idock_core::{LiveAudioController, SessionId, StreamingProfile, TelemetryTracker};
 use idock_video::{AudioOutput, AudioOutputConfig, LibavcodecEldDecoder};
 use std::time::{Duration, Instant};
 use tokio::io::BufReader;
@@ -60,6 +60,7 @@ pub(crate) fn spawn_android_raw_audio_task(
     mut shutdown_rx: watch::Receiver<bool>,
     session_id: SessionId,
     is_wifi: bool,
+    profile: StreamingProfile,
 ) {
     tokio::spawn(async move {
         let mut audio_reader = BufReader::with_capacity(64 * 1024, audio_stream);
@@ -104,18 +105,24 @@ pub(crate) fn spawn_android_raw_audio_task(
         } else {
             "Android RAW PCM -> WASAPI"
         };
-        info!(
-            "Android 11+ {} audio active ({session_id}, wifi={is_wifi})",
-            if is_aac {
-                "AAC 128kbps"
-            } else {
-                "RAW PCM 48kHz stereo"
-            }
-        );
+        if is_wifi && !is_aac {
+            warn!(
+                "Android Wi-Fi audio fell back to uncompressed RAW PCM 48kHz stereo (~1.54 Mbps, {session_id}); build with --features experimental-libavcodec-static for 128 kbps AAC"
+            );
+        } else {
+            info!(
+                "Android 11+ {} audio active ({session_id}, wifi={is_wifi}, profile={profile:?})",
+                if is_aac {
+                    "AAC 128kbps"
+                } else {
+                    "RAW PCM 48kHz stereo"
+                }
+            );
+        }
 
         let mut ctrl_rx = audio_ctrl.subscribe();
         let mut ctrl_state = audio_ctrl.snapshot();
-        let mut output: Option<AudioOutput> = open_wasapi_if_enabled(&ctrl_state, is_wifi);
+        let mut output: Option<AudioOutput> = open_wasapi_if_enabled(&ctrl_state, is_wifi, profile);
         let mut aac_decoder: Option<LibavcodecEldDecoder> = None;
         let mut f32_scratch: Vec<f32> = Vec::with_capacity(4096);
         let mut last_stats_at = Instant::now();
@@ -143,7 +150,7 @@ pub(crate) fn spawn_android_raw_audio_task(
                         if !ctrl_state.enabled {
                             output = None;
                         } else if enable_changed || device_changed || output.is_none() {
-                            output = open_wasapi_if_enabled(&ctrl_state, is_wifi);
+                            output = open_wasapi_if_enabled(&ctrl_state, is_wifi, profile);
                         } else if let Some(ref out) = output {
                             out.set_volume(ctrl_state.volume);
                             out.set_muted(ctrl_state.muted);
@@ -195,7 +202,7 @@ pub(crate) fn spawn_android_raw_audio_task(
                 && last_reopen_attempt.elapsed() >= Duration::from_secs(2)
             {
                 last_reopen_attempt = Instant::now();
-                output = open_wasapi_if_enabled(&ctrl_state, is_wifi);
+                output = open_wasapi_if_enabled(&ctrl_state, is_wifi, profile);
             }
 
             if let Some(ref out) = output {
@@ -212,13 +219,8 @@ pub(crate) fn spawn_android_raw_audio_task(
                         }
                     }
                 } else {
-                    // Skip zero-energy silence packets when WASAPI buffer is already above target
-                    // so Android AudioRecord silence never inflates latency or wastes CPU conversion.
-                    if out.occupancy_ms() > out.target_occupancy_ms() + 15.0
-                        && is_pcm_i16le_silent(&pkt.payload)
-                    {
-                        continue;
-                    }
+                    // Single-layer silence shedding is owned authoritatively by `AudioOutput`
+                    // (at `occ > target + 60 ms`) so Android RAW PCM never erodes the jitter cushion.
                     pcm_i16le_to_f32_into(&pkt.payload, &mut f32_scratch);
                     (ANDROID_RAW_AUDIO_SAMPLE_RATE_HZ, ANDROID_RAW_AUDIO_CHANNELS)
                 };
@@ -244,20 +246,43 @@ pub(crate) fn spawn_android_raw_audio_task(
     });
 }
 
+/// Transport- and profile-aware WASAPI buffer sizing for Android `scrcpy` audio streams.
+pub fn android_audio_buffer_config(
+    device_name: Option<String>,
+    is_wifi: bool,
+    profile: StreamingProfile,
+) -> AudioOutputConfig {
+    let (target_ms, max_buffer_ms) = if is_wifi {
+        match profile {
+            StreamingProfile::LowLatency => (65u32, 240u32),
+            StreamingProfile::Balanced | StreamingProfile::Auto => (95, 340),
+            StreamingProfile::HighQuality => (130, 420),
+        }
+    } else {
+        match profile {
+            StreamingProfile::LowLatency => (30, 160),
+            StreamingProfile::Balanced | StreamingProfile::Auto => (45, 220),
+            StreamingProfile::HighQuality => (75, 280),
+        }
+    };
+    AudioOutputConfig {
+        device_name,
+        max_buffer_ms,
+        preroll_ms: target_ms,
+        target_buffer_ms: Some(target_ms as f32),
+        strict_full_reprime: is_wifi,
+    }
+}
+
 fn open_wasapi_if_enabled(
     state: &idock_core::AudioControlState,
     is_wifi: bool,
+    profile: StreamingProfile,
 ) -> Option<AudioOutput> {
     if !state.enabled {
         return None;
     }
-    let cfg = AudioOutputConfig {
-        device_name: state.device_name.clone(),
-        max_buffer_ms: if is_wifi { 300 } else { 180 },
-        preroll_ms: if is_wifi { 45 } else { 30 },
-        target_buffer_ms: Some(if is_wifi { 50.0 } else { 32.0 }),
-        strict_full_reprime: is_wifi,
-    };
+    let cfg = android_audio_buffer_config(state.device_name.clone(), is_wifi, profile);
     match AudioOutput::open_with_config(cfg) {
         Ok(out) => {
             out.set_volume(state.volume);
@@ -317,7 +342,40 @@ mod tests {
         let ctrl = LiveAudioController::new(Default::default());
         let tel = TelemetryTracker::new();
         let (_stx, srx) = watch::channel(false);
-        spawn_android_raw_audio_task(stream, ctrl, tel, srx, SessionId::next(), false);
+        spawn_android_raw_audio_task(
+            stream,
+            ctrl,
+            tel,
+            srx,
+            SessionId::next(),
+            false,
+            StreamingProfile::Auto,
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    #[test]
+    fn android_audio_policy_scales_by_transport_and_streaming_profile() {
+        let usb_ll = android_audio_buffer_config(None, false, StreamingProfile::LowLatency);
+        let usb_bal = android_audio_buffer_config(None, false, StreamingProfile::Balanced);
+        let usb_hq = android_audio_buffer_config(None, false, StreamingProfile::HighQuality);
+        assert_eq!(usb_ll.preroll_ms, 30);
+        assert_eq!(usb_ll.max_buffer_ms, 160);
+        assert!(!usb_ll.strict_full_reprime);
+        assert_eq!(usb_bal.preroll_ms, 45);
+        assert_eq!(usb_bal.max_buffer_ms, 220);
+        assert_eq!(usb_hq.preroll_ms, 75);
+        assert_eq!(usb_hq.max_buffer_ms, 280);
+
+        let wifi_ll = android_audio_buffer_config(None, true, StreamingProfile::LowLatency);
+        let wifi_auto = android_audio_buffer_config(None, true, StreamingProfile::Auto);
+        let wifi_hq = android_audio_buffer_config(None, true, StreamingProfile::HighQuality);
+        assert_eq!(wifi_ll.preroll_ms, 65);
+        assert_eq!(wifi_ll.max_buffer_ms, 240);
+        assert!(wifi_ll.strict_full_reprime);
+        assert_eq!(wifi_auto.preroll_ms, 95);
+        assert_eq!(wifi_auto.max_buffer_ms, 340);
+        assert_eq!(wifi_hq.preroll_ms, 130);
+        assert_eq!(wifi_hq.max_buffer_ms, 420);
     }
 }
