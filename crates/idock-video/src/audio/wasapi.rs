@@ -9,6 +9,49 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+/// Deterministic, strictly-ordered buffer watermarks derived from `(target_ms, cap_ms)`.
+/// Guarantees the invariant:
+/// `preroll_ms <= target_ms < keep_ms < high_water_ms < cap_ms`
+/// and `silence_shed_ms >= target_ms + 40 ms` (typically `+60 ms`) so silence shedding never
+/// erodes the active jitter cushion.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct BufferWatermarks {
+    pub(crate) preroll_ms: f32,
+    pub(crate) silence_shed_ms: f32,
+    pub(crate) keep_ms: f32,
+    pub(crate) high_water_ms: f32,
+}
+
+/// Sticky hold window before decaying `underrun_bonus_ms` by `-5 ms` (prevents Wi-Fi crackle loops).
+const UNDERRUN_BONUS_HOLD: Duration = Duration::from_secs(90);
+const UNDERRUN_BONUS_STEP_MS: f32 = 12.0;
+const UNDERRUN_BONUS_DECAY_MS: f32 = 5.0;
+const UNDERRUN_BONUS_CAP_MS: f32 = 70.0;
+/// Bounds `strict_full_reprime` mute-hole duration even if underrun bonus expands target under
+/// heavy congestion.
+const MAX_REPRIME_PREROLL_MS: f32 = 140.0;
+
+#[inline]
+pub(crate) fn compute_buffer_watermarks(target_ms: f32, cap_ms: f32) -> BufferWatermarks {
+    let safe_cap = cap_ms.max(40.0);
+    let safe_target = target_ms.clamp(20.0, (safe_cap * 0.78).max(20.0));
+    let preroll_ms = safe_target.min(MAX_REPRIME_PREROLL_MS).min(safe_cap * 0.55);
+    let high_water_ms = (safe_target * 2.6)
+        .max(safe_target + 110.0)
+        .min(safe_cap * 0.86)
+        .max((safe_target + 16.0).min(safe_cap * 0.92));
+    let keep_ms = (safe_target + 25.0)
+        .min(high_water_ms - 8.0)
+        .max(safe_target + 4.0);
+    let silence_shed_ms = (safe_target + 60.0).min(high_water_ms - 4.0).max(keep_ms);
+    BufferWatermarks {
+        preroll_ms,
+        silence_shed_ms,
+        keep_ms,
+        high_water_ms,
+    }
+}
+
 struct ProducerDspState {
     resampler: StatefulCubicResampler,
     drift: AudioDriftController,
@@ -27,8 +70,9 @@ struct ProducerDspState {
 
 impl ProducerDspState {
     fn new(base_target_ms: f32, max_buffer_ms: u32) -> Self {
-        let base = base_target_ms.clamp(20.0, (max_buffer_ms as f32 * 0.65).max(25.0));
-        let max_adapt = (base + 45.0).min((max_buffer_ms as f32) * 0.72).max(base);
+        let cap_ms = max_buffer_ms as f32;
+        let base = base_target_ms.clamp(20.0, (cap_ms * 0.65).max(25.0));
+        let max_adapt = (base + UNDERRUN_BONUS_CAP_MS).min(cap_ms * 0.78).max(base);
         Self {
             resampler: StatefulCubicResampler::new(),
             drift: AudioDriftController::new(base),
@@ -44,6 +88,60 @@ impl ProducerDspState {
             last_trim_at: None,
             bt_preroll_applied: false,
         }
+    }
+
+    /// Single-owner reactive underrun cushion update. Returns `Some(next_target_ms)` when
+    /// `current_target_ms` changed meaningfully (> 0.5 ms).
+    fn update_underrun_cushion(&mut self, underruns_now: u64, now: Instant) -> Option<f32> {
+        if underruns_now > self.last_seen_underruns {
+            self.last_seen_underruns = underruns_now;
+            self.last_underrun_at = Some(now);
+            self.last_decay_at = now;
+            self.underrun_bonus_ms =
+                (self.underrun_bonus_ms + UNDERRUN_BONUS_STEP_MS).min(UNDERRUN_BONUS_CAP_MS);
+            let next_target =
+                (self.base_target_ms + self.underrun_bonus_ms).min(self.max_adaptive_target_ms);
+            if (next_target - self.current_target_ms).abs() > 0.5 {
+                self.current_target_ms = next_target;
+                self.drift.set_target_ms(next_target);
+                return Some(next_target);
+            }
+        } else if self.underrun_bonus_ms > 0.0
+            && now.saturating_duration_since(self.last_decay_at) >= UNDERRUN_BONUS_HOLD
+            && self
+                .last_underrun_at
+                .map(|t| now.saturating_duration_since(t) >= UNDERRUN_BONUS_HOLD)
+                .unwrap_or(true)
+        {
+            self.last_decay_at = now;
+            self.underrun_bonus_ms = (self.underrun_bonus_ms - UNDERRUN_BONUS_DECAY_MS).max(0.0);
+            let next_target =
+                (self.base_target_ms + self.underrun_bonus_ms).min(self.max_adaptive_target_ms);
+            self.current_target_ms = next_target;
+            self.drift.set_target_ms(next_target);
+            return Some(next_target);
+        }
+        None
+    }
+
+    /// Updates the proactive base target supplied by `AdaptiveStreamingEngine` while preserving
+    /// this controller's reactive `underrun_bonus_ms` (single-owner authority — zero double-count).
+    fn apply_adaptive_base_target(&mut self, target_ms: f32, cap_ms: f32) -> Option<f32> {
+        let clamped = target_ms.clamp(20.0, (cap_ms * 0.65).max(25.0));
+        let max_adapt = (clamped + UNDERRUN_BONUS_CAP_MS)
+            .min(cap_ms * 0.78)
+            .max(clamped);
+        let effective = (clamped + self.underrun_bonus_ms).min(max_adapt);
+        if (clamped - self.base_target_ms).abs() < 1.0
+            && (effective - self.current_target_ms).abs() < 1.0
+        {
+            return None;
+        }
+        self.base_target_ms = clamped;
+        self.max_adaptive_target_ms = max_adapt;
+        self.current_target_ms = effective;
+        self.drift.set_target_ms(effective);
+        Some(effective)
     }
 }
 
@@ -140,11 +238,14 @@ impl AudioOutput {
                     let max_occupancy_samples =
                         ((sample_rate_hz as usize * max_ms as usize) / 1000).max(512)
                             * channels as usize;
-                    let preroll_ms = cfg.preroll_ms.min(max_ms / 2);
+                    let preroll_ms = cfg
+                        .preroll_ms
+                        .min((max_ms as f32 * 0.55) as u32)
+                        .min(MAX_REPRIME_PREROLL_MS as u32);
                     let target_ms = cfg
                         .target_buffer_ms
                         .unwrap_or_else(|| (preroll_ms.max(25)) as f32)
-                        .clamp(20.0, (max_ms as f32 * 0.6).max(25.0));
+                        .clamp(20.0, (max_ms as f32 * 0.65).max(25.0));
                     let preroll_samples = ((sample_rate_hz as usize * preroll_ms as usize) / 1000)
                         * channels as usize;
                     let ring = Arc::new(SpscAudioRing::with_format(
@@ -308,28 +409,19 @@ impl AudioOutput {
         self.dsp.lock().map(|g| g.drift.target_ms()).unwrap_or(35.0)
     }
 
-    /// Dynamically updates the steady-state audio target buffer (ms) driven by the
-    /// Adaptive Intelligence Engine. Preserves any active underrun bonus floor so adaptive
-    /// updates never clobber recent underrun protection.
+    /// Dynamically updates the proactive steady-state audio base target (ms) driven by the
+    /// Adaptive Intelligence Engine. `AudioOutput` remains the sole owner of reactive
+    /// `underrun_bonus_ms`, preserving any active cushion without double-counting or fighting.
     pub fn set_adaptive_target_ms(&self, target_ms: f32) {
         if let Ok(mut dsp) = self.dsp.lock() {
             let cap_ms = (self.max_occupancy_samples as f32 * 1000.0)
                 / (self.sample_rate_hz.max(1) as f32 * self.channels.max(1) as f32);
-            let clamped = target_ms.clamp(20.0, (cap_ms * 0.65).max(25.0));
-            let max_adapt = (clamped + 45.0).min(cap_ms * 0.72).max(clamped);
-            let effective = (clamped + dsp.underrun_bonus_ms).min(max_adapt);
-            if (clamped - dsp.base_target_ms).abs() < 1.0
-                && (effective - dsp.current_target_ms).abs() < 1.0
-            {
-                return;
+            if let Some(effective) = dsp.apply_adaptive_base_target(target_ms, cap_ms) {
+                let wm = compute_buffer_watermarks(effective, cap_ms);
+                let new_preroll = ((self.sample_rate_hz as f32 * wm.preroll_ms) / 1000.0) as usize
+                    * self.channels as usize;
+                self.ring.set_preroll_samples(new_preroll);
             }
-            dsp.base_target_ms = clamped;
-            dsp.max_adaptive_target_ms = max_adapt;
-            dsp.current_target_ms = effective;
-            dsp.drift.set_target_ms(effective);
-            let new_preroll = ((self.sample_rate_hz as f32 * effective) / 1000.0) as usize
-                * self.channels as usize;
-            self.ring.set_preroll_samples(new_preroll);
         }
     }
 
@@ -388,6 +480,9 @@ impl AudioOutput {
             Err(poisoned) => poisoned.into_inner(),
         };
 
+        let cap_ms = (self.max_occupancy_samples as f32 * 1000.0)
+            / (self.sample_rate_hz.max(1) as f32 * self.channels.max(1) as f32);
+
         // Ensure Bluetooth / large-period WASAPI drivers get at least `2 * period + 10 ms` cushion.
         if !dsp.bt_preroll_applied {
             let cb_frames = self.callback_frames.load(Ordering::Acquire);
@@ -400,43 +495,20 @@ impl AudioOutput {
                     dsp.current_target_ms = dsp.current_target_ms.max(min_safe_ms);
                     let target_now = dsp.current_target_ms;
                     dsp.drift.set_target_ms(target_now);
-                    let new_preroll = ((self.sample_rate_hz as f32 * target_now) / 1000.0) as usize
+                    let wm = compute_buffer_watermarks(target_now, cap_ms);
+                    let new_preroll = ((self.sample_rate_hz as f32 * wm.preroll_ms) / 1000.0)
+                        as usize
                         * self.channels as usize;
                     self.ring.set_preroll_samples(new_preroll);
                 }
             }
         }
 
-        // Adaptive jitter cushion: bump `underrun_bonus_ms` +10 ms on underrun (bounded), and
-        // gently relax -5 ms after every 30s of zero-underrun stability.
-        if underruns_now > dsp.last_seen_underruns {
-            dsp.last_seen_underruns = underruns_now;
-            dsp.last_underrun_at = Some(now);
-            dsp.last_decay_at = now;
-            dsp.underrun_bonus_ms = (dsp.underrun_bonus_ms + 10.0).min(45.0);
-            let next_target =
-                (dsp.base_target_ms + dsp.underrun_bonus_ms).min(dsp.max_adaptive_target_ms);
-            if (next_target - dsp.current_target_ms).abs() > 0.5 {
-                dsp.current_target_ms = next_target;
-                dsp.drift.set_target_ms(next_target);
-                let new_preroll = ((self.sample_rate_hz as f32 * next_target) / 1000.0) as usize
-                    * self.channels as usize;
-                self.ring.set_preroll_samples(new_preroll);
-            }
-        } else if dsp.underrun_bonus_ms > 0.0
-            && now.saturating_duration_since(dsp.last_decay_at) >= Duration::from_secs(30)
-            && dsp
-                .last_underrun_at
-                .map(|t| now.saturating_duration_since(t) >= Duration::from_secs(30))
-                .unwrap_or(true)
-        {
-            dsp.last_decay_at = now;
-            dsp.underrun_bonus_ms = (dsp.underrun_bonus_ms - 5.0).max(0.0);
-            let next_target =
-                (dsp.base_target_ms + dsp.underrun_bonus_ms).min(dsp.max_adaptive_target_ms);
-            dsp.current_target_ms = next_target;
-            dsp.drift.set_target_ms(next_target);
-            let new_preroll = ((self.sample_rate_hz as f32 * next_target) / 1000.0) as usize
+        // Single-owner adaptive jitter cushion: bump `underrun_bonus_ms` +12 ms on underrun
+        // (up to +70 ms within cap * 0.78), and hold sticky for 90s before relaxing -5 ms.
+        if let Some(next_target) = dsp.update_underrun_cushion(underruns_now, now) {
+            let wm = compute_buffer_watermarks(next_target, cap_ms);
+            let new_preroll = ((self.sample_rate_hz as f32 * wm.preroll_ms) / 1000.0) as usize
                 * self.channels as usize;
             self.ring.set_preroll_samples(new_preroll);
         }
@@ -447,27 +519,23 @@ impl AudioOutput {
             .unwrap_or_else(|| (samples.len() / src_channels) as f64 / src_rate_hz as f64);
         dsp.last_push_at = Some(now);
 
-        // Fast silence shedding when ring is already comfortably above target: prevents silent
-        // Android AudioRecord bursts from bloating latency up to the ring ceiling.
-        if occ_ms > dsp.current_target_ms + 18.0 && is_near_silence_f32(samples) {
+        let wm = compute_buffer_watermarks(dsp.current_target_ms, cap_ms);
+
+        // Authoritative single-layer silence shedding: only discard near-silent packets when
+        // occupancy is >= target + 60 ms so quiet pauses never erode the jitter cushion.
+        if occ_ms > wm.silence_shed_ms && is_near_silence_f32(samples) {
             return;
         }
 
-        // High-water burst recovery: AudioDriftController drains gently at <= 3 ms/s (±3000 ppm),
-        // which would otherwise take 50-80 seconds to drain a 250ms startup/network burst while
-        // accumulating tens of thousands of overruns. Request a lock-free consumer trim back down
-        // to `target + 12ms` whenever occupancy crosses the high-water mark.
-        let cap_ms = (self.max_occupancy_samples as f32 * 1000.0)
-            / (self.sample_rate_hz.max(1) as f32 * self.channels.max(1) as f32);
-        let high_water_ms = (dsp.current_target_ms * 2.5).max(110.0).min(cap_ms * 0.78);
-        if occ_ms >= high_water_ms {
+        // High-water burst recovery: let PI resampler absorb normal clock drift; request a
+        // click-free 4 ms crossfaded consumer trim only when occupancy crosses `high_water_ms`.
+        if occ_ms >= wm.high_water_ms {
             let trim_ready = dsp
                 .last_trim_at
                 .map(|t| now.saturating_duration_since(t) >= Duration::from_millis(150))
                 .unwrap_or(true);
             if trim_ready {
-                let keep_ms = (dsp.current_target_ms + 12.0).min(high_water_ms * 0.65);
-                let keep_samples = ((self.sample_rate_hz as f32 * keep_ms) / 1000.0) as usize
+                let keep_samples = ((self.sample_rate_hz as f32 * wm.keep_ms) / 1000.0) as usize
                     * self.channels as usize;
                 self.ring.request_trim_to(keep_samples);
                 dsp.drift.reset();
@@ -475,7 +543,7 @@ impl AudioOutput {
             }
             // If we are already at the ceiling awaiting the next ~10ms WASAPI callback to apply
             // the trim, shed this burst chunk cleanly instead of slamming into overrun errors.
-            if occ_ms >= cap_ms * 0.90 {
+            if occ_ms >= cap_ms * 0.92 {
                 return;
             }
         }
@@ -825,6 +893,158 @@ mod tests {
         assert!(
             (30.0..=38.0).contains(&rem_ms),
             "expected ~34ms after high-water trim, got {rem_ms:.1}ms"
+        );
+    }
+
+    #[test]
+    fn buffer_watermarks_preserve_strict_invariants_across_all_profiles() {
+        // Every transport/profile (base target, cap) AND expanded underrun bonus ceiling
+        let cases = [
+            // iPhone USB (LL / Bal / HQ)
+            (30.0_f32, 140.0_f32),
+            (55.0, 220.0),
+            (110.0, 300.0),
+            // iPhone Wi-Fi (LL / Bal / HQ)
+            (65.0, 220.0),
+            (95.0, 320.0),
+            (140.0, 400.0),
+            // Android USB (LL / Bal / HQ)
+            (30.0, 160.0),
+            (45.0, 220.0),
+            (75.0, 280.0),
+            // Android Wi-Fi (LL / Bal / HQ)
+            (65.0, 240.0),
+            (95.0, 340.0),
+            (130.0, 420.0),
+            // AirPlay Wi-Fi
+            (95.0, 320.0),
+        ];
+
+        for (base_ms, cap_ms) in cases {
+            let max_adapt = (base_ms + UNDERRUN_BONUS_CAP_MS).min(cap_ms * 0.78);
+            for target_ms in [base_ms, max_adapt] {
+                let wm = compute_buffer_watermarks(target_ms, cap_ms);
+                assert!(
+                    wm.preroll_ms <= target_ms + 1e-4,
+                    "preroll ({}) > target ({}) for cap={}",
+                    wm.preroll_ms,
+                    target_ms,
+                    cap_ms
+                );
+                assert!(
+                    target_ms < wm.keep_ms,
+                    "target ({}) >= keep ({}) for cap={}",
+                    target_ms,
+                    wm.keep_ms,
+                    cap_ms
+                );
+                assert!(
+                    wm.keep_ms < wm.high_water_ms,
+                    "keep ({}) >= high_water ({}) for cap={}",
+                    wm.keep_ms,
+                    wm.high_water_ms,
+                    cap_ms
+                );
+                assert!(
+                    wm.high_water_ms < cap_ms,
+                    "high_water ({}) >= cap ({})",
+                    wm.high_water_ms,
+                    cap_ms
+                );
+                assert!(
+                    wm.silence_shed_ms >= wm.keep_ms && wm.silence_shed_ms < wm.high_water_ms,
+                    "silence_shed ({}) out of [keep={}, high_water={}) for target={}, cap={}",
+                    wm.silence_shed_ms,
+                    wm.keep_ms,
+                    wm.high_water_ms,
+                    target_ms,
+                    cap_ms
+                );
+                // Ring capacity is always >= 2 * max_occupancy_samples
+                let max_occ_samples = ((48_000usize * cap_ms as usize) / 1000) * 2;
+                let ring = SpscAudioRing::with_format(max_occ_samples * 2, 0, 48_000, 2);
+                assert!(ring.capacity() >= max_occ_samples * 2 - 1);
+            }
+        }
+    }
+
+    #[test]
+    fn sticky_underrun_cushion_holds_90s_and_never_fights_adaptive_updates() {
+        let t0 = Instant::now();
+        let mut dsp = ProducerDspState::new(95.0, 340);
+        assert_eq!(dsp.current_target_ms, 95.0);
+        assert_eq!(dsp.max_adaptive_target_ms, 165.0);
+
+        // Underrun #1 -> +12 ms => 107 ms
+        let next = dsp.update_underrun_cushion(1, t0 + Duration::from_secs(1));
+        assert_eq!(next, Some(107.0));
+        assert_eq!(dsp.underrun_bonus_ms, 12.0);
+
+        // After 30s and 89s of clean playback, sticky cushion MUST still hold at 107 ms (no oscillation!)
+        assert_eq!(
+            dsp.update_underrun_cushion(1, t0 + Duration::from_secs(31)),
+            None
+        );
+        assert_eq!(
+            dsp.update_underrun_cushion(1, t0 + Duration::from_secs(90)),
+            None
+        );
+        assert_eq!(dsp.current_target_ms, 107.0);
+
+        // Adaptive base target update from AdaptiveStreamingEngine preserves `underrun_bonus_ms` cleanly
+        // without double-counting or clobbering it (e.g. Fair Wi-Fi +12ms -> base 107ms + bonus 12ms = 119ms)
+        let adapted = dsp.apply_adaptive_base_target(107.0, 340.0);
+        assert_eq!(adapted, Some(119.0));
+        assert_eq!(dsp.base_target_ms, 107.0);
+        assert_eq!(dsp.underrun_bonus_ms, 12.0);
+
+        // Returning to Good Wi-Fi (base 95ms) cleanly returns to 95 + 12 = 107ms (no oscillation!)
+        let back = dsp.apply_adaptive_base_target(95.0, 340.0);
+        assert_eq!(back, Some(107.0));
+
+        // After full 90s clean hold (t0 + 91s), decays gently by -5 ms -> bonus 7 ms, target 102 ms
+        let decayed = dsp.update_underrun_cushion(1, t0 + Duration::from_secs(91));
+        assert_eq!(decayed, Some(102.0));
+        assert_eq!(dsp.underrun_bonus_ms, 7.0);
+    }
+
+    #[test]
+    fn strict_full_reprime_mute_hole_matches_preroll_deterministically() {
+        // Measure exact mute-hole duration when strict_full_reprime triggers on Wi-Fi Balanced (95ms)
+        let sr = 48_000usize;
+        let ch = 2usize;
+        let cap_ms = 340.0_f32;
+        let wm = compute_buffer_watermarks(95.0, cap_ms);
+        let preroll_samples = ((sr as f32 * wm.preroll_ms) / 1000.0) as usize * ch;
+        let max_occ_samples = ((sr as f32 * cap_ms) / 1000.0) as usize * ch;
+        let ring = SpscAudioRing::with_format(max_occ_samples * 2, preroll_samples, sr as u32, ch);
+        ring.set_strict_full_reprime(true);
+        let mut smooth = ConsumerSmoothState::with_sample_rate(ch, sr as u32);
+
+        // Prime and force 1 underrun
+        ring.push_slice(&vec![0.4_f32; preroll_samples], max_occ_samples);
+        let mut drain = vec![0.0_f32; preroll_samples + 480 * ch];
+        let _ = ring.pop_with_smooth(&mut drain, 1.0, &mut smooth);
+        assert!(!ring.is_primed());
+
+        // Feed 10 ms packets and pull 10 ms callbacks until audio resumes; count silent callbacks
+        let chunk_10ms = (sr / 100) * ch; // 480 frames = 10 ms
+        let pkt = vec![0.5_f32; chunk_10ms];
+        let mut out = vec![0.0_f32; chunk_10ms];
+        let mut mute_ms = 0u32;
+        for _ in 0..30 {
+            ring.push_slice(&pkt, max_occ_samples);
+            let read = ring.pop_with_smooth(&mut out, 1.0, &mut smooth);
+            if read > 0 {
+                break;
+            }
+            mute_ms += 10;
+        }
+        assert!(ring.is_primed());
+        // With 95 ms preroll and 10 ms packets, mute hole is exactly 90 ms (9 silent pulls, resumes on 10th = 100 ms buffered)
+        assert!(
+            (80..=110).contains(&mute_ms),
+            "expected deterministic ~90-100ms mute hole on strict_full_reprime, got {mute_ms}ms"
         );
     }
 

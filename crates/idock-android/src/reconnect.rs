@@ -368,7 +368,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                 let _ = idock_core::InputBackend::set_display_power(&*android_input, false).await;
             }
 
-            // Phase 4: Android 11+ RAW PCM 48 kHz stereo audio -> shared WASAPI AudioOutput
+            // Phase 4: Android 11+ AAC / RAW PCM 48 kHz stereo audio -> shared WASAPI AudioOutput
             if let (Some(audio_stream), Some(ref actrl)) = (established.audio_stream, &audio_ctrl) {
                 crate::audio::spawn_android_raw_audio_task(
                     audio_stream,
@@ -377,6 +377,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                     gen_stop_rx.clone(),
                     session_id,
                     current_is_wifi,
+                    config.streaming_profile,
                 );
             }
 

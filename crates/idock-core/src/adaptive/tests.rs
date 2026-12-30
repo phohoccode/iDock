@@ -275,3 +275,31 @@ fn high_quality_preserves_burst_safe_audio_cushion() {
         wifi_targets.audio_target_buffer_ms
     );
 }
+
+#[test]
+fn adaptive_engine_does_not_double_count_wasapi_underrun_bonus() {
+    let dt = Duration::from_secs(1);
+    let mut engine =
+        AdaptiveStreamingEngine::new(SessionMode::CoreDeviceWifi, StreamingProfile::Balanced, 1);
+    let clean = engine.evaluate(
+        AdaptiveTickInput {
+            is_wifi: true,
+            ..Default::default()
+        },
+        dt,
+    );
+    assert_eq!(clean.audio_target_buffer_ms, 95.0);
+    assert_eq!(clean.audio_reorder_wait_ms, 24);
+
+    // Passing audio_underruns_delta must NOT inflate AdaptiveStreamingEngine's base target,
+    // because AudioOutput (wasapi.rs) is the sole owner of reactive underrun_bonus_ms.
+    let with_underruns = engine.evaluate(
+        AdaptiveTickInput {
+            is_wifi: true,
+            audio_underruns_delta: 3,
+            ..Default::default()
+        },
+        dt,
+    );
+    assert_eq!(with_underruns.audio_target_buffer_ms, 95.0);
+}

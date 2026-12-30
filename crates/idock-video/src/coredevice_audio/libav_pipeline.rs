@@ -199,11 +199,12 @@ impl DirectLibavcodecPipeline {
 
     pub(super) fn set_adaptive_target_ms(&mut self, target_ms: f32) {
         self.policy.target_buffer_ms = target_ms;
-        // Keep emergency trim threshold dynamically above adaptive target so HQ/Wi-Fi cushions
-        // never prematurely trigger hard trims.
+        // Keep last-resort emergency trim safely above WASAPI's own click-free high-water trim
+        // and reactive underrun bonus ceiling so this layer never drops packets prematurely.
         let max_buf = self.policy.max_buffer_ms as f32;
-        self.policy.drift_trim_threshold_ms =
-            (target_ms * 1.9).clamp(90.0, (max_buf - 25.0).max(95.0));
+        self.policy.drift_trim_threshold_ms = (target_ms + 115.0)
+            .max(target_ms * 2.2)
+            .clamp(115.0, (max_buf - 20.0).max(120.0));
         self.wasapi.set_adaptive_target_ms(target_ms);
     }
 
