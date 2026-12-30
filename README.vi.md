@@ -30,7 +30,7 @@
 
 Dự án kết hợp chiếu màn hình tăng tốc GPU, điều khiển chuột/bàn phím độ trễ thấp (gõ tiếng Việt `VNI`/`Telex` gốc và đồng bộ clipboard hai chiều), phát âm thanh iPhone ra loa Windows và truyền ảnh/tệp trực tiếp trong một Rust workspace.
 
-> **Bản ổn định mới nhất:** **`v0.7.1`** · **Bản thử nghiệm Beta (trên `main`):** **`v0.8.0-beta.1`** (`x86_64-pc-windows-gnu`), bổ sung ứng dụng Desktop Tauri v2 giao diện mới (`idock-desktop.exe`), hỗ trợ **Android (USB/Wi-Fi, âm thanh, truyền tệp qua `adb` / `scrcpy v3.2`)** và cơ chế chuyển máy đơn phiên tự động.
+> **Phiên bản mới nhất:** **`v0.8.0`** (`x86_64-pc-windows-gnu`), ra mắt ứng dụng Desktop Tauri v2 giao diện mới (`idock-desktop.exe`), hỗ trợ **Android (USB/Wi-Fi, âm thanh, truyền tệp qua `adb` / `scrcpy v3.3.4`)**, chẩn đoán driver USB Android theo hãng, tối ưu ổn định FPS & âm thanh và cơ chế chuyển máy đơn phiên tự động.
 
 ---
 
@@ -53,9 +53,9 @@ Dự án kết hợp chiếu màn hình tăng tốc GPU, điều khiển chuột
 | **HUD đo hiệu năng (`Ctrl+Shift+F`)** | Available | Xem FPS (nguồn/giải mã/hiển thị), bitrate, độ trễ giải mã/trình chiếu, A/V sync, HID `P50/P95/P99`, HTTP/2 stalls và tunnel retransmits. |
 | **Giao diện song ngữ (Việt / Anh)** | Available | Tự nhận diện ngôn ngữ Windows lần đầu; chuyển đổi bất cứ lúc nào trong **Control Hub → Cài đặt**. |
 | **Chế độ tương thích WDA** | Available | Backend WebDriverAgent (`iOS 15+`) tùy chọn dùng MJPEG + W3C Actions cho thiết bị đời cũ. |
-| **Hỗ trợ Android (`adb` / `scrcpy v3.2`)** | Beta (`v0.8.0-beta.1`) | Chiếu màn hình, điều khiển (`Auto / 60 / 90 / 120 FPS`), phát âm thanh Android 11+ qua WASAPI và truyền ảnh/tệp qua USB, ADB TCP/IP hoặc Gỡ lỗi không dây. |
-| **Ứng dụng Desktop mới (Tauri v2)** | Beta (`v0.8.0-beta.1`) | Giao diện Control Hub mới (`idock-desktop.exe`) tách luồng riêng cho engine chiếu màn hình `winit`/`wgpu` và tự động chuyển máy mượt. |
-| **Đa thiết bị nhiều cửa sổ** | Dự kiến | Nền tảng quản lý phiên và resource budget đã sẵn sàng; tạm khóa `1` phiên hoạt động trong `v0.8.0-beta.1` để tối ưu ổn định trước khi mở lại. |
+| **Hỗ trợ Android (`adb` / `scrcpy v3.3.4`)** | Available (`v0.8.0`) | Chiếu màn hình, điều khiển (`Auto / 60 / 90 / 120 FPS`), phát âm thanh Android 11+ qua WASAPI, truyền ảnh/tệp qua USB, ADB TCP/IP hoặc Gỡ lỗi không dây, kèm hướng dẫn driver USB theo hãng. |
+| **Ứng dụng Desktop mới (Tauri v2)** | Available (`v0.8.0`) | Giao diện Control Hub mới (`idock-desktop.exe`) tách luồng riêng cho engine chiếu màn hình `winit`/`wgpu` và tự động chuyển máy mượt. |
+| **Đa thiết bị nhiều cửa sổ** | Dự kiến | Nền tảng quản lý phiên và resource budget đã sẵn sàng; tạm khóa `1` phiên hoạt động trong `v0.8.0` để tối ưu ổn định trước khi mở lại. |
 
 <sub>\* Bản phát hành đóng gói sẵn tùy chọn nhúng tối giản FFmpeg `n7.1.1` `libavcodec` tĩnh theo LGPL (`--features experimental-libavcodec-static`) để phát âm thanh ngay khi mở; build nguồn mặc định sẽ dùng `ffmpeg.exe` ngoài trên `PATH`.</sub>  
 <sub>\*\* Chế độ AirPlay 2 liên kết `shairplay` (`LGPL-3.0-or-later`), hiện đang chờ chủ dự án rà soát pháp lý/nguồn gốc trước khi phân phối nhị phân công khai. Xem [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) và [docs/release/third-party-policy.md](docs/release/third-party-policy.md).</sub>
@@ -88,7 +88,7 @@ Dự án kết hợp chiếu màn hình tăng tốc GPU, điều khiển chuột
 | **AirPlay (Chỉ xem)** | iPhone, `iOS 17+` | Cùng mạng Wi-Fi | Chỉ xem | Không | Có (WASAPI) | Không cần Chế độ nhà phát triển |
 | **Tương thích (WDA)** | iPhone, `iOS 15+` | USB hoặc Wi-Fi | Chuột, zoom, Unicode/IME | Hai chiều (văn bản) | Không | WebDriverAgent đã ký |
 | **Chế độ thử (`idock demo`)** | Không cần điện thoại | Cục bộ | Mô phỏng | Không | Không | Không |
-| **Android (`idock-android`)** *(Beta)* | Android (`adb` + `scrcpy v3.2`, âm thanh cần Android 11+) | USB, ADB TCP/IP hoặc Gỡ lỗi không dây (Android 11+) | Chuột, kéo, cuộn, zoom, nút `Quay lại/Home/Đa nhiệm/Tắt màn` | Hai chiều | Có (Android 11+, WASAPI) | Gỡ lỗi USB (cài `adb`/`scrcpy-server` 1 chạm qua Doctor) |
+| **Android (`idock-android`)** | Android (`adb` + `scrcpy v3.3.4`, âm thanh cần Android 11+) | USB, ADB TCP/IP hoặc Gỡ lỗi không dây (Android 11+) | Chuột, kéo, cuộn, zoom, nút `Quay lại/Home/Đa nhiệm/Tắt màn` | Hai chiều | Có (Android 11+, WASAPI) | Gỡ lỗi USB (+ driver USB hãng như Samsung USB Driver nếu cần; cài `adb`/`scrcpy-server` 1 chạm qua Doctor) |
 
 Xem chi tiết codec, Windows N và driver tại [COMPATIBILITY.md](COMPATIBILITY.md).
 
@@ -130,14 +130,14 @@ Xem hướng dẫn chi tiết tại [docs/INSTALLATION.md](docs/INSTALLATION.md)
 
 Tải bản phát hành tại **[GitHub Releases](https://github.com/phohoccode/iDock/releases/latest)**. Mỗi bản đều kèm `SHA256SUMS.txt`, `artifact-manifest.json`, `compliance-report.json` và `sbom.cdx.json`.
 
-- **Bộ cài Windows (Khuyên dùng):** `iDock-v0.7.1-windows-x64-setup.exe` — cài theo người dùng (không cần quyền Admin), tùy chọn shortcut Desktop và thêm `idock` vào `PATH`.
-- **Bản Portable ZIP:** `iDock-v0.7.1-windows-x64-portable.zip` — giải nén và chạy `idock.exe`.
-- **File thực thi độc lập:** `idock-v0.7.1-windows-x64.exe` — bấm đúp để mở Control Hub không hiện cửa sổ CMD.
+- **Bộ cài Windows (Khuyên dùng):** `iDock-v0.8.0-windows-x64-setup.exe` — cài theo người dùng (không cần quyền Admin), mở mặc định `idock-desktop.exe`, tùy chọn shortcut Desktop và thêm `idock` vào `PATH`.
+- **Bản Portable ZIP:** `iDock-v0.8.0-windows-x64-portable.zip` — giải nén và chạy `idock-desktop.exe` (hoặc `idock.exe` cho CLI / egui cổ điển).
+- **File thực thi CLI/Cổ điển độc lập:** `idock-v0.8.0-windows-x64.exe` — file độc lập dùng cho CLI hoặc giao diện egui cổ điển không cần cài đặt.
 
 Kiểm tra tính toàn vẹn trước khi chạy:
 
 ```powershell
-Get-FileHash .\iDock-v0.7.1-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\iDock-v0.8.0-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 Đối chiếu kết quả với dòng tương ứng trong `SHA256SUMS.txt`.
@@ -312,9 +312,8 @@ cargo test --locked --workspace --lib --target x86_64-pc-windows-gnu
 
 ## Lộ trình phát triển
 
-- **Đã phát hành (`v0.7.1`):** Chiếu & điều khiển CoreDevice USB/Wi-Fi, tối ưu độ trễ Wi-Fi & `jktcp`, hot-swap USB ↔ Wi-Fi, File & Media Bridge, giao diện song ngữ, tiếng Việt `VNI`/`Telex`, clipboard hai chiều, âm thanh PC và `idock doctor` 8 tầng.
-- **Đang phát triển (`feat/android-multi-device`):** Hỗ trợ Android bằng Rust thuần (`adb` + `scrcpy-server v3.2` ghim SHA-256) và quản lý nhiều cửa sổ N thiết bị cùng lúc.
-- **Dự kiến:** Đo kiểm lab thiết bị thật USB/Wi-Fi, mở rộng âm thanh/Wi-Fi cho Android và nghiên cứu hỗ trợ đa nền tảng trong tương lai.
+- **Đã phát hành (`v0.8.0`):** Ứng dụng Desktop Tauri v2 (`idock-desktop.exe`), hỗ trợ Android bằng Rust thuần (`adb` + `scrcpy-server v3.3.4` ghim SHA-256) kèm âm thanh/truyền tệp/hướng dẫn driver USB theo hãng, tối ưu ổn định FPS & âm thanh không tiếng click, cùng toàn bộ tính năng iPhone CoreDevice USB/Wi-Fi, hot-swap, File & Media Bridge, giao diện song ngữ, tiếng Việt `VNI`/`Telex`, clipboard hai chiều và `idock doctor` 8 tầng.
+- **Dự kiến:** Mở rộng kiểm thử phần cứng thật (đo A/V sync, iPhone USB/Wi-Fi/AirPlay/Hot-Swap, Android USB & máy 120 Hz), mở lại đa thiết bị nhiều cửa sổ song song và nghiên cứu hỗ trợ đa nền tảng.
 
 Xem chi tiết tại [docs/ROADMAP.md](docs/ROADMAP.md).
 

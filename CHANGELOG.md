@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+### Added
+- **Apple-Style Desktop App (`idock-desktop` / `apps/desktop`):** Consolidated Tauri v2 + React 19 + Tailwind CSS v4 Control Hub (`idock-desktop.exe`) alongside `idock.exe`, featuring centered Dynamic Island status pill, responsive maximize, Mini Bar, quick hardware controls, live audio device refresh, bilingual VI/EN UI, AirDrop-style drag-and-drop overlay, and isolated-thread native `winit`/`wgpu` mirror engine (`idock-mirror-loop`).
+- **Android USB OEM Driver Diagnostics & Brand Troubleshooting Guide:** Added automatic OEM USB driver detection in `idock-diagnostics` (`Doctor`) and an in-app troubleshooting modal in `apps/desktop` covering Samsung (`Samsung Android USB Driver`), Xiaomi/POCO, OPPO/Realme/OnePlus, Vivo/iQOO, Google Pixel, and generic Android devices.
+- **Android Support (`idock-android`, pinned `scrcpy-server v3.3.4`):** Pure-Rust ADB client, SHA-256 verified `scrcpy-server v3.3.4`, USB/Wi-Fi/Wireless Debugging (mDNS), Auto-Reconnect, `PhysicalDeviceId` deduplication, Android 11+ WASAPI audio, and Android File & Media Bridge.
+- **Maintainability Guardrails:** Completed Maintainability Refactor Waves 1–4 across non-hot-path modules (preserving all Red List hot paths) and added advisory file-size CI check (`scripts/check-file-sizes.ps1`).
+
+### Performance & Stability
+- **Click-Free Audio Trim Crossfade (`idock-video/src/audio/ring_buffer.rs`):** Replaced hard gain drop on ring-buffer trim with a lock-free, zero-allocation `4 ms` cosine crossfade to reduce audible trim clicks/pops.
+- **Transport- & Profile-Aware Audio Buffer Policies (`wasapi.rs`, `adaptive/engine.rs`):** Unified single-owner audio target control with sticky `90 s` underrun cushion, watermark invariant checks, and single-layer silence shedding (`target + 60 ms`), preserving `LowLatency` for latency-sensitive workflows.
+- **Android Wi-Fi Stability-First `Auto` Mode (`idock-android/src/auto_fps.rs`):** Defaults Android Wi-Fi `Auto` to `60 FPS / 6 Mbps / max_size 1440` when not manually overridden, while preserving manual `Fixed 90 / 120 FPS` and active USB refresh rates.
+- **Monitor-Aware Present Mode Hook (`idock-window`):** Added `IDOCK_PRESENT_MODE=fifo|immediate` hook; retained `Immediate` as default after 144 Hz Intel UHD Vulkan A/B benchmarking showed `Fifo` reduced throughput by `8.1%`.
+- **Dynamic Source-Cadence Telemetry & Monotonic Demo Pacing (`idock-core`, `idock-video/src/mock.rs`):** Derived active frame-time cadence dynamically from actual source FPS (`24/30/60/90/120 FPS`) with cadence-shift resets (never masking dropped frames or network stalls), and replaced relative sleep drift in `MockVideoSource` with monotonic deadline pacing (`43.0 → 59.2 FPS` live `demo --fps 60` at `1.5–2.6%` CPU).
+
+### Verification & Known Limitations
+- **Verified on physical hardware:** 20-minute Samsung SM-S908E (Android 16) Wi-Fi session (10m active + 10m soak) with static `libavcodec` (`AAC 128 kbps`, `672×1440`, `60 FPS / 6 Mbps`) and 5× interleaved H.264/HEVC DXVA A/B benchmarks. Does not claim zero crackle or absolute locked 60 FPS under all network conditions.
+- **Not verified in this cycle (`NOT VERIFIED`):** Quantitative A/V Sync measurement, Android USB live run, OPPO regression on the new audio/FPS pipeline, iPhone USB/Wi-Fi/AirPlay/Hot-Swap live tests, 120 Hz Android hardware, and multi-device concurrency (capped at `1` active session).
+
 ## [0.8.0-beta.1] - 2026-12-29 *(Pre-release / Beta)*
 
 ### Added

@@ -30,7 +30,7 @@ High-performance, open-source mobile screen mirroring, remote control, PC audio,
 
 It combines GPU-accelerated screen mirroring, low-latency mouse and keyboard control (including native Vietnamese `VNI`/`Telex` input and two-way clipboard sync), Windows PC audio playback, and direct photo/file transfer in one Rust workspace.
 
-> **Latest stable release:** **`v0.7.1`** · **Beta pre-release (in testing on `main`):** **`v0.8.0-beta.1`** (`x86_64-pc-windows-gnu`), introducing the new Apple-style Tauri v2 Desktop App (`idock-desktop.exe`), **Android USB/Wi-Fi mirroring, control, audio & file transfer (`adb` / `scrcpy v3.2`)**, and single-active-session auto-switch stabilization.
+> **Latest release:** **`v0.8.0`** (`x86_64-pc-windows-gnu`), introducing the Apple-style Tauri v2 Desktop App (`idock-desktop.exe`), **Android USB/Wi-Fi mirroring, control, audio & file transfer (`adb` / `scrcpy v3.3.4`)**, Android OEM USB driver diagnostics & troubleshooting guide, FPS & audio stability improvements, and single-active-session auto-switch stabilization.
 
 ---
 
@@ -53,9 +53,9 @@ It combines GPU-accelerated screen mirroring, low-latency mouse and keyboard con
 | **Live Performance HUD (`Ctrl+Shift+F`)** | Available | Shows real-time FPS (source/decoded/presented), bitrate, decode/present latency, A/V sync, HID `P50/P95/P99`, HTTP/2 stalls, and tunnel retransmissions. |
 | **Bilingual UI (English & Vietnamese)** | Available | Auto-detects Windows display language on first launch; switch anytime in **Control Hub → Settings**. |
 | **Legacy WDA Compatibility Mode** | Available | Optional WebDriverAgent (`iOS 15+`) MJPEG + W3C Actions backend for older devices or custom setups. |
-| **Android Support (`adb` / `scrcpy v3.2`)** | Beta (`v0.8.0-beta.1`) | Mirror, control (`Auto / 60 / 90 / 120 FPS`), stream Android 11+ audio over WASAPI, and transfer photos/files over USB, ADB TCP/IP, or Wireless Debugging. |
-| **Apple-Style Desktop App (Tauri v2)** | Beta (`v0.8.0-beta.1`) | Redesigned Control Hub (`idock-desktop.exe`) paired with a dedicated-thread native `winit`/`wgpu` floating mirror engine and seamless single-device Auto-Switch. |
-| **Multi-Device Simultaneous Windows** | Planned | Core session/budget architecture is in place; currently capped at `1` active session in `v0.8.0-beta.1` for stability before re-enabling N-device concurrency. |
+| **Android Support (`adb` / `scrcpy v3.3.4`)** | Available (`v0.8.0`) | Mirror, control (`Auto / 60 / 90 / 120 FPS`), stream Android 11+ audio over WASAPI, transfer photos/files over USB, ADB TCP/IP, or Wireless Debugging, with built-in OEM USB driver guidance. |
+| **Apple-Style Desktop App (Tauri v2)** | Available (`v0.8.0`) | Redesigned Control Hub (`idock-desktop.exe`) paired with a dedicated-thread native `winit`/`wgpu` floating mirror engine and seamless single-device Auto-Switch. |
+| **Multi-Device Simultaneous Windows** | Planned | Core session/budget architecture is in place; currently capped at `1` active session in `v0.8.0` for stability before re-enabling N-device concurrency. |
 
 <sub>\* Release binaries optionally embed minimal LGPL FFmpeg `n7.1.1` `libavcodec` statically (`--features experimental-libavcodec-static`) for out-of-the-box AAC/AAC-ELD audio decoding; default source builds fall back to external `ffmpeg.exe` on `PATH`.</sub>  
 <sub>\*\* AirPlay 2 uses `shairplay` (`LGPL-3.0-or-later`), which is subject to pending legal/provenance review for public binary redistribution. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/release/third-party-policy.md](docs/release/third-party-policy.md).</sub>
@@ -88,7 +88,7 @@ It combines GPU-accelerated screen mirroring, low-latency mouse and keyboard con
 | **AirPlay (View-Only)** | iPhone, `iOS 17+` | Same Wi-Fi LAN | View only | No | Yes (WASAPI) | No Developer Mode needed |
 | **Compatibility (WDA)** | iPhone, `iOS 15+` | USB or Wi-Fi | Mouse, zoom, Unicode/IME | Two-way text | No | Signed WebDriverAgent |
 | **Demo Mode (`idock demo`)** | No phone needed | Local | Simulated | No | No | None |
-| **Android (`idock-android`)** *(Beta)* | Android (`adb` + `scrcpy v3.2`, audio requires Android 11+) | USB, ADB TCP/IP, or Wireless Debugging (Android 11+) | Mouse, drag, scroll, pinch, `Back/Home/Recents/Screen Off`, clipboard | Two-way | Yes (Android 11+, WASAPI) | USB Debugging (+ optional `adb` / `scrcpy-server v3.2` via Doctor) |
+| **Android (`idock-android`)** | Android (`adb` + `scrcpy v3.3.4`, audio requires Android 11+) | USB, ADB TCP/IP, or Wireless Debugging (Android 11+) | Mouse, drag, scroll, pinch, `Back/Home/Recents/Screen Off`, clipboard | Two-way | Yes (Android 11+, WASAPI) | USB Debugging (+ OEM USB driver e.g. Samsung USB Driver if needed; `adb` / `scrcpy-server v3.3.4` via Doctor) |
 
 See [COMPATIBILITY.md](COMPATIBILITY.md) for codec, Windows N, and driver details.
 
@@ -130,14 +130,14 @@ Detailed setup instructions live in [docs/INSTALLATION.md](docs/INSTALLATION.md)
 
 Download binaries from **[GitHub Releases](https://github.com/phohoccode/iDock/releases/latest)**. Each release includes `SHA256SUMS.txt`, `artifact-manifest.json`, `compliance-report.json`, and `sbom.cdx.json`.
 
-- **Installer (Recommended):** `iDock-v0.7.1-windows-x64-setup.exe` — per-user install (no Admin required), optional Desktop shortcut and user `PATH` integration.
-- **Portable Archive:** `iDock-v0.7.1-windows-x64-portable.zip` — extract and launch `idock.exe`.
-- **Standalone Executable:** `idock-v0.7.1-windows-x64.exe` — double-click to open Control Hub with no console window.
+- **Installer (Recommended):** `iDock-v0.8.0-windows-x64-setup.exe` — per-user install (no Admin required), launches `idock-desktop.exe` by default, optional Desktop shortcut and user `PATH` integration for `idock.exe`.
+- **Portable Archive:** `iDock-v0.8.0-windows-x64-portable.zip` — extract and launch `idock-desktop.exe` (or `idock.exe` for CLI / classic egui).
+- **Standalone CLI/Classic Executable:** `idock-v0.8.0-windows-x64.exe` — standalone CLI and classic egui Control Hub binary with no installer required.
 
 Verify file integrity before running:
 
 ```powershell
-Get-FileHash .\iDock-v0.7.1-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\iDock-v0.8.0-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 Compare the output against the matching entry in `SHA256SUMS.txt`.
@@ -314,9 +314,8 @@ cargo test --locked --workspace --lib --target x86_64-pc-windows-gnu
 
 ## Roadmap
 
-- **Released (`v0.7.1`):** CoreDevice USB/Wi-Fi mirroring & control, Wi-Fi latency & `jktcp` optimizations, USB ↔ Wi-Fi hot-swap, File & Media Bridge, bilingual UI, Vietnamese `VNI`/`Telex`, clipboard sync, PC audio, and 8-layer `idock doctor`.
-- **In Development (`feat/android-multi-device`):** Pure-Rust Android `adb` + pinned `scrcpy-server v3.2` mirroring/control and N-device simultaneous window management.
-- **Planned:** Real-hardware Wi-Fi/USB benchmark lab validation, expanded Android audio/wireless workflows, and future cross-platform exploration.
+- **Released (`v0.8.0`):** Apple-style Tauri v2 Desktop App (`idock-desktop.exe`), pure-Rust Android `adb` + pinned `scrcpy-server v3.3.4` mirroring/control/audio/file transfer, OEM USB driver diagnostics & guide, FPS & click-free audio stability optimizations, plus full iPhone CoreDevice USB/Wi-Fi mirroring, hot-swap, File & Media Bridge, bilingual UI, Vietnamese `VNI`/`Telex`, clipboard sync, and 8-layer `idock doctor`.
+- **Planned:** Expanded physical hardware validation (A/V sync measurement, iPhone USB/Wi-Fi/AirPlay/Hot-Swap, Android USB & 120 Hz hardware), re-enabling N-device simultaneous mirror windows, and future cross-platform exploration.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full breakdown.
 

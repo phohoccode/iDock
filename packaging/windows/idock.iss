@@ -7,7 +7,7 @@
 ;   - Stages full LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES.txt, and COMPATIBILITY.md
 
 #ifndef AppVersion
-  #define AppVersion "0.8.0-beta.1"
+  #define AppVersion "0.8.0"
 #endif
 #ifndef CoreVersion
   #define CoreVersion "0.8.0"

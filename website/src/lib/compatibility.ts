@@ -212,7 +212,7 @@ const copy: Record<Locale, Copy> = {
       },
       {
         title: 'Android báo Chưa cấp quyền hoặc chưa hiện trong iDock',
-        detail: 'Kiểm tra đã bật Gỡ lỗi USB trong Tùy chọn nhà phát triển chưa, rút cắm lại cáp dữ liệu, mở khóa điện thoại và bấm Cho phép gỡ lỗi USB.',
+        detail: 'Kiểm tra đã bật Gỡ lỗi USB, chọn chế độ Truyền tệp, mở khóa điện thoại rồi bấm Cho phép. Máy Samsung trên Windows thường cần cài thêm Samsung USB Driver (xem hướng dẫn theo hãng ngay trong iDock).',
       },
       {
         title: 'Không thấy điện thoại qua Wi-Fi',
@@ -408,7 +408,7 @@ const copy: Record<Locale, Copy> = {
       },
       {
         title: 'Android shows Unauthorized or does not appear',
-        detail: 'Make sure USB Debugging is enabled in Developer options, reconnect a data-capable USB cable, unlock your phone and tap Allow on the prompt.',
+        detail: 'Turn on USB Debugging, switch USB mode to File Transfer, unlock your phone and tap Allow. Samsung phones on Windows often also need the official Samsung USB Driver (see the built-in brand guide in iDock).',
       },
       {
         title: 'Phone missing over Wi-Fi',
