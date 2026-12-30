@@ -15,6 +15,12 @@ pub(crate) struct ConsumerSmoothState {
     pub(crate) channels: usize,
     pub(crate) sample_rate_hz: u32,
     pub(crate) last_output: [f32; MAX_RING_CHANNELS],
+    /// Anchored last emitted sample per channel at the start of a high-water ring trim.
+    pub(crate) trim_anchor: [f32; MAX_RING_CHANNELS],
+    /// Remaining frames in the active 4 ms de-click crossfade (`0` = inactive).
+    pub(crate) trim_xfade_remaining: usize,
+    /// Total frames for the active 4 ms de-click crossfade.
+    pub(crate) trim_xfade_total: usize,
 }
 
 impl ConsumerSmoothState {
@@ -29,6 +35,9 @@ impl ConsumerSmoothState {
             channels: channels.clamp(1, MAX_RING_CHANNELS),
             sample_rate_hz: sample_rate_hz.max(8_000),
             last_output: [0.0; MAX_RING_CHANNELS],
+            trim_anchor: [0.0; MAX_RING_CHANNELS],
+            trim_xfade_remaining: 0,
+            trim_xfade_total: 0,
         }
     }
 }
@@ -229,6 +238,9 @@ impl SpscAudioRing {
                 .consecutive_underruns
                 .store(0, Ordering::Relaxed);
             smooth.current_gain = 0.0;
+            smooth.trim_xfade_remaining = 0;
+            smooth.trim_xfade_total = 0;
+            smooth.trim_anchor = [0.0; MAX_RING_CHANNELS];
         }
 
         let mut r = self.consumer.0.read_pos.load(Ordering::Relaxed);
@@ -242,8 +254,17 @@ impl SpscAudioRing {
                 r = r.wrapping_add(excess);
                 self.consumer.0.read_pos.store(r, Ordering::Release);
                 avail = w.wrapping_sub(r) & self.mask;
-                // Brief 6ms ramp from 0.0 hides the discontinuity smoothly with zero audible pop.
-                smooth.current_gain = 0.0;
+                if self.consumer.0.primed.load(Ordering::Acquire) {
+                    // Click-free 4 ms linear crossfade anchored at `last_output` (no hard drop to
+                    // 0.0 and no allocation/lock on the real-time audio callback thread).
+                    smooth.trim_anchor = smooth.last_output;
+                    let xfade_frames = ((sr * 0.004).round() as usize).clamp(32, 512);
+                    smooth.trim_xfade_total = xfade_frames;
+                    smooth.trim_xfade_remaining = xfade_frames;
+                } else {
+                    smooth.trim_xfade_remaining = 0;
+                    smooth.trim_xfade_total = 0;
+                }
             }
         }
 
@@ -261,6 +282,8 @@ impl SpscAudioRing {
                     preroll
                 };
             if avail < required {
+                smooth.trim_xfade_remaining = 0;
+                smooth.trim_xfade_total = 0;
                 decay_tail_to_silence(out, smooth, ch_count, decay_per_frame);
                 smooth.current_gain = 0.0;
                 return 0;
@@ -272,12 +295,15 @@ impl SpscAudioRing {
                 .store(false, Ordering::Relaxed);
             // Fade smoothly in from 0 after re-priming so playback resumes click-free
             smooth.current_gain = 0.0;
+            smooth.trim_xfade_remaining = 0;
+            smooth.trim_xfade_total = 0;
         }
 
         // Keep reads aligned to whole frames so channels stay locked even on partial availability.
         let aligned_avail = (avail / ch_count) * ch_count;
         let to_read = out.len().min(aligned_avail);
 
+        let mut frame_xfade_alpha: Option<f32> = None;
         for (i, slot) in out[..to_read].iter_mut().enumerate() {
             // SAFETY: Single consumer exclusively reads `[r, r + to_read)` published with Release.
             let raw = unsafe { *self.buf[r & self.mask].get() };
@@ -285,15 +311,36 @@ impl SpscAudioRing {
             let ch = i % ch_count;
             if ch == 0 {
                 smooth.current_gain = approach(smooth.current_gain, target_gain, ramp_step);
+                if smooth.trim_xfade_remaining > 0 && smooth.trim_xfade_total > 0 {
+                    let step_idx = smooth.trim_xfade_total - smooth.trim_xfade_remaining + 1;
+                    let alpha = (step_idx as f32 / smooth.trim_xfade_total as f32).clamp(0.0, 1.0);
+                    frame_xfade_alpha = Some(alpha);
+                    smooth.trim_xfade_remaining -= 1;
+                } else {
+                    frame_xfade_alpha = None;
+                }
             }
             let clean = if raw.is_finite() { raw } else { 0.0 };
-            let sample = (clean * smooth.current_gain).clamp(-1.0, 1.0);
+            let gained = clean * smooth.current_gain;
+            let sample = if let Some(alpha) = frame_xfade_alpha {
+                let anchor = if smooth.trim_anchor[ch].is_finite() {
+                    smooth.trim_anchor[ch]
+                } else {
+                    0.0
+                };
+                (anchor * (1.0 - alpha) + gained * alpha).clamp(-1.0, 1.0)
+            } else {
+                gained.clamp(-1.0, 1.0)
+            };
             *slot = sample;
             smooth.last_output[ch] = sample;
         }
         self.consumer.0.read_pos.store(r, Ordering::Release);
 
         if to_read < out.len() {
+            // Cancel any in-flight trim crossfade and decay smoothly from `last_output`.
+            smooth.trim_xfade_remaining = 0;
+            smooth.trim_xfade_total = 0;
             // Click-free exponential fade-out from `last_output` instead of hard jump to 0.0
             decay_tail_to_silence(&mut out[to_read..], smooth, ch_count, decay_per_frame);
             smooth.current_gain = 0.0;
@@ -337,6 +384,9 @@ impl SpscAudioRing {
             channels: self.channels,
             sample_rate_hz: self.sample_rate_hz,
             last_output: [0.0; MAX_RING_CHANNELS],
+            trim_anchor: [0.0; MAX_RING_CHANNELS],
+            trim_xfade_remaining: 0,
+            trim_xfade_total: 0,
         };
         let n = self.pop_with_smooth(out, target_gain, &mut smooth);
         *current_gain = smooth.current_gain;
@@ -621,5 +671,212 @@ mod tests {
         let read_full = ring.pop_with_smooth(&mut out2, 1.0, &mut smooth);
         assert_eq!(read_full, 480 * 2);
         assert!(ring.is_primed());
+    }
+
+    #[test]
+    fn high_water_trim_crossfades_without_step_click() {
+        let sr = 48_000u32;
+        let ch = 2usize;
+        let ring = SpscAudioRing::with_format(32_768, 0, sr, ch);
+        let mut smooth = ConsumerSmoothState::with_sample_rate(ch, sr);
+        smooth.current_gain = 1.0;
+
+        // First half: constant +0.80 / -0.80 stereo; tail after trim: exact 180-deg inverted -0.80 / +0.80
+        // (worst-case phase opposition jump of 1.60 peak-to-peak!).
+        let mut first = Vec::with_capacity(2000 * ch);
+        for _ in 0..2000 {
+            first.push(0.80);
+            first.push(-0.80);
+        }
+        let mut second = Vec::with_capacity(2000 * ch);
+        for _ in 0..2000 {
+            second.push(-0.80);
+            second.push(0.80);
+        }
+        ring.push_slice(&first, 16_384);
+        ring.push_slice(&second, 16_384);
+
+        // Pull 480 frames (10 ms) from the first segment so `last_output = [+0.80, -0.80]`.
+        let mut pre = vec![0.0_f32; 480 * ch];
+        assert_eq!(ring.pop_with_smooth(&mut pre, 1.0, &mut smooth), pre.len());
+        assert!((smooth.last_output[0] - 0.80).abs() < 1e-4);
+        assert!((smooth.last_output[1] + 0.80).abs() < 1e-4);
+
+        // Trim directly into the 180-deg inverted segment (keep 1000 frames = 2000 samples).
+        ring.request_trim_to(1000 * ch);
+        let mut post = vec![0.0_f32; 480 * ch];
+        assert_eq!(
+            ring.pop_with_smooth(&mut post, 1.0, &mut smooth),
+            post.len()
+        );
+
+        // Check continuity across the boundary and every adjacent sample in both channels.
+        let mut prev_l = pre[pre.len() - 2];
+        let mut prev_r = pre[pre.len() - 1];
+        let mut max_delta = 0.0_f32;
+        for f in 0..480 {
+            let l = post[f * 2];
+            let r = post[f * 2 + 1];
+            assert!(l.is_finite() && r.is_finite());
+            assert!(l.abs() <= 1.0 && r.abs() <= 1.0, "clipping detected");
+            assert!(
+                (l + r).abs() < 1e-5,
+                "stereo symmetry broken at frame {f}: L={l}, R={r}"
+            );
+            max_delta = max_delta.max((l - prev_l).abs()).max((r - prev_r).abs());
+            prev_l = l;
+            prev_r = r;
+        }
+        // With 4 ms (192 frames) linear crossfade across 1.60 p-p, theoretical step is 1.60/192 = 0.00833.
+        assert!(
+            max_delta < 0.02,
+            "audible click step detected during 180-deg out-of-phase trim: max_delta={max_delta:.4}"
+        );
+        // After 192 frames, signal must have converged cleanly to the inverted tail (-0.80 / +0.80).
+        assert!((post[300 * 2] + 0.80).abs() < 1e-4);
+        assert!((post[300 * 2 + 1] - 0.80).abs() < 1e-4);
+        assert_eq!(smooth.trim_xfade_remaining, 0);
+    }
+
+    #[test]
+    fn consecutive_high_water_trims_stay_click_free_without_clipping() {
+        let sr = 48_000u32;
+        let ch = 2usize;
+        let ring = SpscAudioRing::with_format(65_536, 0, sr, ch);
+        let mut smooth = ConsumerSmoothState::with_sample_rate(ch, sr);
+        smooth.current_gain = 1.0;
+
+        // Prime initial output at +0.75 / -0.50.
+        let mut init = Vec::with_capacity(1000 * ch);
+        for _ in 0..1000 {
+            init.push(0.75);
+            init.push(-0.50);
+        }
+        ring.push_slice(&init, 32_768);
+        let mut out = vec![0.0_f32; 96 * ch]; // 2 ms callback (shorter than 4 ms crossfade!)
+        assert_eq!(ring.pop_with_smooth(&mut out, 1.0, &mut smooth), out.len());
+
+        let mut prev_l = out[out.len() - 2];
+        let mut prev_r = out[out.len() - 1];
+        let targets = [
+            (-0.85_f32, 0.70_f32),
+            (0.90, -0.90),
+            (-0.60, 0.40),
+            (0.80, 0.80),
+        ];
+
+        for (tl, tr) in targets {
+            let mut burst = Vec::with_capacity(2000 * ch);
+            for _ in 0..2000 {
+                burst.push(tl);
+                burst.push(tr);
+            }
+            ring.push_slice(&burst, 32_768);
+            // Trigger back-to-back trims while the previous 4 ms crossfade is STILL active!
+            ring.request_trim_to(500 * ch);
+            assert_eq!(ring.pop_with_smooth(&mut out, 1.0, &mut smooth), out.len());
+            assert!(
+                smooth.trim_xfade_remaining > 0,
+                "2 ms pull must still be inside 4 ms crossfade"
+            );
+            for f in 0..96 {
+                let l = out[f * 2];
+                let r = out[f * 2 + 1];
+                assert!(l.is_finite() && r.is_finite() && l.abs() <= 1.0 && r.abs() <= 1.0);
+                let dl = (l - prev_l).abs();
+                let dr = (r - prev_r).abs();
+                assert!(
+                    dl < 0.025 && dr < 0.025,
+                    "step click during back-to-back trims: dL={dl:.4} dR={dr:.4}"
+                );
+                prev_l = l;
+                prev_r = r;
+            }
+        }
+    }
+
+    #[test]
+    fn underrun_during_active_trim_crossfade_decays_cleanly() {
+        let sr = 48_000u32;
+        let ch = 2usize;
+        let preroll = 480 * ch; // 10 ms
+        let ring = SpscAudioRing::with_format(16_384, preroll, sr, ch);
+        let mut smooth = ConsumerSmoothState::with_sample_rate(ch, sr);
+        smooth.current_gain = 1.0;
+
+        // Fill 1000 frames of +0.8, pull 200 frames so primed & active.
+        ring.push_slice(&vec![0.8_f32; 1000 * ch], 8192);
+        let mut pre = vec![0.0_f32; 200 * ch];
+        assert_eq!(ring.pop_with_smooth(&mut pre, 1.0, &mut smooth), pre.len());
+
+        // Trim down to ONLY 64 frames (~1.33 ms, mid-crossfade!) then ask for 256 frames -> underrun mid-xfade!
+        ring.request_trim_to(64 * ch);
+        let mut out = vec![0.0_f32; 256 * ch];
+        let read = ring.pop_with_smooth(&mut out, 1.0, &mut smooth);
+        assert_eq!(read, 64 * ch);
+        assert_eq!(ring.underruns(), 1);
+        assert_eq!(
+            smooth.trim_xfade_remaining, 0,
+            "underrun must cancel active trim crossfade cleanly"
+        );
+        assert!(!ring.is_primed());
+
+        // Verify zero step click across the underrun boundary inside the crossfade
+        let boundary_jump = (out[63 * ch] - out[64 * ch]).abs();
+        assert!(
+            boundary_jump < 0.05,
+            "hard click at underrun-during-crossfade boundary: {boundary_jump:.4}"
+        );
+    }
+
+    #[test]
+    fn trim_crossfade_scales_across_sample_rates_and_channel_counts() {
+        for (sr, ch, expected_frames) in [
+            (44_100u32, 2usize, 176usize),
+            (48_000u32, 2usize, 192usize),
+            (96_000u32, 6usize, 384usize),
+        ] {
+            let ring = SpscAudioRing::with_format(65_536, 0, sr, ch);
+            let mut smooth = ConsumerSmoothState::with_sample_rate(ch, sr);
+            smooth.current_gain = 1.0;
+
+            ring.push_slice(&vec![0.7_f32; 2000 * ch], 32_768);
+            ring.push_slice(&vec![-0.7_f32; 2000 * ch], 32_768);
+            let mut pre = vec![0.0_f32; 128 * ch];
+            assert_eq!(ring.pop_with_smooth(&mut pre, 1.0, &mut smooth), pre.len());
+
+            ring.request_trim_to(1000 * ch);
+            // Pull 1 frame to inspect initialized crossfade window
+            let mut one_frame = vec![0.0_f32; ch];
+            assert_eq!(
+                ring.pop_with_smooth(&mut one_frame, 1.0, &mut smooth),
+                one_frame.len()
+            );
+            assert_eq!(smooth.trim_xfade_total, expected_frames);
+            assert_eq!(smooth.trim_xfade_remaining, expected_frames - 1);
+            // All channels in the frame must receive identical crossfade value
+            for c in 1..ch {
+                assert!(
+                    (one_frame[c] - one_frame[0]).abs() < 1e-6,
+                    "channel {c} skew at {sr}Hz/{ch}ch"
+                );
+            }
+            // Pull remaining frames + extra and verify zero clicks
+            let mut rest = vec![0.0_f32; (expected_frames + 32) * ch];
+            assert_eq!(
+                ring.pop_with_smooth(&mut rest, 1.0, &mut smooth),
+                rest.len()
+            );
+            assert_eq!(smooth.trim_xfade_remaining, 0);
+            let mut prev = one_frame[0];
+            for f in 0..(expected_frames + 32) {
+                let cur = rest[f * ch];
+                assert!(
+                    (cur - prev).abs() < 0.02,
+                    "click at {sr}Hz/{ch}ch frame {f}: {prev} -> {cur}"
+                );
+                prev = cur;
+            }
+        }
     }
 }
