@@ -124,6 +124,7 @@ export interface LiveSession {
 export interface SessionsPayload {
   sessions: LiveSession[];
   activeSessionId: number | null;
+  notice?: string | null;
 }
 
 export interface AudioStatePayload {

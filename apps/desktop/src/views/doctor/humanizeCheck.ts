@@ -52,10 +52,10 @@ export function humanizeCheck(chk: DiagnosticCheck, lang: ResolvedLanguage): Hum
         summary: vi
           ? chk.summary
           : st === "pass"
-            ? "Verified Android streaming engine (scrcpy-server v3.2) is ready."
+            ? "Verified Android streaming engine (scrcpy-server v3.3.4) is ready."
             : st === "skipped"
               ? "Android streaming engine not downloaded yet (optional for iPhone-only users)."
-              : "Android streaming engine (scrcpy-server v3.2) is missing.",
+              : "Android streaming engine (scrcpy-server v3.3.4) is missing.",
         tip: vi
           ? chk.remediation
           : st === "pass"

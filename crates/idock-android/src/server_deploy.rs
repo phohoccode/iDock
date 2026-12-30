@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tracing::{debug, info};
 
-pub const REMOTE_SCRCPY_SERVER_PATH: &str = "/data/local/tmp/idock-scrcpy-server-v3.2.jar";
+pub const REMOTE_SCRCPY_SERVER_PATH: &str = "/data/local/tmp/idock-scrcpy-server-v3.3.4.jar";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScrcpyAudioCodecArg {
@@ -324,7 +324,7 @@ mod tests {
             is_wifi: false,
             turn_screen_off: false,
         });
-        assert!(cmd.contains("com.genymobile.scrcpy.Server 3.2"));
+        assert!(cmd.contains("com.genymobile.scrcpy.Server 3.3.4"));
         assert!(cmd.contains("scid=12ab34cd"));
         assert!(cmd.contains("tunnel_forward=true"));
         assert!(cmd.contains("video_codec=h264"));

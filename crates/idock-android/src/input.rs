@@ -228,7 +228,7 @@ impl AndroidScrcpyInputBackend {
 #[async_trait]
 impl InputBackend for AndroidScrcpyInputBackend {
     fn backend_name(&self) -> &'static str {
-        "Android scrcpy v3.2 Control"
+        "Android scrcpy v3.3.4 Control"
     }
 
     async fn connect(&self) -> Result<()> {

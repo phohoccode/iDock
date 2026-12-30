@@ -50,6 +50,25 @@ fn match_hevc_codec_issue(_trimmed: &str, lower: &str) -> bool {
         .any(|needle| lower.contains(needle))
 }
 
+fn match_scrcpy_server_missing(_trimmed: &str, lower: &str) -> bool {
+    lower.contains("scrcpy-server")
+        && (lower.contains("sha-256")
+            || lower.contains("mismatch")
+            || lower.contains("không tìm thấy")
+            || lower.contains("not found")
+            || lower.contains("không đọc được"))
+}
+
+fn match_adb_device_error(_trimmed: &str, lower: &str) -> bool {
+    (lower.contains("adb")
+        && (lower.contains("not found")
+            || lower.contains("offline")
+            || lower.contains("unauthorized")
+            || lower.contains("không tìm thấy adb")
+            || lower.contains("127.0.0.1:5037")))
+        || lower.contains("device unauthorized")
+}
+
 /// Ordered priority table for bilingual error localization (first match wins).
 pub(super) const ERROR_RULES: &[ErrorRule] = &[
     // 1. iPhone busy: active phone / VoIP call (CoreDeviceError 9022)
@@ -381,6 +400,48 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         message_en: "Could not connect to or decode WebDriverAgent/MJPEG. Ensure WDA is running on iPhone or switch to native CoreDevice mode.",
         action: ErrorAction::OpenDoctor,
     },
+    // 19b. Android scrcpy-server missing or SHA-256 mismatch
+    ErrorRule {
+        any_of: &[],
+        exclude_any: &[],
+        extra: Some(match_scrcpy_server_missing),
+        code: "AND-01",
+        short_title: "Thiếu bộ truyền hình ảnh Android",
+        short_title_en: "Android streaming engine missing",
+        message_vi: "Chưa có hoặc sai phiên bản scrcpy-server cho Android. Hãy mở tab Kiểm tra (Doctor) và bấm Tự động sửa để tải bản đã xác minh SHA-256.",
+        message_en: "The verified scrcpy-server binary for Android is missing or outdated. Open Diagnostics and click Auto-Fix to download the verified package.",
+        action: ErrorAction::OpenDoctor,
+    },
+    // 19c. Android ADB device unreachable / unauthorized / offline
+    ErrorRule {
+        any_of: &[],
+        exclude_any: &[],
+        extra: Some(match_adb_device_error),
+        code: "ADB-01",
+        short_title: "Không kết nối được Android qua ADB",
+        short_title_en: "Cannot reach Android via ADB",
+        message_vi: "Mất kết nối ADB tới điện thoại Android (thiết bị ngoại tuyến, chưa mở khóa hoặc chưa bấm Cho phép Gỡ lỗi USB). Hãy mở khóa điện thoại, cắm lại cáp hoặc quét lại thiết bị.",
+        message_en: "Lost ADB connection to your Android phone (offline, locked, or USB Debugging not authorized). Unlock your phone, replug the cable, or rescan devices.",
+        action: ErrorAction::RescanDevices,
+    },
+    // 19d. Android scrcpy stream handshake / encoder startup failure (e.g. early eof)
+    ErrorRule {
+        any_of: &[
+            "scrcpy video codec header",
+            "scrcpy video handshake",
+            "waiting for scrcpy-server",
+            "scrcpy",
+            "early eof",
+        ],
+        exclude_any: &[],
+        extra: None,
+        code: "AND-02",
+        short_title: "Không mở được luồng chiếu Android",
+        short_title_en: "Android video stream failed to start",
+        message_vi: "Bộ truyền hình ảnh trên Android dừng đột ngột khi khởi tạo (thường do màn hình đang khóa, xung đột thu âm thanh trên bản Android mới hoặc thiếu quyền Gỡ lỗi USB). Hãy mở khóa máy, thử tắt tạm Âm thanh Android trong Cài đặt hoặc mở Kiểm tra (Doctor).",
+        message_en: "The Android streaming service stopped unexpectedly during startup (often due to a locked screen, audio capture restriction on newer Android builds, or USB Debugging permissions). Unlock your phone, try disabling Android Audio in Settings, or open Diagnostics.",
+        action: ErrorAction::OpenDoctor,
+    },
     // 20. Audio errors
     ErrorRule {
         any_of: &["cpal", "wasapi", "audio output"],
@@ -442,8 +503,8 @@ pub(super) const ERROR_RULES: &[ErrorRule] = &[
         code: "NET-01",
         short_title: "Hết thời gian hoặc đứt kết nối",
         short_title_en: "Connection timed out or dropped",
-        message_vi: "Kết nối tới iPhone bị gián đoạn hoặc quá thời gian chờ. Hãy kiểm tra màn hình iPhone đang sáng, cùng Wi-Fi hoặc cáp USB ổn định rồi thử lại.",
-        message_en: "Connection to your iPhone timed out or dropped. Make sure your iPhone is awake on the same Wi-Fi or connected via USB, then retry.",
+        message_vi: "Kết nối tới thiết bị bị gián đoạn hoặc quá thời gian chờ. Hãy kiểm tra màn hình điện thoại đang sáng, cùng Wi-Fi hoặc cáp USB ổn định rồi thử lại.",
+        message_en: "Connection to your device timed out or dropped. Make sure your phone is awake on the same Wi-Fi or connected via USB, then retry.",
         action: ErrorAction::OpenDoctor,
     },
     // 24. File / Disk I/O errors

@@ -47,6 +47,7 @@ pub struct AndroidMirrorSession {
     pub telemetry: TelemetryTracker,
     pub audio_ctrl: Option<LiveAudioController>,
     pub retry_notify: Arc<Notify>,
+    pub audio_fallback_notice: Option<String>,
 }
 
 /// Low-level established scrcpy-server socket bundle (reused by auto-reconnect and audio).
@@ -70,7 +71,7 @@ pub(crate) async fn connect_scrcpy_sockets(
 ) -> Result<EstablishedScrcpySockets> {
     deploy_scrcpy_server_if_needed(adb, serial, server_bytes).await?;
     let launch_cmd = build_scrcpy_launch_cmd(launch_opts);
-    debug!("Launching scrcpy-server v3.2 on {serial}: {launch_cmd}");
+    debug!("Launching scrcpy-server v3.3.4 on {serial}: {launch_cmd}");
     let server_shell = adb.spawn_shell(serial, &launch_cmd).await?;
 
     let sock_name = scrcpy_socket_name(launch_opts.scid);
@@ -452,12 +453,15 @@ pub async fn start_android_mirror_session_with_clipboard_sink(
         telemetry.snapshot().monitor_refresh_hz,
     );
     let mut use_low_latency_codec_opts = true;
+    let mut audio_enabled_for_session = config.android_enable_audio && config.enable_audio;
+    let mut audio_fallback_notice: Option<String> = None;
     let launch_opts = build_launch_opts_from_resolved(
         config,
         &resolved,
         display_modes,
         is_wifi,
         use_low_latency_codec_opts,
+        audio_enabled_for_session,
     );
 
     let established = match connect_scrcpy_sockets(
@@ -474,9 +478,52 @@ pub async fn start_android_mirror_session_with_clipboard_sink(
                 "scrcpy launch with low-latency codec opts failed on {transport_serial} ({first_err}); retrying with baseline codec options"
             );
             use_low_latency_codec_opts = false;
-            let fallback_opts =
-                build_launch_opts_from_resolved(config, &resolved, display_modes, is_wifi, false);
-            connect_scrcpy_sockets(&adb, transport_serial, &server_bytes, &fallback_opts).await?
+            let fallback_opts = build_launch_opts_from_resolved(
+                config,
+                &resolved,
+                display_modes,
+                is_wifi,
+                false,
+                audio_enabled_for_session,
+            );
+            match connect_scrcpy_sockets(&adb, transport_serial, &server_bytes, &fallback_opts)
+                .await
+            {
+                Ok(est) => est,
+                Err(second_err) if audio_enabled_for_session => {
+                    tracing::warn!(
+                        "scrcpy launch with audio=true still failed on {transport_serial} ({second_err}); retrying with audio=false fallback"
+                    );
+                    audio_enabled_for_session = false;
+                    let no_audio_opts = build_launch_opts_from_resolved(
+                        config,
+                        &resolved,
+                        display_modes,
+                        is_wifi,
+                        false,
+                        false,
+                    );
+                    let est = connect_scrcpy_sockets(
+                        &adb,
+                        transport_serial,
+                        &server_bytes,
+                        &no_audio_opts,
+                    )
+                    .await?;
+                    audio_fallback_notice = Some(
+                        config
+                            .language
+                            .resolve()
+                            .pick(
+                                "Thiết bị Android không hỗ trợ thu âm thanh — đang chiếu hình ảnh (không âm thanh).",
+                                "Android device blocked audio capture — mirroring video without audio.",
+                            )
+                            .to_string(),
+                    );
+                    est
+                }
+                Err(second_err) => return Err(second_err),
+            }
         }
     };
 
@@ -503,7 +550,7 @@ pub async fn start_android_mirror_session_with_clipboard_sink(
 
     let (frame_tx, frame_rx) = watch::channel(None);
     let retry_notify = Arc::new(Notify::new());
-    let audio_ctrl = if launch_opts.enable_audio {
+    let audio_ctrl = if audio_enabled_for_session {
         Some(LiveAudioController::from_config(config))
     } else {
         None
@@ -519,6 +566,7 @@ pub async fn start_android_mirror_session_with_clipboard_sink(
         display_modes,
         resolved.clone(),
         use_low_latency_codec_opts,
+        audio_enabled_for_session,
         server_bytes,
         established,
         Arc::clone(&android_input),
@@ -563,6 +611,7 @@ pub async fn start_android_mirror_session_with_clipboard_sink(
         telemetry,
         audio_ctrl,
         retry_notify,
+        audio_fallback_notice,
     })
 }
 

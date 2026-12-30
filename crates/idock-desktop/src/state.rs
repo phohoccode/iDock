@@ -244,6 +244,7 @@ impl DesktopAppState {
         SessionsPayloadDto {
             sessions: list,
             active_session_id: effective_active,
+            notice: None,
         }
     }
 

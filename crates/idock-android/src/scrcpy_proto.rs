@@ -1,20 +1,21 @@
-//! Exact binary wire protocol implementation pinned to `Genymobile/scrcpy` `v3.2`
+//! Exact binary wire protocol implementation pinned to `Genymobile/scrcpy` `v3.3.4`
 //! (verified byte-for-byte against `ControlMessageReader.java`, `DeviceMessageWriter.java`,
-//! `Streamer.java`, `VideoCodec.java`, `AudioCodec.java`, and `Binary.java`).
+//! `Streamer.java`, `VideoCodec.java`, `AudioCodec.java`, and `Binary.java`; includes
+//! Android 16 / API 36 `AudioRecord` & `DisplayManager` fixes).
 
 use idock_core::{IdockError, Result};
 use tokio::io::AsyncReadExt;
 
 /// Pinned official `scrcpy-server` release version.
-pub const SCRCPY_SERVER_VERSION: &str = "3.2";
+pub const SCRCPY_SERVER_VERSION: &str = "3.3.4";
 
-/// Official SHA-256 digest of `scrcpy-server-v3.2` from Genymobile/scrcpy `SHA256SUMS.txt`.
+/// Official SHA-256 digest of `scrcpy-server-v3.3.4` from Genymobile/scrcpy `SHA256SUMS.txt`.
 pub const SCRCPY_SERVER_SHA256: &str =
-    "b920e0ea01936bf2482f4ba2fa985c22c13c621999e3d33b45baa5acfc1ea3d0";
+    "8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e";
 
 /// Official download URL (used ONLY on explicit user consent via Doctor Fix / Install).
 pub const SCRCPY_SERVER_DOWNLOAD_URL: &str =
-    "https://github.com/Genymobile/scrcpy/releases/download/v3.2/scrcpy-server-v3.2";
+    "https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4";
 
 /// Video codec 4-byte ASCII IDs (`VideoCodec.java`).
 pub const VIDEO_CODEC_H264: u32 = 0x68_32_36_34; // "h264"

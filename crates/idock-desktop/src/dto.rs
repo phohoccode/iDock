@@ -120,6 +120,8 @@ pub struct LiveSessionDto {
 pub struct SessionsPayloadDto {
     pub sessions: Vec<LiveSessionDto>,
     pub active_session_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

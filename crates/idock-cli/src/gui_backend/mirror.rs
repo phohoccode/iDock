@@ -190,6 +190,7 @@ impl CliHubCallbacks {
             audio_ctrl: Some(audio_ctrl),
             budget_tx: None,
             resource_lease: None,
+            startup_notice: None,
         })
     }
 
@@ -265,6 +266,7 @@ impl CliHubCallbacks {
             audio_ctrl: Some(audio_ctrl),
             budget_tx: None,
             resource_lease: None,
+            startup_notice: None,
         })
     }
 
@@ -338,6 +340,7 @@ impl CliHubCallbacks {
             audio_ctrl: Some(audio_ctrl),
             budget_tx: None,
             resource_lease: None,
+            startup_notice: None,
         })
     }
 
@@ -435,6 +438,7 @@ impl CliHubCallbacks {
             audio_ctrl: sess.audio_ctrl,
             budget_tx: Some(sess.budget_tx),
             resource_lease: None,
+            startup_notice: sess.audio_fallback_notice,
         })
     }
 }

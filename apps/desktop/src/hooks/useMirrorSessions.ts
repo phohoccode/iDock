@@ -71,6 +71,9 @@ export function useMirrorSessions({
         });
         setSessions(payload.sessions);
         setActiveSessionId(payload.activeSessionId);
+        if (payload.notice) {
+          showToast(payload.notice, false, 6500);
+        }
       } catch (err) {
         const res = err as ActionResult | string;
         if (typeof res === "object" && res?.error) {
@@ -132,6 +135,9 @@ export function useMirrorSessions({
         const payload = await api.stopMirror(sessionId);
         setSessions(payload.sessions);
         setActiveSessionId(payload.activeSessionId);
+        if (payload.notice) {
+          showToast(payload.notice, false, 6500);
+        }
       } catch (e) {
         showToast(String(e), true);
       }

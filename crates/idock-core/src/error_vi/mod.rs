@@ -147,8 +147,8 @@ pub fn localize_error_str(raw: &str) -> LocalizedError {
         code: "ERR-00",
         short_title: "Đã xảy ra lỗi không xác định",
         short_title_en: "Unexpected connection error",
-        message_vi: "Không thể hoàn tất thao tác kết nối với iPhone. Hãy thử mở khóa iPhone, quét lại thiết bị hoặc mở Chẩn đoán (Doctor) để kiểm tra chi tiết (log lưu tại %LOCALAPPDATA%\\iDock\\logs\\idock.log).".to_string(),
-        message_en: "Could not complete the operation with your iPhone. Unlock your iPhone, rescan devices, or open Diagnostics for details (log saved at %LOCALAPPDATA%\\iDock\\logs\\idock.log).".to_string(),
+        message_vi: "Không thể hoàn tất thao tác kết nối với thiết bị. Hãy thử mở khóa điện thoại, quét lại thiết bị hoặc mở Chẩn đoán (Doctor) để kiểm tra chi tiết (log lưu tại %LOCALAPPDATA%\\iDock\\logs\\idock.log).".to_string(),
+        message_en: "Could not complete the operation with your device. Unlock your phone, rescan devices, or open Diagnostics for details (log saved at %LOCALAPPDATA%\\iDock\\logs\\idock.log).".to_string(),
         action: ErrorAction::OpenDoctor,
     }
 }
@@ -388,6 +388,21 @@ mod tests {
                 "IO-01",
                 ErrorAction::None,
             ),
+            (
+                "Không tìm thấy scrcpy-server v3.3.4. Chạy `idock doctor --fix`",
+                "AND-01",
+                ErrorAction::OpenDoctor,
+            ),
+            (
+                "ADB 'host:transport:R5CTC23ETXX' failed: device 'R5CTC23ETXX' not found",
+                "ADB-01",
+                ErrorAction::RescanDevices,
+            ),
+            (
+                "video pipeline error: scrcpy video codec header read failed: early eof",
+                "AND-02",
+                ErrorAction::OpenDoctor,
+            ),
         ];
 
         for (raw, expected_code, expected_action) in cases {
@@ -417,6 +432,8 @@ mod tests {
         let loc = localize_error_str(raw);
         assert_eq!(loc.code, "ERR-00");
         assert!(!loc.message_vi.contains("Data(["));
+        assert!(!loc.message_vi.contains("iPhone"));
+        assert!(!loc.message_en.contains("iPhone"));
         assert_eq!(loc.action, ErrorAction::OpenDoctor);
     }
 

@@ -283,6 +283,7 @@ pub struct HubMirrorLaunch {
     pub audio_ctrl: Option<idock_core::LiveAudioController>,
     pub budget_tx: Option<watch::Sender<idock_core::SessionBudgetAllocation>>,
     pub resource_lease: Option<ResourceLease>,
+    pub startup_notice: Option<String>,
 }
 
 #[derive(Debug, Clone)]

@@ -144,6 +144,7 @@ pub async fn start_mirror(
     let retry_wifi_notify = launch.retry_wifi_notify.clone();
     let budget_tx = launch.budget_tx.take();
     let resource_lease = launch.resource_lease.take();
+    let startup_notice = launch.startup_notice.take();
 
     // Register session metadata before opening the native winit/wgpu window
     if let Ok(mut map) = state.sessions.lock() {
@@ -188,7 +189,9 @@ pub async fn start_mirror(
 
     state.rebalance_budgets();
     emit_sessions(&app, &state);
-    Ok(state.sessions_payload())
+    let mut payload = state.sessions_payload();
+    payload.notice = startup_notice;
+    Ok(payload)
 }
 
 #[tauri::command]

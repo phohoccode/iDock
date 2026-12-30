@@ -159,7 +159,7 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
                 clock_hz: 1_000_000,
             },
             supports_live_touch: true,
-            notes: "Android USB via scrcpy-server v3.2 (H.264/HEVC WMF NV12, configurable up to 120 FPS bounded by device Hz, Android 11+ 48kHz RAW PCM audio)."
+            notes: "Android USB via scrcpy-server v3.3.4 (H.264/HEVC WMF NV12, configurable up to 120 FPS bounded by device Hz, Android 11+ 48kHz RAW PCM audio)."
                 .to_string(),
         },
         SessionMode::AndroidWifi => BackendStreamingCaps {
@@ -174,7 +174,7 @@ pub fn backend_streaming_caps(mode: SessionMode) -> BackendStreamingCaps {
                 clock_hz: 1_000_000,
             },
             supports_live_touch: true,
-            notes: "Android Wi-Fi / Wireless Debugging via scrcpy-server v3.2 (H.264/HEVC WMF NV12, configurable up to 120 FPS bounded by device Hz, auto-reconnect, Android 11+ RAW PCM audio)."
+            notes: "Android Wi-Fi / Wireless Debugging via scrcpy-server v3.3.4 (H.264/HEVC WMF NV12, configurable up to 120 FPS bounded by device Hz, auto-reconnect, Android 11+ RAW PCM audio)."
                 .to_string(),
         },
         SessionMode::MockDemo => BackendStreamingCaps {

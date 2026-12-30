@@ -58,6 +58,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
     mut display_modes: AndroidDisplayModes,
     initial_resolved: ResolvedAndroidStreamParams,
     initial_low_latency_codec_opts: bool,
+    initial_audio_enabled: bool,
     server_bytes: Arc<Vec<u8>>,
     initial_established: EstablishedScrcpySockets,
     android_input: Arc<AndroidScrcpyInputBackend>,
@@ -78,6 +79,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
         let mut current_is_wifi = initial_is_wifi;
         let mut current_resolved = initial_resolved;
         let mut use_low_latency_codec_opts = initial_low_latency_codec_opts;
+        let mut allow_audio = initial_audio_enabled;
         let mut auto_override_fps: Option<u32> = if config.android_target_fps.is_auto() {
             Some(current_resolved.configured_fps)
         } else {
@@ -194,6 +196,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                         display_modes,
                         current_is_wifi,
                         use_low_latency_codec_opts,
+                        allow_audio,
                     );
                     let connect_res = match connect_scrcpy_sockets(
                         &adb,
@@ -204,27 +207,61 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                     .await
                     {
                         Ok(est) => Ok(est),
-                        Err(err) if use_low_latency_codec_opts => {
-                            warn!(
-                                "Android reconnect with low-latency codec opts failed on {current_serial} ({err}); falling back to baseline codec options"
-                            );
-                            use_low_latency_codec_opts = false;
-                            let fallback_opts = build_launch_opts_from_resolved(
-                                &config,
-                                &next_resolved,
-                                display_modes,
-                                current_is_wifi,
-                                false,
-                            );
-                            connect_scrcpy_sockets(
-                                &adb,
-                                &current_serial,
-                                &server_bytes,
-                                &fallback_opts,
-                            )
-                            .await
+                        Err(err) => {
+                            let mut last_err = err;
+                            let mut recovered = None;
+                            if use_low_latency_codec_opts {
+                                warn!(
+                                    "Android reconnect with low-latency codec opts failed on {current_serial} ({last_err}); falling back to baseline codec options"
+                                );
+                                use_low_latency_codec_opts = false;
+                                let fallback_opts = build_launch_opts_from_resolved(
+                                    &config,
+                                    &next_resolved,
+                                    display_modes,
+                                    current_is_wifi,
+                                    false,
+                                    allow_audio,
+                                );
+                                match connect_scrcpy_sockets(
+                                    &adb,
+                                    &current_serial,
+                                    &server_bytes,
+                                    &fallback_opts,
+                                )
+                                .await
+                                {
+                                    Ok(est) => recovered = Some(est),
+                                    Err(e2) => last_err = e2,
+                                }
+                            }
+                            if recovered.is_none() && allow_audio {
+                                warn!(
+                                    "Android reconnect with audio=true failed on {current_serial} ({last_err}); falling back to audio=false"
+                                );
+                                allow_audio = false;
+                                let no_audio_opts = build_launch_opts_from_resolved(
+                                    &config,
+                                    &next_resolved,
+                                    display_modes,
+                                    current_is_wifi,
+                                    false,
+                                    false,
+                                );
+                                match connect_scrcpy_sockets(
+                                    &adb,
+                                    &current_serial,
+                                    &server_bytes,
+                                    &no_audio_opts,
+                                )
+                                .await
+                                {
+                                    Ok(est) => recovered = Some(est),
+                                    Err(e3) => last_err = e3,
+                                }
+                            }
+                            recovered.ok_or(last_err)
                         }
-                        Err(err) => Err(err),
                     };
                     match connect_res {
                         Ok(est) => {
@@ -302,7 +339,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                 Some(current_resolved.configured_fps),
                 current_resolved.fallback_reason.clone(),
             );
-            telemetry.set_backends(backend_label, "Android scrcpy v3.2 Control");
+            telemetry.set_backends(backend_label, "Android scrcpy v3.3.4 Control");
             telemetry.set_state(SessionState::Streaming);
 
             let live_budget = *budget_rx.borrow();
@@ -496,7 +533,7 @@ pub(crate) fn spawn_android_reconnect_supervisor(
             let barrier_gen = lifecycle.bump_generation();
             telemetry.set_session_epoch(barrier_gen.as_u64());
             telemetry.set_state(SessionState::Recovering);
-            telemetry.set_backends("Reconnecting Android...", "Android scrcpy v3.2 Control");
+            telemetry.set_backends("Reconnecting Android...", "Android scrcpy v3.3.4 Control");
             if let Err(e) = demux_res {
                 warn!("Android stream interrupted ({session_id}): {e}; entering auto-reconnect");
                 telemetry.record_error(format!("Mất kết nối Android ({e}) — đang tự kết nối lại"));
@@ -511,6 +548,7 @@ pub(crate) fn build_launch_opts_from_resolved(
     display_modes: AndroidDisplayModes,
     is_wifi: bool,
     low_latency_codec_opts: bool,
+    allow_audio: bool,
 ) -> ScrcpyLaunchOptions {
     let codec = if config.android_prefer_hevc {
         ScrcpyVideoCodecArg::H265
@@ -535,7 +573,7 @@ pub(crate) fn build_launch_opts_from_resolved(
         low_latency_codec_opts,
         bitrate_bps: resolved.bitrate_mbps.max(2) * 1_000_000,
         max_size: resolved.effective_max_size,
-        enable_audio: config.android_enable_audio && config.enable_audio,
+        enable_audio: allow_audio && config.android_enable_audio && config.enable_audio,
         audio_codec,
         is_wifi,
         turn_screen_off: config.android_turn_screen_off,
@@ -572,9 +610,15 @@ mod tests {
             effective_max_size: None,
             fallback_reason: None,
         };
-        let opts_90 = build_launch_opts_from_resolved(&cfg, &resolved_90, panel_90, false, true);
+        let opts_90 =
+            build_launch_opts_from_resolved(&cfg, &resolved_90, panel_90, false, true, true);
         assert!(opts_90.uncapped_at_panel_hz);
         assert!(opts_90.low_latency_codec_opts);
+        assert!(opts_90.enable_audio);
+
+        let opts_no_audio =
+            build_launch_opts_from_resolved(&cfg, &resolved_90, panel_90, false, false, false);
+        assert!(!opts_no_audio.enable_audio);
 
         // Explicitly capping to 60 FPS on a 90 Hz panel MUST still send max_fps=60
         let resolved_60 = ResolvedAndroidStreamParams {
@@ -585,7 +629,8 @@ mod tests {
             effective_max_size: None,
             fallback_reason: None,
         };
-        let opts_60 = build_launch_opts_from_resolved(&cfg, &resolved_60, panel_90, false, true);
+        let opts_60 =
+            build_launch_opts_from_resolved(&cfg, &resolved_60, panel_90, false, true, true);
         assert!(!opts_60.uncapped_at_panel_hz);
 
         // Multi-device unfocused budget capping 90 -> 60 MUST still send max_fps=60
@@ -598,13 +643,13 @@ mod tests {
             fallback_reason: None,
         };
         let opts_bg =
-            build_launch_opts_from_resolved(&cfg, &resolved_budget_60, panel_90, false, true);
+            build_launch_opts_from_resolved(&cfg, &resolved_budget_60, panel_90, false, true, true);
         assert!(!opts_bg.uncapped_at_panel_hz);
 
         // Unknown panel Hz MUST keep explicit max_fps
         let unknown_panel = AndroidDisplayModes::default();
         let opts_unknown =
-            build_launch_opts_from_resolved(&cfg, &resolved_90, unknown_panel, false, true);
+            build_launch_opts_from_resolved(&cfg, &resolved_90, unknown_panel, false, true, true);
         assert!(!opts_unknown.uncapped_at_panel_hz);
     }
 }
