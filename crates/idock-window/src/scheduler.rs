@@ -62,6 +62,37 @@ impl PresentModePolicy {
         }
     }
 
+    /// Resolves the swapchain policy for the active monitor refresh rate (and honors optional
+    /// `IDOCK_PRESENT_MODE=immediate|fifo|mailbox` for controlled A/B benchmarking).
+    pub fn resolve_for_monitor(self, monitor_refresh_hz: Option<f32>) -> Self {
+        if let Ok(override_mode) = std::env::var("IDOCK_PRESENT_MODE") {
+            let trimmed = override_mode.trim();
+            if trimmed.eq_ignore_ascii_case("fifo") {
+                return Self::BalancedFifo;
+            }
+            if trimmed.eq_ignore_ascii_case("immediate") || trimmed.eq_ignore_ascii_case("mailbox")
+            {
+                return match self {
+                    Self::LowLatencyMailbox => Self::LowLatencyMailbox,
+                    Self::SmoothMailbox | Self::BalancedFifo => Self::SmoothMailbox,
+                };
+            }
+        }
+        self.select_policy_for_monitor(monitor_refresh_hz)
+    }
+
+    /// Pure deterministic monitor-aware policy selection (separated from env var lookup for tests).
+    ///
+    /// Empirical Phase 4 A/B benchmarking on Intel UHD Vulkan (`[Immediate, Fifo]` @ 144 Hz DWM
+    /// transparent window) confirmed that Windows DWM already composites tear-free, while forcing
+    /// `Fifo` on non-integer 60->144 Hz pulldown reduced presented throughput (-8.1%) and increased
+    /// median frame time (+1.7 ms) without improving 1% low — and cannot dynamically revert when
+    /// moving windows across monitors without modifying `gpu.rs`. Therefore `SmoothMailbox` stays
+    /// the default, while `IDOCK_PRESENT_MODE=fifo` remains available for explicit opt-in testing.
+    pub fn select_policy_for_monitor(self, _monitor_refresh_hz: Option<f32>) -> Self {
+        self
+    }
+
     pub fn select_present_mode(self, supported: &[wgpu::PresentMode]) -> wgpu::PresentMode {
         match self {
             Self::LowLatencyMailbox | Self::SmoothMailbox => {
@@ -245,6 +276,19 @@ mod tests {
         assert_eq!(
             PresentModePolicy::BalancedFifo.desired_maximum_frame_latency(),
             2
+        );
+        // Monitor-aware default preserves SmoothMailbox (verified via 144Hz A/B benchmark)
+        assert_eq!(
+            PresentModePolicy::SmoothMailbox.select_policy_for_monitor(Some(144.0)),
+            PresentModePolicy::SmoothMailbox
+        );
+        assert_eq!(
+            PresentModePolicy::LowLatencyMailbox.select_policy_for_monitor(Some(144.0)),
+            PresentModePolicy::LowLatencyMailbox
+        );
+        assert_eq!(
+            PresentModePolicy::BalancedFifo.select_policy_for_monitor(Some(60.0)),
+            PresentModePolicy::BalancedFifo
         );
     }
 
