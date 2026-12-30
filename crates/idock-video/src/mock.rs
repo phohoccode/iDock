@@ -48,6 +48,7 @@ impl VideoSource for MockVideoSource {
     ) -> Result<()> {
         let frame_interval = Duration::from_secs_f64(1.0 / self.target_fps as f64);
         let started = Instant::now();
+        let mut next_deadline = tokio::time::Instant::now();
         let mut seq: u64 = 0;
 
         self.telemetry
@@ -92,18 +93,43 @@ impl VideoSource for MockVideoSource {
             };
             let _ = tx.send(Some(frame));
 
-            let sleep_for = frame_interval.saturating_sub(t0.elapsed());
-            tokio::select! {
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() {
-                        break;
+            let now = tokio::time::Instant::now();
+            next_deadline = advance_monotonic_deadline(next_deadline, now, frame_interval);
+            if next_deadline > now {
+                tokio::select! {
+                    _ = shutdown.changed() => {
+                        if *shutdown.borrow() {
+                            break;
+                        }
                     }
+                    _ = tokio::time::sleep_until(next_deadline) => {}
                 }
-                _ = tokio::time::sleep(sleep_for) => {}
+            } else {
+                // Yield cooperatively without busy-spinning when catching up a single late tick.
+                tokio::task::yield_now().await;
             }
         }
 
         Ok(())
+    }
+}
+
+/// Advances a monotonic frame deadline by one exact `frame_interval` without accumulating
+/// OS sleep quantization error. If wall time has fallen behind by more than 3 frames (e.g.
+/// host suspend or debugger pause), resynchronizes cleanly to `now + frame_interval` so the
+/// generator never emits a catch-up burst storm.
+#[inline]
+fn advance_monotonic_deadline(
+    prev_deadline: tokio::time::Instant,
+    now: tokio::time::Instant,
+    frame_interval: Duration,
+) -> tokio::time::Instant {
+    let candidate = prev_deadline + frame_interval;
+    let max_lag = frame_interval.saturating_mul(3);
+    if now.saturating_duration_since(candidate) > max_lag {
+        now + frame_interval
+    } else {
+        candidate
     }
 }
 
@@ -202,4 +228,58 @@ fn render_mock_iphone_frame(
     }
 
     data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monotonic_deadline_prevents_drift_accumulation_and_resyncs_after_stall() {
+        let interval = Duration::from_secs_f64(1.0 / 60.0);
+        let t0 = tokio::time::Instant::now();
+        let mut deadline = t0;
+        let mut sim_now = t0;
+
+        // Simulate 600 frames with Windows 15.625ms quantized wakeups (alternating 5ms render +
+        // 15.625ms or 31.25ms ticks): deadline must advance strictly monotonically without drift.
+        for i in 1..=600u32 {
+            sim_now += Duration::from_millis(if i % 2 == 0 { 16 } else { 17 });
+            deadline = advance_monotonic_deadline(deadline, sim_now, interval);
+        }
+        let expected_span = interval * 600;
+        let actual_span = deadline.duration_since(t0);
+        assert!(
+            actual_span.abs_diff(expected_span) < Duration::from_millis(1),
+            "monotonic deadline drifted over 600 frames: actual={actual_span:?} expected={expected_span:?}"
+        );
+
+        // Simulate a 2-second OS suspend stall -> must resync instead of emitting a 120-frame burst
+        let after_stall = deadline + Duration::from_secs(2);
+        let resynced = advance_monotonic_deadline(deadline, after_stall, interval);
+        assert_eq!(resynced, after_stall + interval);
+    }
+
+    #[tokio::test]
+    async fn mock_video_source_paces_near_requested_60fps_without_busy_spin() {
+        let tel = TelemetryTracker::new();
+        let last_touch = Arc::new(Mutex::new(None));
+        // Small frame size in debug unit test so CPU rendering never bottlenecks 60 FPS
+        let src = Box::new(MockVideoSource::new(64, 64, 60, last_touch, tel.clone()));
+        let (frame_tx, _frame_rx) = watch::channel(None);
+        let (stop_tx, stop_rx) = watch::channel(false);
+
+        let handle = tokio::spawn(async move { src.run(frame_tx, stop_rx).await });
+        tokio::time::sleep(Duration::from_millis(750)).await;
+        let _ = stop_tx.send(true);
+        let _ = handle.await;
+
+        let snap = tel.snapshot();
+        // Over 750 ms at 60 FPS we expect ~45 frames (allow generous CI timer tolerance 35..=55)
+        assert!(
+            (35..=55).contains(&snap.frames_decoded),
+            "expected ~45 frames in 750ms at 60 FPS, got {}",
+            snap.frames_decoded
+        );
+    }
 }
