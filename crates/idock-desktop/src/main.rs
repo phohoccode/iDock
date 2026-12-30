@@ -225,6 +225,7 @@ fn main() {
             commands::wifi_pair,
             commands::reveal_developer_mode,
             commands::android_enable_wifi,
+            commands::detect_android_usb_hints,
             commands::phone_button,
             commands::phone_screenshot,
             commands::phone_toggle_top,

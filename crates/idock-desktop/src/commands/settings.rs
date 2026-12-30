@@ -49,13 +49,19 @@ pub async fn list_audio_devices(
 
 #[tauri::command]
 pub async fn open_external_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err("Only http/https URLs are allowed".to_string());
+    let allowed_settings_uri = url == "ms-settings:windowsupdate-optionalupdates";
+    if !allowed_settings_uri && !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err(
+            "Only http/https URLs or vetted Windows Update settings URI are allowed".to_string(),
+        );
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = std::process::Command::new("cmd")
             .args(["/C", "start", "", &url])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
     Ok(())

@@ -1,4 +1,4 @@
-import { AlertTriangle, RefreshCw, Smartphone, X } from "lucide-react";
+import { AlertTriangle, HelpCircle, RefreshCw, Smartphone, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { GlassCard, SectionHeader } from "../components/apple/GlassCard";
 import { IosButton } from "../components/apple/IosButton";
@@ -47,6 +47,7 @@ interface DevicesViewProps {
   onAudioChange: (audio: AudioStatePayload) => void;
   onDismissError: () => void;
   onErrorAction: (err: LocalizedError) => void;
+  onOpenUsbGuide: () => void;
 }
 
 export function DevicesView({
@@ -80,6 +81,7 @@ export function DevicesView({
   onAudioChange,
   onDismissError,
   onErrorAction,
+  onOpenUsbGuide,
 }: DevicesViewProps) {
   const findSessionForDevice = (dev: MergedDevice) =>
     sessions.find(
@@ -174,11 +176,19 @@ export function DevicesView({
             <p className="mt-1.5 max-w-[330px] text-[12px] leading-relaxed text-[var(--text-secondary)]">
               {strings.emptyNoDeviceDesc}
             </p>
-            <div className="mt-4">
+            <div className="mt-4 flex flex-col items-center gap-2">
               <IosButton variant="primary" size="sm" onClick={onRescan} disabled={scanning}>
                 <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
                 {strings.btnRescan}
               </IosButton>
+              <button
+                type="button"
+                onClick={onOpenUsbGuide}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent)] transition-opacity hover:opacity-80"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>{strings.btnUsbNotShowing}</span>
+              </button>
             </div>
           </GlassCard>
         ) : (
@@ -203,6 +213,16 @@ export function DevicesView({
                 onAndroidEnableWifi={onAndroidEnableWifi}
               />
             ))}
+            <div className="flex justify-end pt-0.5">
+              <button
+                type="button"
+                onClick={onOpenUsbGuide}
+                className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--text-tertiary)] transition-colors hover:text-[var(--accent)]"
+              >
+                <HelpCircle className="h-3 w-3" />
+                <span>{strings.btnUsbHelpInline}</span>
+              </button>
+            </div>
           </div>
         )}
       </section>

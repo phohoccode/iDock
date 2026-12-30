@@ -22,6 +22,7 @@ import type {
   ResolvedLanguage,
 } from "./lib/types";
 import { DevicesView } from "./views/DevicesView";
+import { UsbTroubleshootModal } from "./views/devices/UsbTroubleshootModal";
 import { DoctorView } from "./views/DoctorView";
 import { FilesView } from "./views/FilesView";
 import { SettingsView } from "./views/SettingsView";
@@ -41,6 +42,7 @@ export function App() {
   const [doctorLoading, setDoctorLoading] = useState(false);
   const [doctorAttempted, setDoctorAttempted] = useState(false);
   const [fixingId, setFixingId] = useState<string | null>(null);
+  const [usbGuideOpen, setUsbGuideOpen] = useState(false);
 
   const { toast, showToast } = useToast();
   const { miniMode, isMaximized, handleToggleMaximize, toggleMiniMode } = useWindowState(showToast);
@@ -345,11 +347,24 @@ export function App() {
             />
           }
           overlay={
-            <AirDropOverlay
-              visible={files.dragHovering}
-              deviceName={dropDeviceName}
-              strings={strings}
-            />
+            <>
+              <AirDropOverlay
+                visible={files.dragHovering}
+                deviceName={dropDeviceName}
+                strings={strings}
+              />
+              <UsbTroubleshootModal
+                open={usbGuideOpen}
+                lang={lang}
+                strings={strings}
+                onClose={() => setUsbGuideOpen(false)}
+                onRescan={() => void runScan()}
+                onOpenDoctor={() => {
+                  setTab("doctor");
+                  void runDoctor();
+                }}
+              />
+            </>
           }
         >
           <AnimatePresence mode="wait" initial={false}>
@@ -404,6 +419,7 @@ export function App() {
                   onAudioChange={(a) => void mirror.handleAudioChange(a)}
                   onDismissError={() => mirror.setConnectError(null)}
                   onErrorAction={mirror.handleErrorAction}
+                  onOpenUsbGuide={() => setUsbGuideOpen(true)}
                 />
               </motion.div>
             )}
@@ -475,6 +491,7 @@ export function App() {
                   strings={strings}
                   onRunDoctor={() => void runDoctor()}
                   onApplyFix={(a) => void handleApplyDoctorFix(a)}
+                  onOpenUsbGuide={() => setUsbGuideOpen(true)}
                 />
               </motion.div>
             )}

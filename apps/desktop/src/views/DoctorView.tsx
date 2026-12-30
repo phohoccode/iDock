@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
+  HelpCircle,
   Loader2,
   MinusCircle,
   RefreshCw,
@@ -33,6 +34,7 @@ interface DoctorViewProps {
   strings: UiStrings;
   onRunDoctor: () => void;
   onApplyFix: (action: FixAction) => void;
+  onOpenUsbGuide: () => void;
 }
 
 export function DoctorView({
@@ -44,6 +46,7 @@ export function DoctorView({
   strings,
   onRunDoctor,
   onApplyFix,
+  onOpenUsbGuide,
 }: DoctorViewProps) {
   const [scope, setScope] = useState<DoctorScope>("all");
   const userPickedScopeRef = useRef(false);
@@ -290,6 +293,13 @@ export function DoctorView({
                                     <Wrench className="h-3 w-3" />
                                   )}
                                   {isFixing ? strings.fixing : strings.btnAutoFix}
+                                </IosButton>
+                              )}
+
+                              {chk.code === "E903" && chk.status !== "pass" && (
+                                <IosButton variant="secondary" size="xs" onClick={onOpenUsbGuide}>
+                                  <HelpCircle className="h-3 w-3" />
+                                  {strings.btnAndroidBrandGuide}
                                 </IosButton>
                               )}
 

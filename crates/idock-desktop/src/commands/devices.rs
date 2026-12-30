@@ -96,3 +96,11 @@ pub async fn android_enable_wifi(
         .map_err(|e| e.to_string())?;
     Ok(action_result(&state, res))
 }
+
+#[tauri::command]
+pub async fn detect_android_usb_hints() -> Result<Vec<idock_diagnostics::AndroidUsbOemHint>, String>
+{
+    tokio::task::spawn_blocking(idock_diagnostics::detect_connected_android_usb_oems)
+        .await
+        .map_err(|e| e.to_string())
+}

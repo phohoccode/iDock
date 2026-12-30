@@ -24,6 +24,21 @@ export const EN: UiStrings = {
   emptyNoDeviceDesc:
     "Connect your iPhone or Android via USB or join the same Wi-Fi network, then unlock your phone.",
   btnRescan: "Rescan",
+  btnUsbNotShowing: "Plugged in via USB but not showing up?",
+  btnUsbHelpInline: "Android USB & Driver Setup Guide",
+  btnAndroidBrandGuide: "Brand Setup Guide",
+  usbGuideTitle: "Android USB & Driver Guide",
+  usbGuideSubtitle: "Required USB drivers & developer toggles by phone brand",
+  usbGuideProbing: "Checking USB devices connected to Windows…",
+  usbGuideDetectedDriverProblem: (brand) =>
+    `${brand} phone detected on USB, but Windows reports a missing or broken ADB driver.`,
+  usbGuideDetectedNoAdb: (brand) =>
+    `${brand} phone detected on USB, but no ADB interface is active (install driver or switch to File Transfer).`,
+  usbGuideBtnDownloadDriver: (brand) => `Get Official ${brand} Driver`,
+  usbGuideBtnOptionalUpdates: "Open Windows Optional Updates",
+  usbGuideQuickChecksTitle: "Quick Checks (All Android Phones)",
+  usbGuideByBrandTitle: "Extra Steps by Phone Brand",
+  usbGuideBtnOpenDoctor: "Open Diagnostics",
   btnConnect: "Mirror Screen",
   btnConnecting: "Opening…",
   btnSwitchDevice: "Switch",

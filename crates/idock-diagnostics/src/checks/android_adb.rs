@@ -1,10 +1,11 @@
-//! Multi-layer Android ADB + pinned `scrcpy-server v3.2` + device readiness diagnostic checks.
+//! Multi-layer Android ADB + pinned `scrcpy-server v3.3.4` + device readiness diagnostic checks.
 //!
 //! Strictly non-intrusive for iOS-only users:
 //! - When ADB is not installed and no ADB server is listening, returns `CheckStatus::Skipped`
 //!   so iOS-only users never see false warnings or failures.
 //! - Never auto-downloads `scrcpy-server` or `platform-tools` without explicit user action.
 
+use super::android_usb_pnp::{detect_connected_android_usb_oems, AndroidUsbOemHint};
 use crate::model::{CheckLayer, CheckStatus, DiagnosticCheck, FixAction};
 use idock_android::{
     discover_adb_binary, discover_android_devices, find_local_scrcpy_server_path,
@@ -27,8 +28,50 @@ fn oem_control_hint(manufacturer: &str) -> Option<&'static str> {
         Some(
             "Máy Vivo / iQOO: bật thêm 'Gỡ lỗi USB (Cài đặt bảo mật)' trong Tùy chọn nhà phát triển nếu cảm ứng từ PC bị chặn.",
         )
+    } else if m.contains("samsung") {
+        Some(
+            "Máy Samsung: nếu mất kết nối cáp USB hoặc không hiện máy trên Windows khác, cần cài Samsung Android USB Driver for Windows và chọn chế độ Truyền tệp (MTP).",
+        )
     } else {
         None
+    }
+}
+
+fn build_oem_usb_missing_driver_fix(hint: &AndroidUsbOemHint) -> FixAction {
+    match hint.fix_action_id.as_str() {
+        "open_oem_usb_driver:samsung" => FixAction {
+            id: "open_oem_usb_driver:samsung".into(),
+            description: "Mở trang tải Samsung Android USB Driver for Windows chính hãng".into(),
+            requires_admin: false,
+            command_preview: "Open https://developer.samsung.com/android-usb-driver".into(),
+        },
+        "open_oem_usb_driver:google" => FixAction {
+            id: "open_oem_usb_driver:google".into(),
+            description: "Mở trang tải Google USB Driver chính hãng cho Windows".into(),
+            requires_admin: false,
+            command_preview: "Open https://developer.android.com/studio/run/win-usb".into(),
+        },
+        _ => FixAction {
+            id: "open_windows_optional_updates".into(),
+            description: "Mở Windows Update → Bản cập nhật tùy chọn để cài Android ADB Driver"
+                .into(),
+            requires_admin: false,
+            command_preview: "Open ms-settings:windowsupdate-optionalupdates".into(),
+        },
+    }
+}
+
+fn build_oem_usb_remediation(hint: &AndroidUsbOemHint) -> String {
+    match hint.oem_key.as_str() {
+        "samsung" => "Máy Samsung trên Windows cần cài thêm 'Samsung Android USB Driver for Windows' (bấm Tự động sửa để mở trang tải chính hãng), sau đó chọn chế độ USB 'Truyền tệp (MTP)', bật Gỡ lỗi USB và cắm lại cáp.".to_string(),
+        "xiaomi" => "Máy Xiaomi / Redmi / POCO: đổi USB sang 'Truyền tệp', bật cả 'Gỡ lỗi USB' và 'Gỡ lỗi USB (Cài đặt bảo mật)'. Nếu vẫn chưa nhận, mở Windows Optional Updates để cài driver Android ADB.".to_string(),
+        "oppo" => "Máy OPPO / Realme / OnePlus: đổi USB từ 'Chỉ sạc' sang 'Truyền tệp' (máy thường tự reset sau khi rút cáp), bật Gỡ lỗi USB và 'Tắt giám sát quyền'. Nếu vẫn chưa hiện, mở Windows Optional Updates để cài driver ADB.".to_string(),
+        "vivo" => "Máy Vivo / iQOO: đổi USB sang 'Truyền tệp', bật 'Gỡ lỗi USB' và 'Gỡ lỗi USB (Cài đặt bảo mật)'. Nếu Windows thiếu driver, mở Windows Optional Updates để cài driver ADB.".to_string(),
+        "google" => "Máy Google Pixel: đổi USB sang 'Truyền tệp', bật Gỡ lỗi USB và cài Google USB Driver (bấm Tự động sửa để mở trang chính hãng) hoặc cập nhật driver trong Windows Optional Updates.".to_string(),
+        _ => format!(
+            "Phát hiện máy {} qua USB nhưng thiếu kết nối ADB: hãy đổi USB sang 'Truyền tệp', bật Gỡ lỗi USB và bấm Tự động sửa để mở Windows Optional Updates cài driver ADB của hãng.",
+            hint.oem_name
+        ),
     }
 }
 
@@ -178,7 +221,7 @@ pub async fn check_android_suite(config: &IdockConfig) -> (Vec<DiagnosticCheck>,
         }
     };
 
-    // E902: Verified scrcpy-server v3.2 check
+    // E902: Verified scrcpy-server v3.3.4 check
     let e902 = if scrcpy_verified {
         DiagnosticCheck {
             code: "E902".into(),
@@ -298,19 +341,57 @@ pub async fn check_android_suite(config: &IdockConfig) -> (Vec<DiagnosticCheck>,
             duration_ms: t_dev.elapsed().as_millis() as u64,
         }
     } else {
-        DiagnosticCheck {
-            code: "E903".into(),
-            layer: CheckLayer::L2DiscoveryAndPairing,
-            title: "Android Device & USB Debugging".into(),
-            status: CheckStatus::Warn,
-            summary: "Chưa phát hiện điện thoại Android nào qua USB hoặc Wi-Fi.".into(),
-            details: Some("0 Android devices listed by ADB.".into()),
-            remediation: Some(
-                "Bật Gỡ lỗi USB (USB Debugging) trong Tùy chọn nhà phát triển rồi cắm cáp dữ liệu hoặc nối Gỡ lỗi không dây."
-                    .into(),
-            ),
-            fix_action: None,
-            duration_ms: t_dev.elapsed().as_millis() as u64,
+        let usb_oem_hints = detect_connected_android_usb_oems();
+        if let Some(first_oem) = usb_oem_hints.first() {
+            let status_detail = if first_oem.has_driver_problem {
+                format!(
+                    "Phát hiện điện thoại {} đang cắm USB nhưng Windows báo thiếu/lỗi driver ADB.",
+                    first_oem.oem_name
+                )
+            } else {
+                format!(
+                    "Phát hiện điện thoại {} qua cáp USB nhưng Windows chưa nhận giao diện ADB.",
+                    first_oem.oem_name
+                )
+            };
+            let tech_details = usb_oem_hints
+                .iter()
+                .map(|h| {
+                    format!(
+                        "{} (VID_{}, driver_problem={}, adb_if={})",
+                        h.oem_name, h.vid, h.has_driver_problem, h.has_adb_interface
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            DiagnosticCheck {
+                code: "E903".into(),
+                layer: CheckLayer::L2DiscoveryAndPairing,
+                title: "Android Device & USB Debugging".into(),
+                status: CheckStatus::Warn,
+                summary: status_detail,
+                details: Some(format!(
+                    "0 Android devices listed by ADB; Windows USB PnP spotted: {tech_details}"
+                )),
+                remediation: Some(build_oem_usb_remediation(first_oem)),
+                fix_action: Some(build_oem_usb_missing_driver_fix(first_oem)),
+                duration_ms: t_dev.elapsed().as_millis() as u64,
+            }
+        } else {
+            DiagnosticCheck {
+                code: "E903".into(),
+                layer: CheckLayer::L2DiscoveryAndPairing,
+                title: "Android Device & USB Debugging".into(),
+                status: CheckStatus::Warn,
+                summary: "Chưa phát hiện điện thoại Android nào qua USB hoặc Wi-Fi.".into(),
+                details: Some("0 Android devices listed by ADB.".into()),
+                remediation: Some(
+                    "Bật Gỡ lỗi USB, chọn chế độ Truyền tệp (MTP) và dùng cáp truyền dữ liệu. Riêng máy Samsung cần cài thêm Samsung USB Driver for Windows."
+                        .into(),
+                ),
+                fix_action: None,
+                duration_ms: t_dev.elapsed().as_millis() as u64,
+            }
         }
     };
 

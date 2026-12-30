@@ -62,7 +62,10 @@ export function humanizeCheck(chk: DiagnosticCheck, lang: ResolvedLanguage): Hum
             ? null
             : "Click Auto-Fix to download and verify SHA-256 automatically.",
       };
-    case "E903":
+    case "E903": {
+      const oemUsbMatch = chk.summary.match(/Phát hiện điện thoại (.+?) (đang cắm USB|qua cáp USB)/);
+      const oemBrand = oemUsbMatch?.[1] ?? null;
+      const missingDriver = chk.summary.includes("thiếu/lỗi driver");
       return {
         title: vi ? "Thiết bị Android & Gỡ lỗi USB" : "Android Device & USB Debugging",
         summary: vi
@@ -73,13 +76,22 @@ export function humanizeCheck(chk: DiagnosticCheck, lang: ResolvedLanguage): Hum
               ? "Start Android ADB service first to scan for Android phones."
               : chk.summary.includes("chưa cấp quyền")
                 ? "Android phone detected, waiting for USB Debugging authorization."
-                : "No Android device detected over USB or Wi-Fi.",
+                : oemBrand
+                  ? missingDriver
+                    ? `${oemBrand} phone detected on USB, but Windows reports a missing or broken ADB driver.`
+                    : `${oemBrand} phone detected on USB, but Windows has no active ADB interface yet.`
+                  : "No Android device detected over USB or Wi-Fi.",
         tip: vi
           ? chk.remediation
           : st === "pass"
             ? null
-            : "Unlock your phone, enable USB Debugging in Developer Options, and tap Allow.",
+            : oemBrand === "Samsung"
+              ? "Install Samsung Android USB Driver for Windows (click Auto-Fix to open the official page), switch USB mode to File Transfer (MTP), enable USB Debugging, and replug the cable."
+              : oemBrand
+                ? `On ${oemBrand} phones, switch USB mode to File Transfer (MTP), enable USB Debugging (plus OEM security/permission toggles), and click Auto-Fix to install the ADB driver.`
+                : "Unlock your phone, switch USB mode to File Transfer (MTP), enable USB Debugging, and install your phone brand's USB driver (required on Samsung).",
       };
+    }
     case "E904":
       return {
         title: vi ? "Âm thanh & Quyền điều khiển Android" : "Android Audio & Control Permissions",

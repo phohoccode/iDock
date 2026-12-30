@@ -24,6 +24,21 @@ export const VI: UiStrings = {
   emptyNoDeviceDesc:
     "Cắm cáp USB hoặc kết nối iPhone / Android cùng mạng Wi-Fi, rồi mở khóa màn hình để bắt đầu.",
   btnRescan: "Quét lại",
+  btnUsbNotShowing: "Đã cắm cáp nhưng không thấy máy?",
+  btnUsbHelpInline: "Hướng dẫn kết nối cáp USB & Driver Android",
+  btnAndroidBrandGuide: "Hướng dẫn theo hãng",
+  usbGuideTitle: "Khắc phục kết nối cáp USB Android",
+  usbGuideSubtitle: "Driver USB & cài đặt bắt buộc theo từng hãng điện thoại",
+  usbGuideProbing: "Đang kiểm tra thiết bị USB đang cắm trên Windows…",
+  usbGuideDetectedDriverProblem: (brand) =>
+    `Phát hiện máy ${brand} đang cắm USB nhưng Windows báo thiếu/lỗi driver ADB.`,
+  usbGuideDetectedNoAdb: (brand) =>
+    `Phát hiện máy ${brand} qua USB nhưng chưa nhận giao diện ADB (cần cài driver hoặc đổi chế độ Truyền tệp).`,
+  usbGuideBtnDownloadDriver: (brand) => `Tải driver ${brand} chính hãng`,
+  usbGuideBtnOptionalUpdates: "Mở Windows Optional Updates",
+  usbGuideQuickChecksTitle: "Kiểm tra nhanh (mọi máy Android)",
+  usbGuideByBrandTitle: "Cài đặt riêng theo hãng điện thoại",
+  usbGuideBtnOpenDoctor: "Mở Kiểm tra",
   btnConnect: "Chiếu màn hình",
   btnConnecting: "Đang mở…",
   btnSwitchDevice: "Chuyển sang",

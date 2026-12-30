@@ -96,6 +96,16 @@ export interface MergedDevice {
   androidUnauthorized: boolean;
 }
 
+export interface AndroidUsbOemHint {
+  oemKey: string;
+  oemName: string;
+  vid: string;
+  hasDriverProblem: boolean;
+  hasAdbInterface: boolean;
+  driverUrl: string | null;
+  fixActionId: string;
+}
+
 export interface LiveSession {
   sessionId: number;
   physicalId: string;

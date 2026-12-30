@@ -1,7 +1,10 @@
 mod android_adb;
+mod android_usb_pnp;
 mod media;
 mod network;
 mod usb_ios;
+
+pub use android_usb_pnp::{detect_connected_android_usb_oems, AndroidUsbOemHint};
 
 use android_adb::check_android_suite;
 use media::{project_gpu_check, project_media_foundation_check};

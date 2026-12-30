@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   ActionResult,
+  AndroidUsbOemHint,
   AudioStatePayload,
   BootstrapState,
   DevicePlatform,
@@ -109,6 +110,7 @@ export const api = {
   wifiPair: () => invoke<ActionResult>("wifi_pair"),
   revealDeveloperMode: () => invoke<ActionResult>("reveal_developer_mode"),
   androidEnableWifi: (serial: string) => invoke<ActionResult>("android_enable_wifi", { serial }),
+  detectAndroidUsbHints: () => invoke<AndroidUsbOemHint[]>("detect_android_usb_hints"),
   phoneButton: (sessionId: number, button: HardwareButton) =>
     invoke<void>("phone_button", { sessionId, button }),
   phoneScreenshot: (sessionId: number) => invoke<string | null>("phone_screenshot", { sessionId }),

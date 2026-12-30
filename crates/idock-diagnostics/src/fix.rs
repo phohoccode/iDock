@@ -110,8 +110,57 @@ fn run_windows_admin_command(program: &str, args: &[String]) -> std::result::Res
     }
 }
 
+/// Strict allowlist for safe non-elevated external driver/settings fix actions.
+pub fn resolve_vetted_driver_fix_target(action_id: &str) -> Option<(&'static str, &'static str)> {
+    match action_id {
+        "open_oem_usb_driver:samsung" => Some((
+            "https://developer.samsung.com/android-usb-driver",
+            "Đã mở trang tải Samsung Android USB Driver for Windows chính hãng. Sau khi cài xong, hãy rút và cắm lại cáp USB.",
+        )),
+        "open_oem_usb_driver:google" => Some((
+            "https://developer.android.com/studio/run/win-usb",
+            "Đã mở trang tải Google USB Driver chính hãng. Sau khi cài xong, hãy rút và cắm lại cáp USB.",
+        )),
+        "open_windows_optional_updates" => Some((
+            "ms-settings:windowsupdate-optionalupdates",
+            "Đã mở Windows Update → Bản cập nhật tùy chọn. Hãy chọn mục cập nhật Driver Android/ADB (nếu có) khi đang cắm điện thoại.",
+        )),
+        _ => None,
+    }
+}
+
 /// Executes a vetted, non-destructive FixAction after explicit user confirmation.
 pub fn apply_fix(action: &FixAction) -> FixExecutionResult {
+    if let Some((target_uri, success_msg)) = resolve_vetted_driver_fix_target(&action.id) {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            return match Command::new("cmd.exe")
+                .args(["/C", "start", "", target_uri])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+            {
+                Ok(_) => FixExecutionResult {
+                    action_id: action.id.clone(),
+                    succeeded: true,
+                    message: success_msg.to_string(),
+                },
+                Err(e) => FixExecutionResult {
+                    action_id: action.id.clone(),
+                    succeeded: false,
+                    message: format!("Không thể mở liên kết hỗ trợ ({target_uri}): {e}"),
+                },
+            };
+        }
+        #[cfg(not(target_os = "windows"))]
+        return FixExecutionResult {
+            action_id: action.id.clone(),
+            succeeded: false,
+            message: format!("Not applicable on non-Windows hosts ({target_uri})."),
+        };
+    }
+
     if action.id == "start_adb_server" {
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -277,5 +326,23 @@ mod tests {
         assert!(preview.contains("localport=7000"));
         assert!(preview.contains("remoteip=localsubnet"));
         assert!(preview.contains("profile=private"));
+    }
+
+    #[test]
+    fn vetted_driver_fix_allowlist_only_permits_official_targets() {
+        assert_eq!(
+            resolve_vetted_driver_fix_target("open_oem_usb_driver:samsung").map(|(u, _)| u),
+            Some("https://developer.samsung.com/android-usb-driver")
+        );
+        assert_eq!(
+            resolve_vetted_driver_fix_target("open_oem_usb_driver:google").map(|(u, _)| u),
+            Some("https://developer.android.com/studio/run/win-usb")
+        );
+        assert_eq!(
+            resolve_vetted_driver_fix_target("open_windows_optional_updates").map(|(u, _)| u),
+            Some("ms-settings:windowsupdate-optionalupdates")
+        );
+        assert!(resolve_vetted_driver_fix_target("open_oem_usb_driver:untrusted").is_none());
+        assert!(resolve_vetted_driver_fix_target("ms-settings:anything").is_none());
     }
 }
