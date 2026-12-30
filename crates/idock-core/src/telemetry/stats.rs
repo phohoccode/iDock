@@ -58,10 +58,13 @@ pub(super) fn ewma(prev: f32, sample: f32, alpha: f32) -> f32 {
 }
 
 pub(super) fn push_sample(ring: &mut VecDeque<(Instant, f32)>, value: f32) {
+    push_sample_at(ring, value, Instant::now());
+}
+
+pub(super) fn push_sample_at(ring: &mut VecDeque<(Instant, f32)>, value: f32, now: Instant) {
     if !value.is_finite() || value < 0.0 {
         return;
     }
-    let now = Instant::now();
     while let Some(&(ts, _)) = ring.front() {
         if ring.len() >= STAGE_SAMPLE_WINDOW
             || now.saturating_duration_since(ts) > STAGE_SAMPLE_MAX_AGE
