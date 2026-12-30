@@ -67,13 +67,14 @@ pub fn resolve_android_stream_params(
         is_wifi,
     );
     // Smart Wi-Fi resolution cap when user leaves `android_max_size = None`:
-    // prevents native 1080x2400 / 1440x3200 MediaCodec frames from saturating Wi-Fi TCP.
+    // keeps IDR keyframe bursts compact (~1440p single / 1280p multi) so video TCP never starves
+    // audio or touch over Wi-Fi while remaining crisp on desktop windows.
     let effective_max_size = match config.android_max_size {
         Some(explicit) => Some(explicit),
         None if is_wifi => Some(if budget.active_sessions >= 2 {
             1280
         } else {
-            1600
+            1440
         }),
         None => None,
     };
@@ -136,24 +137,37 @@ pub fn initial_auto_fps(
     budget_cap: u32,
     is_wifi: bool,
 ) -> u32 {
+    // Stability-first Wi-Fi Auto default: lock ceiling at 60 FPS (6 Mbps, 1440p) so Wi-Fi TCP
+    // delivers high 1% low FPS without starving audio or touch. Users can still pick Fixed 90/120.
+    if is_wifi {
+        let dev_cap = display_modes
+            .active_refresh_hz
+            .filter(|&a| (30..=65).contains(&a))
+            .or(display_modes.max_refresh_hz)
+            .unwrap_or(60);
+        let monitor_cap = monitor_refresh_hz
+            .map(|hz| (hz.round() as u32).clamp(30, 240))
+            .unwrap_or(60);
+        let raw_target = dev_cap.min(monitor_cap).min(budget_cap).min(60);
+        return snap_down_to_ladder(raw_target);
+    }
+
     // Without explicit device display refresh rate proof, Auto defaults safely to 60 FPS.
     let Some(dev_max) = display_modes.max_refresh_hz else {
         return 60u32.min(budget_cap).max(30);
     };
-    let dev_effective = display_modes
-        .active_refresh_hz
-        .filter(|&a| a >= 45 && !display_modes.is_dynamic_refresh)
-        .unwrap_or(dev_max)
-        .min(dev_max);
+    // Respect the phone's actual active refresh rate on USB too: if the phone is actively running
+    // at <= 65 Hz (e.g. Standard 60 Hz or battery saver), stay at 60 FPS instead of pushing
+    // 90/120 FPS uselessly; when actively high-Hz (> 65 Hz), allow up to that active/max rate.
+    let dev_effective = match display_modes.active_refresh_hz {
+        Some(active) if (30..=65).contains(&active) => active.min(dev_max),
+        Some(active) if active > 65 && !display_modes.is_dynamic_refresh => active.min(dev_max),
+        _ => dev_max,
+    };
     let monitor_cap = monitor_refresh_hz
         .map(|hz| (hz.round() as u32).clamp(30, 240))
         .unwrap_or(60);
-    // On Wi-Fi, cap initial Auto at 90 FPS to avoid saturating wireless links before runtime proof.
-    let transport_cap = if is_wifi { 90 } else { 120 };
-    let raw_target = dev_effective
-        .min(monitor_cap)
-        .min(budget_cap)
-        .min(transport_cap);
+    let raw_target = dev_effective.min(monitor_cap).min(budget_cap).min(120);
     snap_down_to_ladder(raw_target)
 }
 
@@ -707,5 +721,104 @@ mod tests {
                 "Auto FPS must not waste encoder/GPU stepping 60 -> 90 on a 60 Hz PC monitor"
             );
         }
+    }
+
+    #[test]
+    fn wifi_auto_defaults_to_stable_60fps_6mbps_1440p_while_preserving_fixed_and_custom() {
+        let samsung_120hz = AndroidDisplayModes {
+            active_refresh_hz: Some(120),
+            max_refresh_hz: Some(120),
+            min_refresh_hz: Some(24),
+            is_dynamic_refresh: true,
+        };
+        let budget = MultiDeviceResourceBudget::compute_allocation_for_platform(
+            DevicePlatform::Android,
+            1,
+            true,
+            120,
+            24,
+        );
+
+        // 1. Wi-Fi Auto (default settings) -> 60 FPS / 6 Mbps / max_size 1440
+        let auto_cfg = IdockConfig {
+            android_target_fps: AndroidTargetFps::Auto,
+            ..Default::default()
+        };
+        let wifi_auto = resolve_android_stream_params(
+            &auto_cfg,
+            &budget,
+            samsung_120hz,
+            true,
+            None,
+            Some(144.0),
+        );
+        assert_eq!(wifi_auto.requested_fps, 60);
+        assert_eq!(wifi_auto.configured_fps, 60);
+        assert_eq!(wifi_auto.bitrate_mbps, 6);
+        assert_eq!(wifi_auto.effective_max_size, Some(1440));
+
+        // 2. Wi-Fi Fixed(90) & Fixed(120) + explicit max_size/bitrate MUST be strictly preserved!
+        let fixed_90_cfg = IdockConfig {
+            android_target_fps: AndroidTargetFps::Fixed(90),
+            android_bitrate_mbps: 12,
+            android_max_size: Some(1600),
+            ..Default::default()
+        };
+        let wifi_90 = resolve_android_stream_params(
+            &fixed_90_cfg,
+            &budget,
+            samsung_120hz,
+            true,
+            None,
+            Some(144.0),
+        );
+        assert_eq!(wifi_90.requested_fps, 90);
+        assert_eq!(wifi_90.configured_fps, 90);
+        assert_eq!(wifi_90.bitrate_mbps, 12);
+        assert_eq!(wifi_90.effective_max_size, Some(1600));
+
+        let fixed_120_cfg = IdockConfig {
+            android_target_fps: AndroidTargetFps::Fixed(120),
+            ..Default::default()
+        };
+        let wifi_120 = resolve_android_stream_params(
+            &fixed_120_cfg,
+            &budget,
+            samsung_120hz,
+            true,
+            None,
+            Some(144.0),
+        );
+        assert_eq!(wifi_120.configured_fps, 120);
+
+        // 3. USB Auto respects phone's active refresh rate:
+        //    - Active 60 Hz (even on 120 Hz LTPO panel) -> stays at 60 FPS
+        //    - Active 120 Hz on 144 Hz PC monitor -> allows 120 FPS
+        let samsung_active_60 = AndroidDisplayModes {
+            active_refresh_hz: Some(60),
+            max_refresh_hz: Some(120),
+            min_refresh_hz: Some(24),
+            is_dynamic_refresh: true,
+        };
+        let usb_60 = resolve_android_stream_params(
+            &auto_cfg,
+            &budget,
+            samsung_active_60,
+            false,
+            None,
+            Some(144.0),
+        );
+        assert_eq!(usb_60.configured_fps, 60);
+
+        let usb_120 = resolve_android_stream_params(
+            &auto_cfg,
+            &budget,
+            samsung_120hz,
+            false,
+            None,
+            Some(144.0),
+        );
+        assert_eq!(usb_120.configured_fps, 120);
+        assert_eq!(usb_120.effective_max_size, None);
     }
 }

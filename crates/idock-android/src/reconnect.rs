@@ -395,8 +395,15 @@ pub(crate) fn spawn_android_reconnect_supervisor(
                 let ctrl = Arc::clone(&auto_ctrl);
                 let reconf_flag = Arc::clone(&reconfig_requested);
                 let next_auto_slot = Arc::clone(&next_auto_fps_slot);
-                let dev_cap_fps = display_modes.max_refresh_hz.unwrap_or(120).clamp(30, 120);
                 let auto_enabled = config.android_target_fps.is_auto();
+                let hw_cap_fps = display_modes.max_refresh_hz.unwrap_or(120).clamp(30, 120);
+                // Keep Wi-Fi Auto stably capped at <= 60 FPS so runtime step-up never creeps back
+                // to 90/120 FPS; explicit Fixed(90)/Fixed(120) keeps full hardware panel ceiling.
+                let dev_cap_fps = if auto_enabled && current_is_wifi {
+                    hw_cap_fps.min(60)
+                } else {
+                    hw_cap_fps
+                };
                 tokio::spawn(async move {
                     let mut tick = tokio::time::interval(Duration::from_secs(1));
                     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
